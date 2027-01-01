@@ -15,7 +15,7 @@ dock_category = "connector"
 
 [[package]]
 id = "smt_top"
-label = "SMT top mount"
+label = "Connector-16 (SMT top mount)"
 pin_count = 16
 body_length_mm = 8.94
 body_width_mm = 7.35

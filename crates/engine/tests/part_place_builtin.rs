@@ -3,6 +3,7 @@
 use pcbcraft_engine::Session;
 use pcbcraft_engine::library::read_tool;
 use pcbcraft_engine::user_config::UserConfig;
+use pcbcraft_library::listing::{ListingSource, PartListing};
 use pcbcraft_library::{
     builtin_ids, generate_builtin_part, load_builtin, pin_electrical_type_for_kind,
 };
@@ -64,6 +65,60 @@ fn library_list_names_every_built_in_part() -> Result<(), String> {
             "{id} is not listed: {out}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_built_in_part_from_library_list_places_on_the_schematic() -> Result<(), String> {
+    let id = "lm7805";
+    let config = UserConfig::detached();
+    let mpn = load_builtin(id)?.part.mpn;
+    let listed = read_tool(&config, "library.list", &json!({"filter": {"text": mpn}}))
+        .map_err(|e| format!("{id}: {e}"))?;
+    let row = listed["items"]
+        .as_array()
+        .and_then(|items| {
+            items.iter().find(|item| {
+                item.get("source_ref").and_then(|v| v.as_str()) == Some(id)
+                    && item.get("source_id").and_then(|v| v.as_str()) == Some("builtin-part")
+            })
+        })
+        .ok_or_else(|| format!("{id} not in library.list: {listed}"))?;
+    assert!(
+        row.get("symbol").and_then(|v| v.as_str()).is_some(),
+        "{id} listing has no symbol"
+    );
+    assert!(
+        row.get("footprint").and_then(|v| v.as_str()).is_some(),
+        "{id} listing has no footprint"
+    );
+    let listing: PartListing =
+        serde_json::from_value(row.clone()).map_err(|e| format!("{id}: {e}"))?;
+    assert_eq!(listing.source, ListingSource::Generated);
+    let generated = read_tool(
+        &config,
+        "library.builtin.generate",
+        &json!({"listing": listing}),
+    )
+    .map_err(|e| format!("{id}: {e}"))?;
+    let mut session = Session::default();
+    session
+        .execute(
+            "part.place",
+            json!({
+                "target": "schematic",
+                "position": {"x": 30.0, "y": 30.0},
+                "symbol": generated["symbol"],
+                "footprint": generated["footprint"],
+                "value": mpn,
+            }),
+            None,
+        )
+        .map_err(|e| format!("{id}: {e}"))?;
+    assert!(
+        session.project.components.iter().any(|c| c.value == mpn),
+        "{id} did not land on the schematic"
+    );
     Ok(())
 }
 

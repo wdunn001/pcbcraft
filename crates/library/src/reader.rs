@@ -915,10 +915,17 @@ fn parse_session_wire(
     res: &SessionResolution,
     net_from_block: &str,
 ) -> Result<SessionRouteWire, Error> {
+    if wire
+        .children
+        .iter()
+        .any(|c| node_is_named(c, "polyline_path"))
+    {
+        return Err(invalid("polyline_path is not supported"));
+    }
     let path = wire
         .children
         .iter()
-        .find(|c| node_is_named(c, "path") || node_is_named(c, "polyline_path"))
+        .find(|c| node_is_named(c, "path"))
         .ok_or_else(|| invalid("wire has no path shape"))?;
     let (layer, width_mm, points) = parse_session_path(path, res)?;
     let net = {

@@ -582,9 +582,11 @@ pub struct FeatureEntry {
 }
 
 /// Parses the flat `features.yaml` layout: `- area: x` starts an entry, two-space
-/// `key: value` lines follow, lists are written `[a, b]`.
+/// `key: value` lines follow. Lists are inline `[a, b]` or a block after `key:` with
+/// indented `- item` lines.
 pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
     let mut out: Vec<FeatureEntry> = Vec::new();
+    let mut block_list: Option<&str> = None;
     let unquote = |v: &str| v.trim().trim_matches('"').trim_matches('\'').to_string();
     let list = |v: &str| -> Vec<String> {
         v.trim()
@@ -595,15 +597,72 @@ pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
             .filter(|x| !x.is_empty())
             .collect()
     };
+    let push_block_item = |entry: &mut FeatureEntry, key: &str, item: &str| {
+        let item = unquote(item);
+        if item.is_empty() {
+            return;
+        }
+        match key {
+            "evidence" => entry.evidence.push(item),
+            "issues" => {
+                if let Ok(n) = item.trim_start_matches('#').parse::<u64>() {
+                    entry.issues.push(n);
+                }
+            }
+            "platforms" => {
+                if let Some((platform, tier)) = item.split_once(':') {
+                    entry
+                        .platforms
+                        .insert(platform.trim().to_string(), tier.trim().to_string());
+                }
+            }
+            _ => {}
+        }
+    };
+    let is_entry_field = |raw: &str| -> bool {
+        let Some(rest) = raw.strip_prefix("  ") else {
+            return false;
+        };
+        !rest.starts_with('-') && rest.contains(':')
+    };
     for raw in text.lines() {
         if raw.trim_start().starts_with('#') || raw.trim().is_empty() {
             continue;
+        }
+        if let Some(key) = block_list {
+            let trimmed = raw.trim_start();
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                if !raw.starts_with("- ") {
+                    if let Some(entry) = out.last_mut() {
+                        push_block_item(entry, key, item);
+                    }
+                    continue;
+                }
+            } else if raw.starts_with("    ") && !trimmed.starts_with('-') {
+                if let Some(entry) = out.last_mut() {
+                    match key {
+                        "evidence" => {
+                            if let Some(last) = entry.evidence.last_mut() {
+                                last.push(' ');
+                                last.push_str(trimmed);
+                            }
+                        }
+                        "issues" | "platforms" => {}
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if is_entry_field(raw) || raw.starts_with("- ") {
+                block_list = None;
+            }
         }
         let (starts, body) = match raw.strip_prefix("- ") {
             Some(b) => (true, b),
             None => (false, raw.trim_start()),
         };
         if starts {
+            block_list = None;
             out.push(FeatureEntry::default());
         }
         let Some((key, value)) = body.split_once(':') else {
@@ -623,19 +682,32 @@ pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
             "status" => entry.status = unquote(value),
             "maturity" => entry.maturity = unquote(value),
             "claim" => entry.claim = unquote(value),
-            "evidence" => entry.evidence = list(value),
+            "evidence" => {
+                if value.trim().is_empty() {
+                    block_list = Some("evidence");
+                } else {
+                    block_list = None;
+                    entry.evidence = list(value);
+                }
+            }
             "issues" => {
-                entry.issues = list(value)
-                    .iter()
-                    .filter_map(|v| v.trim_start_matches('#').parse().ok())
-                    .collect()
+                if value.trim().is_empty() {
+                    block_list = Some("issues");
+                } else {
+                    block_list = None;
+                    entry.issues = list(value)
+                        .iter()
+                        .filter_map(|v| v.trim_start_matches('#').parse().ok())
+                        .collect();
+                }
             }
             "platforms" => {
-                for item in list(value) {
-                    if let Some((platform, tier)) = item.split_once(':') {
-                        entry
-                            .platforms
-                            .insert(platform.trim().to_string(), tier.trim().to_string());
+                if value.trim().is_empty() {
+                    block_list = Some("platforms");
+                } else {
+                    block_list = None;
+                    for item in list(value) {
+                        push_block_item(entry, "platforms", &item);
                     }
                 }
             }
@@ -1645,6 +1717,11 @@ fn snapshot_age_days(fetched_at: &str) -> Option<u64> {
     snapshot_age_days_at(fetched_at, epoch_secs("now")?)
 }
 
+/// True when status data is built from the recorded tracker fixture in tests or pull request CI.
+fn recorded_fixture_snapshot(path: &Path) -> bool {
+    path.components().any(|c| c.as_os_str() == "fixtures")
+}
+
 /// Returns the age of a snapshot in whole days at `now_secs`, or None if unparseable.
 ///
 /// # Rules
@@ -1709,7 +1786,9 @@ fn check_joins(root: &Path, doc: &Value) -> Result<(), String> {
 /// Build-time rules for the features list and the generated status document.
 ///
 /// # Rules
+/// - Every entry lists at least one issue number in `issues:`.
 /// - Issue references resolve like [`generate`], including old-tracker numbers from `migrated_from`.
+/// - A missing snapshot row is an error; the recorded fixture check warns instead (see `source.recorded_fixture`).
 /// - `claim: available` needs delivery state built or released.
 /// - `maturity: beta` needs at least one linked non-epic issue; each must be built or released with `owner_tested`.
 /// - `maturity: stable` needs feature state `released`.
@@ -1739,14 +1818,25 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
             .flatten()
             .find(|i| i["number"].as_u64() == Some(n))
     };
+    let recorded_fixture = doc
+        .pointer("/source/recorded_fixture")
+        .and_then(Value::as_bool)
+        == Some(true);
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     for entry in parse_features(features_yaml) {
         let id = feature_id(&entry);
+        if entry.issues.is_empty() {
+            errors.push(format!("feature `{id}` lists no issues"));
+        }
         for number in &entry.issues {
             if resolver.resolve(*number).is_none() {
-                errors.push(format!(
-                    "feature `{id}` lists issue #{number} missing from snapshot"
-                ));
+                let msg = format!("feature `{id}` lists issue #{number} missing from snapshot");
+                if recorded_fixture {
+                    warnings.push(msg);
+                } else {
+                    errors.push(msg);
+                }
             }
         }
         let state = by_id
@@ -1801,7 +1891,6 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    let mut warnings = Vec::new();
     let mut listed_by_feature = BTreeSet::new();
     for feature in doc["features"].as_array().into_iter().flatten() {
         for n in feature["issues"].as_array().into_iter().flatten() {
@@ -2017,6 +2106,11 @@ fn run_with_client(args: &[String], root: &Path, client: &mut dyn ApiClient) -> 
         &scan_tests(root),
         stale,
     )?;
+    if recorded_fixture_snapshot(&snapshot_path)
+        && let Some(source) = doc.get_mut("source").and_then(Value::as_object_mut)
+    {
+        source.insert("recorded_fixture".into(), true.into());
+    }
     if let Some(warning) = refresh_warning
         && let Some(list) = doc["warnings"].as_array_mut()
     {

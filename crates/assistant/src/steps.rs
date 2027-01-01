@@ -82,6 +82,7 @@ pub fn command_kind(command: &str) -> StepKind {
         | "library.catalog"
         | "library.starter_models.list"
         | "library.connector.generate"
+        | "library.builtin.generate"
         | "library.sources"
         | "library.compare"
         | "library.inspect_symbol"

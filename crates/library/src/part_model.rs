@@ -145,12 +145,15 @@ pub fn read_part_model(xml: &str) -> Result<PartModel, Error> {
             code => code,
         };
         match land_pattern(*package, code) {
-            Ok(mut footprint) => {
+            Ok((mut footprint, body_note)) => {
                 footprint.name = unused_name(&footprint.name, &mut footprint_names);
                 // A package without an id cannot be told apart by a pin table.
                 let id = text(*package, "ID");
                 if !id.is_empty() || packages.len() == 1 {
                     footprint_of.insert(id, footprint.name.clone());
+                }
+                if let Some(note) = body_note {
+                    missing.insert(note);
                 }
                 out.footprints.push(footprint);
             }
@@ -334,8 +337,8 @@ fn pin_kind(stated: &[Node<'_, '_>]) -> Option<&'static str> {
 /// The pin tables, each with the id of its package (empty when the file has one for all).
 ///
 /// # Rules
-/// - A pin number that already appeared in the same table is dropped; the number is named in
-///   `missing` so the import is not silent.
+/// - A pin number that already appeared in the same table is not used again; the number is named
+///   in `missing` so the import is not silent.
 fn pin_tables<'a, 'i>(
     root: Node<'a, 'i>,
     kinds: &PinKinds<'a, 'i>,
@@ -380,12 +383,12 @@ fn pin_tables<'a, 'i>(
             let list: Vec<String> = repeated.into_iter().collect();
             let note = if list.len() == 1 {
                 format!(
-                    "The pin table repeats pin number {}; a later row is dropped.",
+                    "The pin table repeats pin number {}; later uses of that number are ignored.",
                     list[0]
                 )
             } else {
                 format!(
-                    "The pin table repeats pin numbers {}; a later row is dropped for each.",
+                    "The pin table repeats pin numbers {}; later uses of those numbers are ignored.",
                     list.join(", ")
                 )
             };
@@ -602,7 +605,11 @@ fn unit_scale(package: Node<'_, '_>) -> Result<f64, String> {
 }
 
 /// The footprint of a package from its recommended pads. An error says what is missing.
-fn land_pattern(package: Node<'_, '_>, code: &str) -> Result<FootprintDefinition, String> {
+/// When pads are complete but no box body is taken, the second value is a note for [`PartModel::missing`].
+fn land_pattern(
+    package: Node<'_, '_>,
+    code: &str,
+) -> Result<(FootprintDefinition, Option<String>), String> {
     let groups: Vec<Node> = child(package, "TerminalGroups")
         .into_iter()
         .flat_map(|g| all(g, "TerminalGroup"))
@@ -647,7 +654,7 @@ fn land_pattern(package: Node<'_, '_>, code: &str) -> Result<FootprintDefinition
         unsupported: Vec::new(),
         retained: Vec::new(),
     };
-    if let Some(body) = body(package, mm) {
+    let body_note = if let Some(body) = box_body(package, mm) {
         let corner = Point::new(body.width / 2.0, body.depth / 2.0);
         footprint.graphics.push(Graphic::Rectangle {
             start: Point::new(-corner.x, -corner.y),
@@ -657,33 +664,84 @@ fn land_pattern(package: Node<'_, '_>, code: &str) -> Result<FootprintDefinition
             layer: "F.Fab".into(),
         });
         footprint.box_body = Some(body);
-    }
+        None
+    } else {
+        box_body_omission(package, mm).map(|reason| box_body_left_out_note(code, reason))
+    };
     footprint.validate().map_err(|e| format!("{e}."))?;
-    Ok(footprint)
+    Ok((footprint, body_note))
+}
+
+/// Largest usable size from a package dimension child.
+fn largest_dimension(n: Node<'_, '_>, name: &str) -> Option<f64> {
+    let d = child(n, name)?;
+    number(d, "Maximum")
+        .or_else(|| number(d, "Nominal"))
+        .filter(|v| *v > 0.0)
+}
+
+/// Why a footprint from this package has no box body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BoxBodyOmission {
+    MissingHeight,
+    TurnedOutline,
+    OffCentreOutline,
+}
+
+/// Plain sentence on the footprint when no box body is taken from the file.
+fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
+    let detail = match reason {
+        BoxBodyOmission::MissingHeight => "the package height is missing",
+        BoxBodyOmission::TurnedOutline => "the package outline is turned",
+        BoxBodyOmission::OffCentreOutline => "the package outline is not centred on the origin",
+    };
+    format!("Package {code}: the 3D body was left out because {detail}.")
+}
+
+/// Says why no box body is produced, when the land pattern is still complete.
+fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> {
+    if box_body(package, mm).is_some() {
+        return None;
+    }
+    let Some(shape) = child(package, "PackageShape") else {
+        return Some(BoxBodyOmission::MissingHeight);
+    };
+    let Some(outline) = child(shape, "Rectangle") else {
+        return Some(BoxBodyOmission::MissingHeight);
+    };
+    if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
+        return Some(BoxBodyOmission::TurnedOutline);
+    }
+    if let Some(center) = child(shape, "ShapeCenter")
+        && point(center).is_some_and(|c| c != Point::new(0.0, 0.0))
+    {
+        return Some(BoxBodyOmission::OffCentreOutline);
+    }
+    if largest_dimension(outline, "Dimension1").is_none()
+        || largest_dimension(outline, "Dimension2").is_none()
+        || largest_dimension(package, "PartHeight").is_none()
+    {
+        return Some(BoxBodyOmission::MissingHeight);
+    }
+    None
 }
 
 /// The largest body the file allows, when it is a rectangle about the origin and has a height.
-fn body(package: Node<'_, '_>, mm: f64) -> Option<FootprintBoxBody> {
-    let largest = |n: Node<'_, '_>, name: &str| {
-        let d = child(n, name)?;
-        number(d, "Maximum")
-            .or_else(|| number(d, "Nominal"))
-            .filter(|v| *v > 0.0)
-    };
+fn box_body(package: Node<'_, '_>, mm: f64) -> Option<FootprintBoxBody> {
     let shape = child(package, "PackageShape")?;
     let outline = child(shape, "Rectangle")?;
     if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
         return None;
     }
     if let Some(center) = child(shape, "ShapeCenter")
-        && point(center)? != Point::new(0.0, 0.0)
+        && point(center).is_some_and(|c| c != Point::new(0.0, 0.0))
     {
         return None;
     }
     Some(FootprintBoxBody {
-        width: tidy(largest(outline, "Dimension1")? * mm),
-        depth: tidy(largest(outline, "Dimension2")? * mm),
-        height: tidy(largest(package, "PartHeight")? * mm),
+        width: tidy(largest_dimension(outline, "Dimension1")? * mm),
+        depth: tidy(largest_dimension(outline, "Dimension2")? * mm),
+        height: tidy(largest_dimension(package, "PartHeight")? * mm),
     })
 }
 
@@ -802,12 +860,49 @@ fn pad_places(land: Node<'_, '_>) -> Result<Vec<Point>, String> {
         })
         .collect();
     for status in children(place, "Pad-or-HoleStatus") {
+        if !pad_marked_absent(status)? {
+            continue;
+        }
         let gone = child(status, "Center")
             .and_then(point)
             .ok_or("left out pads are named by index, which is not read yet.")?;
         out.retain(|p| p.distance(gone) > 1e-6);
     }
     Ok(out)
+}
+
+/// Whether a `Pad-or-HoleStatus` row marks its pad as left out of the land pattern.
+fn pad_marked_absent(status: Node<'_, '_>) -> Result<bool, String> {
+    const ABSENT: &[&str] = &["Missing", "Deleted"];
+    const PRESENT: &[&str] = &["Excluded", "Associated"];
+    const LOCATION: &[&str] = &[
+        "Center",
+        "Index",
+        "RowTerminalIndex",
+        "ColumnTerminalIndex",
+        "PolarTerminalIndex",
+    ];
+    let mut absent = None;
+    for row in status.children().filter(Node::is_element) {
+        let name = row.tag_name().name();
+        if LOCATION.contains(&name) {
+            continue;
+        }
+        if ABSENT.contains(&name) {
+            if absent == Some(false) {
+                return Err("a pad has conflicting status.".into());
+            }
+            absent = Some(true);
+        } else if PRESENT.contains(&name) {
+            if absent == Some(true) {
+                return Err("a pad has conflicting status.".into());
+            }
+            absent = Some(false);
+        } else {
+            return Err(format!("the pad status {name} is not read yet."));
+        }
+    }
+    Ok(absent.unwrap_or(false))
 }
 
 /// Give each pad the number of the terminal that stands on it.
@@ -850,4 +945,54 @@ fn number_pads(package: Node<'_, '_>, pads: &mut [FootprintPad], mm: f64) -> Res
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod pad_places_tests {
+    use super::*;
+    use roxmltree::Document;
+
+    fn pad_places_from_land(xml: &str) -> Result<Vec<Point>, String> {
+        let doc = Document::parse(xml).map_err(|e| e.to_string())?;
+        pad_places(doc.root_element())
+    }
+
+    fn standard_land(status: &str) -> String {
+        format!(
+            "<RecommendedPadOrHoleShape><Location><StandardArray>\
+             <nx>3</nx><ny>1</ny><dx>950</dx><dy></dy><Angle>0</Angle>\
+             <LandGroupLowerLeftPad-or-HoleCenter><x>-950</x><y>-1300</y></LandGroupLowerLeftPad-or-HoleCenter>\
+             </StandardArray>{status}</Location></RecommendedPadOrHoleShape>"
+        )
+    }
+
+    #[test]
+    fn absent_pad_status_omits_centre_pad_from_pad_places() -> Result<(), String> {
+        let status = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Deleted/></Pad-or-HoleStatus>";
+        let places = pad_places_from_land(&standard_land(status))?;
+        assert_eq!(places.len(), 2);
+        assert!(places.iter().all(|p| p.x.abs() > 1e-6));
+        Ok(())
+    }
+
+    #[test]
+    fn non_absent_pad_status_keeps_centre_pad_in_pad_places() -> Result<(), String> {
+        let status = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Excluded/></Pad-or-HoleStatus>";
+        let places = pad_places_from_land(&standard_land(status))?;
+        assert_eq!(places.len(), 3);
+        assert!(
+            places
+                .iter()
+                .any(|p| p.x.abs() < 1e-6 && (p.y + 1300.0).abs() < 1e-6)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pad_or_hole_status_with_only_a_center_keeps_that_pad() -> Result<(), String> {
+        let status = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center></Pad-or-HoleStatus>";
+        let places = pad_places_from_land(&standard_land(status))?;
+        assert_eq!(places.len(), 3);
+        Ok(())
+    }
 }

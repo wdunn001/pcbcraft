@@ -191,6 +191,7 @@ fn is_changeset_path(path: &str) -> bool {
 fn is_doc_path(path: &str) -> bool {
     path.starts_with("docs/")
         || path.starts_with("site/src/content/docs/")
+        || path == "site/src/data/features.yaml"
         || path == "README.md"
         || path == "CHANGELOG.md"
         || path.starts_with(".cursor/rules/")
@@ -282,6 +283,9 @@ pub fn check(
 /// # Do not
 /// - List a folder here without a reason; a missing change file hides a change from the changelog.
 fn is_product_path(path: &str) -> bool {
+    if path == "site/src/data/features.yaml" {
+        return true;
+    }
     let product =
         path.starts_with("crates/") || path.starts_with("apps/") || path.starts_with("site/");
     product && !is_doc_path(path) && !path.ends_with(".md")
@@ -613,6 +617,17 @@ mod tests {
             .is_ok()
         );
         assert!(require(&files(&[".github/workflows/ci.yml"]), &none).is_ok());
+        assert!(
+            require(&files(&["site/src/data/features.yaml"]), &none).is_err(),
+            "the public features list still needs a change file"
+        );
+        assert!(
+            require(
+                &files(&["site/src/data/features.yaml", ".changes/x.md"]),
+                &none
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -711,6 +726,35 @@ mod tests {
     fn listed_docs_must_change() {
         let r = reader(GOOD);
         assert!(check(&files(&[".changes/a.md", "README.md"]), &[], &r).is_err());
+    }
+
+    #[test]
+    fn a_change_file_that_lists_the_features_page_follows_the_stated_rule() -> Result<(), String> {
+        const SLUG: &str = "cur-issue-1375";
+        assert!(
+            is_doc_path("site/src/data/features.yaml"),
+            "the public features list counts as documentation"
+        );
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let set = parse(SLUG, &text).map_err(|e| format!("parse changeset: {e}"))?;
+        assert!(
+            set.docs.iter().any(|p| p == "site/src/data/features.yaml"),
+            "the features page is listed under docs"
+        );
+        let paths = files(&[
+            &format!(".changes/{SLUG}.md"),
+            "site/src/data/features.yaml",
+        ]);
+        check(&paths, &[], &|p| {
+            if p == format!(".changes/{SLUG}.md") {
+                Some(text.clone())
+            } else {
+                Some(String::new())
+            }
+        })
     }
 
     #[test]
@@ -855,6 +899,60 @@ mod tests {
         )
     }
 
+    const LAYER_CHANGE_NOTE_SLUG: &str = "cur-issue-2182";
+    const LAYER_CHANGE_NOTE_SUMMARY: &str = "The English layer change title is still Layer change; other languages can show a translated title from the check.layer_change catalog entry.";
+
+    #[test]
+    fn the_summary_says_the_english_title_is_unchanged() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, LAYER_CHANGE_NOTE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(LAYER_CHANGE_NOTE_SLUG, &text)
+            .map_err(|e| format!("parse layer change note: {e}"))?;
+        if c.summary != LAYER_CHANGE_NOTE_SUMMARY {
+            return Err(format!(
+                "expected summary {LAYER_CHANGE_NOTE_SUMMARY:?}, got {:?} (issue #2866)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["english", "still", "layer change"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "layer change note summary must mention English unchanged ({needle:?}, issue #2866)"
+                ));
+            }
+        }
+        if c.summary.contains("fallback") {
+            return Err(
+                "layer change note must not imply fallback vs catalog changed English (issue #2866)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_summary_says_the_title_can_be_shown_translated_in_other_languages() -> Result<(), String>
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, LAYER_CHANGE_NOTE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(LAYER_CHANGE_NOTE_SLUG, &text)
+            .map_err(|e| format!("parse layer change note: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["other languages", "translated", "check.layer_change"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "layer change note summary must say locales can translate ({needle:?}, issue #2866)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     const ISSUE_1330_TOOLTIP_DOC_SLUG: &str = "cur-issue-1330";
     const ISSUE_1330_TOOLTIP_DOC_SUMMARY: &str = "Tooltip doc examples must name catalog keys that exist in en.json and appear as t!(...) in the UI.";
 
@@ -921,6 +1019,67 @@ mod tests {
     const MAIN_GUIDE_REFRESH_SUMMARY: &str = "Command and checks references cover interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
 
     const PLUGIN_EXPORT_SLUG: &str = "cur-issue-1181";
+    const REDUCED_MOTION_TEST_SLUG: &str = "cur-issue-1295";
+
+    #[test]
+    fn cur_issue_1295_reduced_motion_changeset_is_test_only() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, REDUCED_MOTION_TEST_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(REDUCED_MOTION_TEST_SLUG, &text)
+            .map_err(|e| format!("parse reduced motion test changeset: {e}"))?;
+        if c.kind != "test" {
+            return Err(format!(
+                "reduced motion tour changeset must be type test, not {:?} (issue #1973)",
+                c.kind
+            ));
+        }
+        if c.user_visible {
+            return Err(
+                "reduced motion tour changeset must keep user_visible false (issue #1973)".into(),
+            );
+        }
+        if c.issues != [1295] {
+            return Err(format!(
+                "reduced motion changeset must stay on issue 1295, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    const PACKAGE_GERBER_DATE_SLUG: &str = "cur-issue-1968";
+    const PACKAGE_GERBER_DATE_SUMMARY: &str = "Fabrication package Gerber files use a fixed creation date; stencil paste Gerbers still carry the export time.";
+
+    #[test]
+    fn cur_issue_1968_changeset_states_package_gerbers_carry_a_fixed_date() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PACKAGE_GERBER_DATE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PACKAGE_GERBER_DATE_SLUG, &text)
+            .map_err(|e| format!("parse package Gerber date changeset: {e}"))?;
+        if c.summary != PACKAGE_GERBER_DATE_SUMMARY {
+            return Err(format!(
+                "expected summary {PACKAGE_GERBER_DATE_SUMMARY:?}, got {:?}",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        if !lower.contains("fixed") || !lower.contains("gerber") {
+            return Err(
+                "package Gerber date changeset summary must mention fixed Gerber date (issue #1968)".into(),
+            );
+        }
+        if c.issues != [1968] {
+            return Err(format!(
+                "package Gerber date changeset must list issue 1968, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
 
     #[test]
     fn cur_issue_1181_plugin_export_changeset_is_feature() -> Result<(), String> {
@@ -1040,6 +1199,39 @@ mod tests {
         if c.summary.to_ascii_lowercase().contains("again") {
             return Err("main guide refresh summary must not say again (issue #1781)".into());
         }
+        Ok(())
+    }
+
+    const CUR_ISSUE_2024_SLUG: &str = "cur-issue-2024";
+    const CUR_ISSUE_2024_SUMMARY: &str = "After upgrade, part search reaches a distributor with a stored key even when the online switch was off before.";
+
+    #[test]
+    fn cur_issue_2024_changeset_notes_distributor_search_after_upgrade() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2024_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2024_SLUG, &text)
+            .map_err(|e| format!("parse issue 2024 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err("issue 2024 changeset must be user_visible for release notes".into());
+        }
+        if c.issues != [2024] {
+            return Err(format!(
+                "issue 2024 changeset must list issue 2024, not {:?}",
+                c.issues
+            ));
+        }
+        if c.summary != CUR_ISSUE_2024_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2024_SUMMARY:?}, got {:?}",
+                c.summary
+            ));
+        }
+        let pr = files(&[".changes/cur-issue-2024.md", "xtask/src/changeset.rs"]);
+        let read = |p: &str| (p == ".changes/cur-issue-2024.md").then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 2024 changeset should pass check: {e}"))?;
         Ok(())
     }
 }

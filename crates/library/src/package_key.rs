@@ -231,6 +231,74 @@ fn mil_width_from_name(name: &str) -> Option<f64> {
     None
 }
 
+/// Cluster pad centres on one axis within `tol` and return sorted bucket centres.
+fn cluster_axis(values: impl Iterator<Item = f64>, tol: f64) -> Vec<f64> {
+    let mut sorted: Vec<f64> = values.filter(|v| v.is_finite()).collect();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let mut centers: Vec<f64> = Vec::new();
+    for v in sorted {
+        if let Some(last) = centers.last_mut()
+            && (v - *last).abs() <= tol
+        {
+            *last = (*last + v) / 2.0;
+            continue;
+        }
+        centers.push(v);
+    }
+    centers
+}
+
+/// True when pads fill an nx by ny grid with at least three rows and columns.
+///
+/// Two row gull wing parts can touch all four sides of the origin without
+/// forming a ball grid. Perimeter quad packages leave interior cells empty.
+fn is_full_pad_grid(pads: &[&crate::FootprintPad], pitch_mm: f64) -> bool {
+    let tol = pitch_mm.clamp(0.1, 5.0) * 0.4;
+    let xs = cluster_axis(pads.iter().map(|p| p.position.x), tol);
+    let ys = cluster_axis(pads.iter().map(|p| p.position.y), tol);
+    let (nx, ny) = (xs.len(), ys.len());
+    if nx < 3 || ny < 3 || pads.len() != nx * ny {
+        return false;
+    }
+    let mut filled = vec![false; nx * ny];
+    for p in pads {
+        let Some(xi) = xs.iter().position(|c| (p.position.x - c).abs() <= tol) else {
+            return false;
+        };
+        let Some(yi) = ys.iter().position(|c| (p.position.y - c).abs() <= tol) else {
+            return false;
+        };
+        let idx = yi * nx + xi;
+        if filled[idx] {
+            return false;
+        }
+        filled[idx] = true;
+    }
+    filled.iter().all(|cell| *cell)
+}
+
+/// Centre-to-centre distance between the two pad rows on a gull wing footprint.
+///
+/// Returns None when pads are not arranged as two rows along one axis.
+fn two_row_pad_row_distance_mm(pads: &[&crate::FootprintPad], pitch_mm: f64) -> Option<f64> {
+    let tol = pitch_mm.clamp(0.1, 5.0) * 0.4;
+    let xs = cluster_axis(pads.iter().map(|p| p.position.x), tol);
+    let ys = cluster_axis(pads.iter().map(|p| p.position.y), tol);
+    let row_coords = if xs.len() == 2 && ys.len() >= 2 {
+        xs
+    } else if ys.len() == 2 && xs.len() >= 2 {
+        ys
+    } else {
+        return None;
+    };
+    let distance = (row_coords[1] - row_coords[0]).abs();
+    if distance.is_finite() && distance > 0.0 {
+        Some(distance)
+    } else {
+        None
+    }
+}
+
 fn estimate_pitch(pads: &[&crate::FootprintPad]) -> Result<f64, String> {
     let mut pitches = Vec::new();
     for a in pads {
@@ -281,7 +349,8 @@ fn classify(
     }
     if sides >= 4 && pin_count >= 16 {
         let grid = (pin_count as f64).sqrt();
-        if (grid - grid.round()).abs() < 0.01 {
+        let square_count = (grid - grid.round()).abs() < 0.01;
+        if square_count && is_full_pad_grid(pads, pitch_mm) {
             return Ok((
                 PackageFamily::Bga,
                 span_x.max(span_y),
@@ -289,10 +358,17 @@ fn classify(
                 span_x.max(span_y),
             ));
         }
+        // Saved parts carry the smaller pad span as their width at every other
+        // pin count, so only square counts measure the row distance.
+        let row_distance_mm = if square_count {
+            two_row_pad_row_distance_mm(pads, pitch_mm)
+        } else {
+            None
+        };
         return Ok((
             PackageFamily::GullWing,
             span_x.max(span_y),
-            span_x.min(span_y).max(1.0),
+            row_distance_mm.unwrap_or_else(|| span_x.min(span_y).max(1.0)),
             span_x.max(span_y),
         ));
     }
@@ -390,6 +466,43 @@ fn parse_package_name(name: &str) -> Result<PackageShape, String> {
         }
         if len == 0 { None } else { Some((value, len)) }
     }
+
+    /// Pin count digit run in `name`, aligned to `after_prefix` in stripped `work`.
+    ///
+    /// Stops at the first separator after one or more digits so body dimensions
+    /// glued only in the compact form (SOIC-8_3.9x4.9mm) do not extend the count.
+    /// Variant letters glued to the count (SOIC-16W, SOIC-8N) end the run too.
+    fn pin_count_from_name(name: &str, work: &str, after_prefix: usize) -> Option<u32> {
+        let mut work_pos = 0usize;
+        let mut pin: Option<u32> = None;
+        let mut reading_pins = false;
+        for ch in name.chars() {
+            if ch.is_ascii_alphanumeric() {
+                let upper = ch.to_ascii_uppercase();
+                if work_pos < after_prefix {
+                    if work.as_bytes().get(work_pos) == Some(&(upper as u8)) {
+                        work_pos += 1;
+                    }
+                    continue;
+                }
+                if upper.is_ascii_digit() {
+                    reading_pins = true;
+                    let digit = (upper as u32) - u32::from(b'0');
+                    let next = pin.unwrap_or(0).checked_mul(10)?.checked_add(digit)?;
+                    pin = Some(next);
+                    work_pos += 1;
+                } else if reading_pins {
+                    return pin;
+                } else {
+                    return None;
+                }
+            } else if reading_pins {
+                return pin;
+            }
+        }
+        if reading_pins { pin } else { None }
+    }
+
     fn starts_with_any<'a>(compact: &str, prefixes: &[&'a str]) -> Option<&'a str> {
         let mut best: Option<&str> = None;
         for prefix in prefixes {
@@ -481,49 +594,46 @@ fn parse_package_name(name: &str) -> Result<PackageShape, String> {
 
     if let Some(prefix) = starts_with_any(&work, &["MSOP", "SSOP", "TSSOP", "SOIC", "SOP", "SO"]) {
         let after_prefix = prefix.len();
-        let (pin_count, pitch, width, span, length, height) =
-            if let Some((pins, _pin_digits)) = first_digits(&work, after_prefix) {
-                if pins % 2 != 0 || !(2..=56).contains(&pins) {
-                    return Err("invalid pin count for SOIC/SOP/SO/MSOP/SSOP/TSSOP".to_string());
-                }
-                let (mut width, mut length, mut span, pitch, height) = match prefix {
-                    "SOIC" | "SOP" | "SO" => {
-                        let length = ((pins / 2) as f64 - 1.0) * 1.27 + 2.4;
-                        (3.9, length, 6.0, 1.27, 1.5)
-                    }
-                    "MSOP" => {
-                        let length = ((pins / 2) as f64 - 1.0) * 0.65 + 2.0;
-                        (3.0, length, 5.0, 0.65, 1.0)
-                    }
-                    "TSSOP" => {
-                        let length = ((pins / 2) as f64 - 1.0) * 0.65 + 3.0;
-                        (4.4, length, 6.4, 0.65, 1.0)
-                    }
-                    "SSOP" => {
-                        let length = ((pins / 2) as f64 - 1.0) * 0.635 + 2.4;
-                        (3.9, length, 6.0, 0.635, 1.1)
-                    }
-                    _ => {
-                        let length = ((pins / 2) as f64 - 1.0) * 1.27 + 2.4;
-                        (3.9, length, 6.0, 1.27, 1.5)
-                    }
-                };
-                // The leads reach as far past a named body as past the usual one.
-                let overhang = span - width;
-                if let Some((body_w, body_l)) = parse_w_by_l_from_name(name) {
-                    width = body_w;
-                    length = body_l;
-                } else if let Some(w_mm) = mil_width_from_name(name) {
-                    width = w_mm;
-                }
-                span = width + overhang;
-                (pins, pitch, width, span, length, height)
-            } else {
-                return Err("missing pin count for SOIC/SOP/SO/MSOP/SSOP/TSSOP".to_string());
-            };
+        let Some(pins) = pin_count_from_name(name, &work, after_prefix) else {
+            return Err("missing pin count for SOIC/SOP/SO/MSOP/SSOP/TSSOP".to_string());
+        };
+        if !pins.is_multiple_of(2) || !(2..=56).contains(&pins) {
+            return Err("invalid pin count for SOIC/SOP/SO/MSOP/SSOP/TSSOP".to_string());
+        }
+        let (mut width, mut length, mut span, pitch, height) = match prefix {
+            "SOIC" | "SOP" | "SO" => {
+                let length = ((pins / 2) as f64 - 1.0) * 1.27 + 2.4;
+                (3.9, length, 6.0, 1.27, 1.5)
+            }
+            "MSOP" => {
+                let length = ((pins / 2) as f64 - 1.0) * 0.65 + 2.0;
+                (3.0, length, 5.0, 0.65, 1.0)
+            }
+            "TSSOP" => {
+                let length = ((pins / 2) as f64 - 1.0) * 0.65 + 3.0;
+                (4.4, length, 6.4, 0.65, 1.0)
+            }
+            "SSOP" => {
+                let length = ((pins / 2) as f64 - 1.0) * 0.635 + 2.4;
+                (3.9, length, 6.0, 0.635, 1.1)
+            }
+            _ => {
+                let length = ((pins / 2) as f64 - 1.0) * 1.27 + 2.4;
+                (3.9, length, 6.0, 1.27, 1.5)
+            }
+        };
+        // The leads reach as far past a named body as past the usual one.
+        let overhang = span - width;
+        if let Some((body_w, body_l)) = parse_w_by_l_from_name(name) {
+            width = body_w;
+            length = body_l;
+        } else if let Some(w_mm) = mil_width_from_name(name) {
+            width = w_mm;
+        }
+        span = width + overhang;
         return Ok((
             PackageFamily::GullWing,
-            pin_count,
+            pins,
             pitch,
             length,
             width,
@@ -534,53 +644,56 @@ fn parse_package_name(name: &str) -> Result<PackageShape, String> {
 
     if let Some(prefix) = starts_with_any(&work, &["LQFP", "TQFP", "QFP"]) {
         let after_prefix = prefix.len();
-        if let Some((pins, _)) = first_digits(&work, after_prefix) {
-            if pins % 4 != 0 || !(4..=60).contains(&(pins / 4)) {
-                return Err("invalid pin count for QFP".to_string());
-            }
-            let per_side = pins / 4;
-            let body_side = (per_side as f64 - 1.0) * 0.5 + 1.5;
-            let span = body_side + 2.0;
-            return Ok((
-                PackageFamily::GullWing,
-                pins,
-                0.5,
-                body_side,
-                body_side,
-                span,
-                1.6,
-            ));
+        let Some(pins) = pin_count_from_name(name, &work, after_prefix) else {
+            return Err("missing pin count for QFP".to_string());
+        };
+        if !pins.is_multiple_of(4) || !(4..=60).contains(&(pins / 4)) {
+            return Err("invalid pin count for QFP".to_string());
         }
+        let per_side = pins / 4;
+        let body_side = (per_side as f64 - 1.0) * 0.5 + 1.5;
+        let span = body_side + 2.0;
+        return Ok((
+            PackageFamily::GullWing,
+            pins,
+            0.5,
+            body_side,
+            body_side,
+            span,
+            1.6,
+        ));
     }
 
     if let Some(prefix) = starts_with_any(&work, &["QFN", "DFN"]) {
         let after_prefix = prefix.len();
-        if let Some((pins, _)) = first_digits(&work, after_prefix) {
-            if !(4..=100).contains(&pins) {
-                return Err("invalid pin count for QFN/DFN".to_string());
-            }
-            let body = ((pins / 4).max(1) as f64 - 1.0) * 0.5 + 2.0;
-            let length = body.max(2.0);
-            let span = body + 1.0;
-            return Ok((PackageFamily::Qfn, pins, 0.5, length, length, span, 0.9));
+        let Some(pins) = pin_count_from_name(name, &work, after_prefix) else {
+            return Err("missing pin count for QFN/DFN".to_string());
+        };
+        if !(4..=100).contains(&pins) {
+            return Err("invalid pin count for QFN/DFN".to_string());
         }
+        let body = ((pins / 4).max(1) as f64 - 1.0) * 0.5 + 2.0;
+        let length = body.max(2.0);
+        let span = body + 1.0;
+        return Ok((PackageFamily::Qfn, pins, 0.5, length, length, span, 0.9));
     }
 
     if let Some(prefix) = starts_with_any(&work, &["PDIP", "DIP", "SIP"]) {
         let after_prefix = prefix.len();
-        if let Some((pins, _)) = first_digits(&work, after_prefix) {
-            if !(4..=40).contains(&pins) {
-                return Err("invalid pin count for DIP/SIP".to_string());
-            }
-            if prefix == "SIP" {
-                let length = (pins as f64 - 1.0) * 2.54 + 2.0;
-                return Ok((PackageFamily::Dip, pins, 2.54, length, 2.54, 2.54, 3.3));
-            }
-            let length = ((pins / 2) as f64 - 1.0) * 2.54 + 4.06;
-            // The span is the distance between the pin rows.
-            let span = if pins >= 32 { 15.24 } else { 7.62 };
-            return Ok((PackageFamily::Dip, pins, 2.54, length, 6.35, span, 3.3));
+        let Some(pins) = pin_count_from_name(name, &work, after_prefix) else {
+            return Err("missing pin count for DIP/SIP".to_string());
+        };
+        if !(4..=40).contains(&pins) {
+            return Err("invalid pin count for DIP/SIP".to_string());
         }
+        if prefix == "SIP" {
+            let length = (pins as f64 - 1.0) * 2.54 + 2.0;
+            return Ok((PackageFamily::Dip, pins, 2.54, length, 2.54, 2.54, 3.3));
+        }
+        let length = ((pins / 2) as f64 - 1.0) * 2.54 + 4.06;
+        // The span is the distance between the pin rows.
+        let span = if pins >= 32 { 15.24 } else { 7.62 };
+        return Ok((PackageFamily::Dip, pins, 2.54, length, 6.35, span, 3.3));
     }
 
     if work.contains("X") || work.contains("HEADER") || work.contains("HDR") {

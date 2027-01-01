@@ -119,12 +119,80 @@ fn check_text(text: &str) -> Vec<String> {
         text.contains("no longer holds"),
         "expected section 8 update that a dependency option exists",
     );
+    need(
+        &mut errors,
+        section_one_scope(text),
+        "section 1 must point transient and AC scope to section 10, not an external engine only",
+    );
+    need(
+        &mut errors,
+        section_seven_superseded(text),
+        "section 7 must mark transient and AC as superseded by section 10",
+    );
     errors
+}
+
+fn section_one_scope(text: &str) -> bool {
+    let Some(end) = text.find("## 2.") else {
+        return false;
+    };
+    let head = &text[..end];
+    head.contains("section 10")
+        && head.contains("#1121")
+        && !head.contains("leaves transient work to whichever engine the user already trusts")
+}
+
+fn section_seven_superseded(text: &str) -> bool {
+    let Some(start) = text.find("## 7. Out of version one") else {
+        return false;
+    };
+    let rest = &text[start..];
+    let end = rest.find("## 8.").unwrap_or(rest.len());
+    let body = &rest[..end];
+    body.contains("Superseded")
+        && body.contains("section 10")
+        && body.contains("#1121")
+        && body.contains("Level 2")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn header_dependency_paths() -> Vec<String> {
+        let src = include_str!("doc_simulation_decision.rs");
+        let mut in_deps = false;
+        let mut listed = Vec::new();
+        for line in src.lines() {
+            let t = line.trim();
+            if t == "//! # Dependencies" {
+                in_deps = true;
+                continue;
+            }
+            if in_deps {
+                if t.starts_with("//! # ") {
+                    break;
+                }
+                if let Some(rest) = t.strip_prefix("//! - ") {
+                    listed.push(rest.trim().to_string());
+                }
+            }
+        }
+        listed
+    }
+
+    #[test]
+    fn file_header_lists_only_paths_the_check_reads() -> Result<(), String> {
+        let listed = header_dependency_paths();
+        let expected = [ADR.to_string()];
+        if listed == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "header dependencies {listed:?} must match disk reads {expected:?}"
+            ))
+        }
+    }
 
     fn sample_section_ten_pins() -> &'static str {
         "Decided in #1121: the app takes the `dune-core` engine, with pause and resume added\n\
@@ -148,6 +216,18 @@ mod tests {
     #[test]
     fn docs_check_simulation_decision_reads_adr_from_disk() -> Result<(), String> {
         check(&crate::root()?)
+    }
+
+    #[test]
+    fn missing_pause_and_resume_fails() -> Result<(), String> {
+        let body = sample_section_ten_pins().replace("pause and resume", "");
+        let text = sample_adr_with_section_ten(&body);
+        let errs = check_text(&text);
+        if errs.iter().any(|e| e.contains("choice 1")) {
+            Ok(())
+        } else {
+            Err(format!("expected choice 1 error, got {errs:?}"))
+        }
     }
 
     #[test]
@@ -197,6 +277,18 @@ mod tests {
     }
 
     #[test]
+    fn missing_bsim4_licence_exception_fails() -> Result<(), String> {
+        let body = sample_section_ten_pins().replace("licence exception", "");
+        let text = sample_adr_with_section_ten(&body);
+        let errs = check_text(&text);
+        if errs.iter().any(|e| e.contains("choice 2")) {
+            Ok(())
+        } else {
+            Err(format!("expected choice 2 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
     fn a_newcomer_is_told_when_the_supersession_note_is_missing() -> Result<(), String> {
         let text = sample_adr_with_section_ten(sample_section_ten_pins()).replace(
             "## 1. Decision\n\nSuperseded by section 10.",
@@ -225,6 +317,42 @@ mod tests {
     }
 
     #[test]
+    fn missing_fingerprint_policy_fails() -> Result<(), String> {
+        let body = sample_section_ten_pins().replace("fingerprint", "");
+        let text = sample_adr_with_section_ten(&body);
+        let errs = check_text(&text);
+        if errs.iter().any(|e| e.contains("choice 4")) {
+            Ok(())
+        } else {
+            Err(format!("expected choice 4 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn missing_reference_simulator_outside_product_fails() -> Result<(), String> {
+        let body = sample_section_ten_pins().replace("never shipped", "");
+        let text = sample_adr_with_section_ten(&body);
+        let errs = check_text(&text);
+        if errs.iter().any(|e| e.contains("choice 5")) {
+            Ok(())
+        } else {
+            Err(format!("expected choice 5 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn missing_section_eight_supersession_fails() -> Result<(), String> {
+        let text =
+            sample_adr_with_section_ten(sample_section_ten_pins()).replace("no longer holds", "");
+        let errs = check_text(&text);
+        if errs.iter().any(|e| e.contains("section 8")) {
+            Ok(())
+        } else {
+            Err(format!("expected section 8 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
     fn still_open_wording_fails() -> Result<(), String> {
         let mut text = sample_adr_with_section_ten(sample_section_ten_pins());
         text.push_str("\nStill open in #1121\n");
@@ -245,6 +373,45 @@ mod tests {
             Ok(())
         } else {
             Err(format!("expected choice 6 error, got {errs:?}"))
+        }
+    }
+
+    fn adr_with_scope_sections(section_one: &str, section_seven_body: &str) -> String {
+        format!(
+            "## 1. Decision\n\n{section_one}\n\n\
+             ## 2. Method\n\n\
+             ## 7. Out of version one\n\n{section_seven_body}\n\n\
+             ## 8. Licence notes\n\nno longer holds\n\n\
+             ## 10. The engine\n\n{}",
+            sample_section_ten_pins()
+        )
+    }
+
+    #[test]
+    fn external_engine_transient_wording_in_section_one_fails() -> Result<(), String> {
+        let sample = adr_with_scope_sections(
+            "Superseded by section 10 (#1121). This leaves transient work to whichever engine the user already trusts.",
+            "Superseded by section 10. Level 2 covers transient and AC after #1121.",
+        );
+        let errs = check_text(&sample);
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("section 1 must point")) {
+            Ok(())
+        } else {
+            Err(format!("expected section 1 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn section_seven_without_superseded_fails() -> Result<(), String> {
+        let sample = adr_with_scope_sections(
+            "Superseded by section 10 (#1121) for transient and AC.",
+            "- Transient only SPICE hand-off",
+        );
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("section 7 must mark")) {
+            Ok(())
+        } else {
+            Err(format!("expected section 7 error, got {errs:?}"))
         }
     }
 }

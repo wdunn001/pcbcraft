@@ -2961,6 +2961,9 @@ impl App {
                 action = Some(CardAction::Arm);
             }
         }
+        if let Some(pill) = record_badge_pill {
+            over_button |= ui.rect_contains_pointer(pill);
+        }
         if !over_button {
             let row = response.clone();
             let _ = match card {
@@ -4416,11 +4419,12 @@ mod ranked_record_tests {
             package: String::new(),
         };
         let cards = vec![
-            Entry::Part(Card::Record(1)),
             Entry::Part(Card::Online(Box::new(offer), String::new())),
+            Entry::Part(Card::Record(1)),
         ];
         let ordered = ranked("ne555", cards, &parts);
         assert_eq!(ordered.len(), 2, "both cards stay in the list");
+        assert_eq!(record_id(&ordered[0]), Some(1), "the record comes first");
         assert!(
             ordered
                 .iter()

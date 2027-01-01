@@ -1,6 +1,6 @@
 //! Pin tables and pad layouts of the built-in regulators, typed from the datasheets.
 use pcbcraft_library::{
-    FootprintPad, GeneratedBuiltinPart, auto_fill, generate_builtin_part, load_builtin,
+    FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, generate_builtin_part, load_builtin,
     parse_part_file, validate_pin_pad_map,
 };
 
@@ -89,6 +89,38 @@ fn to220_pins_run_left_to_right() -> Result<(), String> {
     let part = make("lm7805", "to220")?;
     assert_at(&part, "1", -2.54, 0.0)?;
     assert_at(&part, "3", 2.54, 0.0)
+}
+
+#[test]
+fn every_to220_pin_one_dot_sits_outside_the_body_outline() -> Result<(), String> {
+    let body_l = 10.16;
+    let body_w = 4.7;
+    for id in ["lm7805", "lm317"] {
+        let part = make(id, "to220")?;
+        let (at, ink) = part
+            .footprint
+            .graphics
+            .iter()
+            .find_map(|graphic| match graphic {
+                Graphic::Circle {
+                    center,
+                    radius,
+                    width,
+                    ..
+                } => Some((*center, radius + width / 2.0)),
+                _ => None,
+            })
+            .ok_or_else(|| format!("{id} to220: there is no pin 1 dot"))?;
+        assert!(
+            at.x.abs() - ink > body_l / 2.0 || at.y.abs() - ink > body_w / 2.0,
+            "{id} to220: the dot is under the body outline"
+        );
+        assert!(
+            at.x < 0.0 && at.y < 0.0,
+            "{id} to220: the dot should sit by pad 1"
+        );
+    }
+    Ok(())
 }
 
 #[test]

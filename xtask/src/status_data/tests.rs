@@ -1132,6 +1132,19 @@ fn missing_issue_fails_with_feature_id() {
 }
 
 #[test]
+fn features_list_their_issues() {
+    let doc = make(&snapshot());
+    let yaml = format!(
+        "{}\n- area: test\n  id: no-issues\n  name: No issues\n  summary: x\n  status: browser\n  issues: []\n  evidence: [command:layer.record]\n",
+        load("features.yaml")
+    );
+    assert!(
+        check_doc(&yaml, &doc)
+            .is_err_and(|err| { err.contains("feature `no-issues` lists no issues") })
+    );
+}
+
+#[test]
 fn beta_needs_owner_tested() {
     let doc = make(&snapshot());
     let yaml = "- area: test\n  id: beta-item\n  name: Beta item\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [642]\n  evidence: [command:layer.record]\n";
@@ -1159,15 +1172,15 @@ fn listed_issue_numbers_combines_explicit_issues_and_issue_evidence() {
 #[test]
 fn beta_issue_evidence_must_resolve() {
     let doc = make(&snapshot());
-    let yaml = "- area: test\n  id: beta-evidence\n  name: Beta evidence\n  summary: x\n  status: browser\n  maturity: beta\n  issues: []\n  evidence: [issue:#99999]\n";
+    let yaml = "- area: test\n  id: beta-evidence\n  name: Beta evidence\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [99999]\n  evidence: [command:layer.record]\n";
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
-        err.contains("feature `beta-evidence` lists 1 issues that match no issue")
+        err.contains("feature `beta-evidence` lists issue #99999 missing from snapshot")
     }));
 }
 
 #[test]
 fn beta_follows_an_old_number_to_the_issue_generate_links() {
-    let yaml = "- area: test\n  id: beta-old\n  name: Beta old\n  summary: x\n  status: browser\n  maturity: beta\n  issues: []\n  evidence: [issue:#798]\n";
+    let yaml = "- area: test\n  id: beta-old\n  name: Beta old\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [798]\n  evidence: [command:layer.record]\n";
     let want = "feature `beta-old` is beta but issue #642 is not owner-tested";
     // 798 is only the old number of 642.
     let doc = make(&snapshot());
@@ -1184,14 +1197,11 @@ fn beta_follows_an_old_number_to_the_issue_generate_links() {
     }
     let doc = make(&snap);
     assert_eq!(issue(&doc, 798)["number"], 798);
-    let listed = yaml.replace("issues: []", "issues: [798]");
-    for yaml in [yaml, listed.as_str()] {
-        let found = check_doc(yaml, &doc);
-        assert!(
-            found.as_ref().is_err_and(|err| err == want),
-            "shared number: {found:?}"
-        );
-    }
+    let found = check_doc(yaml, &doc);
+    assert!(
+        found.as_ref().is_err_and(|err| err == want),
+        "shared number: {found:?}"
+    );
 }
 
 #[test]
@@ -1201,6 +1211,34 @@ fn stable_needs_a_release() {
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `layout-layer-record` is stable but state is built")
     }));
+}
+
+#[test]
+fn inline_evidence_issues_platforms_still_parse() {
+    let yaml = "\
+- area: test\n  id: inline-list\n  name: Inline\n  status: browser\n\
+  issues: [42, 99]\n  evidence: [command:layer.record, test:a_name]\n\
+  platforms: [desktop: tier-1, browser: tier-2]\n";
+    let entry = parse_features(yaml)
+        .into_iter()
+        .find(|e| e.id == "inline-list")
+        .unwrap_or_default();
+    assert_eq!(entry.issues, vec![42, 99]);
+    assert_eq!(
+        entry.evidence,
+        vec![
+            "command:layer.record".to_string(),
+            "test:a_name".to_string()
+        ]
+    );
+    assert_eq!(
+        entry.platforms.get("desktop").map(String::as_str),
+        Some("tier-1")
+    );
+    assert_eq!(
+        entry.platforms.get("browser").map(String::as_str),
+        Some("tier-2")
+    );
 }
 
 #[test]
@@ -1247,6 +1285,67 @@ fn feature_state_skips_epic_issues_for_least_advanced() {
 }
 
 #[test]
+fn block_evidence_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-evidence\n  name: Block evidence\n  status: browser\n\
+  evidence: [command:layer.record, test:a_name]\n";
+    let block = "\
+- area: test\n  id: block-evidence\n  name: Block evidence\n  status: browser\n\
+  evidence:\n  - command:layer.record\n  - test:a_name\n";
+    let want = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-evidence")
+        .unwrap_or_default()
+        .evidence;
+    let got = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-evidence")
+        .unwrap_or_default()
+        .evidence;
+    assert_eq!(got, want);
+}
+
+#[test]
+fn block_issues_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-issues\n  name: Block issues\n  status: browser\n\
+  evidence: [command:layer.record]\n  issues: [642, 800]\n";
+    let block = "\
+- area: test\n  id: block-issues\n  name: Block issues\n  status: browser\n\
+  evidence: [command:layer.record]\n  issues:\n  - 642\n  - 800\n";
+    let want = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-issues")
+        .unwrap_or_default()
+        .issues;
+    let got = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-issues")
+        .unwrap_or_default()
+        .issues;
+    assert_eq!(got, want);
+}
+
+#[test]
+fn block_platforms_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-platforms\n  name: Block platforms\n  status: browser\n\
+  evidence: [command:layer.record]\n  platforms: [desktop: tier-1, browser: tier-2]\n";
+    let block = "\
+- area: test\n  id: block-platforms\n  name: Block platforms\n  status: browser\n\
+  evidence: [command:layer.record]\n  platforms:\n  - desktop: tier-1\n  - browser: tier-2\n";
+    let inline_entry = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-platforms")
+        .unwrap_or_default();
+    let block_entry = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-platforms")
+        .unwrap_or_default();
+    assert_eq!(block_entry.platforms, inline_entry.platforms);
+}
+
+#[test]
 fn unlisted_built_issue_warns() {
     let doc = json!({
         "issues": [
@@ -1254,7 +1353,7 @@ fn unlisted_built_issue_warns() {
         ],
         "features": [{"id": "demo", "issues": [], "state": "unlinked"}]
     });
-    let yaml = "- area: test\n  name: Demo\n  summary: x\n  status: browser\n  evidence: [command:layer.record]\n";
+    let yaml = "- area: test\n  name: Demo\n  summary: x\n  status: browser\n  issues: [42]\n  evidence: [command:layer.record]\n";
     let warnings = check_doc(yaml, &doc).unwrap_or_default();
     assert!(
         warnings

@@ -72,6 +72,45 @@ fn rc_fixture_netlist_golden() -> Result<(), String> {
 }
 
 #[test]
+fn a_late_step_source_writes_two_distinct_pwl_times() -> Result<(), String> {
+    let mut net = Netlist::new(2)?;
+    net.add(Element::VoltageSource {
+        name: "V1".to_string(),
+        plus: 1,
+        minus: 0,
+        volts: 0.0,
+    })?;
+    net.set_wave(
+        "V1",
+        SourceWave::Step {
+            before: 0.0,
+            after: 1.0,
+            at: 1e20,
+        },
+    )?;
+    let names = ["GND", "IN"].map(str::to_string).to_vec();
+    let text = write_spice_netlist("late step", &net, &names, None)?;
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("V1 "))
+        .ok_or_else(|| format!("no V1 line in {text}"))?;
+    let rest = line
+        .strip_prefix("V1 1 0 PWL(")
+        .ok_or_else(|| line.to_string())?;
+    let inner = rest
+        .strip_suffix(')')
+        .ok_or_else(|| format!("bad PWL in {line}"))?;
+    let parts: Vec<&str> = inner.split_whitespace().collect();
+    if parts.len() == 4 && parts[0] != parts[2] {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected four PWL tokens with two times; got {line}"
+        ))
+    }
+}
+
+#[test]
 fn title_and_net_names_replace_control_characters() -> Result<(), String> {
     let (net, mut names) = rc(1e-6)?;
     names[2] = "O\x0aUT".to_string();

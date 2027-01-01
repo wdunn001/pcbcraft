@@ -74,6 +74,21 @@ fn a_wrong_or_missing_token_is_refused_and_changes_nothing() -> Result<(), Strin
 }
 
 #[test]
+fn a_repeated_part_parameter_is_refused_and_changes_nothing() -> Result<(), String> {
+    let dir = folder()?;
+    let (server, session, _calls) = window(dir.path())?;
+    let address = server.address.to_string();
+    let line = crate::protocol_tests::REPEATED_CALL;
+    let reply = crate::bridge_tests::send_line(&address, line)?;
+    assert_eq!(reply["error"]["code"], UNAUTHORIZED, "{reply}");
+    let token = format!(r#"{{"token":"{}","#, server.token);
+    let reply = crate::bridge_tests::send_line(&address, &line.replacen('{', &token, 1))?;
+    crate::protocol_tests::check_refused(&reply)?;
+    assert_eq!(parts(&session)?, 1);
+    Ok(())
+}
+
+#[test]
 fn closing_the_channel_removes_the_file_and_refuses_agents() -> Result<(), String> {
     let dir = folder()?;
     let (server, session, _calls) = window(dir.path())?;

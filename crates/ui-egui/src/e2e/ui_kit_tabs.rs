@@ -18,7 +18,7 @@
 
 #![cfg(test)]
 
-use crate::theme::Tokens;
+use crate::theme::{self, SHEET_TAB_HEIGHT, Tokens};
 use crate::ui_kit::gallery::{GalleryState, Page, tabs};
 use crate::ui_kit::segmented::{Segment, TRACK_HEIGHT, group_id, segmented};
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
@@ -127,16 +127,86 @@ fn has_panel_header_title_below_caption(
     caption: &str,
     title: &str,
 ) -> bool {
-    let Some(bottom) = caption_bottom(out, caption) else {
-        return false;
-    };
+    panel_header_title_band(out, caption, title).is_some()
+}
+
+/// Center y and horizontal span of the panel header title under its gallery caption.
+fn panel_header_title_band(
+    out: &egui::FullOutput,
+    caption: &str,
+    title: &str,
+) -> Option<(f32, f32, f32)> {
+    let bottom = caption_bottom(out, caption)?;
     let min_title_y = bottom + 0.5;
-    out.shapes.iter().any(|s| {
-        let egui::Shape::Text(t) = &s.shape else {
-            return false;
+    let mut pick: Option<(f32, f32, f32, f32)> = None;
+    for clipped in &out.shapes {
+        let egui::Shape::Text(t) = &clipped.shape else {
+            continue;
         };
-        t.galley.text().contains(title) && t.pos.y >= min_title_y
-    })
+        if !t.galley.text().contains(title) || t.pos.y < min_title_y {
+            continue;
+        }
+        let size = t.galley.size();
+        let center = t.pos.y + size.y * 0.5;
+        let left = t.pos.x;
+        let right = t.pos.x + size.x;
+        if pick.is_none_or(|(y, _, _, _)| t.pos.y < y) {
+            pick = Some((t.pos.y, center, left, right));
+        }
+    }
+    pick.map(|(_, center, left, right)| (center, left, right))
+}
+
+fn walk_shapes(shape: &egui::Shape, f: &mut impl FnMut(&egui::Shape)) {
+    if let egui::Shape::Vec(inner) = shape {
+        inner.iter().for_each(|s| walk_shapes(s, f));
+    } else {
+        f(shape);
+    }
+}
+
+fn is_horizontal_segment(points: [egui::Pos2; 2]) -> bool {
+    (points[0].y - points[1].y).abs() <= 0.5
+}
+
+/// A 1 px `line` rule along the bottom of the 36 px strip, matching `panel_header.rs`.
+fn panel_header_bottom_rule_y(
+    out: &egui::FullOutput,
+    t: &Tokens,
+    title_center: f32,
+    title_left: f32,
+    title_right: f32,
+) -> Option<f32> {
+    let want_y = title_center + SHEET_TAB_HEIGHT * 0.5 - 0.5;
+    let mut best: Option<(f32, f32)> = None;
+    for clipped in &out.shapes {
+        walk_shapes(&clipped.shape, &mut |shape| {
+            let egui::Shape::LineSegment { stroke, points } = shape else {
+                return;
+            };
+            if stroke.color != t.line || stroke.width != theme::BORDER {
+                return;
+            }
+            if !is_horizontal_segment(*points) {
+                return;
+            }
+            let x_min = points[0].x.min(points[1].x);
+            let x_max = points[0].x.max(points[1].x);
+            if x_max - x_min < 80.0 {
+                return;
+            }
+            if x_max < title_left - 4.0 || x_min > title_right + 4.0 {
+                return;
+            }
+            let mid = (points[0].y + points[1].y) * 0.5;
+            let dist = (mid - want_y).abs();
+            if best.is_none_or(|(_, d)| dist < d) {
+                best = Some((mid, dist));
+            }
+        });
+    }
+    best.filter(|(_, dist)| *dist <= HEIGHT_EPS)
+        .map(|(mid, _)| mid)
 }
 
 /// How many active tabs wear the 2 px copper bar.
@@ -207,6 +277,31 @@ fn a_newcomer_sees_panel_header_in_gallery() -> Result<(), String> {
             has_panel_header_title_below_caption(&out, "Panel header (36)", "Layers"),
             "theme {:?} missing the panel header title below its caption (aside tabs also say Layers higher on the page)",
             t.theme
+        );
+        let Some((title_center, title_left, title_right)) =
+            panel_header_title_band(&out, "Panel header (36)", "Layers")
+        else {
+            return Err(format!(
+                "theme {:?} did not locate the panel header title band",
+                t.theme
+            ));
+        };
+        let Some(rule_y) =
+            panel_header_bottom_rule_y(&out, &t, title_center, title_left, title_right)
+        else {
+            return Err(format!(
+                "theme {:?} missing the 1 px line rule under the panel header",
+                t.theme
+            ));
+        };
+        let strip_top = title_center - SHEET_TAB_HEIGHT * 0.5;
+        let strip_bottom = rule_y + 0.5;
+        assert!(
+            rect_height_near(strip_bottom - strip_top, SHEET_TAB_HEIGHT),
+            "theme {:?} panel header strip should be {} px tall, measured {:?} px from title center to bottom rule",
+            t.theme,
+            SHEET_TAB_HEIGHT,
+            strip_bottom - strip_top
         );
     }
     Ok(())

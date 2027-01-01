@@ -198,6 +198,54 @@ fn symbol_names_are_not_part_numbers_so_they_never_merge() -> Result<(), Boxed> 
 }
 
 #[test]
+fn a_query_word_matches_when_a_maker_name_word_starts_with_it() {
+    let hit = stamp(
+        "P-1",
+        ListingSource::Distributor,
+        "Shop",
+        "Example Components",
+    );
+    let hits = merge("Example", NOW, vec![hit]);
+    assert_eq!(hits[0].rank, Rank::Maker);
+}
+
+#[test]
+fn a_query_inside_the_middle_of_a_maker_name_word_does_not_get_maker_rank() {
+    let hit = stamp(
+        "P-1",
+        ListingSource::Distributor,
+        "Shop",
+        "Johnson Controls",
+    );
+    let hits = merge("on", NOW, vec![hit]);
+    assert_eq!(hits[0].rank, Rank::Other);
+}
+
+#[test]
+fn a_full_maker_name_still_gets_maker_rank() {
+    let hit = stamp(
+        "P-1",
+        ListingSource::Distributor,
+        "Shop",
+        "Example Components",
+    );
+    let hits = merge("Example Components", NOW, vec![hit]);
+    assert_eq!(hits[0].rank, Rank::Maker);
+}
+
+#[test]
+fn a_prefix_of_a_maker_name_word_still_gets_maker_rank() {
+    let hit = stamp(
+        "P-1",
+        ListingSource::Distributor,
+        "Shop",
+        "Example Components",
+    );
+    let hits = merge("Exam", NOW, vec![hit]);
+    assert_eq!(hits[0].rank, Rank::Maker);
+}
+
+#[test]
 fn maker_only_search_ranks_matching_maker_above_non_matches() {
     let mixed = vec![
         stamp("ZZ-9", ListingSource::Distributor, "Shop", "Other Corp"),

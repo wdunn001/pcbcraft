@@ -71,8 +71,10 @@ function rewriteLinks(body, file, map) {
     .join('\n');
 }
 
-function describe(body) {
-  for (const para of body.split(/\n\s*\n/)) {
+/** First plain paragraph for Starlight front matter, with HTML comments removed. */
+export function describe(body) {
+  const withoutComments = body.replace(/<!--[\s\S]*?-->/g, '');
+  for (const para of withoutComments.split(/\n\s*\n/)) {
     const text = para.trim();
     if (!text || /^(#|```|\||[-*] |\d+\. |>)/.test(text)) continue;
     const plain = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[`*_]/g, '').replace(/\s+/g, ' ');
@@ -92,9 +94,8 @@ export function renderGuide(body, english) {
     .replace(/\]\(shot:([a-z0-9-]+)\)/g, '](../../../../assets/guide/$1.png)');
 }
 
-/** Publishes docs/guide/en/ in the order its index.toml gives. */
-export function syncGuide() {
-  const english = JSON.parse(readFileSync(join(siteDir, '..', 'crates', 'text', 'strings', 'en.json'), 'utf8'));
+/** Guide pages in index order, from docs/guide/en/index.toml. */
+export function listGuidePages() {
   const index = readFileSync(join(guideDir, 'index.toml'), 'utf8');
   const pages = [];
   let section = '';
@@ -104,6 +105,29 @@ export function syncGuide() {
     const list = line.match(/^pages\s*=\s*(\[.*\])/);
     if (list) for (const name of JSON.parse(list[1])) pages.push({ section, name });
   }
+  return pages;
+}
+
+/** Repo-relative paths for every Starlight page `sync` writes. */
+export function listSyncedOutputRels() {
+  const map = loadMap();
+  const rels = [];
+  for (const [file, entry] of Object.entries(map.pages)) {
+    rels.push(`site/src/content/docs/docs/${entry.section}/${pageSlug(file, entry)}.md`);
+  }
+  for (const page of listGuidePages()) {
+    const section = GUIDE_SECTIONS[page.section];
+    if (!section) continue;
+    const slug = page.name.replace(/\.md$/, '');
+    rels.push(`site/src/content/docs/docs/${section}/${slug}.md`);
+  }
+  return rels;
+}
+
+/** Publishes docs/guide/en/ in the order its index.toml gives. */
+export function syncGuide() {
+  const english = JSON.parse(readFileSync(join(siteDir, '..', 'crates', 'text', 'strings', 'en.json'), 'utf8'));
+  const pages = listGuidePages();
   const route = new Map(pages.map((p) => [`${p.section}/${p.name}`, `${GUIDE_SECTIONS[p.section]}/${p.name.replace(/\.md$/, '')}`]));
   pages.forEach((page, i) => {
     const file = `${page.section}/${page.name}`;

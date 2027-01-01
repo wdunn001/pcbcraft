@@ -9,8 +9,9 @@
 //! derived copper that could go stale.
 //!
 //! Every step is bounded: a zone may carry [`MAX_OUTLINE_VERTICES`] vertices
-//! and a layer may carry [`MAX_FILL_ITEMS`] copper items before the fill
-//! refuses with a plain error rather than grinding on a pathological board.
+//! and a zone may have [`MAX_FILL_ITEMS`] copper items within reach before the
+//! fill refuses with a plain error rather than grinding on a pathological
+//! board. Copper too far away to change the pour is not counted.
 
 use crate::{
     CopperZone, Footprint, Id, Keepout, Layer, Pad, Project, ZoneConnect, ZonePour, keepout_shapes,
@@ -20,7 +21,7 @@ use pcbcraft_geom::{Point, polygon_area};
 
 /// Most vertices a poured outline may carry before the fill gives up.
 pub const MAX_OUTLINE_VERTICES: usize = 256;
-/// Most copper items the fill considers on one copper layer.
+/// Most copper items the fill considers for one zone.
 pub const MAX_FILL_ITEMS: usize = 2048;
 /// Fewest spokes a pad needs for the pour to count as connected to it.
 const MIN_SPOKES: usize = 2;
@@ -121,7 +122,12 @@ pub fn zone_fill(project: &Project, zone: &CopperZone) -> Result<ZoneFill, Strin
     let Some(outline) = ring(&zone.outline) else {
         return Ok(fill);
     };
-    let items = items(project, layer)?;
+    let mut items = items(project, layer)?;
+    // A small board keeps every item. Past the limit, only the copper that can
+    // change this pour counts, so copies on a panel do not add up.
+    if items.len() > MAX_FILL_ITEMS {
+        items = within_reach(project, zone, &settings, &outline, items);
+    }
     if items.len() > MAX_FILL_ITEMS {
         return Err(format!(
             "zone {} sits on a layer with more than {MAX_FILL_ITEMS} copper items to pour around",
@@ -135,6 +141,47 @@ pub fn zone_fill(project: &Project, zone: &CopperZone) -> Result<ZoneFill, Strin
     let done = pour(project, zone, &settings, items, fill, outline)?;
     memo::keep(key, &done);
     Ok(done)
+}
+
+/// The items close enough to `outline` to change the pour: each one's bounding
+/// box, grown by the clearance or relief gap it would be given, meets the box of
+/// the outline.
+fn within_reach(
+    project: &Project,
+    zone: &CopperZone,
+    settings: &ZonePour,
+    outline: &Ring,
+    mut items: Vec<Item>,
+) -> Vec<Item> {
+    let (low, high) = bounds(outline.iter());
+    let layer = zone.layer;
+    items.retain(|item| {
+        let grow = project
+            .required_clearance_at(zone.net, item.net, item.at, item.at, layer, layer)
+            .max(settings.relief_gap);
+        let (min, max) = bounds(item.piece.iter().flatten());
+        min.x - grow <= high.x
+            && max.x + grow >= low.x
+            && min.y - grow <= high.y
+            && max.y + grow >= low.y
+    });
+    items
+}
+
+/// Lowest and highest corner of the box around `points`.
+fn bounds<'a>(points: impl Iterator<Item = &'a Point>) -> (Point, Point) {
+    points.fold(
+        (
+            Point::new(f64::INFINITY, f64::INFINITY),
+            Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ),
+        |(min, max), p| {
+            (
+                Point::new(min.x.min(p.x), min.y.min(p.y)),
+                Point::new(max.x.max(p.x), max.y.max(p.y)),
+            )
+        },
+    )
 }
 
 /// Pour one zone from scratch: everything `zone_fill` does after it has looked in the memo.
@@ -608,14 +655,26 @@ fn items(project: &Project, layer: Layer) -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
     for footprint in &project.board.footprints {
         for (id, pad, rotation, at, piece) in pad_items(footprint) {
-            if !pad_exports_on_layer(project, footprint, &pad, layer) {
+            if pad_exports_on_layer(project, footprint, &pad, layer) {
+                items.push(Item {
+                    id,
+                    net: pad.net.unwrap_or(0),
+                    kind: Kind::Pad,
+                    piece,
+                    at,
+                    rotation,
+                });
                 continue;
             }
+            let Some(barrel) = pad_barrel_piece(footprint, &pad) else {
+                continue;
+            };
+            // The land is off this layer but the plated barrel still spans it.
             items.push(Item {
                 id,
                 net: pad.net.unwrap_or(0),
                 kind: Kind::Pad,
-                piece,
+                piece: barrel,
                 at,
                 rotation,
             });
@@ -954,6 +1013,18 @@ fn pad_reaches(project: &Project, footprint: &Footprint, pad: &Pad, layer: Layer
         Layer::from_index(project.copper_layer_count().saturating_sub(1)).unwrap_or(Layer::Back)
     };
     face == layer
+}
+
+/// Drill-sized copper for a plated pad when the land is omitted on a layer.
+fn pad_barrel_piece(footprint: &Footprint, pad: &Pad) -> Option<Piece> {
+    let hole = pad.drill_capsule().filter(|h| h.plated && h.radius > 0.0)?;
+    let start = footprint.place(hole.start);
+    let end = footprint.place(hole.end);
+    Some(if start.distance(end) < 1e-9 {
+        poly::circle(start, hole.radius)
+    } else {
+        poly::capsule(start, end, hole.radius)
+    })
 }
 
 /// A footprint's pads as world-space copper, with the combined part and pad

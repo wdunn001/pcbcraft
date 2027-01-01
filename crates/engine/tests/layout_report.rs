@@ -686,6 +686,41 @@ fn locked_and_hidden_items_are_counted_like_other_items() -> Result<(), Error> {
 }
 
 #[test]
+fn place_suggest_lists_more_than_eight_legal_poses_when_the_fixture_allows() -> Result<(), Error> {
+    let (mut s, u1, c1, _) = board()?;
+    place(&mut s, u1, 28.0, 20.0)?;
+    place(&mut s, c1, 40.0, 20.0)?;
+    let j1 = s
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "J1")
+        .map(|c| c.id)
+        .ok_or(Error::Invalid("no connector".into()))?;
+    place(&mut s, j1, 52.0, 34.0)?;
+    s.execute(
+        "rules.decoupling_set",
+        json!({"max_distance_mm": 8.0}),
+        None,
+    )?;
+    let r = s.execute(
+        "layout.place_suggest",
+        json!({"satellite": c1, "anchor": u1, "rule": "decoupling"}),
+        None,
+    )?["result"]
+        .clone();
+    let candidates = r["candidates"]
+        .as_array()
+        .ok_or(Error::Invalid("no candidates".into()))?;
+    assert!(
+        candidates.len() > 8,
+        "expected more than eight candidates, got {}",
+        candidates.len()
+    );
+    Ok(())
+}
+
+#[test]
 fn decoupling_capacitor_lands_within_rule_distance() -> Result<(), Error> {
     let (mut s, u1, c1, _) = board()?;
     place(&mut s, u1, 10.0, 10.0)?;

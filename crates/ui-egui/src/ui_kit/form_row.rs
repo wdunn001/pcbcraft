@@ -240,8 +240,14 @@ pub fn toggle_row(
             |ui| {
                 ui.set_min_size(Vec2::new(total, h));
                 if rtl {
-                    let response = super::checkbox::checkbox(ui, checked, label, tip);
-                    ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                    let response = ui
+                        .with_layout(Layout::left_to_right(egui::Align::Center), |ui| {
+                            super::checkbox::checkbox(ui, checked, label, tip)
+                        })
+                        .inner;
+                    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                    });
                     response
                 } else {
                     ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
@@ -342,5 +348,80 @@ mod tests {
             full = ui.min_rect().max.y - top;
         });
         assert!(full > plain, "{full} vs {plain}");
+    }
+
+    fn label_left_x(out: &egui::FullOutput, label: &str) -> Option<f32> {
+        out.shapes.iter().find_map(|shape| {
+            if let egui::Shape::Text(t) = &shape.shape
+                && t.galley.text() == label
+            {
+                Some(t.pos.x)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// In pseudo RTL the toggle label sits on the right, matching the mirror of LTR.
+    #[test]
+    fn under_rtl_the_toggle_row_label_sits_on_the_opposite_edge_from_ltr() -> Result<(), String> {
+        use pcbcraft_text::{Catalog, FIXTURE_RTL_TAG, activate};
+        use std::sync::Arc;
+
+        const LABEL: &str = "Include in parts list";
+        const ROW_W: f32 = 320.0;
+        const TIP: &str = "Add this part to the assembly list";
+        let ctx = context(true);
+        let english = Arc::new(Catalog::english());
+        activate(&english);
+
+        let mut ltr_row_left = 0.0f32;
+        let mut ltr_box_x = 0.0f32;
+        let ltr_out = frame(&ctx, vec![], |ui| {
+            ui.set_width(ROW_W);
+            ltr_row_left = ui.cursor().min.x;
+            let mut on = false;
+            let response = toggle_row(ui, FormWidth::Aside, LABEL, TIP, &mut on);
+            ltr_box_x = response.rect.center().x;
+        });
+        let ltr_label_x = label_left_x(&ltr_out, LABEL).ok_or("LTR row should paint the label")?;
+        let ltr_row_right = ltr_row_left + ROW_W;
+
+        let rtl = Arc::new(Catalog::for_language(FIXTURE_RTL_TAG));
+        activate(&rtl);
+        let mut rtl_row_left = 0.0f32;
+        let mut rtl_box_x = 0.0f32;
+        let rtl_out = frame(&ctx, vec![], |ui| {
+            ui.set_width(ROW_W);
+            rtl_row_left = ui.cursor().min.x;
+            let mut on = false;
+            let response = toggle_row(ui, FormWidth::Aside, LABEL, TIP, &mut on);
+            rtl_box_x = response.rect.center().x;
+        });
+        let rtl_label_x = label_left_x(&rtl_out, LABEL).ok_or("RTL row should paint the label")?;
+        let rtl_row_right = rtl_row_left + ROW_W;
+
+        activate(&english);
+        assert!(
+            ltr_label_x <= ltr_row_left + 8.0,
+            "in LTR the label starts at the left edge: label {ltr_label_x}, row {ltr_row_left}"
+        );
+        assert!(
+            ltr_box_x >= ltr_row_right - theme::CONTROL_HEIGHT,
+            "in LTR the checkbox sits on the right: box {ltr_box_x}, row end {ltr_row_right}"
+        );
+        assert!(
+            rtl_box_x <= rtl_row_left + theme::CONTROL_HEIGHT,
+            "in RTL the checkbox sits on the left: box {rtl_box_x}, row {rtl_row_left}"
+        );
+        assert!(
+            rtl_label_x >= rtl_row_right - 180.0,
+            "in RTL the label sits on the right: label {rtl_label_x}, row end {rtl_row_right}"
+        );
+        assert!(
+            rtl_label_x > ltr_label_x + 40.0,
+            "RTL moves the label to the opposite edge from LTR: {ltr_label_x} vs {rtl_label_x}"
+        );
+        Ok(())
     }
 }

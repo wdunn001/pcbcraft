@@ -1,4 +1,4 @@
-//! Stories for cloud open, share invites and read-only saves.
+//! Stories for cloud open, share invites, save conflicts and read-only saves.
 
 use super::super::{App, Preferences};
 use super::support::{
@@ -6,14 +6,15 @@ use super::support::{
     waits_until,
 };
 use crate::cloud::{
-    Account, CloudBackend, Event, Fault, Job, Post, READ_ONLY_SAVE_REFUSAL_MARK, open_entry, save,
-    start, status,
+    Account, CloudBackend, Event, Fault, Job, Post, READ_ONLY_SAVE_REFUSAL_MARK, has_target,
+    open_entry, origin, save, start, status,
 };
 use crate::files_home::Command;
 use craft_cloud::{Capability, Entry, EntryKind, Share, ShareTarget};
 use craft_ui::share::{Answer, Replier, Request, ShareBackend};
 use pcbcraft_io::save_bytes;
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -107,6 +108,132 @@ impl CloudBackend for CloudLog {
             post.send(event);
         }
     }
+}
+
+/// Fake cloud storage keyed by path, with etags that move on when somebody else saves.
+#[derive(Clone, Default)]
+struct EtagCloudLog {
+    jobs: Arc<Mutex<Vec<Job>>>,
+    etags: Arc<Mutex<HashMap<String, String>>>,
+}
+
+impl EtagCloudLog {
+    fn etag_on_server(&self, path: &str, seed: Option<&str>) -> String {
+        let Ok(mut map) = self.etags.lock() else {
+            return seed.unwrap_or("v1").to_owned();
+        };
+        map.entry(path.to_owned())
+            .or_insert_with(|| seed.unwrap_or("v1").to_owned())
+            .clone()
+    }
+
+    fn set_etag_on_server(&self, path: &str, etag: &str) {
+        if let Ok(mut map) = self.etags.lock() {
+            map.insert(path.to_owned(), etag.to_owned());
+        }
+    }
+
+    fn bump_server_after_somebody_else_saved(&self, path: &str) {
+        let current = self.etag_on_server(path, Some("v1"));
+        let next = match current.as_str() {
+            "v1" => "v2".to_owned(),
+            rest if let Some(n) = rest
+                .strip_prefix('v')
+                .and_then(|digits| digits.parse::<u32>().ok()) =>
+            {
+                format!("v{}", n + 1)
+            }
+            other => format!("{other}-next"),
+        };
+        self.set_etag_on_server(path, &next);
+    }
+}
+
+impl CloudBackend for EtagCloudLog {
+    fn submit(&self, job: Job, post: Post) {
+        let answer = match &job {
+            Job::Account => Some(Event::Account(Ok(Account {
+                display: "Owner".to_owned(),
+                capabilities: vec![
+                    Capability::Files,
+                    Capability::SharedWithMe,
+                    Capability::Etags,
+                ],
+                provider_linked: true,
+                git: None,
+            }))),
+            Job::Read { entry, into } => {
+                let mut at_server = entry.clone();
+                at_server.etag = Some(self.etag_on_server(&entry.path, entry.etag.as_deref()));
+                Some(Event::Read {
+                    entry: at_server,
+                    into: *into,
+                    bytes: sample_bytes().map_err(Fault::Refused),
+                })
+            }
+            Job::Write { uid, entry, .. } => {
+                let wanted = entry.etag.as_deref();
+                let on_server = self.etag_on_server(&entry.path, Some("v1"));
+                if wanted != Some(on_server.as_str()) {
+                    Some(Event::Saved {
+                        uid: *uid,
+                        entry: Err(Fault::Conflict),
+                    })
+                } else {
+                    let next = match on_server.as_str() {
+                        "v1" => "v2".to_owned(),
+                        rest if let Some(n) = rest
+                            .strip_prefix('v')
+                            .and_then(|digits| digits.parse::<u32>().ok()) =>
+                        {
+                            format!("v{}", n + 1)
+                        }
+                        other => format!("{other}-next"),
+                    };
+                    self.set_etag_on_server(&entry.path, &next);
+                    let mut saved = entry.clone();
+                    saved.etag = Some(next);
+                    Some(Event::Saved {
+                        uid: *uid,
+                        entry: Ok(saved),
+                    })
+                }
+            }
+            _ => None,
+        };
+        etag_log_finish(self, job, post, answer);
+    }
+}
+
+fn etag_log_finish(log: &EtagCloudLog, job: Job, post: Post, answer: Option<Event>) {
+    if let Ok(mut jobs) = log.jobs.lock() {
+        jobs.push(job);
+    }
+    if let Some(event) = answer {
+        post.send(event);
+    }
+}
+
+fn app_with_etag_cloud() -> Result<(App, egui::Context, EtagCloudLog), String> {
+    let _tall = TallScope::enter();
+    let shared =
+        pcbcraft_mcp::shared(pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?);
+    let mut app = App::create(
+        shared,
+        Preferences {
+            setup_wizard_seen: true,
+            ..Preferences::default()
+        },
+        None,
+        None,
+    );
+    let cloud = EtagCloudLog::default();
+    app.cloud.connect(cloud.clone());
+    start(&mut app);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    crate::fonts::install(&ctx);
+    Ok((app, ctx, cloud))
 }
 
 fn entry(path: &str, writable: bool, shared_by: Option<&str>) -> Entry {
@@ -516,6 +643,90 @@ fn a_read_only_share_on_close_offers_save_as_a_copy() -> Result<(), String> {
         )
     }) {
         return Err("Close must not write the read-only share path in place".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reloads_after_a_cloud_save_conflict_and_saves_again() -> Result<(), String> {
+    const CLOUD_PATH: &str = "/mine/owned.pcbcraft";
+    let (mut app, ctx, cloud) = app_with_etag_cloud()?;
+    let mine = entry(CLOUD_PATH, true, None);
+    open_entry(&mut app, mine, None);
+    for _ in 0..4 {
+        pumped(&mut app, &ctx);
+    }
+    if !has_target(&app) {
+        return Err("the open design should target its cloud entry".into());
+    }
+    app.tool_call(
+        "component.add",
+        json!({"kind": "resistor", "position": {"x": 12.0, "y": 8.0}}),
+    );
+    cloud.bump_server_after_somebody_else_saved(CLOUD_PATH);
+    save(&mut app).map_err(|e| format!("save should start a cloud upload: {e}"))?;
+    for _ in 0..12 {
+        pumped(&mut app, &ctx);
+    }
+    if app.cloud.conflict.is_none() {
+        return Err("the service should refuse the write with a version conflict".into());
+    }
+    tap_named_holding(
+        &ctx,
+        &mut app,
+        "Button Reload from the cloud",
+        egui::Modifiers::NONE,
+    )?;
+    let reloaded = waits_until(&ctx, &mut app, |app| {
+        has_target(app) && app.cloud.conflict.is_none() && app.cloud.busy.is_none()
+    });
+    if !reloaded {
+        return Err(
+            "reloading after a conflict should reopen the stored copy on the same cloud entry"
+                .into(),
+        );
+    }
+    let entry_after_reload = origin(&app)
+        .ok_or("reload should keep a cloud origin for Save")?
+        .entry
+        .path
+        .clone();
+    if entry_after_reload != CLOUD_PATH {
+        return Err(format!(
+            "reload should keep the same cloud entry, not {entry_after_reload}"
+        ));
+    }
+    app.tool_call(
+        "component.add",
+        json!({"kind": "resistor", "position": {"x": 20.0, "y": 9.0}}),
+    );
+    save(&mut app).map_err(|e| format!("save after reload should start: {e}"))?;
+    for _ in 0..12 {
+        pumped(&mut app, &ctx);
+    }
+    if app.cloud.conflict.is_some() {
+        return Err("the second save after reload should land on the cloud entry".into());
+    }
+    let jobs = cloud
+        .jobs
+        .lock()
+        .map_err(|_| "cloud job log unavailable".to_string())?;
+    let writes_to_entry = jobs
+        .iter()
+        .filter(|job| {
+            matches!(
+                job,
+                Job::Write { entry, .. } if entry.path == CLOUD_PATH
+            )
+        })
+        .count();
+    if writes_to_entry < 2 {
+        return Err(format!(
+            "Save should hit {CLOUD_PATH} once before the conflict and again after reload, saw {writes_to_entry} writes"
+        ));
+    }
+    if !has_target(&app) {
+        return Err("a successful save should keep the cloud target".into());
     }
     Ok(())
 }

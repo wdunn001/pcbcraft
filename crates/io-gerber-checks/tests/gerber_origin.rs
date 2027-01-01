@@ -1,6 +1,7 @@
 //! One design origin for every layer file, and a job file that lists exactly
 //! the files that ship (issue 176). Layers are read back with `gerber_parser`.
 
+#[path = "../../io/tests/common/mod.rs"]
 mod common;
 use common::*;
 use gerber_parser::gerber_types::{Command, DCode, FunctionCode, Operation};
