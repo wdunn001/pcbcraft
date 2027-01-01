@@ -213,13 +213,13 @@
   name: Footprint keepout areas
   summary: Place a footprint that carries a keepout, such as around a radio antenna, and see pours and checks respect it.
   status: available
-  issues: []
+  issues: [2450]
   evidence: [test:a_newcomer_finds_a_radio_module_by_name_and_sees_its_keepout]
 - area: layout
   name: Document dock tabs
   summary: Schematic and layout views open as tabs you close with a right click and reopen from the View menu.
   status: available
-  issues: []
+  issues: [199]
   evidence: [test:a_newcomer_documents_open_as_dock_tabs, test:a_newcomer_reopens_a_closed_document_from_the_view_menu]
 
 # ---------- Libraries and part search ----------
@@ -339,13 +339,13 @@
   name: Make a part from its datasheet
   summary: Build a symbol and footprint beside the PDF when no library has the part, check each value on its page, and keep it in the project library.
   status: available
-  issues: []
+  issues: [1774]
   evidence: [test:a_newcomer_makes_a_part_from_its_datasheet_and_finds_it_again, test:a_newcomer_has_a_model_fill_in_the_part_and_still_compares_it]
 - area: libraries
   name: Part verification on the record
   summary: Read whether a library part is verified, open its thumbnail, and jump to its datasheet from the Library tab or Properties.
   status: available
-  issues: []
+  issues: [91]
   evidence: [test:a_newcomer_sees_why_a_part_is_not_verified]
 - area: libraries
   name: Parts grid
@@ -572,7 +572,7 @@
   name: Check findings before export
   summary: Count errors and unrouted nets before file export, open Findings from the prompt, or export anyway when you accept the risk.
   status: available
-  issues: []
+  issues: [1305]
   evidence: [test:a_newcomer_sees_fabrication_confirm_over_the_export_dialog]
 - area: outputs
   name: Netlist
@@ -740,13 +740,13 @@
   name: High contrast theme
   summary: Raise text and focus contrast in Edit > Preferences > Appearance without leaving dark mode.
   status: browser
-  issues: []
+  issues: [40]
   evidence: [test:a_newcomer_turns_on_high_contrast_in_preferences]
 - area: access
   name: Help Reference
   summary: Open glossary terms and read-only calculators from Help or F1; search narrows the list.
   status: available
-  issues: []
+  issues: [70]
   evidence: [test:a_newcomer_looks_up_a_term]
 - area: access
   name: Your own tool keys
