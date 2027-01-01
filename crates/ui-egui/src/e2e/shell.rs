@@ -579,6 +579,65 @@ fn a_newcomer_reads_the_app_in_french() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_reads_the_app_in_japanese() -> Result<(), String> {
+    let labels = pcbcraft_text::Catalog::for_language("ja");
+    let file_menu = labels.get("menu.file");
+    let edit_menu = labels.get("menu.edit");
+    let help_menu = labels.get("menu.help");
+    let language_name = labels.get("language.name");
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(
+        shared.clone(),
+        Preferences {
+            language: "en".into(),
+            ..Preferences::default()
+        },
+        None,
+        None,
+    );
+    app.refresh();
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    assert!(
+        paints_text(&ctx, &mut app, "File")?,
+        "the app opens in English and the menu bar says File"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, &file_menu)?,
+        "no Japanese menu labels show yet"
+    );
+    app.open_preferences(crate::preferences::TAB_LANGUAGE);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "combobox:Language")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, &language_name)?;
+    assert_eq!(app.preferences.language, "ja", "the choice is remembered");
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, &file_menu)?,
+        "the File menu now reads in Japanese at once, with no restart: {}",
+        app.message
+    );
+    assert!(
+        paints_text(&ctx, &mut app, &edit_menu)?,
+        "the Edit menu reads in Japanese"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, &help_menu)?,
+        "the Help menu reads in Japanese"
+    );
+    let saved = app.preferences.clone();
+    let mut reopened = App::create(shared, saved, None, None);
+    reopened.refresh();
+    assert!(
+        paints_text(&ctx, &mut reopened, &file_menu)?,
+        "the reopened app still reads Japanese"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_picks_the_move_tool_from_the_strip_icons() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);

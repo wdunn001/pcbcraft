@@ -530,7 +530,6 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
                     v.position,
                     v.diameter / 2.0,
                     layer,
-                    pcbcraft_doc::fill::PlatedConnectKind::Via,
                 )
             {
                 if let Some(h) = item.hole.as_ref()

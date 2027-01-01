@@ -2321,6 +2321,20 @@ mod tests {
     }
 
     #[test]
+    fn missing_submit_sheet_text_doc_block_returns_exactly_one_error() {
+        let body = "|//! Sheet text placement.\n|pub(crate) fn place_sheet_text() {}\n";
+        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &fx(body));
+        assert_eq!(bad.len(), 1);
+    }
+
+    #[test]
+    fn missing_submit_sheet_text_doc_block_error_says_not_found() {
+        let body = "|//! Sheet text placement.\n|pub(crate) fn place_sheet_text() {}\n";
+        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &fx(body));
+        assert!(bad[0].contains("submit_sheet_text doc block not found"));
+    }
+
+    #[test]
     fn only_exact_submit_sheet_text_matches_not_submit_sheet_text_now() {
         let body = "|/// Place text now.\n|///\n|/// # Dependencies\n\
             |/// - crates/engine/src/lib.rs (`graphic.add`)\n|pub(crate) fn submit_sheet_text_now() {}";

@@ -1145,6 +1145,52 @@ fn features_list_their_issues() {
 }
 
 #[test]
+fn beta_with_built_owner_tested_link_and_unbuilt_epic_passes() {
+    let doc = json!({
+        "issues": [
+            {
+                "number": 9001,
+                "state": "built",
+                "owner_tested": true,
+                "tags_line": "**Tags:** `kind:feature` `status:open`",
+                "migrated_from": null
+            },
+            {
+                "number": 9002,
+                "state": "planned",
+                "owner_tested": false,
+                "tags_line": "**Tags:** `kind:epic` `status:open`",
+                "migrated_from": null
+            }
+        ],
+        "features": [{"id": "beta-mix", "state": "built", "issues": [9001, 9002]}]
+    });
+    let yaml = "- area: test\n  id: beta-mix\n  name: Beta mix\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [9001, 9002]\n  evidence: [command:layer.record]\n";
+    assert!(
+        check_doc(yaml, &doc).is_ok(),
+        "unbuilt epic must not block beta when a built owner-tested issue is linked"
+    );
+}
+
+#[test]
+fn beta_with_only_linked_epics_fails_no_non_epic_links() {
+    let doc = json!({
+        "issues": [{
+            "number": 9003,
+            "state": "planned",
+            "owner_tested": false,
+            "tags_line": "**Tags:** `kind:epic` `status:open`",
+            "migrated_from": null
+        }],
+        "features": [{"id": "beta-epics", "state": "planned", "issues": [9003]}]
+    });
+    let yaml = "- area: test\n  id: beta-epics\n  name: Beta epics\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [9003]\n  evidence: [command:layer.record]\n";
+    assert!(check_doc(yaml, &doc).is_err_and(|err| {
+        err.contains("feature `beta-epics` is beta but lists no linked non-epic issues")
+    }));
+}
+
+#[test]
 fn beta_needs_owner_tested() {
     let doc = make(&snapshot());
     let yaml = "- area: test\n  id: beta-item\n  name: Beta item\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [642]\n  evidence: [command:layer.record]\n";
@@ -1248,8 +1294,18 @@ fn available_claim_needs_built_or_released() {
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `access-planned-dialog` claims available but state is in-progress")
     }));
-    let ok = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  claim: available\n  issues: [642]\n  evidence: [command:layer.record]\n";
-    assert!(check_doc(ok, &doc).is_ok());
+    let available = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  claim: available\n  issues: [642]\n  evidence: [command:layer.record]\n";
+    assert_eq!(feature(&doc, "Layer record")["state"], "built");
+    assert!(check_doc(available, &doc).is_ok());
+    let mut released_snap = snapshot();
+    released_snap["releases"] = json!([{"tag": "v0.1.0", "published_at": "2026-10-29T16:00:00Z"}]);
+    let released_doc = make(&released_snap);
+    assert_eq!(issue(&released_doc, 642)["state"], "released");
+    assert_eq!(feature(&released_doc, "Layer record")["state"], "released");
+    assert!(
+        check_doc(available, &released_doc).is_ok(),
+        "available claim must succeed when delivery state is released, not only built"
+    );
 }
 
 #[test]

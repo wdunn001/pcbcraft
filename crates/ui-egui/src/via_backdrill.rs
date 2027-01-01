@@ -110,33 +110,28 @@ impl App {
                 .named(&t!("a11y.back_drill_must_not_cut"))
                 .on_hover_text(t!("via_backdrill.keep.tip"));
         });
+        let unit = self.project.unit.as_str();
         let (mut stub, mut dia) = (spec.max_stub, spec.diameter);
         let mut changed = false;
         ui.horizontal(|ui| {
             ui.label(t!("via_backdrill.stub"));
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut stub)
-                        .range(0.0..=20.0)
-                        .speed(0.01)
-                        .suffix(" mm"),
-                )
-                .named(&t!("a11y.back_drill_longest_stub"))
-                .on_hover_text(t!("via_backdrill.stub.tip"))
-                .changed();
+            changed |= crate::number_entry::length_mm_drag(ui, &mut stub, unit, 3, |d| {
+                d.range(pcbcraft_text::length_mm_range(0.0, 20.0, unit))
+                    .speed(pcbcraft_text::length_mm_to_project(0.01, unit))
+            })
+            .named(&t!("a11y.back_drill_longest_stub"))
+            .on_hover_text(t!("via_backdrill.stub.tip"))
+            .changed();
         });
         ui.horizontal(|ui| {
             ui.label(t!("via_backdrill.size"));
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut dia)
-                        .range(0.05..=20.0)
-                        .speed(0.01)
-                        .suffix(" mm"),
-                )
-                .named(&t!("a11y.back_drill_diameter"))
-                .on_hover_text(t!("via_backdrill.size.tip"))
-                .changed();
+            changed |= crate::number_entry::length_mm_drag(ui, &mut dia, unit, 3, |d| {
+                d.range(pcbcraft_text::length_mm_range(0.05, 20.0, unit))
+                    .speed(pcbcraft_text::length_mm_to_project(0.01, unit))
+            })
+            .named(&t!("a11y.back_drill_diameter"))
+            .on_hover_text(t!("via_backdrill.size.tip"))
+            .changed();
         });
         if changed {
             self.set_via_backdrill(

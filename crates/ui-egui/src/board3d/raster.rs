@@ -10,14 +10,14 @@
 //!
 //! # Dependencies
 //! - crates/io/src/board_mesh.rs (`BoardMesh`, `PartKind`)
-//! - crates/ui-egui/src/board3d.rs (`Basis`, `flip`)
+//! - crates/ui-egui/src/board3d.rs (`Basis`)
 //!
 //! # Do not
 //! - Use the GPU; it runs in headless tests and the browser build.
 //! - Start threads in the browser build. Native builds use the current rayon
 //!   pool for bands of rows, and the picture never depends on its size.
 use super::scene::{Drawable, Scene, TriSlice, box_corners, box_indices, prepare};
-use super::{Basis, FOV_TAN, NEAR, V, cross, dot, flip, sub, unit};
+use super::{Basis, FOV_TAN, NEAR, V, cross, dot, sub, unit};
 use pcbcraft_geom::Point;
 use pcbcraft_io::{BoardMesh, MeshPart, PartKind, apply_matrix};
 use std::collections::HashMap;
@@ -52,6 +52,22 @@ const FR4_SRGB: [u8; 3] = [186, 158, 102];
 const PACKAGE_SRGB: [u8; 3] = [24, 25, 28];
 const GOLD_SRGB: [u8; 3] = [217, 164, 65];
 const TIN_SRGB: [u8; 3] = [201, 205, 211];
+
+/// True when a shaded raster sample shows tin or gold copper, not mask or backdrop.
+#[cfg(test)]
+pub(super) fn pixel_reads_as_tin_copper(r: u8, g: u8, b: u8, a: u8) -> bool {
+    if a == 0 {
+        return false;
+    }
+    for base in [GOLD_SRGB, TIN_SRGB] {
+        if r.abs_diff(base[0]) <= 48 && g.abs_diff(base[1]) <= 48 && b.abs_diff(base[2]) <= 48 {
+            return true;
+        }
+    }
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    mx > 120 && mx - mn < 55
+}
 /// Assembly marks: dark magenta, far from gold and tin in lightness and from the mask in hue.
 const MARK_SRGB: [u8; 3] = [146, 16, 112];
 const PICKED_SRGB: [u8; 3] = [255, 170, 30];
@@ -753,7 +769,7 @@ fn plan_depth(
         let cam: Vec<Option<(f64, f64, f64, V)>> = positions
             .iter()
             .map(|p| {
-                let world = flip(*p);
+                let world = *p;
                 let rel = sub(world, basis.eye);
                 let z = dot(rel, basis.fwd);
                 if z <= NEAR {
@@ -790,11 +806,10 @@ fn plan_depth(
             let mut n = unit(cross(sub(b.3, a.3), sub(c.3, a.3)));
             let facing = dot(n, sub(basis.eye, a.3));
             if solid_outward {
-                // Closed solids wound outward before the mirror: the far side is never seen.
-                if facing >= 0.0 {
+                // Closed solids are wound outward: the far side is never seen.
+                if facing <= 0.0 {
                     continue;
                 }
-                n = [-n[0], -n[1], -n[2]];
             } else if facing < 0.0 {
                 n = [-n[0], -n[1], -n[2]];
             }
@@ -1166,8 +1181,7 @@ fn board_drop_shadow(
     let focal = h as f64 / 2.0 / FOV_TAN;
     let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
     let project = |p: V| -> Option<(f64, f64)> {
-        let world = flip(p);
-        let rel = sub(world, basis.eye);
+        let rel = sub(p, basis.eye);
         let z = dot(rel, basis.fwd);
         (z > NEAR).then(|| {
             (
@@ -1239,7 +1253,7 @@ fn contact_shadow(mesh: &BoardMesh, basis: &Basis, w: usize, h: usize) -> Vec<u8
     let focal = h as f64 / 2.0 / FOV_TAN;
     let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
     let project = |p: V| -> Option<(f64, f64)> {
-        let world = flip(p);
+        let world = p;
         let rel = sub(world, basis.eye);
         let z = dot(rel, basis.fwd);
         (z > NEAR).then(|| {
@@ -1410,11 +1424,83 @@ mod mark_tests {
     use crate::board3d::View3d;
     use pcbcraft_doc::Project;
     use pcbcraft_io::{MeshLayers, board_mesh};
+    use std::f64::consts::FRAC_PI_2;
     #[cfg(not(target_arch = "wasm32"))]
     use std::sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
+
+    fn tin_pixels(image: &egui::ColorImage) -> usize {
+        image
+            .pixels
+            .iter()
+            .filter(|p| {
+                let [r, g, b, a] = p.to_srgba_unmultiplied();
+                pixel_reads_as_tin_copper(r, g, b, a)
+            })
+            .count()
+    }
+
+    #[test]
+    fn upward_top_copper_faces_the_camera_from_above() -> Result<(), String> {
+        let part = MeshPart {
+            kind: PartKind::CopperTop,
+            name: "copper".into(),
+            component: None,
+            family: None,
+            height_source: None,
+            model: None,
+            color: None,
+            prototype: None,
+            instance: None,
+            materials: vec![],
+            authored_colors: vec![],
+            positions: vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
+            indices: vec![0, 1, 2],
+        };
+        let mesh = BoardMesh {
+            parts: vec![part],
+            warnings: vec![],
+        };
+        let look = Look {
+            gold: false,
+            edge: [180, 150, 90],
+            selected: None,
+            ss: 1,
+            mask: MASK_SRGB,
+            silk: SILK_SRGB,
+            show_mask: true,
+        };
+        let count_from = |pitch: f64| -> usize {
+            let view = View3d {
+                yaw: -FRAC_PI_2,
+                pitch,
+                dist: 30.0,
+                target: [5.0, 5.0, 0.0],
+                ..View3d::default()
+            };
+            tin_pixels(&render(
+                &mesh,
+                &view.basis(),
+                120,
+                120,
+                &look,
+                ViewOutline::default(),
+            ))
+        };
+        let above = count_from(1.5);
+        let below = count_from(-1.5);
+        assert!(
+            above > 100,
+            "the upward copper face should paint tin from above: {above} pixels"
+        );
+        assert!(
+            below < above / 4,
+            "the back face should not dominate from below: {below} vs {above}"
+        );
+        Ok(())
+    }
 
     /// Per-render note of which rayon workers ran a band or row.
     ///

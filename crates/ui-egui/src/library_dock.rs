@@ -4330,6 +4330,108 @@ mod online_card_key_tests {
 }
 
 #[cfg(test)]
+mod footprint_preview_corner {
+    use super::footprint_image;
+    use egui::Color32;
+    use pcbcraft_geom::Point;
+    use pcbcraft_library::{FootprintDefinition, read_footprint};
+
+    type CopperBlob = (Point, usize);
+    type TwoCopperBlobs = (CopperBlob, CopperBlob);
+
+    const SKEWED: &str = "(footprint \"Skewed\" (layer \"F.Cu\") \
+        (pad \"1\" smd rect (at -2 -1) (size 1 1) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")) \
+        (pad \"2\" smd rect (at 2 1) (size 2 2) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")))";
+
+    fn near_color(got: Color32, want: Color32) -> bool {
+        let [r1, g1, b1, _] = got.to_srgba_unmultiplied();
+        let [r2, g2, b2, _] = want.to_srgba_unmultiplied();
+        r1.abs_diff(r2) <= 2 && g1.abs_diff(g2) <= 2 && b1.abs_diff(b2) <= 2
+    }
+
+    fn copper_blob_centroids(
+        image: &egui::ColorImage,
+        copper: Color32,
+    ) -> Result<TwoCopperBlobs, String> {
+        let w = image.width();
+        let mid = w / 2;
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for row in 0..image.height() {
+            for col in 0..w {
+                if near_color(image[(col, row)], copper) {
+                    let p = Point::new(col as f64, row as f64);
+                    if col < mid {
+                        left.push(p);
+                    } else {
+                        right.push(p);
+                    }
+                }
+            }
+        }
+        if left.len() < 4 || right.len() < 4 {
+            return Err(format!(
+                "expected two copper pads in the preview, saw {} and {} pixels",
+                left.len(),
+                right.len()
+            ));
+        }
+        let (mut pad_one, mut pad_two) = (
+            (centroid(&left), left.len()),
+            (centroid(&right), right.len()),
+        );
+        if pad_one.0.x > pad_two.0.x {
+            std::mem::swap(&mut pad_one, &mut pad_two);
+        }
+        Ok((pad_one, pad_two))
+    }
+
+    fn centroid(pts: &[Point]) -> Point {
+        let n = pts.len() as f64;
+        let (sx, sy) = pts.iter().fold((0.0, 0.0), |(x, y), p| (x + p.x, y + p.y));
+        Point::new(sx / n, sy / n)
+    }
+
+    fn pad_centres(def: &FootprintDefinition) -> Result<(Point, Point), String> {
+        let one = def
+            .pads
+            .iter()
+            .find(|p| p.number == "1")
+            .map(|p| p.position)
+            .ok_or("pad 1 missing")?;
+        let two = def
+            .pads
+            .iter()
+            .find(|p| p.number == "2")
+            .map(|p| p.position)
+            .ok_or("pad 2 missing")?;
+        Ok((one, two))
+    }
+
+    #[test]
+    fn footprint_preview_image_puts_pad_one_top_left() -> Result<(), String> {
+        let def = read_footprint(SKEWED).map_err(|e| e.to_string())?;
+        let (one, two) = pad_centres(&def)?;
+        assert!(
+            one.x < two.x && one.y < two.y,
+            "datasheet space should put pad 1 top left: {one:?} vs {two:?}"
+        );
+        let image = footprint_image(&def, Color32::WHITE, Color32::GRAY, Color32::BLACK);
+        let ((one_px, one_px_count), (two_px, two_px_count)) =
+            copper_blob_centroids(&image, Color32::WHITE)?;
+        assert!(
+            one_px.x < two_px.x && one_px.y < two_px.y,
+            "pad 1 should paint north west of pad 2 in the preview image: {one_px:?} vs {two_px:?}"
+        );
+        assert!(
+            one_px_count * 2 < two_px_count,
+            "pad 2 is twice the size of pad 1 in the footprint file: {one_px_count} vs {two_px_count} pixels"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod part_record_filter_tests {
     use super::part_record_matches_search;
     use pcbcraft_library::{

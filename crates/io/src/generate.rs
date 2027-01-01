@@ -1077,15 +1077,19 @@ mod generate_tests {
             generated_hash: None,
             job: None,
         };
-        let out = generate(&project, &artifact)?;
+        // The mask, paste, silk and drill map files are stamped from the clock, so
+        // pin it: the two exports must not straddle a second. The pinned time is
+        // not the package date, so a job, copper or outline file stamped from the
+        // clock instead of the package date still fails here.
+        let (out, expected) = crate::with_fixed_clock(1_800_000_000, || {
+            let out = generate(&project, &artifact)?;
+            let expected = crate::gerber_files_at(&project, PACKAGE_CREATION_DATE)?;
+            Ok::<_, String>((out, expected))
+        })?;
         let GeneratedOutput::Files(map) = out else {
             return Err("expected a file map".into());
         };
-        // A package is dated with the fixed package date so its hash is stable.
-        assert_eq!(
-            map,
-            crate::gerber_files_at(&project, PACKAGE_CREATION_DATE)?
-        );
+        assert_eq!(map, expected);
         Ok(())
     }
 
