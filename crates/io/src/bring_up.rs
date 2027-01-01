@@ -1,5 +1,6 @@
 //! Generated bring-up checklist: power rails, headers, continuity and gaps.
-use crate::schematic_sim::build_schematic_netlist;
+//! Non-numeric rail expectations use prose in the what-to-check column, not a trailing V unit.
+use crate::schematic_sim::build_schematic_netlist_for_dc;
 use pcbcraft_doc::{Component, Id, NetTie, Project};
 use pcbcraft_rules::testpoint::{self, CoverageReport, ProbeSettings};
 use pcbcraft_sim::solve_dc;
@@ -71,7 +72,7 @@ fn r3(v: f64) -> f64 {
 
 fn dc_volts_by_net(project: &Project) -> BTreeMap<Id, f64> {
     let mut dc_by_net = BTreeMap::new();
-    if let Ok(built) = build_schematic_netlist(project)
+    if let Ok(built) = build_schematic_netlist_for_dc(project)
         && let Ok(solution) = solve_dc(&built.net)
     {
         for (net_id, node) in &built.node_by_net {
@@ -155,19 +156,26 @@ fn source_label(source: VoltageSource) -> &'static str {
     }
 }
 
+fn expected_volts_is_numeric(expected: &str) -> bool {
+    expected.parse::<f64>().is_ok()
+}
+
 fn what_to_check_rail(kind: PowerKind, expected: &str) -> String {
     if kind == PowerKind::Ground {
         return "If the reading is not near 0 V, check for shorts to a supply before you continue."
             .into();
     }
-    format!(
-        "If the reading is not near {expected} V, check the regulator enable, the input supply and what is loading the rail."
-    )
+    let tail = "check the regulator enable, the input supply and what is loading the rail.";
+    if expected_volts_is_numeric(expected) {
+        format!("If the reading is not near {expected} V, {tail}")
+    } else {
+        format!("If the reading is not what you expect for this rail ({expected}), {tail}")
+    }
 }
 
 fn what_to_check_missing_pad(settings: ProbeSettings) -> String {
     format!(
-        "Add a probe pad at least {:.3} mm across with {:.3} mm spacing to other probe sites, then re-measure.",
+        "If no probe pad on this net meets the minimum size, add one at least {:.3} mm across with {:.3} mm spacing to other probe sites, then re-measure.",
         settings.min_pad_mm, settings.min_spacing_mm
     )
 }
@@ -572,6 +580,80 @@ mod tests {
         p
     }
 
+    fn divider_with_600r_inductor_on_vin_to_mid() -> Project {
+        let mut p = divider_with_source();
+        p.components.retain(|c| c.reference != "R1");
+        p.components.push(Component {
+            id: 15,
+            reference: "L1".into(),
+            value: "600R".into(),
+            kind: "inductor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::default(),
+                    net: Some(3),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "L".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p
+    }
+
+    #[test]
+    fn dc_readouts_still_solve_when_an_inductor_value_is_600r() -> Result<(), String> {
+        let p = divider_with_600r_inductor_on_vin_to_mid();
+        p.validate()?;
+        let csv = bring_up_plan_csv(&p)?;
+        assert!(
+            csv.contains("rail,VIN,10.000,dc solution,"),
+            "VIN keeps dc solution volts with a 600R inductor: {csv}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ferrite_without_readable_l_bring_up_matches_si_dc_volts() -> Result<(), String> {
+        let p = crate::schematic_sim::ferrite_divider_project();
+        p.validate()?;
+        let csv = bring_up_plan_csv(&p)?;
+        if !csv.contains("rail,VIN,10.000,dc solution,") {
+            return Err(format!("VIN should show 10 V from the dc solution: {csv}"));
+        }
+        Ok(())
+    }
+
     #[test]
     fn expected_voltage_comes_from_the_dc_solution_when_present() -> Result<(), String> {
         let p = divider_with_source();
@@ -620,9 +702,84 @@ mod tests {
         if let Some(c) = p.components.iter_mut().find(|c| c.reference == "R2") {
             c.value = "IMU".into();
         }
+        p.components.push(Component {
+            id: 13,
+            reference: "C1".into(),
+            value: "0.1u".into(),
+            kind: "capacitor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::default(),
+                    net: Some(1),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p.board.footprints.push(Footprint {
+            id: 40,
+            component: 13,
+            position: Point::default(),
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![
+                pcbcraft_doc::Pad {
+                    number: "1".into(),
+                    offset: Point::default(),
+                    diameter: 0.5,
+                    net: Some(2),
+                    castellated: Default::default(),
+                    geometry: None,
+                },
+                pcbcraft_doc::Pad {
+                    number: "2".into(),
+                    offset: Point::default(),
+                    diameter: 0.5,
+                    net: Some(1),
+                    castellated: Default::default(),
+                    geometry: None,
+                },
+            ],
+            preserved: Default::default(),
+        });
         let csv = bring_up_plan_csv(&p)?;
         let wanted = csv.lines().next().map(field_count).ok_or("no header row")?;
-        for section in ["rail,", "header,", "continuity,", "sensor,"] {
+        for section in [
+            "rail,",
+            "header,",
+            "continuity,",
+            "sensor,",
+            "missing_testpoint,",
+        ] {
             assert!(
                 csv.lines().any(|row| row.starts_with(section)),
                 "the {section} rows are present: {csv}"
@@ -637,6 +794,80 @@ mod tests {
                 "each step names what to check when wrong: {row}"
             );
         }
+        assert!(
+            csv.lines()
+                .any(|row| row.starts_with("missing_testpoint,MID,")),
+            "the routed MID net is listed without a probe pad: {csv}"
+        );
+        assert!(
+            csv.lines().any(|row| {
+                row.starts_with("missing_testpoint,MID,")
+                    && row.contains("meets the minimum size, add one at least")
+            }),
+            "the uncovered net names how to add a qualifying probe pad: {csv}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rail_guidance_reads_cleanly_when_expected_volts_are_not_numeric() -> Result<(), String> {
+        let mut p = divider_with_source();
+        for c in &mut p.components {
+            c.fields.clear();
+        }
+        p.nets.push(Net {
+            id: 4,
+            name: "AUX".into(),
+            ..Default::default()
+        });
+        let aux_pin = Pin {
+            number: "1".into(),
+            name: "VDD".into(),
+            offset: Point::default(),
+            net: Some(4),
+            electrical_type: "power_in".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        };
+        p.components.push(Component {
+            id: 14,
+            reference: "U1".into(),
+            value: "IC".into(),
+            kind: "library".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![aux_pin],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let csv = bring_up_plan_csv(&p)?;
+        assert!(
+            !csv.contains("see supply V"),
+            "VIN guidance must not read like a voltage: {csv}"
+        );
+        assert!(
+            !csv.contains("measure V"),
+            "unparsed rail names must not read like a voltage: {csv}"
+        );
+        assert!(
+            csv.contains("expect for this rail (see supply)"),
+            "VIN names the non-numeric expectation in words: {csv}"
+        );
+        assert!(
+            csv.contains("expect for this rail (measure)"),
+            "AUX names the bench-measure expectation in words: {csv}"
+        );
         Ok(())
     }
 

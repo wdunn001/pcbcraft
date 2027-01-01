@@ -310,6 +310,20 @@ fn more_part_types_than_feeders_is_a_problem() -> Result<(), String> {
 }
 
 #[test]
+fn a_machine_without_feeder_banks_reports_no_shortage() -> Result<(), String> {
+    let mut pp: PickPlaceSection = yy1()?.pick_place;
+    pp.feeders.clear();
+    pp.feeder_map.clear();
+    let plan = plan_placement(&showcase()?, &pp, None);
+    assert!(
+        !plan.problems.iter().any(|q| q.code == "placement_feeders"),
+        "{:?}",
+        plan.problems
+    );
+    Ok(())
+}
+
+#[test]
 fn more_nozzle_types_than_slots_is_a_problem() -> Result<(), String> {
     let mut pp: PickPlaceSection = yy1()?.pick_place;
     pp.nozzle_slots = 2;

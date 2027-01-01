@@ -1,5 +1,6 @@
 //! Distributor part sources, built from the keys a person stored.
-//! The distributors are Digi-Key, Mouser, element14, LCSC and JLCPCB. The Library dock asks
+//! The distributors are Digi-Key, Mouser, element14, LCSC and JLCPCB; Part-DB, InvenTree and a
+//! parts database on the person's own server have the same cards, with an address for a key. The Library dock asks
 //! every configured source that is switched on. The Sources page of the Library tab holds one
 //! setup card per distributor, which takes the person's own key, and one row with an On switch
 //! for each distributor with a stored key.
@@ -36,6 +37,7 @@
 //! - crates/library/src/element14.rs
 //! - crates/library/src/lcsc.rs
 //! - crates/library/src/jlcpcb.rs
+//! - crates/library/src/server_sources.rs
 //! - crates/library/src/sources.rs
 //! - crates/engine/src/source_cache.rs
 //! - crates/ui-egui/src/sources.rs
@@ -54,7 +56,9 @@ use pcbcraft_library::http_client::HttpClient;
 use pcbcraft_library::jlcpcb::JlcpcbSource;
 use pcbcraft_library::lcsc::LcscSource;
 use pcbcraft_library::mouser::MouserSource;
+use pcbcraft_library::server_sources::{ServerKind, ServerSource, check_address};
 use pcbcraft_library::sources::{PartResult, PartSource, SourceError};
+use pcbcraft_library::web_http::web_can_reach;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -100,6 +104,8 @@ enum FieldLabel {
     AppId,
     AccessKey,
     SecretKey,
+    ServerAddress,
+    ServerToken,
 }
 
 impl FieldLabel {
@@ -113,6 +119,8 @@ impl FieldLabel {
             Self::AppId => t!("library.dock.source.app_id"),
             Self::AccessKey => t!("library.dock.source.access_key"),
             Self::SecretKey => t!("library.dock.source.secret_key"),
+            Self::ServerAddress => t!("library.dock.source.server_address"),
+            Self::ServerToken => t!("library.dock.source.server_token"),
         }
     }
 }
@@ -124,7 +132,7 @@ type Build = fn(Arc<dyn HttpClient>, Arc<dyn KeyStore>) -> Arc<dyn PartSource>;
 struct Vendor {
     /// The name its source reports on every part.
     name: &'static str,
-    /// The host of its documented API.
+    /// The host of its documented API; empty for a server the person runs.
     host: &'static str,
     card_id: &'static str,
     fields: &'static [Field],
@@ -228,6 +236,63 @@ const VENDORS: &[Vendor] = &[
         test_query: "C1525",
         build: |http, store| Arc::new(JlcpcbSource::new(http, store)),
     },
+    Vendor {
+        name: "Part-DB",
+        host: "",
+        card_id: "partdb_card",
+        fields: &[
+            Field {
+                key: ServerKind::PartDb.address_key(),
+                label: FieldLabel::ServerAddress,
+                secret: false,
+            },
+            Field {
+                key: ServerKind::PartDb.token_key(),
+                label: FieldLabel::ServerToken,
+                secret: true,
+            },
+        ],
+        test_query: "resistor",
+        build: |http, store| Arc::new(ServerSource::new(ServerKind::PartDb, http, store)),
+    },
+    Vendor {
+        name: "InvenTree",
+        host: "",
+        card_id: "inventree_card",
+        fields: &[
+            Field {
+                key: ServerKind::InvenTree.address_key(),
+                label: FieldLabel::ServerAddress,
+                secret: false,
+            },
+            Field {
+                key: ServerKind::InvenTree.token_key(),
+                label: FieldLabel::ServerToken,
+                secret: true,
+            },
+        ],
+        test_query: "resistor",
+        build: |http, store| Arc::new(ServerSource::new(ServerKind::InvenTree, http, store)),
+    },
+    Vendor {
+        name: "Parts database",
+        host: "",
+        card_id: "parts_library_card",
+        fields: &[
+            Field {
+                key: ServerKind::PartsLibrary.address_key(),
+                label: FieldLabel::ServerAddress,
+                secret: false,
+            },
+            Field {
+                key: ServerKind::PartsLibrary.token_key(),
+                label: FieldLabel::ServerToken,
+                secret: true,
+            },
+        ],
+        test_query: "resistor",
+        build: |http, store| Arc::new(ServerSource::new(ServerKind::PartsLibrary, http, store)),
+    },
 ];
 
 /// The typed values and last test of one distributor's card.
@@ -279,6 +344,12 @@ pub(super) struct Distributors {
     cards: Vec<Card>,
 }
 
+/// True when the route can call the vendor. A server the person runs has no host known
+/// ahead; every route permits its address when it is called.
+fn reachable(vendor: &Vendor, http: &dyn HttpClient) -> bool {
+    vendor.host.is_empty() || http.reaches(vendor.host)
+}
+
 /// True when every value of the vendor is stored and not blank.
 fn has_keys(vendor: &Vendor, keys_in: &dyn KeyStore) -> bool {
     vendor.fields.iter().all(|field| {
@@ -302,7 +373,7 @@ pub(super) fn configured_sources(
 ) -> Vec<Arc<dyn PartSource>> {
     VENDORS
         .iter()
-        .filter(|v| http.reaches(v.host) && has_keys(v, keys_in))
+        .filter(|v| reachable(v, http.as_ref()) && has_keys(v, keys_in))
         .map(|v| (v.build)(http.clone(), store.clone()))
         .collect()
 }
@@ -349,7 +420,7 @@ impl App {
         };
         VENDORS
             .iter()
-            .position(|v| http.reaches(v.host))
+            .position(|v| reachable(v, http.as_ref()))
             .unwrap_or(0)
     }
 
@@ -366,7 +437,7 @@ impl App {
         VENDORS
             .iter()
             .zip(&self.distributors.cards)
-            .filter(|(v, card)| card.stored && http.reaches(v.host))
+            .filter(|(v, card)| card.stored && reachable(v, http.as_ref()))
             .map(|(v, _)| (v.name, v.host))
             .collect()
     }
@@ -376,7 +447,7 @@ impl App {
         self.distributors
             .access
             .as_ref()
-            .is_some_and(|(http, _)| VENDORS.iter().any(|v| http.reaches(v.host)))
+            .is_some_and(|(http, _)| VENDORS.iter().any(|v| reachable(v, http.as_ref())))
     }
 
     /// The distributors the window's route cannot reach, by name.
@@ -386,7 +457,7 @@ impl App {
         };
         VENDORS
             .iter()
-            .filter(|v| !http.reaches(v.host))
+            .filter(|v| !reachable(v, http.as_ref()))
             .map(|v| v.name)
             .collect()
     }
@@ -425,6 +496,23 @@ impl App {
         d.search_retry = false;
         self.part_sources.forget_stock();
         self.distributors_expire();
+    }
+
+    /// The configured source with this shown name.
+    pub(super) fn distributor_source(&self, name: &str) -> Option<Arc<dyn PartSource>> {
+        self.distributors
+            .sources
+            .iter()
+            .find(|s| s.name() == name)
+            .cloned()
+    }
+
+    /// The window's route for part sources.
+    pub(super) fn distributor_route(&self) -> Option<Arc<dyn HttpClient>> {
+        self.distributors
+            .access
+            .as_ref()
+            .map(|(http, _)| http.clone())
     }
 
     /// Keep the saved answers in `dir`, or in memory alone with `None`. Call after `with_distributors`.
@@ -473,7 +561,7 @@ impl App {
         };
         self.distributors_refresh();
         for (index, vendor) in VENDORS.iter().enumerate() {
-            if http.reaches(vendor.host) {
+            if reachable(vendor, http.as_ref()) {
                 self.source_card(ui, index);
             }
         }
@@ -500,6 +588,7 @@ impl App {
                 .clicked()
         {
             self.open_library_sources();
+            self.libws.sources_scroll = Some(crate::library_workspace::sources::Section::Keys);
         }
         if self.distributors.sources.is_empty() {
             return Vec::new();
@@ -679,13 +768,22 @@ impl App {
             .show(ui, |ui| {
                 ui.label(egui::RichText::new(t!("library.dock.source.steps")).strong());
                 for (n, step) in setup.steps.iter().enumerate() {
-                    ui.label(format!("{}. {step}", n + 1));
+                    ui.label(t!(
+                        "library.dock.source.step_line",
+                        n = n + 1,
+                        step = step.as_str()
+                    ));
                 }
-                ui.hyperlink_to(
-                    t!("library.dock.source.portal", name = name),
-                    &setup.portal_url,
-                )
-                .on_hover_text(t!("library.dock.source.portal.tip"));
+                if vendor.host.is_empty() && !http.blocks() {
+                    ui.label(t!("library.dock.source.server_cors"));
+                }
+                if !setup.portal_url.is_empty() {
+                    ui.hyperlink_to(
+                        t!("library.dock.source.portal", name = name),
+                        &setup.portal_url,
+                    )
+                    .on_hover_text(t!("library.dock.source.portal.tip"));
+                }
                 for (field, value) in vendor.fields.iter().zip(&mut card.typed) {
                     let label = field.label.text();
                     ui.label(&label);
@@ -742,7 +840,7 @@ impl App {
                 ui.label(crate::fonts::caption(where_kept).color(muted));
             });
         if save {
-            self.source_save(index, store.as_ref());
+            self.source_save(index, store.as_ref(), http.as_ref());
         }
         if test {
             self.source_test(ui.ctx(), index, http.clone(), store.as_ref());
@@ -758,7 +856,7 @@ impl App {
     }
 
     /// Store every typed value, then empty the fields.
-    fn source_save(&mut self, index: usize, store: &dyn KeyStore) {
+    fn source_save(&mut self, index: usize, store: &dyn KeyStore, http: &dyn HttpClient) {
         let (Some(vendor), Some(card)) =
             (VENDORS.get(index), self.distributors.cards.get_mut(index))
         else {
@@ -767,6 +865,22 @@ impl App {
         if card.typed.iter().any(|v| v.trim().is_empty()) {
             card.status = KeyStatus::SaveFailed(t!("library.dock.source.need_all"));
             return;
+        }
+        for (field, value) in vendor.fields.iter().zip(&card.typed) {
+            if matches!(field.label, FieldLabel::ServerAddress)
+                && let Err(e) = check_address(value)
+            {
+                card.status = KeyStatus::SaveFailed(e.to_string());
+                return;
+            }
+            // The web app's page cannot call plain http beyond this computer.
+            if matches!(field.label, FieldLabel::ServerAddress)
+                && !http.blocks()
+                && !web_can_reach(value)
+            {
+                card.status = KeyStatus::SaveFailed(t!("library.dock.source.server_https"));
+                return;
+            }
         }
         let saved = vendor
             .fields

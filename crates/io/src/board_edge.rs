@@ -2,7 +2,6 @@
 //! rings everywhere else.
 use pcbcraft_doc::{Cutout, Project, segment_arc};
 use pcbcraft_geom::{Arc, Point};
-use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum EdgeSegment {
@@ -191,14 +190,66 @@ fn dxf_arc_endpoints(center: Point, radius: f64, start_deg: f64, end_deg: f64) -
     (at(start_deg), at(end_deg))
 }
 
+#[derive(Clone)]
+struct DxfRawSeg {
+    a: Point,
+    b: Point,
+    mid: Option<Point>,
+}
+
+fn chain_raw_segments(raw: &[DxfRawSeg]) -> Result<Vec<DxfRawSeg>, String> {
+    let try_from = |start: usize, flip: bool| -> Option<Vec<DxfRawSeg>> {
+        let mut unused: Vec<usize> = (0..raw.len()).filter(|&i| i != start).collect();
+        let mut first = raw[start].clone();
+        if flip {
+            std::mem::swap(&mut first.a, &mut first.b);
+        }
+        let mut chain = vec![first];
+        while !unused.is_empty() {
+            let tail = chain.last()?.b;
+            let pos = unused
+                .iter()
+                .position(|&i| points_close(raw[i].a, tail) || points_close(raw[i].b, tail))?;
+            let idx = unused.remove(pos);
+            let mut seg = raw[idx].clone();
+            if points_close(seg.b, tail) && !points_close(seg.a, tail) {
+                std::mem::swap(&mut seg.a, &mut seg.b);
+            }
+            if !points_close(seg.a, tail) {
+                return None;
+            }
+            chain.push(seg);
+        }
+        let first = chain.first()?.a;
+        let last = chain.last()?.b;
+        if !points_close(first, last) {
+            return None;
+        }
+        Some(chain)
+    };
+    for start in 0..raw.len() {
+        for flip in [false, true] {
+            if let Some(chain) = try_from(start, flip) {
+                return Ok(chain);
+            }
+        }
+    }
+    Err("edge segments do not form one closed loop".into())
+}
+
+/// Counter-clockwise sweep in degrees from `start_deg` to `end_deg`; equal angles count as one full turn.
+fn dxf_arc_ccw_sweep_deg(start_deg: f64, end_deg: f64) -> f64 {
+    let mut sweep_deg = (end_deg - start_deg).rem_euclid(360.0);
+    if sweep_deg == 0.0 {
+        sweep_deg = 360.0;
+    }
+    sweep_deg
+}
+
+/// Midpoint on a DXF arc along the counter-clockwise sweep from start to end.
 fn dxf_arc_mid(center: Point, radius: f64, start_deg: f64, end_deg: f64) -> Option<Point> {
     let (start, end) = dxf_arc_endpoints(center, radius, start_deg, end_deg);
-    let mut sweep = (end_deg - start_deg).to_radians();
-    if sweep <= -PI {
-        sweep += 2.0 * PI;
-    } else if sweep > PI {
-        sweep -= 2.0 * PI;
-    }
+    let sweep = dxf_arc_ccw_sweep_deg(start_deg, end_deg).to_radians();
     let mid_angle = start_deg.to_radians() + sweep / 2.0;
     let mid = Point::new(
         center.x + radius * mid_angle.cos(),
@@ -252,20 +303,14 @@ pub fn dxf_import_outline(
         )));
     }
 
-    #[derive(Clone)]
-    struct RawSeg {
-        a: Point,
-        b: Point,
-        mid: Option<Point>,
-    }
-    let mut raw: Vec<RawSeg> = Vec::new();
+    let mut raw: Vec<DxfRawSeg> = Vec::new();
     for e in entities {
         if !e.layer.eq_ignore_ascii_case("edge") {
             continue;
         }
         match &e.shape {
             super::DxfShape::Line { start, end } => {
-                raw.push(RawSeg {
+                raw.push(DxfRawSeg {
                     a: *start,
                     b: *end,
                     mid: None,
@@ -279,7 +324,7 @@ pub fn dxf_import_outline(
             } => {
                 let (a, b) = dxf_arc_endpoints(*center, *radius, *start_deg, *end_deg);
                 let mid = dxf_arc_mid(*center, *radius, *start_deg, *end_deg);
-                raw.push(RawSeg { a, b, mid });
+                raw.push(DxfRawSeg { a, b, mid });
             }
             _ => {}
         }
@@ -287,30 +332,7 @@ pub fn dxf_import_outline(
     if raw.len() < 3 || raw.len() > 64 {
         return Ok(None);
     }
-    let mut unused: Vec<usize> = (0..raw.len()).collect();
-    let mut chain: Vec<RawSeg> = Vec::with_capacity(raw.len());
-    chain.push(raw[unused.remove(0)].clone());
-    while !unused.is_empty() {
-        let tail = chain.last().map(|s| s.b).ok_or("empty chain")?;
-        let pos = unused
-            .iter()
-            .position(|&i| points_close(raw[i].a, tail) || points_close(raw[i].b, tail))
-            .ok_or("edge segments do not form one closed loop")?;
-        let idx = unused.remove(pos);
-        let mut seg = raw[idx].clone();
-        if points_close(seg.b, tail) && !points_close(seg.a, tail) {
-            std::mem::swap(&mut seg.a, &mut seg.b);
-        }
-        if !points_close(seg.a, tail) {
-            return Err("edge segments do not form one closed loop".into());
-        }
-        chain.push(seg);
-    }
-    let first = chain.first().map(|s| s.a).ok_or("empty chain")?;
-    let last = chain.last().map(|s| s.b).ok_or("empty chain")?;
-    if !points_close(first, last) {
-        return Err("edge segments do not close".into());
-    }
+    let chain = chain_raw_segments(&raw)?;
     let vertices: Vec<Point> = chain.iter().map(|s| s.a).collect();
     if vertices.len() < 3 || vertices.len() > 64 {
         return Ok(None);
@@ -358,9 +380,27 @@ mod tests {
             20.0 + 10.0 * (PI / 4.0).sin(),
         );
         p.board.outline_arcs = vec![None, None, Some(mid), None, None];
+        let segs = segments(&p);
+        let Some(EdgeSegment::Arc { from, arc, .. }) =
+            segs.iter().find(|s| matches!(s, EdgeSegment::Arc { .. }))
+        else {
+            return Err("rounded corner must export as an arc".into());
+        };
+        let n = |v: f64| (v * 1_000_000.0).round() as i64;
+        let g = if arc.sweep < 0.0 { 2 } else { 3 };
+        let i = n(arc.center.x - from.x);
+        let j = n(arc.center.y - from.y);
         let (body, ops) = gerber_body(1.0, &p)?;
         assert!(ops >= 4, "outline must draw every edge");
         assert!(body.contains("G75*"), "rounded outline uses I/J arcs");
+        assert!(
+            body.contains(&format!("G0{g}*")),
+            "arc sweep must pick G02 or G03: {body}"
+        );
+        assert!(
+            body.contains(&format!("I{i}J{j}")),
+            "arc must write center offset from start: {body}"
+        );
         Ok(())
     }
 
@@ -404,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn dxf_import_rejects_duplicate_outline_vertices() {
+    fn dxf_import_rejects_duplicate_outline_vertices() -> Result<(), String> {
         let entities = vec![DxfEntity {
             layer: "Edge".into(),
             shape: DxfShape::Polyline {
@@ -417,7 +457,129 @@ mod tests {
                 closed: true,
             },
         }];
-        assert!(dxf_import_outline(&entities).is_err());
+        match dxf_import_outline(&entities) {
+            Err(msg) => {
+                assert!(
+                    msg.contains("distinct"),
+                    "duplicate vertices must be rejected clearly: {msg}"
+                );
+            }
+            Ok(_) => return Err("duplicate outline vertices should fail".into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_import_chains_reversed_and_shuffled_edges_with_an_arc() -> Result<(), String> {
+        let line = |a: Point, b: Point| DxfEntity {
+            layer: "Edge".into(),
+            shape: DxfShape::Line { start: a, end: b },
+        };
+        let p = Point::new;
+        let entities = vec![
+            line(p(12.0, 0.0), p(0.0, 0.0)),
+            line(p(0.0, 9.0), p(9.0, 9.0)),
+            DxfEntity {
+                layer: "Edge".into(),
+                shape: DxfShape::Arc {
+                    center: p(12.0, 9.0),
+                    radius: 3.0,
+                    start_deg: -90.0,
+                    end_deg: 180.0,
+                },
+            },
+            line(p(12.0, 6.0), p(12.0, 0.0)),
+            line(p(0.0, 0.0), p(0.0, 9.0)),
+        ];
+        let imported = dxf_import_outline(&entities)?.ok_or("mixed lines and arc should chain")?;
+        assert_eq!(imported.0, DxfOutlineSource::Chained);
+        assert_eq!(imported.1.len(), 5);
+        let arc_mid = imported
+            .2
+            .iter()
+            .filter_map(|m| *m)
+            .next()
+            .ok_or("arc segment should keep a midpoint")?;
+        let r = 3.0 * FRAC_1_SQRT_2;
+        let expect = p(12.0 + r, 9.0 + r);
+        assert!(
+            points_close(arc_mid, expect),
+            "270 degree arc midpoint should lie on the counter-clockwise sweep, got ({}, {})",
+            arc_mid.x,
+            arc_mid.y
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_import_arc_under_180_degrees_midpoint_on_ccw_sweep() -> Result<(), String> {
+        let center = Point::new(0.0, 0.0);
+        let mid =
+            dxf_arc_mid(center, 10.0, 0.0, 90.0).ok_or("quarter arc should have a midpoint")?;
+        let expect = Point::new(10.0 * FRAC_1_SQRT_2, 10.0 * FRAC_1_SQRT_2);
+        assert!(
+            points_close(mid, expect),
+            "midpoint should sit at 45 degrees on the counter-clockwise sweep"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn start_350_end_10_midpoint_unchanged() -> Result<(), String> {
+        let center = Point::new(50.0, 50.0);
+        let mid = dxf_arc_mid(center, 10.0, 350.0, 10.0)
+            .ok_or("small arc crossing 0 degrees should have a midpoint")?;
+        let expect = Point::new(60.0, 50.0);
+        assert!(
+            points_close(mid, expect),
+            "midpoint should sit on the counter-clockwise sweep across 0 degrees"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn start_720_end_90_midpoint_at_45_degrees() -> Result<(), String> {
+        let center = Point::new(0.0, 0.0);
+        let mid =
+            dxf_arc_mid(center, 10.0, 720.0, 90.0).ok_or("quarter arc should have a midpoint")?;
+        let expect = Point::new(10.0 * FRAC_1_SQRT_2, 10.0 * FRAC_1_SQRT_2);
+        assert!(
+            points_close(mid, expect),
+            "multi-turn start angles should normalise to the same quarter arc midpoint"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn start_0_end_450_midpoint_at_45_degrees() -> Result<(), String> {
+        let center = Point::new(0.0, 0.0);
+        let mid =
+            dxf_arc_mid(center, 10.0, 0.0, 450.0).ok_or("quarter arc should have a midpoint")?;
+        let expect = Point::new(10.0 * FRAC_1_SQRT_2, 10.0 * FRAC_1_SQRT_2);
+        assert!(
+            points_close(mid, expect),
+            "end angles past one full turn should normalise to the same quarter arc midpoint"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn equal_start_and_end_use_a_full_turn_sweep() -> Result<(), String> {
+        assert!(
+            (dxf_arc_ccw_sweep_deg(90.0, 90.0) - 360.0).abs() < 1e-9,
+            "equal start and end angles should sweep a full turn counter-clockwise"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn equal_start_and_end_midpoint_is_none() -> Result<(), String> {
+        let center = Point::new(0.0, 0.0);
+        assert!(
+            dxf_arc_mid(center, 10.0, 90.0, 90.0).is_none(),
+            "coincident arc endpoints with an antipodal midpoint are not a real arc"
+        );
+        Ok(())
     }
 
     #[test]

@@ -91,6 +91,7 @@ design_diff_fields! {
         constraints: compared,
         esd_max_distance_mm: compared,
         stitch_distance_mm: compared,
+        testpoint_ground_distance_mm: compared,
         crosstalk_gap_widths: compared,
         crosstalk_edge_fraction: compared,
         rule_severity: compared,

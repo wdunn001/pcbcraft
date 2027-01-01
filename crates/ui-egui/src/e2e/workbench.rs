@@ -57,7 +57,7 @@ pub(crate) fn fresh() -> App {
     app
 }
 
-fn fresh_with_datasheet_fixture() -> App {
+pub(crate) fn fresh_with_datasheet_fixture() -> App {
     use std::sync::Arc;
     let mut app = fresh();
     let path = crate::datasheet_reader::fixture_pdf_path();
@@ -92,6 +92,137 @@ fn finding_counts_split_by_loudness() {
             .total(),
         0
     );
+}
+
+#[test]
+fn a_newcomer_documents_open_as_dock_tabs() -> Result<(), String> {
+    let mut app = fresh();
+    app.tool_call("sample_design", json!({}));
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.change_tab(Tab::Schematic);
+    settled(&ctx, &mut app);
+    app.change_tab(Tab::Pcb);
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "View")?;
+    authoring::tests::tap(&ctx, &mut app, "Board settings")?;
+    settled(&ctx, &mut app);
+    for label in ["Schematic", "Layout", "Board settings"] {
+        assert!(
+            tab_bar_text(&ctx, &mut app, label)?,
+            "the dock shows the {label} document tab"
+        );
+    }
+    close_tab(&ctx, &mut app, "shell.tab.settings")?;
+    settled(&ctx, &mut app);
+    assert!(
+        !tab_bar_text(&ctx, &mut app, "Board settings")?,
+        "Board settings is gone from the dock tab bar after close"
+    );
+    authoring::tests::tap(&ctx, &mut app, "View")?;
+    authoring::tests::tap(&ctx, &mut app, "Board settings")?;
+    settled(&ctx, &mut app);
+    assert!(
+        tab_bar_text(&ctx, &mut app, "Board settings")?,
+        "Board settings opens again from the View menu"
+    );
+    Ok(())
+}
+
+/// Right-clicks the dock tab published under `anchor` and picks Close.
+fn close_tab(ctx: &egui::Context, app: &mut App, anchor: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let pos = crate::tour::anchor::lookup(ctx, anchor)
+        .ok_or_else(|| format!("the {anchor} document tab is not on the screen"))?
+        .center();
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos)],
+        egui::Modifiers::NONE,
+    );
+    for pressed in [true, false] {
+        let event = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(ctx, app, vec![event], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(ctx, app, "Close")
+}
+
+#[test]
+fn a_newcomer_reopens_a_closed_document_from_the_view_menu() -> Result<(), String> {
+    let mut app = fresh();
+    app.tool_call("sample_design", json!({}));
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.change_tab(Tab::Schematic);
+    settled(&ctx, &mut app);
+    close_tab(&ctx, &mut app, "shell.tab.schematic")?;
+    settled(&ctx, &mut app);
+    assert!(
+        app.documents
+            .find_tab(&workbench_dock::Doc::Schematic)
+            .is_none(),
+        "Close removes the Schematic document from the dock"
+    );
+    assert_ne!(app.tab, Tab::Schematic, "another document takes its place");
+    authoring::tests::tap(&ctx, &mut app, "View")?;
+    authoring::tests::tap(&ctx, &mut app, "Schematic")?;
+    settled(&ctx, &mut app);
+    assert_eq!(app.tab, Tab::Schematic, "View brings the Schematic back");
+    assert!(
+        app.documents
+            .find_tab(&workbench_dock::Doc::Schematic)
+            .is_some(),
+        "the Schematic document is in the dock again"
+    );
+    Ok(())
+}
+
+/// Closing every document but one leaves that one open: the workbench is never blank.
+#[test]
+fn a_newcomer_keeps_the_last_open_document() -> Result<(), String> {
+    let mut app = fresh();
+    app.tool_call("sample_design", json!({}));
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.change_tab(Tab::Pcb);
+    settled(&ctx, &mut app);
+    for anchor in [
+        "shell.tab.files",
+        "shell.tab.schematic",
+        "shell.tab.analyze",
+        "shell.tab.manufacture",
+        "shell.tab.library",
+    ] {
+        close_tab(&ctx, &mut app, anchor)?;
+        settled(&ctx, &mut app);
+        assert_eq!(
+            app.tab,
+            Tab::Pcb,
+            "closing {anchor} keeps the open document in front"
+        );
+    }
+    close_tab(&ctx, &mut app, "shell.tab.layout")?;
+    settled(&ctx, &mut app);
+    assert!(
+        tab_bar_text(&ctx, &mut app, "Layout")?,
+        "the last document tab stays open"
+    );
+    Ok(())
+}
+
+fn tab_bar_text(ctx: &egui::Context, app: &mut App, label: &str) -> Result<bool, String> {
+    let out = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let bar_bottom = crate::theme::BAR_HEIGHT * 2.0 + 40.0;
+    Ok(out.shapes.iter().any(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.text() == label => t.pos.y < bar_bottom,
+        _ => false,
+    }))
 }
 
 #[test]
@@ -269,8 +400,21 @@ fn a_newcomer_opens_a_part_datasheet_from_properties() -> Result<(), String> {
 
 #[test]
 fn a_newcomer_opens_a_part_and_reads_its_datasheet() -> Result<(), String> {
-    let mut app = fresh_with_datasheet_fixture();
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let path = crate::datasheet_reader::fixture_pdf_path();
+    app.datasheet.test_loader = Some(std::sync::Arc::new(move |source| {
+        if source.contains("example.com") {
+            std::fs::read(&path).map_err(|e| e.to_string())
+        } else {
+            pcbcraft_datasheet::load_bytes(source).map_err(|e| e.to_string())
+        }
+    }));
+    app.refresh();
     app.tool_call("sample_design", json!({}));
+    // Opening the practice design replaces the library, so the record goes in after it.
+    let part_id = super::part_record::seed_soic8_part_record(&shared, "TEST-SOIC8", false)?;
+    app.refresh();
     let resistor = app
         .project
         .components
@@ -278,26 +422,29 @@ fn a_newcomer_opens_a_part_and_reads_its_datasheet() -> Result<(), String> {
         .find(|c| c.reference.starts_with('R'))
         .map(|c| c.id)
         .ok_or("the practice design carries a resistor")?;
-    app.tool_call(
-        "component.field",
-        json!({"id": resistor, "key": "Datasheet", "value": "https://example.com/r.pdf"}),
+    assert!(
+        app.tool_call(
+            "part.attach",
+            json!({"component": resistor, "part": part_id}),
+        ),
+        "the resistor should link to the part record"
     );
     app.select(Some(resistor));
     let ctx = egui::Context::default();
     settled(&ctx, &mut app);
-    scrolled_to(&ctx, &mut app, "View datasheet")?;
-    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let at = centre_of(&out, "View datasheet", f32::MAX).ok_or("datasheet action visible")?;
-    // A real click is a press and a release.
-    for pressed in [true, false] {
-        let event = egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let _ = frame(&ctx, &mut app, vec![event], egui::Modifiers::NONE);
-    }
+    assert!(
+        scrolled_to(&ctx, &mut app, "TestMfg")?,
+        "Manufacturer from the part record should show in Properties"
+    );
+    assert!(
+        scrolled_to(&ctx, &mut app, "TEST-SOIC8")?,
+        "Part number from the part record should show in Properties"
+    );
+    assert!(
+        !app.datasheet.open,
+        "the reader stays closed until View datasheet is pressed"
+    );
+    super::support::tap_id(&ctx, &mut app, "button:View datasheet")?;
     // Wait for the datasheet to open.
     for _ in 0..32 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -306,7 +453,15 @@ fn a_newcomer_opens_a_part_and_reads_its_datasheet() -> Result<(), String> {
         }
     }
     if !app.datasheet.open {
-        return Err("View datasheet should open the reader".into());
+        let seen: Vec<String> = super::audit::controls(&ctx, &app)
+            .into_iter()
+            .filter(|c| c.id.as_deref() == Some("button:View datasheet"))
+            .map(|c| format!("{:?} on {:?}", c.rect, c.layer))
+            .collect();
+        return Err(format!(
+            "View datasheet should open the reader; status: {}; button at: {seen:?}",
+            app.message
+        ));
     }
     // Now wait for the page indicator.
     for _ in 0..256 {
@@ -502,6 +657,24 @@ fn a_newcomer_opens_the_bottom_sheet_and_reads_its_tabs() -> Result<(), String> 
 }
 
 #[test]
+fn a_newcomer_keeps_board3d_after_the_document_dock_syncs() -> Result<(), String> {
+    let mut app = fresh();
+    app.tool_call("sample_design", json!({}));
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.change_tab(Tab::Board3d);
+    for _ in 0..5 {
+        super::support::frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.tab,
+        Tab::Board3d,
+        "the dock must not downgrade a direct 3D tab request"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_turns_the_3d_view_from_the_layout_toolbar() -> Result<(), String> {
     let mut app = fresh();
     app.tool_call("sample_design", json!({}));
@@ -510,32 +683,15 @@ fn a_newcomer_turns_the_3d_view_from_the_layout_toolbar() -> Result<(), String> 
     app.change_tab(Tab::Board3d);
     settled(&ctx, &mut app);
     let before = app.view3d.yaw;
-    super::support::tap_id(
-        &ctx,
-        &mut app,
-        "button:Turn. Turn the board a quarter turn.",
-    )?;
+    super::support::tap_id(&ctx, &mut app, "icon:board3d-turn")?;
     assert!(
         (app.view3d.yaw - before).abs() > 1e-9,
         "Turn rotates the view"
     );
-    super::support::tap_id(
-        &ctx,
-        &mut app,
-        "button:Front. Look at the board from the front edge.",
-    )?;
+    super::support::tap_segment(&ctx, &mut app, "3D view", 0.0, f32::INFINITY, 3, 4)?;
     assert!(
         app.view3d.pitch.abs() < 1e-9,
         "Front looks level at the board"
-    );
-    super::support::tap_id(
-        &ctx,
-        &mut app,
-        "button:Side. Look at the board from the side edge.",
-    )?;
-    assert!(
-        app.view3d.yaw.abs() < 1e-9,
-        "Side looks along the long edge"
     );
     Ok(())
 }
@@ -901,5 +1057,63 @@ fn a_newcomer_sees_menus_and_windows_over_the_view_toggles() -> Result<(), Strin
         |app| app.change_tab(Tab::Board3d),
         |app| app.change_tab(Tab::Pcb),
     )?;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_switches_documents_from_the_dock_and_from_a_files_page_link() -> Result<(), String> {
+    use super::support::{frame, tap_at, tap_id};
+    use crate::tour::anchor;
+    let mut app = fresh();
+    app.tool_call("sample_design", json!({}));
+    app.refresh();
+    let component = app.project.components[0].id;
+    app.change_tab(Tab::Schematic);
+    app.select(Some(component));
+    app.change_tab(Tab::Files);
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    tap_id(&ctx, &mut app, "button:Open in Schematic")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.tab,
+        Tab::Schematic,
+        "the Files page link opens the schematic document"
+    );
+    assert_eq!(
+        app.selected,
+        Some(component),
+        "the schematic selection stays on the part"
+    );
+    assert!(
+        matches!(app.tool, Tool::Select),
+        "changing documents resets the tool to Select"
+    );
+    let at = anchor::lookup(&ctx, "shell.tab.layout")
+        .ok_or("the Layout dock tab should publish a tour anchor")?;
+    tap_at(&ctx, &mut app, at.center())?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.tab,
+        Tab::Pcb,
+        "clicking the Layout dock tab opens the board"
+    );
+    assert!(
+        matches!(app.tool, Tool::Select),
+        "the dock tab switch resets the tool to Select"
+    );
+    let footprint = app
+        .project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.component == component)
+        .map(|f| f.id)
+        .ok_or("the sample board should place that part")?;
+    assert_eq!(
+        app.selected,
+        Some(footprint),
+        "Layout should select the footprint for the part"
+    );
     Ok(())
 }

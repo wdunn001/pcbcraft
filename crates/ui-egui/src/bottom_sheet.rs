@@ -19,6 +19,11 @@ use super::*;
 use pcbcraft_doc::Id;
 use pcbcraft_rules::is_signal_integrity;
 
+#[path = "plot/mod.rs"]
+mod plot;
+#[path = "simulation_tab.rs"]
+mod simulation_tab;
+
 /// What a row of a finding's right-click menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FindingAct {
@@ -85,12 +90,22 @@ pub(crate) struct OutputRun {
 pub(crate) struct SheetState {
     pub(crate) filter: SeverityFilter,
     pub(crate) group: si_findings::FindingsGroup,
+    /// Simulation tab: plot settings, run rows and the selected rail.
+    pub(crate) simulation: simulation_tab::SimulationTabState,
     /// While set, one artifact is written per frame on the Output tab.
     pub(crate) output_run: Option<OutputRun>,
     /// Console tab: show tool commands and other technical lines.
     pub(crate) console_detail: bool,
-    /// Plain lines from recent output runs, newest last.
-    pub(crate) output_lines: Vec<String>,
+    /// Recent fabrication runs on the Output tab, newest last.
+    pub(crate) output_lines: Vec<SheetOutputLine>,
+}
+
+/// One finished fabrication run shown on the Output tab.
+#[derive(Clone, Debug)]
+pub(crate) struct SheetOutputLine {
+    pub(crate) at_secs: u64,
+    pub(crate) status: crate::ui_kit::rows::OutputLineStatus,
+    pub(crate) text: String,
 }
 
 impl App {
@@ -132,6 +147,14 @@ impl App {
             cancelled: false,
         });
         self.open_sheet(SheetTab::Output);
+    }
+
+    /// Drops a batch export that was still writing when the open design changes.
+    ///
+    /// # Rules
+    /// - Called when the shell replaces the open design (close, open, or new).
+    pub(crate) fn drop_sheet_output_run(&mut self) {
+        self.sheet.output_run = None;
     }
 
     /// Writes the next artifact file or finishes the batch started by
@@ -188,8 +211,11 @@ impl App {
         }
         let directory = run.directory.clone();
         self.sheet.output_run = None;
-        let line = t!("sheet.output_finished", done = total, directory = directory);
-        self.sheet.output_lines.push(line);
+        self.sheet.output_lines.push(SheetOutputLine {
+            at_secs: crate::wall_clock::unix_secs_now(),
+            status: crate::ui_kit::rows::OutputLineStatus::Ok,
+            text: t!("sheet.output_finished", done = total, directory = directory),
+        });
         if self.sheet.output_lines.len() > 20 {
             let drop = self.sheet.output_lines.len() - 20;
             self.sheet.output_lines.drain(0..drop);
@@ -268,7 +294,7 @@ impl App {
             button::{Size, icon_button},
             chip::BadgeKind,
             icons as kit_icons,
-            tab_bar::{TabItem, TabSize, tab_bar},
+            tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar},
         };
         let tabs = self.workspace().bottom_tabs();
         let labels: Vec<(SheetTab, String, String)> = tabs
@@ -309,13 +335,18 @@ impl App {
         let region_refs: Vec<&str> = region_ids.iter().map(String::as_str).collect();
         let mut paint_tabs = |ui: &mut egui::Ui| {
             ui.allocate_ui(egui::vec2(bar_w, TabSize::Sheet.height()), |ui| {
+                let mut pick = None;
                 tab_bar(
                     ui,
                     "bottom-sheet-tabs",
                     &mut index,
                     &items,
                     TabSize::Sheet,
-                    Some(&region_refs),
+                    TabBarExtras {
+                        tour_anchors: Some(&region_refs),
+                        context_pick: &mut pick,
+                        context_menu: None,
+                    },
                 )
             })
             .inner
@@ -596,9 +627,11 @@ impl App {
         );
         let dot_response = ui.allocate_rect(dot_rect, egui::Sense::hover());
         ui.painter().circle_filled(dot_rect.center(), 5.0, colour);
-        dot_response.on_hover_text(format!(
-            "{word} {}",
-            custom_heading(&self.project, &row.code)
+        let heading = custom_heading(&self.project, &row.code);
+        dot_response.on_hover_text(t!(
+            "sheet.finding_dot.tip",
+            severity = word.as_str(),
+            heading = heading.as_str()
         ));
         let chip_left = (words.right() - chip_width).max(words.left());
         let message_rect = egui::Rect::from_min_max(
@@ -749,7 +782,7 @@ impl App {
                 .find(|d| d.name == *name)
                 .cloned()
             {
-                self.library.editor.draft = Some(authoring::Draft::Footprint(def));
+                self.library.editor.draft = Some(authoring::Draft::footprint(def));
                 self.library_show_editor();
             }
             return;
@@ -868,7 +901,14 @@ impl App {
             notes = counts.notes
         ));
         for line in &self.sheet.output_lines {
-            ui.label(egui::RichText::new(line).color(self.muted()));
+            crate::ui_kit::rows::output_log_row(
+                ui,
+                &crate::ui_kit::rows::OutputLogLine {
+                    at_secs: line.at_secs,
+                    status: line.status,
+                    text: &line.text,
+                },
+            );
         }
         if !self.message.is_empty() {
             ui.label(egui::RichText::new(&self.message).color(self.muted()));
@@ -914,72 +954,9 @@ impl App {
     }
 
     fn sheet_simulation(&mut self, ui: &mut egui::Ui) {
-        use crate::ui_kit::button::{Size, secondary_button};
-        use crate::ui_kit::card::card;
-        use crate::ui_kit::empty_state::empty_state;
-        use crate::ui_kit::icons::BOLT;
-
-        // Left side: run list
-        card(
-            ui,
-            &t!("sheet.sim.runs"),
-            Some(&t!("sheet.sim.runs.caption")),
-            |_| {},
-            |ui| {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let run_all = t!("sheet.sim.run_all");
-                        let run_all_tip = t!("sheet.sim.run_all.tip");
-                        secondary_button(ui, None, &run_all, &run_all_tip, Size::Normal, false);
-                        ui.add_space(4.0);
-                        let run_sel = t!("sheet.sim.run_selected");
-                        let run_sel_tip = t!("sheet.sim.run_selected.tip");
-                        secondary_button(ui, None, &run_sel, &run_sel_tip, Size::Normal, false);
-                    });
-                });
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new(t!("sheet.sim.no_runs")).color(self.muted()));
-                ui.add_space(8.0);
-            },
-        );
-        ui.add_space(12.0);
-
-        // Right side: impedance plot
-        card(
-            ui,
-            &t!("sheet.sim.impedance"),
-            Some(&t!("sheet.sim.impedance.caption")),
-            |_| {},
-            |ui| {
-                ui.add_space(8.0);
-                empty_state(
-                    ui,
-                    BOLT,
-                    &t!("sheet.sim.plot.empty"),
-                    &t!("sheet.sim.plot.message"),
-                    &t!("sheet.sim.run_all"),
-                    &t!("sheet.sim.run_all.tip"),
-                );
-                ui.add_space(8.0);
-            },
-        );
-        ui.add_space(12.0);
-
-        // Rail properties
-        card(
-            ui,
-            &t!("sheet.sim.rail"),
-            Some(&t!("sheet.sim.rail.caption")),
-            |_| {},
-            |ui| {
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new(t!("sheet.sim.rail.not_set")).color(self.muted()));
-                ui.add_space(8.0);
-            },
-        );
+        let muted = self.muted();
+        let simulation = &mut self.sheet.simulation;
+        simulation_tab::simulation_tab_frame_ui(ui, simulation, muted);
     }
 }
 
@@ -989,7 +966,7 @@ fn console_lines(item: &pcbcraft_assistant::Item, detail: bool) -> Vec<String> {
         Item::User { text } => vec![format!("> {text}")],
         Item::Assistant { text } => vec![text.clone()],
         Item::Note { text, .. } => vec![text.clone()],
-        Item::Queued { text } => vec![text.clone()],
+        Item::Queued { text, .. } => vec![text.clone()],
         Item::Step {
             title,
             result,

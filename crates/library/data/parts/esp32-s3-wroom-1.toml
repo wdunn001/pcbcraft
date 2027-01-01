@@ -1,0 +1,253 @@
+schema = 1
+
+[datasheet]
+url = "https://www.espressif.com/sites/default/files/documentation/esp32-s3-wroom-1_wroom-1u_datasheet_en.pdf"
+revision = "v1.8"
+retrieved = "2026-10-30"
+
+[part]
+id = "esp32-s3-wroom-1"
+manufacturer = "Espressif"
+mpn = "ESP32-S3-WROOM-1"
+description = "ESP32-S3 module with PCB antenna"
+keywords = "ESP32 module Wi-Fi"
+dock_category = "ic_mcu"
+
+[[package]]
+id = "module"
+label = "Module-41 (ESP32-S3-WROOM-1)"
+pin_count = 41
+body_length_mm = 25.5
+body_width_mm = 18.0
+body_offset_y_mm = -3.0
+pinout = "Table 3-1 Pin Definitions, page 11"
+drawing = "Figure 11-1 ESP32-S3-WROOM-1 Recommended PCB Land Pattern, page 45"
+
+[package.land]
+style = "module_u"
+pitch_mm = 1.27
+span_mm = 17.5
+pad_width_mm = 0.9
+pad_length_mm = 1.5
+tab_width_mm = 3.7
+tab_length_mm = 3.7
+tab_x_mm = -1.5
+tab_y_mm = -0.54
+module_left = 14
+module_bottom = 12
+module_right = 14
+module_bottom_row_y_mm = 9.5
+basis = "maker"
+
+[package.antenna_keepout]
+drawing = "Figure 11-1 ESP32-S3-WROOM-1 Recommended PCB Land Pattern, page 45"
+x_min_mm = -9.0
+x_max_mm = 9.0
+y_min_mm = -15.75
+y_max_mm = -9.8
+
+[[package.pin]]
+number = "1"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "2"
+name = "3V3"
+kind = "power_in"
+
+[[package.pin]]
+number = "3"
+name = "EN"
+kind = "input"
+
+[[package.pin]]
+number = "4"
+name = "IO4/GPIO4"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "5"
+name = "IO5/GPIO5"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "IO6/GPIO6"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "IO7/GPIO7"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "IO15/GPIO15"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "9"
+name = "IO16/GPIO16"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "10"
+name = "IO17/GPIO17"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "IO18/GPIO18"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "12"
+name = "IO8/GPIO8"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "IO19/GPIO19"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "IO20/GPIO20"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "15"
+name = "IO3/GPIO3"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "IO46/GPIO46"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "IO9/GPIO9"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "18"
+name = "IO10/GPIO10"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "19"
+name = "IO11/GPIO11"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "20"
+name = "IO12/GPIO12"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "21"
+name = "IO13/GPIO13"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "22"
+name = "IO14/GPIO14"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "23"
+name = "IO21/GPIO21"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "24"
+name = "IO47/GPIO47"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "25"
+name = "IO48/GPIO48"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "26"
+name = "IO45/GPIO45"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "27"
+name = "IO0/GPIO0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "28"
+name = "IO35/GPIO35"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "29"
+name = "IO36/GPIO36"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "30"
+name = "IO37/GPIO37"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "31"
+name = "IO38/GPIO38"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "32"
+name = "IO39/GPIO39"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "33"
+name = "IO40/GPIO40"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "34"
+name = "IO41/GPIO41"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "35"
+name = "IO42/GPIO42"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "36"
+name = "RXD0/GPIO44"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "37"
+name = "TXD0/GPIO43"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "38"
+name = "IO2/GPIO2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "39"
+name = "IO1/GPIO1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "40"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "41"
+name = "EPAD"
+kind = "power_in"
+

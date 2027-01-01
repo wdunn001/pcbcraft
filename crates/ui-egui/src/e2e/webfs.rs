@@ -263,6 +263,34 @@ fn a_newcomer_saves_a_design_as_a_download() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_downloads_panel_files_in_the_browser() -> Result<(), String> {
+    let host = Shared::default();
+    let (ctx, mut app) = browser_app(&host);
+    app.tool_call("sample_design", json!({}));
+    app.panel_enabled = true;
+    app.run("panel.set", app.panel_set_params());
+    authoring::tests::open_page(&ctx, &mut app, "Settings")?;
+    authoring::tests::tap(&ctx, &mut app, "Export panel files")?;
+    super::export::confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
+    let downloads = host.host.borrow().downloads.clone();
+    let (name, bytes) = downloads.last().ok_or("nothing was downloaded")?;
+    assert!(
+        name.ends_with("-panel.zip"),
+        "panel export should download one zip: {name}"
+    );
+    let placement = pcbcraft_library::zip_read::read_zip(bytes, |n| n == "panel-placement.txt")?
+        .into_iter()
+        .next()
+        .ok_or("panel-placement.txt missing from zip")?;
+    let text = String::from_utf8(placement.data).map_err(|e| e.to_string())?;
+    assert!(
+        text.contains("J1_1"),
+        "placement should suffix panel copy references: {text}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_downloads_a_bill_of_materials_in_the_browser() -> Result<(), String> {
     let host = Shared::default();
     let (ctx, mut app) = browser_app(&host);
@@ -394,7 +422,7 @@ fn a_newcomer_opens_a_dropped_design_after_cancelled_library_pick() -> Result<()
     let sample = pcbcraft_engine::Session::sample()
         .map_err(|e| e.to_string())?
         .project;
-    app.open_library_collections();
+    app.open_library_sources();
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
@@ -454,7 +482,7 @@ fn a_newcomer_loads_and_saves_a_library_collection_in_the_browser() -> Result<()
         .borrow_mut()
         .push(("browser.pcbcraft-lib".into(), collection_bytes()?));
     let (ctx, mut app) = browser_app(&host);
-    app.open_library_collections();
+    app.open_library_sources();
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }

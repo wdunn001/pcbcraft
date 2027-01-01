@@ -134,6 +134,7 @@ impl App {
                         SegmentedStyle {
                             full_width,
                             group_name: Some(&group),
+                            ..Default::default()
                         },
                     );
                     let mut reset = |ui: &mut egui::Ui| {

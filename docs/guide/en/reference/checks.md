@@ -26,8 +26,14 @@ The design checks, as the Checks tab names them.
 | Stub length | `check.stub_length` |
 | Peripheral conflict | `check.peripheral_instance_conflict` |
 | Companion parts present | `check.missing_companion` |
+| Companion part values | `check.companion_value` |
+| Companion parts close by | `check.companion_far` |
+| Sense tracks carry nothing else | `check.sense_shared` |
+| Sense tracks equally long | `check.sense_mismatch` |
+| Area a part must keep clear | `check.part_keepout` |
 | Keepout | `check.keepout` |
 | Length group skew | `check.length_group_skew` |
+| Layer change | `check.layer_change` |
 | Mask covers pad | `check.mask_covers_pad` |
 | Mask web between pads | `check.mask_web` |
 | Pad notch too fine | `check.notch_feature` |
@@ -68,7 +74,13 @@ The design checks, as the Checks tab names them.
 | Parallel crosstalk estimate | `check.parallel_crosstalk` |
 | Electrically long net estimate | `check.net_electrically_long` |
 | Net with no probe pad | `check.testpoint_coverage` |
+| Test point far from ground | `check.testpoint_ground` |
+| Test point expected reading is not valid | `check.testpoint_expected_reading` |
+| Test point reading differs from expected | `check.testpoint_reading` |
 | Probe reads outside its expected range | `check.probe_out_of_range` |
+| Regulator inputs incomplete | `check.regulator_not_checked` |
+| Regulator junction temperature too high | `check.regulator_overheat` |
+| Regulator load above rating | `check.regulator_overload` |
 | Toolpaths too close together | `check.toolpath_gap` |
 | Track width | `check.track_width` |
 | Unassigned pin | `check.unassigned_pin` |

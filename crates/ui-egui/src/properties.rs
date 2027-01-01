@@ -1,7 +1,7 @@
 //! The Properties aside built from kit sections and form rows.
 //!
 //! # Rules
-//! - A part shows GENERAL, POSITION, PINS, MANUFACTURING. Other objects show GENERAL. The board root shows BOARD, STACKUP.
+//! - A part shows GENERAL, POSITION, PINS, MANUFACTURING and, for kind `ldo`, REGULATOR. Other objects show GENERAL. The board root shows BOARD, STACKUP.
 //! - Every edit goes through an engine command. A field commits on Enter or when it loses focus.
 //! - Every control has a catalog tooltip. The Sourcing section lives in `sourcing_panel.rs`.
 //!
@@ -24,7 +24,6 @@ use crate::fonts::{self, Role};
 use crate::theme;
 use crate::ui_kit::{
     button::{Size, ghost_button, secondary_button},
-    chip::chip,
     form_row::{FormWidth, form_row, toggle_row},
     number_field::{NumberSpec, number_field},
     section::section,
@@ -453,33 +452,14 @@ impl App {
             },
         );
         crate::mcu_pin_table::mcu_pin_functions_section(self, ui, c);
-        section(ui, "pins", &t!("props.pins"), &t!("props.pins.tip"), |ui| {
-            for pin in &c.pins {
-                let net = pin.net.map(|n| self.project.net_name(n).to_owned());
-                let name = if pin.name.is_empty() {
-                    String::new()
-                } else {
-                    pin.name.clone()
-                };
-                form_row(ui, ROW, &pin.number, None, None, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        match &net {
-                            Some(net) => {
-                                chip(ui, net, &t!("props.pin_net.tip"));
-                            }
-                            None => {
-                                ui.label(fonts::caption(t!("props.pin_unassigned")).color(t.muted));
-                            }
-                        }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            value_text(ui, &name);
-                        });
-                    });
-                });
-            }
-        });
+        self.pin_table_section(ui, c);
         if on_board {
             self.pads_section(ui, id);
+        }
+        // The sourcing link comes first, then the free-form Datasheet field.
+        let sheet = Self::datasheet_url(Some(&c.bom_value(&t!("board.inspector.datasheet"))));
+        if let Some(part_id) = c.part {
+            self.part_record_aside(ui, part_id, true, sheet.clone());
         }
         if !bare || on_board {
             section(
@@ -539,31 +519,28 @@ impl App {
                             );
                         }
                     }
-                    let url = c.bom_value(&t!("board.inspector.datasheet"));
-                    let sheet = Self::datasheet_url(if url.is_empty() {
-                        None
-                    } else {
-                        Some(url.as_str())
-                    });
-                    form_row(ui, ROW, &t!("props.datasheet"), None, None, |ui| {
-                        if ghost_button(
-                            ui,
-                            None,
-                            &t!("board.inspector.view_datasheet"),
-                            &if sheet.is_some() {
-                                t!("board.inspector.open_this_part_s_datasheet")
-                            } else {
-                                t!("board.inspector.this_part_has_no_web")
-                            },
-                            Size::Small,
-                            sheet.is_some(),
-                        )
-                        .clicked()
-                            && let Some(url) = sheet.clone()
-                        {
-                            self.open_datasheet(ui.ctx(), url);
-                        }
-                    });
+                    // A linked part record shows its own datasheet action above.
+                    if c.part.is_none() {
+                        form_row(ui, ROW, &t!("props.datasheet"), None, None, |ui| {
+                            if ghost_button(
+                                ui,
+                                None,
+                                &t!("board.inspector.view_datasheet"),
+                                &if sheet.is_some() {
+                                    t!("board.inspector.open_this_part_s_datasheet")
+                                } else {
+                                    t!("board.inspector.this_part_has_no_web")
+                                },
+                                Size::Small,
+                                sheet.is_some(),
+                            )
+                            .clicked()
+                                && let Some(url) = sheet.clone()
+                            {
+                                self.open_datasheet(ui.ctx(), url);
+                            }
+                        });
+                    }
                 },
             );
         }
@@ -577,6 +554,7 @@ impl App {
             {
                 self.placement_machine_section(ui, c.id);
             }
+            self.regulator_section(ui, c.id, c);
             self.sourcing_section(ui, c);
         }
         egui::Frame::NONE
@@ -618,7 +596,7 @@ impl App {
                         )
                         .clicked()
                     {
-                        self.open_library_collections();
+                        self.open_library_browse();
                         self.library.kind = true;
                         self.library.pending = None;
                         self.library.path.clear();

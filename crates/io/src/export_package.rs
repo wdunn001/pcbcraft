@@ -667,7 +667,7 @@ pub fn build_package(
     def: &PackageDef,
     variant: Option<&str>,
 ) -> Result<PackageOutput, String> {
-    build_package_with_previous(p, def, variant, None)
+    build_package_with_previous(p, def, variant, None, None)
 }
 
 /// Builds a package and compares its parts with an earlier package of the same design.
@@ -690,6 +690,7 @@ pub fn build_package_with_previous(
     def: &PackageDef,
     variant: Option<&str>,
     previous: Option<&[u8]>,
+    finding_counts: Option<crate::package::ExportFindingCounts>,
 ) -> Result<PackageOutput, String> {
     let previous_bom = match previous {
         None => None,
@@ -787,10 +788,13 @@ pub fn build_package_with_previous(
     let files = match def.container.as_str() {
         "zip" => {
             let archive = expand(&def.archive, &t, None, None, None)?;
-            vec![(archive, package_zip(p, &def.id, variant, &entries)?)]
+            vec![(
+                archive,
+                package_zip(p, &def.id, variant, &entries, finding_counts)?,
+            )]
         }
         "folder" => {
-            let manifest = package_manifest(p, &def.id, variant, &entries)?;
+            let manifest = package_manifest(p, &def.id, variant, &entries, finding_counts)?;
             let mut files = vec![(
                 crate::package::MANIFEST_NAME.to_string(),
                 manifest.into_bytes(),

@@ -21,7 +21,10 @@ fn closed_rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Value> {
     vec![pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1), pt(x0, y0)]
 }
 
-/// Mounting holes, a lanyard cutout and assembly marks.
+/// Mounting holes and assembly marks.
+///
+/// # Do not
+/// - Add a cut-out or a cut layer that nothing on the board needs.
 pub fn fittings(g: &mut Gen) -> Res<()> {
     for (x, y) in [(2.8, 2.8), (69.2, 2.8), (2.8, 57.2), (69.2, 57.2)] {
         g.cmd(
@@ -29,10 +32,6 @@ pub fn fittings(g: &mut Gen) -> Res<()> {
             json!({"position": pt(x, up(y)), "diameter": 2.2}),
         )?;
     }
-    g.cmd(
-        "board.cutout.add",
-        json!({"center": pt(42.0, up(57.3)), "radius": 1.5}),
-    )?;
     for (x, y) in [(14.0, 57.0), (57.0, 57.2), (69.4, 22.0)] {
         g.cmd(
             "board.fiducial_place",
@@ -42,7 +41,7 @@ pub fn fittings(g: &mut Gen) -> Res<()> {
     Ok(())
 }
 
-/// Net classes, the USB pair and the rule area.
+/// Net classes, the USB pair, the rules beside them and the rule area.
 pub fn rules(g: &mut Gen) -> Res<()> {
     let id = |g: &Gen, n: &str| g.nets[n];
     let power: Vec<u64> = ["VBUS_RAW", "VBUS", "VBAT"]
@@ -70,9 +69,9 @@ pub fn rules(g: &mut Gen) -> Res<()> {
     let usb_class = r["id"].as_u64().ok_or("class id")?;
     g.cmd(
         "netclass.set",
-        json!({"class": usb_class, "pair_width": 0.2, "pair_gap": 0.3}),
+        json!({"class": usb_class, "pair_width": 0.2, "pair_gap": 0.3, "impedance_target": 90.0, "impedance_tolerance_pct": 10.0, "reference_layers": ["In1.Cu"]}),
     )?;
-    g.cmd("board.set_diffpair", json!({"name": "USB", "net_p": usb[0], "net_n": usb[1], "gap": 0.3, "length_tolerance": 3.0}))?;
+    g.cmd("board.set_diffpair", json!({"name": "USB", "net_p": usb[0], "net_n": usb[1], "gap": 0.3, "length_tolerance": 3.0, "target_impedance": 90.0, "impedance_tolerance": 0.1}))?;
     let length = |g: &Gen, net: u64| -> f64 {
         g.s.project
             .board
@@ -86,6 +85,15 @@ pub fn rules(g: &mut Gen) -> Res<()> {
     g.cmd(
         "netclass.length_rules",
         json!({"class": usb_class, "target_length": target, "length_tolerance": 3.0}),
+    )?;
+    // Supply copper keeps further from the data pair than the board default.
+    g.cmd(
+        "rules.class_pair_set",
+        json!({"class_a": power_class, "class_b": usb_class, "clearance": 0.2}),
+    )?;
+    g.cmd(
+        "checks.custom_add",
+        json!({"name": "No track is thinner than 0.2 mm", "measure": "track width below", "limit": 0.2, "severity": "error"}),
     )?;
     g.cmd("rules.area_add", json!({"name": "Under the cover", "clearance": 0.15, "x": 61.9, "y": up(48.6), "width": 8.7, "height": 45.2, "max_height": 3.5}))?;
     Ok(())
@@ -122,40 +130,35 @@ fn stranded(g: &Gen, net: &str) -> Vec<(&'static str, &'static str)> {
 pub fn planes(g: &mut Gen) -> Res<()> {
     let rest: Vec<(&str, &str)> = board::net_pads("3V3")
         .into_iter()
-        .filter(|p| *p != ("U7", "1"))
+        // U4 pins 6 and 7 sit beside pin 8 on the same rail: one track joins the
+        // three, which leaves no narrow slots between stubs and pads.
+        .filter(|p| !matches!(*p, ("U7", "1") | ("U4", "6" | "7")))
         .collect();
+    let rail = board::net_id(g, "3V3")?;
+    for (from, to) in [("6", "7"), ("7", "8")] {
+        let (a, b) = (pad_at(g, "U4", from)?, pad_at(g, "U4", to)?);
+        g.cmd(
+            "track.add",
+            json!({"net": rail, "start": pt(a.x, a.y), "end": pt(b.x, b.y), "width": board::SIGNAL, "layer": "F.Cu"}),
+        )?;
+    }
     let mut failed = board::plane_vias(g, "3V3", Some(&rest), true)?;
     failed.extend(board::plane_vias(g, "3V3S", None, true)?);
     for f in &failed {
         println!("no plane via: {f}");
     }
     let outline = board::closed_ring(0.5);
-    let hole = |r: f64| -> Vec<Value> {
-        (0..=16)
-            .map(|i| {
-                let a = f64::from(i % 16) * std::f64::consts::TAU / 16.0;
-                pt(
-                    ((42.0 + r * a.cos()) * 1000.0).round() / 1000.0,
-                    up(57.3 + r * a.sin()),
-                )
-            })
-            .collect()
-    };
-    let z = zone(g, "In1.Cu", "GND", outline.clone())?;
-    g.cmd("zone.cutout", json!({"zone": z, "outline": hole(2.2)}))?;
+    zone(g, "In1.Cu", "GND", outline.clone())?;
     // The sensor rail is an island of the inner power layer; the main 3V3 pour
     // leaves a gap round it.
     let rail = |grow: f64| -> Vec<Value> {
         closed_rect(61.9 - grow, up(48.6 + grow), 70.6 + grow, up(3.4 - grow))
     };
     let z = zone(g, "In2.Cu", "3V3", outline.clone())?;
-    g.cmd("zone.cutout", json!({"zone": z, "outline": hole(2.2)}))?;
     g.cmd("zone.cutout", json!({"zone": z, "outline": rail(0.5)}))?;
     zone(g, "In2.Cu", "3V3S", rail(0.0))?;
-    let back = zone(g, "B.Cu", "GND", outline.clone())?;
-    g.cmd("zone.cutout", json!({"zone": back, "outline": hole(2.2)}))?;
-    let z = zone(g, "F.Cu", "GND", outline)?;
-    g.cmd("zone.cutout", json!({"zone": z, "outline": hole(2.2)}))?;
+    zone(g, "B.Cu", "GND", outline.clone())?;
+    zone(g, "F.Cu", "GND", outline)?;
     for round in 0..4 {
         let mut any = false;
         for net in ["GND", "3V3", "3V3S"] {
@@ -320,7 +323,130 @@ fn stitch(g: &mut Gen) -> Res<()> {
     Ok(())
 }
 
-/// Silkscreen, the logo layer and the cut line.
+fn signal_test_pad(g: &Gen, component: u64) -> Option<Point> {
+    let gnd = g.nets.get("GND").copied()?;
+    let fp =
+        g.s.project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == component)?;
+    let pad = fp
+        .pads
+        .iter()
+        .find(|p| p.net.is_some_and(|n| n != gnd && n != 0))?;
+    Some(fp.place(pad.offset))
+}
+
+fn capacitor_ground_pad(g: &Gen, component: u64) -> Option<Point> {
+    let gnd = g.nets.get("GND").copied()?;
+    let fp =
+        g.s.project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == component)?;
+    let pad = fp.pads.iter().find(|p| p.net == Some(gnd))?;
+    Some(fp.place(pad.offset))
+}
+
+/// Candidate centres for a ground stitch next to a pad, closest first.
+fn ground_via_offsets(at: Point) -> [Point; 18] {
+    let ox = [0.75, 1.0, 1.25, 1.5, 1.75, 1.85, -0.75, -1.0, -1.25];
+    let oy = [0.0, 0.5, -0.5, 0.75, -0.75, 1.0, 1.75];
+    [
+        Point::new(at.x + ox[0], at.y),
+        Point::new(at.x + ox[1], at.y),
+        Point::new(at.x + ox[2], at.y),
+        Point::new(at.x + ox[4], at.y),
+        Point::new(at.x + ox[5], at.y),
+        Point::new(at.x + ox[6], at.y),
+        Point::new(at.x + ox[0], at.y + oy[1]),
+        Point::new(at.x + ox[0], at.y + oy[2]),
+        Point::new(at.x + ox[1], at.y + oy[1]),
+        Point::new(at.x + ox[3], at.y),
+        Point::new(at.x + ox[7], at.y),
+        Point::new(at.x + ox[0], at.y + oy[3]),
+        Point::new(at.x + ox[0], at.y + oy[6]),
+        Point::new(at.x + ox[1], at.y + oy[5]),
+        Point::new(at.x + ox[2], at.y + oy[1]),
+        Point::new(at.x + ox[8], at.y),
+        Point::new(at.x + ox[1], at.y + oy[3]),
+        Point::new(at.x + ox[6], at.y + oy[1]),
+    ]
+}
+
+fn place_ground_via(g: &mut Gen, gnd: u64, beside: Point, max_center_mm: f64) -> Res<bool> {
+    for p in ground_via_offsets(beside) {
+        if p.distance(beside) > max_center_mm + 1e-9 {
+            continue;
+        }
+        if board::stub_why_margin(g, gnd, p, p, 0.45).is_none() {
+            g.cmd(
+                "via.place",
+                json!({"net": gnd, "position": pt(p.x, p.y), "diameter": board::VIA, "drill": board::DRILL}),
+            )?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Ground stitches beside test points that still fail `testpoint_ground` after pours and stitching.
+pub fn battery_testpoint_ground(g: &mut Gen) -> Res<()> {
+    let gnd = g.nets["GND"];
+    let limit = g.s.project.testpoint_ground_distance_mm;
+    for _ in 0..8 {
+        let sites: Vec<Point> = pcbcraft_rules::testpoint::ground_findings(&g.s.project)
+            .iter()
+            .filter_map(|f| f.objects.first().and_then(|&id| signal_test_pad(g, id)))
+            .collect();
+        if sites.is_empty() {
+            return Ok(());
+        }
+        let mut progress = false;
+        for at in &sites {
+            if place_ground_via(g, gnd, *at, limit)? {
+                progress = true;
+            }
+        }
+        if !progress {
+            return Err("no room for a ground via beside a test point".into());
+        }
+    }
+    Err("test point ground stitches did not clear after 8 rounds".into())
+}
+
+/// Ground vias beside capacitor return pads that still fail `decoupling_ground_via`.
+pub fn decoupling_ground_vias(g: &mut Gen) -> Res<()> {
+    let gnd = g.nets["GND"];
+    const MAX_CENTER_MM: f64 = 0.85;
+    for _ in 0..8 {
+        let caps: Vec<u64> = pcbcraft_rules::drc(&g.s.project)
+            .iter()
+            .filter(|f| f.code == "decoupling_ground_via")
+            .flat_map(|f| f.objects.iter().copied())
+            .collect();
+        if caps.is_empty() {
+            return Ok(());
+        }
+        let mut progress = false;
+        for cid in caps {
+            let Some(at) = capacitor_ground_pad(g, cid) else {
+                continue;
+            };
+            if place_ground_via(g, gnd, at, MAX_CENTER_MM)? {
+                progress = true;
+            }
+        }
+        if !progress {
+            return Err("no room for a decoupling ground via".into());
+        }
+    }
+    Err("decoupling ground vias did not clear after 8 rounds".into())
+}
+
+/// Silkscreen and the logo layer.
 pub fn artwork(g: &mut Gen) -> Res<()> {
     for (text, x, y, size) in [
         ("SENSOR NODE", 2.5, 22.5, 1.2),
@@ -356,23 +482,6 @@ pub fn artwork(g: &mut Gen) -> Res<()> {
             json!({"layer": logo, "points": pts}),
         )?;
     }
-    let cut = g.cmd(
-        "board.layer_add",
-        json!({"name": "Cut line", "kind": "cut"}),
-    )?["id"]
-        .as_u64()
-        .ok_or("layer id")?;
-    for ((x1, y1), (x2, y2)) in [
-        ((3.0, 20.5), (15.5, 20.5)),
-        ((15.5, 20.5), (15.5, 41.5)),
-        ((15.5, 41.5), (3.0, 41.5)),
-        ((3.0, 41.5), (3.0, 20.5)),
-    ] {
-        g.cmd(
-            "board.layer_line_add",
-            json!({"layer": cut, "x1": x1, "y1": up(y1), "x2": x2, "y2": up(y2)}),
-        )?;
-    }
     Ok(())
 }
 
@@ -404,6 +513,20 @@ pub fn cap_vias_in_pads(g: &mut Gen) -> Res<()> {
             json!({"id": id, "covering": "filled_capped"}),
         )?;
     }
+    Ok(())
+}
+
+/// What a four layer order asks the fabricator to hold, the assembly panel and
+/// the placement machine.
+pub fn manufacture(g: &mut Gen) -> Res<()> {
+    g.cmd(
+        "board.fab_limits.set",
+        json!({"min_track": 0.127, "min_space": 0.127, "min_drill": 0.2, "min_npth": 0.5, "min_ring_via": 0.1, "min_ring_pth": 0.13}),
+    )?;
+    g.cmd(
+        "panel.set",
+        json!({"enabled": true, "columns": 2, "rows": 2, "rail": 5.0, "separation": "tab", "tab_channel": 2.0}),
+    )?;
     Ok(())
 }
 

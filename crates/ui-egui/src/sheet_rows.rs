@@ -534,7 +534,7 @@ impl App {
                     .add(
                         crate::targets::text_field(&mut text)
                             .id(draft_id.with("field"))
-                            .hint_text("#rrggbb")
+                            .hint_text(t!("props.sheet.drawing.colour.hint"))
                             .desired_width(88.0),
                     )
                     .on_hover_text(t!("props.sheet.drawing.colour.tip"));

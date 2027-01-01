@@ -1,0 +1,9 @@
+* Rewritten regulator, independent reference deck
+.include regulator_plain.lib
+V1 in 0 9
+V2 low 0 6
+X1 in 0 out VRXT7805
+R1 out 0 100
+X2 low 0 sag VRXT7805
+R2 sag 0 100
+.end

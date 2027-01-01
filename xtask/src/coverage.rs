@@ -534,16 +534,22 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
             ));
         }
         let regex = config.ignore_regex();
-        crate::cargo(&[
-            "llvm-cov",
-            "nextest",
-            "--workspace",
-            "--locked",
-            "--no-fail-fast",
-            "--no-report",
-            "--ignore-filename-regex",
-            &regex,
-        ])?;
+        // llvm-cov builds into a folder of its own, so the story is told where these are.
+        let programs = crate::build_story_programs()?;
+        crate::run_env(
+            "cargo",
+            &[
+                "llvm-cov",
+                "nextest",
+                "--workspace",
+                "--locked",
+                "--no-fail-fast",
+                "--no-report",
+                "--ignore-filename-regex",
+                &regex,
+            ],
+            &[(crate::STORY_PROGRAMS, programs.as_str())],
+        )?;
         let lcov = lcov_path.to_string_lossy().to_string();
         crate::cargo(&["llvm-cov", "report", "--lcov", "--output-path", &lcov])?;
         let html = out_dir.join("html").to_string_lossy().to_string();

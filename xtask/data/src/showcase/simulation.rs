@@ -24,14 +24,31 @@ const MODELS: &[(&str, &str, &str, Option<&str>)] = &[
     ("U2", "V", "3.3", Some("5,2")),
     // The load switch, closed.
     ("U7", "R", "0.1", Some("1,5")),
+    // The charger draws 100 mA from the USB supply, through the fuse.
+    ("U1", "I", "0.1", Some("1,2")),
+    // The microcontroller draws 50 mA from the 3V3 rail, the load the
+    // regulator's thermal figures assume.
+    ("U3", "R", "66", Some("1,16")),
     ("R5", "R", "10k", None),
     ("R8", "R", "4.7k", None),
     ("R9", "R", "4.7k", None),
 ];
 
 /// Probed net, label, and the voltage it should read with its tolerance in percent.
+/// Thermal inputs for the showcase LDO: a light load so ERC reports no regulator warning.
+const REGULATOR_THERMAL: &[(&str, &str)] = &[
+    ("reg.vin", "4.0"),
+    ("reg.vout", "3.3"),
+    ("reg.iload", "0.05"),
+    ("reg.iq", "0.00005"),
+    ("reg.ambient", "25"),
+    ("reg.theta_ja", "65"),
+    ("reg.tj_max", "125"),
+    ("reg.iout_max", "0.15"),
+];
+
 const PROBES: &[(&str, &str, f64, f64)] = &[
-    ("VBUS", "USB supply", 5.0, 5.0),
+    ("VBUS", "USB supply", 4.95, 5.0),
     ("VBAT", "Battery", 3.7, 15.0),
     ("3V3", "3V3 rail", 3.3, 5.0),
     ("3V3S", "Sensor rail", 3.3, 5.0),
@@ -55,6 +72,12 @@ pub fn add(g: &mut Gen) -> Res<()> {
                 )?;
             }
         }
+    }
+    for (key, value) in REGULATOR_THERMAL {
+        g.cmd(
+            "component.field",
+            json!({"reference": "U2", "key": key, "value": value}),
+        )?;
     }
     for (net, label, target, tolerance) in PROBES {
         let net = g

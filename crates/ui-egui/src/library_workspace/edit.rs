@@ -27,11 +27,11 @@ impl App {
         self.library.editor.notice = None;
         self.library.editor.needs_fit = true;
         let Some(card) = self.library_showing() else {
-            self.library.editor.draft = Some(Draft::Symbol(authoring::new_symbol()));
+            self.library.editor.draft = Some(Draft::symbol(authoring::new_symbol()));
             return;
         };
         match &card {
-            Card::Project(d) => self.library.editor.draft = Some(Draft::Symbol((**d).clone())),
+            Card::Project(d) => self.library.editor.draft = Some(Draft::symbol((**d).clone())),
             Card::Installed(i) => {
                 let (path, name) = (i.path.clone(), i.name.clone());
                 let config = self.user_config();
@@ -48,13 +48,25 @@ impl App {
                 let def = self
                     .dock_online_symbol(&p.sku)
                     .unwrap_or_else(authoring::new_symbol);
-                self.library.editor.draft = Some(Draft::Symbol(def));
+                self.library.editor.draft = Some(Draft::symbol(def));
             }
             Card::BuiltIn(..) => {
                 let mut def = authoring::new_symbol();
                 def.name = format!("{}_custom", card.name());
-                self.library.editor.draft = Some(Draft::Symbol(def));
+                self.library.editor.draft = Some(Draft::symbol(def));
                 self.library.editor.notice = Some(t!("libws.edit.built_in_note"));
+            }
+            Card::Record(id) => {
+                if let Some(part) = self.project_part_record(*id)
+                    && let Some(sym) = self
+                        .project
+                        .library
+                        .symbols
+                        .iter()
+                        .find(|s| s.name == part.symbol)
+                {
+                    self.library.editor.draft = Some(Draft::symbol(sym.clone()));
+                }
             }
         }
     }
@@ -68,9 +80,9 @@ impl App {
             .library_showing()
             .and_then(|card| self.dock_card_footprint(&card));
         match found {
-            Some(def) => self.library.editor.draft = Some(Draft::Footprint(def)),
+            Some(def) => self.library.editor.draft = Some(Draft::footprint(def)),
             None => {
-                self.library.editor.draft = Some(Draft::Footprint(authoring::new_footprint()));
+                self.library.editor.draft = Some(Draft::footprint(authoring::new_footprint()));
                 self.library.editor.notice = Some(t!("libws.edit.no_footprint_note"));
             }
         }
@@ -89,7 +101,7 @@ impl App {
                     .and_then(|v| v.get("definition").cloned())
                     .and_then(|d| serde_json::from_value::<SymbolDefinition>(d).ok())
                 {
-                    Some(def) => self.library.editor.draft = Some(Draft::Symbol(def)),
+                    Some(def) => self.library.editor.draft = Some(Draft::symbol(def)),
                     None => self.message = t!("libws.edit.read_failed"),
                 }
             }

@@ -58,6 +58,35 @@ fn build(pages: &[(&str, (u32, u32))], rotate: u32) -> Vec<u8> {
     out
 }
 
+/// A PDF with one page of plain lines per entry of `pages`, for a made-up datasheet.
+///
+/// # Rules
+/// - Only printable ASCII is drawn; anything else becomes a question mark.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub fn text_pages(pages: &[String]) -> Vec<u8> {
+    let contents: Vec<String> = pages
+        .iter()
+        .map(|page| {
+            let lines = page.lines().map(|line| {
+                let mut shown = String::new();
+                for c in line.chars() {
+                    match c {
+                        '(' | ')' | '\\' => shown.extend(['\\', c]),
+                        ' '..='~' => shown.push(c),
+                        _ => shown.push('?'),
+                    }
+                }
+                format!("({shown}) Tj T*")
+            });
+            let body = lines.collect::<Vec<_>>().join("\n");
+            format!("BT /F2 11 Tf 14 TL 54 740 Td\n{body}\nET")
+        })
+        .collect();
+    let sized: Vec<(&str, (u32, u32))> =
+        contents.iter().map(|c| (c.as_str(), (612, 792))).collect();
+    build(&sized, 0)
+}
+
 /// All fixtures used by unit tests and UI stories.
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn all() -> Vec<Fixture> {

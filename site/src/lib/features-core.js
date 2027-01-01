@@ -44,6 +44,10 @@ export function featureId(entry) {
 }
 const BANNED = /\b(kicad|altium|eagle|easyeda|orcad|allegro|librepcb|diptrace|proteus|autodesk|fusion 360)\b/i;
 
+/** Summary wording that claims the browser build can change the design. */
+const DESIGN_CHANGE_CLAIM =
+  /\b(change\s+(the|your)\s+design|edit\s+(the|your)\s+board)\b/i;
+
 /** All Rust source text under crates/ and apps/, or null outside a full checkout. */
 function rustSource(repoRoot) {
   if (!repoRoot || !existsSync(join(repoRoot, 'Cargo.toml'))) return null;
@@ -95,11 +99,9 @@ export function parseFeatures(text, opts = {}) {
     if (e.key) keyCount[e.area] = (keyCount[e.area] ?? 0) + 1;
     if (BANNED.test(`${e.name} ${e.summary}`)) problems.push(`${where}: names another tool`);
     if (typeof e.summary === 'string' && /[–—]/.test(e.summary)) problems.push(`${where}: dash in summary`);
-    if (
-      e.status === 'browser' &&
-      typeof e.summary === 'string' &&
-      /\bchange the design\b/i.test(e.summary)
-    ) {
+    if (e.status === 'browser' && typeof e.summary === 'string' && DESIGN_CHANGE_CLAIM.test(e.summary)) {
+      // Accepts test: evidence when the name contains _in_the_browser and add_, change_, or design.
+      // It does not read the test body; a misnamed test could satisfy this gate.
       const browserStory = (e.evidence ?? []).some(
         (ev) =>
           String(ev).startsWith('test:') &&
@@ -111,6 +113,10 @@ export function parseFeatures(text, opts = {}) {
           `${where}: status browser but summary claims design changes without a browser story`,
         );
       }
+    }
+    const issues = Array.isArray(e?.issues) ? e.issues : [];
+    if (issues.length === 0) {
+      problems.push(`${where}: no issues listed`);
     }
     if (!Array.isArray(e.evidence) || e.evidence.length === 0) {
       problems.push(`${where}: no evidence`);

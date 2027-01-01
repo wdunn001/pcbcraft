@@ -16,6 +16,11 @@ mod backdrill;
 pub use backdrill::{BACKDRILL_MAX_MM, BackDrill, BackDrillFrom};
 mod probe;
 pub use probe::{MAX_PROBE_LABEL, MAX_PROBE_VOLTS, MAX_PROBES, Probe, ProbeExpect, plain_volts};
+mod test_point;
+pub use test_point::{
+    EXPECTED_READING_FIELD, component_is_test_point, is_test_point_kind,
+    parse_expected_reading_volts,
+};
 mod compliance;
 mod compliance_list;
 mod component_kind;
@@ -57,6 +62,7 @@ mod assumption;
 mod package_def;
 mod panel;
 mod placement_machine;
+pub mod regulator;
 mod sheet_instances;
 mod sourcing;
 mod track_shape;
@@ -120,6 +126,7 @@ pub use panel::{
     panel_layout, panel_layout_from_grid, panel_layout_with_settings,
 };
 pub use placement_machine::*;
+pub use regulator::*;
 pub use sheet_instances::{
     MAX_INSTANCE_NAME, MAX_REFERENCE_OFFSET, MAX_SHEET_INSTANCES, SheetInstance, allocate_id,
     collapse_instance, expand_instance, reference_with_offset, validate_sheet_instances,
@@ -191,10 +198,12 @@ pub const MAX_PRESERVED_PROJECT_BYTES: usize = 8 * 1024 * 1024;
 /// Zone pour computation and keepout helpers for copper fills.
 pub mod fill;
 pub mod firmware_design;
+pub mod keepout;
 /// Re-exports used by rules and export when computing or inspecting zone pour.
 pub use fill::{
     KeepoutHit, KeepoutKind, ZoneFill, keepout_hits, layer_obstacles, zone_fill, zone_fills,
 };
+pub use keepout::{KeepoutShape, keepout_shapes, keepout_to_footprint};
 use pcbcraft_geom::{Point, point_segment, polygon_boundary_distance, positive};
 use pcbcraft_library::PadShape;
 use serde::de::{self, Visitor};
@@ -608,6 +617,17 @@ impl Component {
         !self
             .field(BOM_EXCLUDE_FIELD)
             .is_some_and(|v| v.eq_ignore_ascii_case("yes"))
+    }
+    /// True when a `DNP` or `exclude from bom` property marks the part left off assembly.
+    pub fn field_marks_left_off(&self) -> bool {
+        self.fields.iter().any(|f| {
+            let name = f.key.to_lowercase();
+            (name == "dnp" || name == "exclude from bom")
+                && matches!(
+                    f.value.trim().to_lowercase().as_str(),
+                    "yes" | "y" | "true" | "x" | "dnp" | "1"
+                )
+        })
     }
     /// True when the part is included in placement exports (variants may still omit it).
     pub fn in_placement(&self) -> bool {
@@ -1552,7 +1572,7 @@ pub struct PadDrill {
 /// One copper or mechanical pad on a placed footprint.
 ///
 /// # Rules
-/// - Plated pads need a unique number, a valid offset and a positive diameter.
+/// - Plated pads need a number (several pads of one pin repeat it), a valid offset and a positive diameter.
 /// - Unplated pads may have an empty number and a zero diameter, and carry no net.
 /// - When `geometry` is set, its number and position must match this pad.
 ///
@@ -1560,7 +1580,7 @@ pub struct PadDrill {
 /// - crates/library/src/lib.rs
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Pad {
-    /// Pad number. Unique on the footprint when it is not empty.
+    /// Pad number: the pin it belongs to. Several pads may share one number.
     pub number: String,
     /// Pad centre in footprint-local millimetres.
     pub offset: Point,
@@ -1973,7 +1993,39 @@ impl Footprint {
         }
         points
     }
-    /// World position of the pad with this number, if the footprint defines it.
+    /// Every pad of one pin. A footprint may repeat a number (a split ground
+    /// pad, a connector shield); those pads are one pin and share its net.
+    pub fn pads_numbered<'a>(&'a self, number: &'a str) -> impl Iterator<Item = &'a Pad> {
+        self.pads.iter().filter(move |p| p.number == number)
+    }
+    /// The pad of this number whose centre is nearest to the board point `at`.
+    pub fn pad_nearest(&self, number: &str, at: Point) -> Option<&Pad> {
+        self.pads
+            .iter()
+            .filter(|p| p.number == number)
+            .min_by(|a, b| {
+                let gap = |p: &Pad| self.pad_world_position(p).distance(at);
+                gap(a).total_cmp(&gap(b))
+            })
+    }
+    /// How many pads before `index` carry the same number. It pairs a placed
+    /// pad with its library pad, since both lists keep the footprint's order.
+    pub fn pad_ordinal(&self, index: usize) -> usize {
+        let Some(number) = self.pads.get(index).map(|p| &p.number) else {
+            return 0;
+        };
+        self.pads
+            .iter()
+            .take(index)
+            .filter(|p| &p.number == number)
+            .count()
+    }
+    /// World position of the first pad with this number, if the footprint
+    /// defines it.
+    ///
+    /// # Do not
+    /// - Use it to find the pad being drawn, exported or checked; a number may
+    ///   repeat, so take [`Footprint::pad_world_position`] of that pad.
     pub fn pad_position(&self, number: &str) -> Option<Point> {
         self.pads
             .iter()
@@ -3008,6 +3060,40 @@ impl Project {
             }
         }
         Ok(())
+    }
+
+    /// Turns legacy `fab_drawing` records at `board.pdf` into `package` records
+    /// when their job still lists the `pdf` export kind.
+    ///
+    /// # Rules
+    /// - Only records linked to a job that names `pdf` change; edited paths on
+    ///   other kinds are untouched.
+    /// - A record whose path was edited away from `board.pdf` stays `fab_drawing`
+    ///   and does not stand in for `pdf`.
+    ///
+    /// # Dependencies
+    /// - `crates/io/src/generate.rs` `migrate_loaded_project` calls this on load.
+    ///
+    /// # Do not
+    /// - Rewrite records the user attached to a `fab_drawing` job kind alone.
+    pub fn migrate_legacy_pdf_fab_drawing_artifacts(&mut self) {
+        let pdf_jobs: std::collections::HashSet<String> = self
+            .output_jobs
+            .iter()
+            .filter(|job| job.kinds.iter().any(|kind| kind == "pdf"))
+            .map(|job| job.name.clone())
+            .collect();
+        for art in &mut self.artifacts {
+            if art.kind != "fab_drawing" || art.path != "board.pdf" {
+                continue;
+            }
+            let Some(job) = art.job.as_deref() else {
+                continue;
+            };
+            if pdf_jobs.contains(job) {
+                art.kind = "package".into();
+            }
+        }
     }
 }
 /// A net tie: two touching round pads that bridge exactly two nets at one
@@ -4320,7 +4406,9 @@ impl ObjectGroup {
 /// chosen set of components is marked do not populate.
 ///
 /// # Rules
-/// - `omitted_parts` keys must appear in `dnp` and pass `OmittedPartRecord::valid`.
+/// - Each `omitted_parts` record must pass `OmittedPartRecord::valid`.
+/// - Keys are checked against components when the project validates.
+/// - `Project::prune_variant_component_refs` drops stale or dangling entries.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Variant {
     /// Variant name, unique within the project.
@@ -4341,6 +4429,10 @@ pub struct Variant {
     pub footprints: Vec<FootprintOverride>,
 }
 impl Variant {
+    /// True when this build leaves the component unpopulated (variant list or part property).
+    pub fn leaves_component_off(&self, component: &Component) -> bool {
+        self.dnp.contains(&component.id) || component.field_marks_left_off()
+    }
     fn valid(&self) -> bool {
         !self.name.trim().is_empty()
             && self.name.len() <= 64
@@ -4350,7 +4442,7 @@ impl Variant {
             && self
                 .omitted_parts
                 .iter()
-                .all(|(id, rec)| self.dnp.contains(id) && rec.valid())
+                .all(|(id, rec)| *id != 0 && rec.valid())
             && self.footprints.len() <= 512
             && self.footprints.iter().all(|o| {
                 !o.footprint.trim().is_empty() && o.footprint.len() <= 128 && o.component != 0
@@ -4876,6 +4968,14 @@ pub struct Project {
         skip_serializing_if = "is_default_stitch_mm"
     )]
     pub stitch_distance_mm: f64,
+    /// How close a ground pad or via must sit to a test point for the
+    /// `testpoint_ground` check, in millimetres. The default of 2 mm stays out of the saved file
+    /// until it is changed.
+    #[serde(
+        default = "default_testpoint_ground_distance_mm",
+        skip_serializing_if = "is_default_testpoint_ground_mm"
+    )]
+    pub testpoint_ground_distance_mm: f64,
     /// How many trace widths apart (edge to edge) two parallel tracks must be for the
     /// `parallel_crosstalk` check to leave them alone, 1 to 10. The default of 3 stays out of
     /// the saved file until it is changed.
@@ -4983,6 +5083,14 @@ fn default_stitch_distance_mm() -> f64 {
 
 fn is_default_stitch_mm(v: &f64) -> bool {
     v.is_finite() && (*v - default_stitch_distance_mm()).abs() < 1e-9
+}
+
+fn default_testpoint_ground_distance_mm() -> f64 {
+    2.0
+}
+
+fn is_default_testpoint_ground_mm(v: &f64) -> bool {
+    v.is_finite() && (*v - default_testpoint_ground_distance_mm()).abs() < 1e-9
 }
 
 fn default_crosstalk_gap_widths() -> f64 {
@@ -5295,6 +5403,7 @@ impl Default for Project {
             constraints: vec![],
             esd_max_distance_mm: default_esd_max_distance_mm(),
             stitch_distance_mm: default_stitch_distance_mm(),
+            testpoint_ground_distance_mm: default_testpoint_ground_distance_mm(),
             crosstalk_gap_widths: default_crosstalk_gap_widths(),
             crosstalk_edge_fraction: default_crosstalk_edge_fraction(),
             rule_severity: Default::default(),
@@ -5752,16 +5861,16 @@ impl Project {
         }
     }
     /// Height and relative permittivity of the dielectric next to a copper
-    /// row, for impedance estimates. Looks at the rows directly above and
-    /// below, takes the thinner one that carries a permittivity, and returns
-    /// `None` when neither does so callers fall back to `Board.er`.
+    /// row, for impedance estimates. Looks at the dielectric rows directly above
+    /// and below and takes the thinner one. A row with no permittivity of its
+    /// own uses `Board.er`. Returns `None` when neither row has a thickness.
     pub fn dielectric_beside(&self, copper_name: &str) -> Option<(f64, f64)> {
         let rows = &self.board.layer_records;
         let i = rows.iter().position(|r| r.name == copper_name)?;
         let neighbour = |j: Option<usize>| {
             let r = rows.get(j?)?;
             (r.is_dielectric() && r.thickness > 0.0).then_some(())?;
-            Some((r.thickness, r.dk()?))
+            Some((r.thickness, r.dk().unwrap_or(self.board.er)))
         };
         let above = neighbour(i.checked_sub(1));
         let below = neighbour(i.checked_add(1));
@@ -5867,12 +5976,39 @@ impl Project {
                 .iter()
                 .any(|f| f.id == id && f.locked.unwrap_or(false))
     }
-    /// Drop group members and lock entries whose object was deleted, and
-    /// dissolve groups left with fewer than two members. Runs after every
-    /// engine command so deletes never leave dangling ids.
+    /// Drop variant DNP lists, omitted-part notes and footprint swaps that no
+    /// longer name a component, and notes on parts this build still populates.
+    pub fn prune_variant_component_refs(&mut self) {
+        let component_ids: BTreeSet<Id> = self.components.iter().map(|c| c.id).collect();
+        for variant in &mut self.variants {
+            variant.dnp.retain(|id| component_ids.contains(id));
+            variant
+                .footprints
+                .retain(|row| component_ids.contains(&row.component));
+            let drop_note: Vec<Id> = variant
+                .omitted_parts
+                .keys()
+                .filter(|id| {
+                    self.components
+                        .iter()
+                        .find(|c| c.id == **id)
+                        .is_none_or(|c| !variant.leaves_component_off(c))
+                })
+                .copied()
+                .collect();
+            for id in drop_note {
+                variant.omitted_parts.remove(&id);
+            }
+        }
+    }
+    /// Drop group members and lock entries whose object was deleted, dissolve
+    /// groups left with fewer than two members, and prune variant refs for
+    /// deleted components. Runs after every engine command so deletes never
+    /// leave dangling ids.
     pub fn prune_object_refs(&mut self) {
         self.prune_probes();
         self.prune_assumptions();
+        self.prune_variant_component_refs();
         if self.object_groups.is_empty()
             && self.locked_objects.is_empty()
             && self.constraints.is_empty()
@@ -6842,6 +6978,12 @@ impl Project {
         {
             return Err("stitching distance must be 0.1 to 50 mm".into());
         }
+        if !self.testpoint_ground_distance_mm.is_finite()
+            || self.testpoint_ground_distance_mm < 0.1
+            || self.testpoint_ground_distance_mm > 50.0
+        {
+            return Err("test point ground distance must be 0.1 to 50 mm".into());
+        }
         if !(1.0..=10.0).contains(&self.crosstalk_gap_widths) {
             return Err("crosstalk gap must be 1 to 10 trace widths".into());
         }
@@ -7354,6 +7496,14 @@ impl Project {
                         .into(),
                 );
             }
+            for id in v.omitted_parts.keys() {
+                let Some(c) = self.components.iter().find(|c| c.id == *id) else {
+                    return Err("omitted part notes name an unknown component".into());
+                };
+                if !v.leaves_component_off(c) {
+                    return Err("omitted part notes belong on parts this build leaves off".into());
+                }
+            }
         }
         if self.pin_matrix.len() > 78 {
             return Err("pin matrix overrides cover at most 78 cells".into());
@@ -7537,14 +7687,14 @@ impl Project {
                 }
             }
             // A part may have no pins at all (hardware, a label-only BOM line).
-            if c.pins.len() > 256 {
+            if c.pins.len() > MAX_COMPONENT_PINS {
                 return Err("invalid pin count".into());
             }
             let mut numbers = BTreeSet::new();
             for p in &c.pins {
                 if p.number.is_empty()
                     || p.number.len() > 16
-                    || p.name.len() > 64
+                    || p.name.len() > MAX_PIN_NAME_BYTES
                     || !numbers.insert(&p.number)
                     || !p.offset.valid()
                     || p.direction
@@ -7844,7 +7994,6 @@ impl Project {
             {
                 return Err("invalid footprint".into());
             }
-            let mut numbers = BTreeSet::new();
             if let Some(library) = self
                 .component(f.component)
                 .and_then(|c| c.library_footprint.as_ref())
@@ -7887,10 +8036,7 @@ impl Project {
                     {
                         return Err("invalid pad or stale pad net; sync the PCB".into());
                     }
-                    if !p.number.is_empty() && !numbers.insert(&p.number) {
-                        return Err("invalid pad or stale pad net; sync the PCB".into());
-                    }
-                } else if !numbers.insert(&p.number)
+                } else if p.number.is_empty()
                     || !p.offset.valid()
                     || !positive(p.diameter)
                     || p.net.is_some_and(|n| !nets.contains(&n))
@@ -8075,6 +8221,11 @@ pub fn symbol_units(def: &pcbcraft_library::SymbolDefinition) -> Result<BTreeSet
     Ok(units)
 }
 
+/// Most pins one placed part may have.
+pub const MAX_COMPONENT_PINS: usize = 256;
+/// Longest pin name of a placed part. Microcontroller pins list every function they can take.
+pub const MAX_PIN_NAME_BYTES: usize = 256;
+
 /// Builds one schematic [`Pin`] row per distinct physical number, storing extra unit
 /// copies in [`Pin::appearances`].
 pub fn collapse_symbol_pins(
@@ -8125,8 +8276,16 @@ pub fn collapse_symbol_pins(
             });
         }
     }
-    if pins.len() > 64 {
-        return Err("symbol placement supports at most 64 distinct physical pin numbers".into());
+    if pins.len() > MAX_COMPONENT_PINS {
+        return Err(format!(
+            "symbol placement supports at most {MAX_COMPONENT_PINS} distinct physical pin numbers"
+        ));
+    }
+    if let Some(long) = pins.iter().find(|p| p.name.len() > MAX_PIN_NAME_BYTES) {
+        return Err(format!(
+            "the name of pin {} is longer than {MAX_PIN_NAME_BYTES} bytes",
+            long.number
+        ));
     }
     Ok(pins)
 }
@@ -8267,11 +8426,10 @@ pub fn validate_footprint_support(
     }) {
         return Err("footprint copper graphics require conductive geometry support; use numbered pads instead".into());
     }
-    let mut numbers = BTreeSet::new();
     for p in &definition.pads {
         if p.pad_type == "unplated" {
             if matches!(p.shape_kind(), PadShape::Unsupported) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+                return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
             }
             if p.layers
                 .iter()
@@ -8287,10 +8445,7 @@ pub fn validate_footprint_support(
             }
             let copper_present = p.size.x > 1e-9 && p.size.y > 1e-9;
             if copper_present && !drill_inside_pad(p) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
-            }
-            if !p.number.is_empty() && !numbers.insert(&p.number) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+                return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
             }
             continue;
         }
@@ -8317,9 +8472,8 @@ pub fn validate_footprint_support(
             || !copper_ok
             || !drill_ok
             || p.number.is_empty()
-            || !numbers.insert(&p.number)
         {
-            return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+            return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
         }
     }
     if definition.pads.is_empty() || definition.pads.len() > MAX_SUPPORTED_FOOTPRINT_PADS {
@@ -8439,6 +8593,24 @@ mod esd_settings_tests {
         let p = Project::default();
         assert!((p.esd_max_distance_mm - 10.0).abs() < 1e-9);
         p.validate()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod testpoint_ground_settings_tests {
+    use super::*;
+
+    #[test]
+    fn testpoint_ground_distance_defaults_to_two_millimetres() -> Result<(), String> {
+        let p = Project::default();
+        assert!((p.testpoint_ground_distance_mm - 2.0).abs() < 1e-9);
+        p.validate()?;
+        let text = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+        assert!(
+            !text.contains("testpoint_ground_distance_mm"),
+            "the default is not written to the saved file"
+        );
         Ok(())
     }
 }
@@ -8607,6 +8779,58 @@ mod artifact_tests {
         project.validate()?;
         Ok(())
     }
+
+    #[test]
+    fn migrate_legacy_pdf_fab_drawing_record_becomes_package() -> Result<(), String> {
+        let mut project = Project::default();
+        project.output_jobs.push(OutputJob {
+            name: "look".into(),
+            kinds: vec!["pdf".into()],
+        });
+        project.artifacts.push(Artifact {
+            id: 1,
+            name: "look".into(),
+            kind: "fab_drawing".into(),
+            layers: vec![],
+            settings: serde_json::Value::Object(Default::default()),
+            machine: None,
+            path: "board.pdf".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: Some("look".into()),
+        });
+        project.migrate_legacy_pdf_fab_drawing_artifacts();
+        assert_eq!(project.artifacts[0].kind, "package");
+        project.validate()?;
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_legacy_pdf_fab_drawing_skips_unlinked_and_other_jobs() -> Result<(), String> {
+        let mut project = Project::default();
+        project.output_jobs.push(OutputJob {
+            name: "drawings".into(),
+            kinds: vec!["fab_drawing".into()],
+        });
+        project.artifacts.push(Artifact {
+            id: 1,
+            name: "fab".into(),
+            kind: "fab_drawing".into(),
+            layers: vec![],
+            settings: serde_json::Value::Object(Default::default()),
+            machine: None,
+            path: "board.pdf".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: Some("drawings".into()),
+        });
+        project.migrate_legacy_pdf_fab_drawing_artifacts();
+        assert_eq!(project.artifacts[0].kind, "fab_drawing");
+        project.artifacts[0].job = None;
+        project.migrate_legacy_pdf_fab_drawing_artifacts();
+        assert_eq!(project.artifacts[0].kind, "fab_drawing");
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -8687,6 +8911,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],
@@ -8852,6 +9077,49 @@ mod drill_tests {
             unsupported: vec![],
             retained: vec![],
         }
+    }
+
+    #[test]
+    fn a_large_chip_with_long_pin_names_is_placed_and_a_larger_one_is_refused() -> Result<(), String>
+    {
+        let chip = |count: usize, name: usize| pcbcraft_library::SymbolDefinition {
+            name: "CHIP".into(),
+            reference: "U".into(),
+            pins: (1..=count)
+                .map(|n| pcbcraft_library::SymbolPin {
+                    number: n.to_string(),
+                    name: "F".repeat(name),
+                    position: Point::new(0.0, n as f64 * 2.54),
+                    angle: 0.0,
+                    length: 2.54,
+                    electrical_type: "bidirectional".into(),
+                    unit: 1,
+                    body_style: 1,
+                    graphical_style: "line".into(),
+                    visible: true,
+                })
+                .collect(),
+            value: String::new(),
+            description: String::new(),
+            keywords: String::new(),
+            footprint: String::new(),
+            set: String::new(),
+            graphics: Vec::new(),
+            extends: None,
+            raw_source: String::new(),
+            unsupported: Vec::new(),
+            retained: Vec::new(),
+        };
+        assert_eq!(collapse_symbol_pins(&chip(144, 90))?.len(), 144);
+        assert_eq!(
+            collapse_symbol_pins(&chip(MAX_COMPONENT_PINS, MAX_PIN_NAME_BYTES))?.len(),
+            MAX_COMPONENT_PINS
+        );
+        let many = collapse_symbol_pins(&chip(MAX_COMPONENT_PINS + 1, 4));
+        assert!(many.is_err_and(|e| e.contains("at most 256")));
+        let long = collapse_symbol_pins(&chip(2, MAX_PIN_NAME_BYTES + 1));
+        assert!(long.is_err_and(|e| e.contains("name of pin 1")));
+        Ok(())
     }
 
     #[test]
@@ -9463,6 +9731,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],
@@ -9503,6 +9772,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],

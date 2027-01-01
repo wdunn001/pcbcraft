@@ -15,6 +15,7 @@
 //! - xtask/src/guide_check.rs
 //! - xtask/src/tooltips.rs
 //! - xtask/src/status_data.rs
+//! - xtask/src/status_refresh_doc.rs
 //! - xtask/src/status_git.rs
 //! - xtask/src/i18n.rs
 //! - xtask/src/a11y.rs
@@ -32,6 +33,7 @@ mod ci_select;
 mod commands;
 mod coverage;
 mod doc_check;
+mod doc_cosim_interface;
 mod doc_cosim_protocol;
 mod doc_hitl_serial_usb;
 mod doc_issue_refs;
@@ -41,10 +43,12 @@ mod guide_check;
 mod guide_reference;
 mod i18n;
 mod lint;
+mod package_helpers;
 mod packaging_id;
 mod release_signing;
 mod status_data;
 mod status_git;
+mod status_refresh_doc;
 mod status_schema;
 mod test_partition;
 mod test_standards;
@@ -88,7 +92,7 @@ pub(crate) const USAGE: &str = "usage: cargo xtask <command>
   changelog    [--version X] print the unreleased change files as a changelog section, or archive them
   showcase     regenerate the sample projects in examples/ from engine commands
   test-standards [--bless] test hygiene ratchet over crates/ and apps/ against ci/test-standards-baseline.txt
-  screenshots  [--out DIR] [--bin PATH] [--sheet PAGE] capture the desktop UI views as PNG files
+  screenshots  [--out DIR] [--bin PATH] [--window] [--sheet PAGE] run the shot catalog (default) or window smoke captures
   board3d-bench  run the six-hundred-part 3D render regression test
   status-data  [--refresh] [--no-network] [--check FILE] write site/src/data/status.json from the cached tracker snapshot
 ";
@@ -110,8 +114,15 @@ const REQUIRED_DENY: [&str; 6] = [
 /// Window size of every capture. The site crops are cut from this size.
 const CAPTURE_SIZE: &str = "1920x1240";
 
-/// Desktop views captured for review and for the site: (file stem, extra app arguments).
-/// The stems are what `site/scripts/make-screens.mjs` and `site/scripts/make-guide.mjs` read.
+/// Legacy window captures for `--window` smoke tests (stems match the first catalog entries).
+const WINDOW_SMOKE: [(&str, &[&str]); 3] = [
+    ("schematic", &["--sample", "--tab", "schematic"]),
+    ("layout", &["--sample", "--tab", "pcb"]),
+    ("files", &["--sample", "--tab", "files"]),
+];
+
+/// Legacy full capture list kept for tests until every stem lives in `docs/shots/catalog.toml`.
+#[cfg(test)]
 const VIEWS: [(&str, &[&str]); 24] = [
     ("schematic", &["--sample", "--tab", "schematic"]),
     (
@@ -357,13 +368,22 @@ fn test(without_stories: bool) -> Result<(), String> {
     // Exports stamp the creation time to the second, so tests that compare two
     // exports fail when the clock ticks between them. A fixed source date, the
     // standard reproducible-build setting, makes every test run see one time.
-    let pinned = [SOURCE_DATE];
+    let programs = if without_stories {
+        None
+    } else {
+        Some(build_story_programs()?)
+    };
+    let mut pinned = vec![SOURCE_DATE];
+    if let Some(programs) = &programs {
+        pinned.push((STORY_PROGRAMS, programs.as_str()));
+    }
     // Only CI passes a plan; `cargo xtask test` without the flag runs everything.
-    let plan = if without_stories {
+    let mut plan = if without_stories {
         ci_plan()?
     } else {
         ci_select::Plan::full("local run")
     };
+    plan.strip_standalone_packages();
     if has_cargo_subcommand("nextest") {
         let filter = test_partition::unit_filter(&plan);
         let mut args = vec![
@@ -388,13 +408,9 @@ fn test(without_stories: bool) -> Result<(), String> {
         if plan.full {
             doc.push("--workspace");
         } else {
+            let metadata = workspace_metadata()?;
             for package in &plan.packages {
-                if root()?
-                    .join("crates")
-                    .join(package.trim_start_matches("pcbcraft-"))
-                    .join("src/lib.rs")
-                    .is_file()
-                {
+                if package_has_lib_target(&metadata, package) {
                     doc.extend(["-p", package]);
                 }
             }
@@ -405,7 +421,9 @@ fn test(without_stories: bool) -> Result<(), String> {
     } else {
         run_env("cargo", &["test", "--workspace", "--locked"], &pinned)?
     }
-    shots_tests()?;
+    if plan.runs_shots_harness() {
+        shots_tests()?;
+    }
     datasheet_spike()
 }
 
@@ -426,9 +444,8 @@ fn shots_tests() -> Result<(), String> {
             "shots",
             "--",
             "--test-threads=1",
-            // The module paths, so every harness test runs whatever its name starts with.
+            "shots::",
             "shots::tests::",
-            // The user guide against the app (docs/shots/guide.scenes).
             "shots::docs::",
             "shots::swatch_page::",
         ],
@@ -440,7 +457,10 @@ fn shots_tests() -> Result<(), String> {
 fn ci_plan() -> Result<ci_select::Plan, String> {
     match std::env::var("PCB_CI_PLAN") {
         Ok(text) if !text.trim().is_empty() => {
-            serde_json::from_str(&text).map_err(|e| format!("PCB_CI_PLAN: {e}"))
+            let mut plan: ci_select::Plan =
+                serde_json::from_str(&text).map_err(|e| format!("PCB_CI_PLAN: {e}"))?;
+            plan.strip_standalone_packages();
+            Ok(plan)
         }
         _ => Ok(ci_select::Plan::full("no plan given")),
     }
@@ -488,6 +508,8 @@ fn ci_select_run(args: &[String]) -> Result<(), String> {
             baseline.as_deref(),
         )
     };
+    let mut plan = plan;
+    plan.strip_standalone_packages();
     let text = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
     println!("{text}");
     if let Some(path) = std::env::var_os("GITHUB_OUTPUT") {
@@ -586,6 +608,39 @@ fn e2e(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Names the folder [`build_story_programs`] filled, for the story that starts them.
+const STORY_PROGRAMS: &str = "PCBCRAFT_STORY_PROGRAMS";
+
+/// Builds the two programs the coding agent story starts and returns their folder.
+///
+/// # Rules
+/// - Every run that includes the assistant stories calls this first and passes the folder
+///   on as [`STORY_PROGRAMS`]. `cargo test` builds no program of another package.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/e2e/assistant.rs
+pub(crate) fn build_story_programs() -> Result<String, String> {
+    // Both programs are named: `--bin` filters over all the selected packages.
+    cargo(&[
+        "build",
+        "--locked",
+        "-p",
+        "pcbcraft-cli",
+        "-p",
+        "pcbcraft-ui-egui",
+        "--bin",
+        "pcbcraft-cli",
+        "--bin",
+        "acp_test_agent",
+    ])?;
+    let root = root()?;
+    let target = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) => root.join(dir),
+        None => root.join("target"),
+    };
+    Ok(target.join("debug").to_string_lossy().into_owned())
+}
+
 /// Runs the stories of the plan, or the `k/n` part of them.
 fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), String> {
     let dir = root()?.join("target").join("e2e");
@@ -596,7 +651,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
     let _ = std::fs::remove_file(&walk);
     let touch_log = touch.to_string_lossy();
     let walk_log = walk.to_string_lossy();
-    let envs = [
+    let mut envs = vec![
         SOURCE_DATE,
         ("PCBCRAFT_E2E_TOUCH_LOG", &*touch_log),
         ("PCBCRAFT_E2E_WALK_LOG", &*walk_log),
@@ -605,6 +660,17 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
         println!("e2e: this change needs no story");
         return Ok(());
     };
+    let programs = if ["assistant", "assistant_agents"]
+        .iter()
+        .any(|module| test_partition::runs_story_module(plan, module))
+    {
+        Some(build_story_programs()?)
+    } else {
+        None
+    };
+    if let Some(programs) = &programs {
+        envs.push((STORY_PROGRAMS, programs.as_str()));
+    }
     if !has_cargo_subcommand("nextest") {
         if shard.is_some() {
             return Err("--shard needs cargo-nextest".into());
@@ -620,6 +686,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
                 "a_newcomer_",
                 "e2e_audit_walk",
                 "the_ui_suite_leaves_the_real_configuration_folder_untouched",
+                "the_library_stories_leave_the_real_configuration_folder_untouched",
             ],
             &envs,
         );
@@ -868,6 +935,35 @@ fn deny() -> Result<(), String> {
     cargo(&["deny", "--workspace", "--all-features", "check"])
 }
 
+/// True when the named workspace package has a library target (doctests apply).
+fn package_has_lib_target(metadata: &serde_json::Value, package: &str) -> bool {
+    let Some(packages) = metadata
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return false;
+    };
+    let Some(entry) = packages
+        .iter()
+        .find(|p| p.get("name").and_then(serde_json::Value::as_str) == Some(package))
+    else {
+        return false;
+    };
+    entry
+        .get("targets")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|target| {
+            target
+                .get("kind")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|kind| kind.as_str() == Some("lib"))
+        })
+}
+
 /// Reads `cargo metadata` for the workspace without dependencies.
 fn workspace_metadata() -> Result<serde_json::Value, String> {
     let output = Command::new("cargo")
@@ -1109,11 +1205,10 @@ fn view_capture_args(view_args: &[&str], sheet: Option<&str>) -> Vec<String> {
     out
 }
 
-/// Run the desktop app once per view with `--capture`. Needs a display; in CI
-/// this runs under Xvfb with Mesa's software Vulkan driver.
+/// Capture UI shots: headless catalog runner by default; `--window` keeps a
+/// short real-window smoke path that needs a display (Xvfb in CI).
 fn screenshots(args: &[String]) -> Result<(), String> {
     let root = root()?;
-    let sheet = option_value(args, "--sheet");
     let out = option_value(args, "--out")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target").join("screenshots"));
@@ -1122,6 +1217,28 @@ fn screenshots(args: &[String]) -> Result<(), String> {
     } else {
         root.join(out)
     };
+    if !args.iter().any(|a| a == "--window") {
+        cargo(&["build", "--locked", "-p", "pcbcraft", "--features", "shots"])?;
+        let target = std::env::var("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| root.join("target"));
+        let bin = option_value(args, "--bin")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| target.join("debug").join("pcbcraft"));
+        let out_arg = out.to_string_lossy().into_owned();
+        println!("+ {} --shot-run --out {}", bin.display(), out_arg);
+        let status = Command::new(&bin)
+            .args(["--shot-run", "--out", &out_arg])
+            .current_dir(&root)
+            .env("WGPU_BACKEND", "vulkan")
+            .status()
+            .map_err(|e| format!("{}: {e}", bin.display()))?;
+        if status.success() {
+            return Ok(());
+        }
+        return Err(format!("shot-run exited with {status}"));
+    }
+    let sheet = option_value(args, "--sheet");
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let bin = match option_value(args, "--bin") {
         Some(bin) => PathBuf::from(bin),
@@ -1134,7 +1251,7 @@ fn screenshots(args: &[String]) -> Result<(), String> {
         }
     };
     let mut failed = Vec::new();
-    for (stem, view_args) in VIEWS {
+    for (stem, view_args) in WINDOW_SMOKE {
         let png = out.join(format!("{stem}.png"));
         let _ = std::fs::remove_file(&png);
         let png_arg = png.to_string_lossy().into_owned();
@@ -1265,6 +1382,7 @@ fn lint_stage(args: &[String]) -> Result<(), String> {
         lint::timed("conflict-markers", || lint::conflict_markers(&root)),
         lint::timed("workflows", || lint::workflows(&root)),
         lint::timed("release-signing", || release_signing::run(&root)),
+        lint::timed("status-refresh-doc", || status_refresh_doc::run(&root)),
         lint::timed("ci-contract", || ci_contract::check(&root)),
         lint::timed("releasing-guide", || lint::releasing_guide(&root)),
         lint::timed("fmt", fmt),
@@ -1427,9 +1545,11 @@ fn strings(mode: Option<&str>) -> Result<(), String> {
         }
         Some("check") => {
             let root = root()?;
+            let english_path = root.join("crates/text/strings/en.json");
+            let english_json = std::fs::read_to_string(&english_path).map_err(|e| e.to_string())?;
             let strings_dir = root.join("crates/text/strings");
             let ui_src = root.join("crates/ui-egui/src");
-            let count = check_strings_with(ENGLISH, &strings_dir, &ui_src)?;
+            let count = check_strings_with(&english_json, &strings_dir, &ui_src)?;
             println!("strings check: {count} keys, catalog clean");
             Ok(())
         }
@@ -1449,6 +1569,9 @@ fn extract_english_lines(english_json: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Compare locale files and `t!("…")` uses in ui-egui against one English catalog
+/// snapshot. `english_json` must be the on-disk `strings/en.json`, not the compile-time
+/// embed, so a cached `pcbcraft-text` build cannot drift from the catalog files.
 fn check_strings_with(
     english_json: &str,
     strings_dir: &Path,
@@ -1485,7 +1608,7 @@ fn check_strings_with(
     }
     let mut files = Vec::new();
     collect_rs(ui_src, ui_src, &mut files)?;
-    problems.extend(scan::problems(&files));
+    problems.extend(scan::problems(english_json, &files));
     if problems.is_empty() {
         Ok(english.len())
     } else {
@@ -1511,6 +1634,27 @@ fn collect_rs(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Resul
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod doctest_package_tests {
+    use super::package_has_lib_target;
+
+    const METADATA: &str = r#"{"packages":[
+        {"name":"pcbcraft-web","targets":[{"kind":["lib"]},{"kind":["bin"]}]},
+        {"name":"pcbcraft-cli","targets":[{"kind":["bin"]}]},
+        {"name":"pcbcraft-engine","targets":[{"kind":["lib"]}]}
+    ]}"#;
+
+    #[test]
+    fn partial_plans_include_apps_with_a_library_target() -> Result<(), String> {
+        let metadata: serde_json::Value =
+            serde_json::from_str(METADATA).map_err(|e| e.to_string())?;
+        assert!(package_has_lib_target(&metadata, "pcbcraft-web"));
+        assert!(!package_has_lib_target(&metadata, "pcbcraft-cli"));
+        assert!(package_has_lib_target(&metadata, "pcbcraft-engine"));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1540,32 +1684,25 @@ mod screenshot_args_tests {
     }
 
     #[test]
-    fn showcase_probe_screenshots_open_analyze_scope_and_the_power_page() {
-        let mut found_analyze = false;
-        let mut found_schematic = false;
-        for &(stem, args) in super::VIEWS.iter() {
-            match stem {
-                "showcase-analyze" => {
-                    found_analyze = true;
-                    let joined = args.join(" ");
-                    assert!(
-                        joined.contains("analyze") && joined.contains("analyze:scope"),
-                        "scope with probes: {joined}"
-                    );
-                }
-                "showcase-schematic-probes" => {
-                    found_schematic = true;
-                    let joined = args.join(" ");
-                    assert!(
-                        joined.contains("schematic") && joined.contains("page:Power"),
-                        "power page with probe badges: {joined}"
-                    );
-                }
-                _ => {}
-            }
+    fn legacy_view_stems_each_have_a_catalog_shot() -> Result<(), String> {
+        let catalog = std::fs::read_to_string(super::root()?.join("docs/shots/catalog.toml"))
+            .map_err(|e| e.to_string())?;
+        for (stem, _) in super::VIEWS {
+            let needle = format!("id = \"{stem}\"");
+            assert!(catalog.contains(&needle), "catalog missing shot id {stem}");
         }
-        assert!(found_analyze, "showcase-analyze view is listed");
-        assert!(found_schematic, "showcase-schematic-probes view is listed");
+        Ok(())
+    }
+
+    #[test]
+    fn showcase_probe_screenshots_open_analyze_scope_and_the_power_page() -> Result<(), String> {
+        let catalog = std::fs::read_to_string(super::root()?.join("docs/shots/catalog.toml"))
+            .map_err(|e| e.to_string())?;
+        assert!(catalog.contains("id = \"showcase-analyze\""));
+        assert!(catalog.contains("analyze:scope"));
+        assert!(catalog.contains("id = \"showcase-schematic-probes\""));
+        assert!(catalog.contains("page:Power"));
+        Ok(())
     }
 }
 

@@ -6,7 +6,7 @@
 //!
 //! # Rules
 //! - Only pitches, row counts and pinouts the library crate offers are shown.
-//! - A pinout change rebuilds the default pin to pad map; the person may edit pads before place.
+//! - Pinout, row count or positions per row changes clear a custom pin to pad map; pads may be edited before place.
 //!
 //! # Dependencies
 //! - crates/library/src/header_generator.rs (`generate_header`, `HeaderPinout`)
@@ -16,6 +16,7 @@
 //! # Do not
 //! - Offer a row count or pitch the generator does not know.
 
+use crate::a11y::Named;
 use crate::ui_kit::button::{self, Size};
 use crate::{App, Tab, fonts, t};
 use pcbcraft_library::pin_pad_map::PinPadMap;
@@ -90,6 +91,13 @@ impl HeaderState {
         self.pin_pad_map = None;
     }
 
+    pub(crate) fn set_positions(&mut self, positions: u32) {
+        if self.positions != positions {
+            self.positions = positions;
+            self.pin_pad_map = None;
+        }
+    }
+
     fn input(&self, kind: HeaderConnectorKind) -> HeaderGeneratorInput {
         HeaderGeneratorInput {
             kind,
@@ -145,6 +153,21 @@ pub(crate) fn header_words(kind: HeaderConnectorKind) -> (String, String, String
 
 fn pitch_label(mm: f64) -> String {
     t!("library.dock.header.pitch.value", mm = format!("{mm}"))
+}
+
+fn pinout_label(pinout: HeaderPinout) -> String {
+    pcbcraft_text::lookup(pinout.label_key(), &[])
+}
+
+fn pinout_numbering(pinout: HeaderPinout, rows: u32, positions: u32) -> String {
+    let n = positions * rows;
+    match pinout {
+        HeaderPinout::DualRowMajor => pcbcraft_text::lookup(
+            pinout.numbering_key(),
+            &[("positions", &positions.to_string())],
+        ),
+        _ => pcbcraft_text::lookup(pinout.numbering_key(), &[("n", &n.to_string())]),
+    }
 }
 
 impl App {
@@ -216,18 +239,19 @@ impl App {
                     let text = n.to_string();
                     let tip = t!("library.dock.header.positions.tip", count = n);
                     if chip(ui, &text, &tip, state.positions == n) {
-                        state.positions = n;
+                        state.set_positions(n);
                     }
                 }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.header.pinout")).color(muted));
                 for pinout in state.pinouts() {
-                    let text = pinout.label().to_owned();
+                    let label = pinout_label(*pinout);
+                    let text = label.clone();
                     let tip = t!(
                         "library.dock.header.pinout.tip",
-                        name = pinout.label(),
-                        order = pinout.numbering_sentence(state.rows, state.positions)
+                        name = label,
+                        order = pinout_numbering(*pinout, state.rows, state.positions)
                     );
                     if chip(ui, &text, &tip, state.pinout == *pinout) {
                         state.set_pinout(*pinout);
@@ -242,6 +266,7 @@ impl App {
                         .desired_width(80.0)
                         .hint_text(t!("library.dock.header.optional")),
                 )
+                .named(&t!("library.dock.header.voltage"))
                 .on_hover_text(tip);
                 ui.add_space(8.0);
                 ui.label(fonts::caption(t!("library.dock.header.current")).color(muted));
@@ -251,6 +276,7 @@ impl App {
                         .desired_width(80.0)
                         .hint_text(t!("library.dock.header.optional")),
                 )
+                .named(&t!("library.dock.header.current"))
                 .on_hover_text(tip);
             });
         });
@@ -263,16 +289,17 @@ impl App {
                         t!(
                             "library.dock.header.makes",
                             name = part.name,
-                            pinout = part.pinout.label()
+                            pinout = pinout_label(part.pinout)
                         ),
                     )
                     .strong(),
                 );
                 ui.label(
-                    fonts::caption(
-                        part.pinout
-                            .numbering_sentence(part.rows, part.positions_per_row),
-                    )
+                    fonts::caption(pinout_numbering(
+                        part.pinout,
+                        part.rows,
+                        part.positions_per_row,
+                    ))
                     .color(muted),
                 );
                 if state.positions >= POSITIONS_PER_ROW_MAX {
@@ -330,6 +357,7 @@ impl App {
                                     }
                                 })
                                 .response
+                                .named(&t!("libws.padmap.pad_for", pin = pin))
                                 .on_hover_text(t!("library.dock.header.mapping.tip"));
                         }
                     });
@@ -425,5 +453,22 @@ mod tests {
     fn a_search_keeps_headers_when_the_word_matches() {
         assert_eq!(header_cards("header").len(), 1);
         assert_eq!(header_cards("").len(), 2);
+    }
+
+    #[test]
+    fn changing_positions_clears_a_custom_pin_pad_map() -> Result<(), String> {
+        let mut state = HeaderState::default();
+        state.start(HeaderConnectorKind::PinHeader);
+        let part = state.make(HeaderConnectorKind::PinHeader)?;
+        let physical = header_physical_pad_labels(part.pinout, part.positions_per_row, part.rows);
+        let mut map = part.pin_pad_map.clone();
+        swap_pin_pad_on_strip(&mut map, "1", physical[1].as_str());
+        swap_pin_pad_on_strip(&mut map, "2", physical[0].as_str());
+        state.pin_pad_map = Some(map);
+        state.set_positions(16);
+        let after = state.make(HeaderConnectorKind::PinHeader)?;
+        assert_eq!(after.positions_per_row, 16);
+        assert!(after.name.contains("1x16"));
+        Ok(())
     }
 }

@@ -154,7 +154,7 @@ fn dc_fixtures_pass_through_the_adapter() -> Result<(), String> {
         "divider node 2",
         Dune.operating_point(&divider).map_err(text)?.node_volts[2],
         5.0,
-        1e-6,
+        1e-9,
     )?;
     match Dune.operating_point(&dc_cap_alone()?) {
         Err(SimError::Circuit(message)) if message.contains("C2") && message.contains("node 2") => {
@@ -166,7 +166,7 @@ fn dc_fixtures_pass_through_the_adapter() -> Result<(), String> {
         vec![v("V1", 1, 10.0), l("L1", 1, 2, 1e-3), r("R1", 2, 0, 1000.0)],
     )?;
     let solution = Dune.operating_point(&short).map_err(text)?;
-    near("inductor node 2", solution.node_volts[2], 10.0, 1e-6)?;
+    near("inductor node 2", solution.node_volts[2], 10.0, 1e-9)?;
     let through = solution
         .source_currents
         .iter()
@@ -326,6 +326,15 @@ fn circuits_the_engine_would_solve_silently_are_refused() -> Result<(), String> 
 }
 
 #[test]
+fn a_run_that_stores_too_many_points_is_refused() -> Result<(), String> {
+    let net = rc()?;
+    let end_ps = MAX_STEPS as u64 * US;
+    let mut run = Dune.transient(&net, US, end_ps).map_err(text)?;
+    wants_too_long(run.advance_to(end_ps))?;
+    wants_too_long(run.advance_to(end_ps))
+}
+
+#[test]
 fn every_bound_is_refused_through_the_adapter() -> Result<(), String> {
     let net = rc()?;
     circuit_refusal(
@@ -364,6 +373,9 @@ fn every_bound_is_refused_through_the_adapter() -> Result<(), String> {
     let mut pulse = build(2, vec![v("V1", 1, 9.0), r("R1", 1, 0, 1000.0)])?;
     pulse.set_wave("V1", SourceWave::parse("pulse 0 3.3 0 10n 10n 500n 0")?)?;
     circuit_refusal(Dune.transient(&pulse, 2_000, 1_000_000).map(|_| ()), "V1")?;
+    let mut many_corners = build(2, vec![v("V1", 1, 1.0), r("R1", 1, 0, 1000.0)])?;
+    many_corners.set_wave("V1", SourceWave::parse("pulse 0 1 0 0 0 1p 2p")?)?;
+    circuit_refusal(Dune.transient(&many_corners, US, MS).map(|_| ()), "corners")?;
     Ok(())
 }
 
@@ -396,6 +408,13 @@ fn wants_cancelled(result: Result<(), SimError>) -> Result<(), String> {
     match result {
         Err(SimError::Cancelled) => Ok(()),
         other => Err(format!("wanted SimError::Cancelled, got {other:?}")),
+    }
+}
+
+fn wants_too_long(result: Result<(), SimError>) -> Result<(), String> {
+    match result {
+        Err(SimError::TooLong) => Ok(()),
+        other => Err(format!("wanted SimError::TooLong, got {other:?}")),
     }
 }
 

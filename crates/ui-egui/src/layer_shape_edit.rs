@@ -194,24 +194,33 @@ impl App {
 
     /// Run one shape edit: a layer shape through the layer command, the board
     /// shape through `board.set_outline`.
-    fn commit_shape(&mut self, own: Option<String>, points: &[Point], arcs: &[Option<Point>]) {
+    ///
+    /// Returns false when the engine refused the new shape, including a stale
+    /// revision after another client changed the session. The status line carries
+    /// the refusal reason.
+    fn commit_shape(
+        &mut self,
+        own: Option<String>,
+        points: &[Point],
+        arcs: &[Option<Point>],
+    ) -> bool {
         let mut arcs = arcs.to_vec();
         arcs.resize(points.len(), None);
         let list: Vec<Value> = points.iter().map(|p| point_json(*p)).collect();
-        match own {
-            Some(layer) => {
-                self.run(
-                    "board.layer_shape_set",
-                    json!({"layer": layer, "points": list, "arcs": arcs_json(&arcs)}),
-                );
-            }
-            None => {
-                self.run(
-                    "board.set_outline",
-                    json!({"points": list, "arcs": arcs_json(&arcs), "keep_position": true}),
-                );
-            }
-        }
+        let (command, params) = match own {
+            Some(layer) => (
+                "board.layer_shape_set",
+                json!({"layer": layer, "points": list, "arcs": arcs_json(&arcs)}),
+            ),
+            None => (
+                "board.set_outline",
+                json!({"points": list, "arcs": arcs_json(&arcs), "keep_position": true}),
+            ),
+        };
+        self.run_together(&[pcbcraft_engine::Command {
+            command: command.to_owned(),
+            params,
+        }])
     }
 
     /// Move side `side` of the shape being edited by `delta`, as one step.
@@ -343,8 +352,7 @@ impl App {
         match pcbcraft_doc::remove_corner(&points, &arcs, corner) {
             Ok((points, arcs)) => {
                 let own = self.active_own_shape();
-                self.commit_shape(own, &points, &arcs);
-                true
+                self.commit_shape(own, &points, &arcs)
             }
             Err(err) => {
                 self.message = crate::cutout_edit::corner_remove_message(&err);
