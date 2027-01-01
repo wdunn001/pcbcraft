@@ -6,8 +6,10 @@ use super::super::*;
 use super::support::*;
 use crate::library_workspace::Page;
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
+use pcbcraft_library::digikey::SOURCE_ID as DIGIKEY_SOURCE_ID;
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use pcbcraft_library::open_library::CardScope;
+use pcbcraft_library::sources::DEFAULT_CACHE_SECS;
 use pcbcraft_library::sources::{DISTRIBUTOR_KEY_HINT, PartResult};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -617,6 +619,66 @@ fn a_newcomer_searches_a_distributor_offline_and_sees_the_dated_answer() -> Resu
         later.calls.load(Ordering::SeqCst),
         0,
         "no connection opened"
+    );
+    Ok(())
+}
+
+fn distributor_response_files(
+    cache_root: &std::path::Path,
+    source: &str,
+) -> Result<Vec<String>, String> {
+    let dir = cache_root.join("responses").join(source);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .map(|e| {
+            e.file_name()
+                .into_string()
+                .map_err(|_| "bad file name".to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn expired_answers_of_a_switched_off_distributor_are_removed_when_the_app_starts()
+-> Result<(), String> {
+    let folder = tempfile::TempDir::new().map_err(|e| e.to_string())?;
+    let now = pcbcraft_clock::unix_secs();
+    let expired_at = now.saturating_sub(DEFAULT_CACHE_SECS + 120);
+    let fresh_at = now.saturating_sub(60);
+    let digikey_dir = folder.path().join("responses").join(DIGIKEY_SOURCE_ID);
+    std::fs::create_dir_all(&digikey_dir).map_err(|e| e.to_string())?;
+    std::fs::write(
+        digikey_dir.join("expired.json"),
+        format!("{expired_at}\n[]"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(digikey_dir.join("fresh.json"), format!("{fresh_at}\n[]"))
+        .map_err(|e| e.to_string())?;
+
+    let mut prefs = Preferences::default();
+    prefs
+        .library_sources_off
+        .push("distributor:Digi-Key".to_owned());
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let http = Arc::new(Recorded::good()?);
+    let store = keyed_store()?;
+    let app = App::create(shared, prefs, None, None)
+        .with_distributors(http, store)
+        .with_distributor_cache_dir(Some(folder.path().to_path_buf()));
+
+    assert!(
+        app.library_source_is_off("distributor:Digi-Key"),
+        "the test keeps Digi-Key switched off"
+    );
+    assert_eq!(
+        distributor_response_files(folder.path(), DIGIKEY_SOURCE_ID)?,
+        vec!["fresh.json".to_owned()],
+        "only the fresh answer stays on disk after start"
     );
     Ok(())
 }

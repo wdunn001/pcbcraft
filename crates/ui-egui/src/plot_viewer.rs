@@ -193,6 +193,19 @@ impl State {
         !self.hidden_layers.iter().any(|h| h == id)
     }
 
+    /// Replace the loaded package, as after a successful folder load.
+    pub(crate) fn load_package(&mut self, pkg: PlotPackage) {
+        self.hidden_layers.clear();
+        self.measure_pts.clear();
+        self.needs_fit = true;
+        self.hint_banner = pkg.hints.first().map(|h| h.message.clone()).or_else(|| {
+            pkg.layers
+                .iter()
+                .find_map(|l| l.hints.first().map(|h| h.message.clone()))
+        });
+        self.package = Some(pkg);
+    }
+
     /// Count of loaded layers that `layer_visible` still shows. Tests only.
     #[cfg(test)]
     pub fn visible_layer_count(&self) -> usize {
@@ -312,18 +325,9 @@ pub fn ui(
             let path = std::path::Path::new(state.folder_path.trim());
             match load_plot_path(path) {
                 Ok(pkg) => {
-                    state.hidden_layers.clear();
-                    state.measure_pts.clear();
-                    state.needs_fit = true;
-                    state.hint_banner =
-                        pkg.hints.first().map(|h| h.message.clone()).or_else(|| {
-                            pkg.layers
-                                .iter()
-                                .find_map(|l| l.hints.first().map(|h| h.message.clone()))
-                        });
                     let count = pkg.layers.len() as u64;
                     *message = loaded_layers_message(catalog, count, state.folder_path.trim());
-                    state.package = Some(pkg);
+                    state.load_package(pkg);
                 }
                 Err(e) => {
                     state.package = None;

@@ -1,6 +1,7 @@
 // Link gate over the built site. Context: reads every dist/**/*.html, checks each href and src
-// that points at the built tree. Root-absolute paths must use SITE_BASE; relative paths resolve
-// from the page URL. External, protocol and fragment-only values are skipped.
+// that points at the built tree. Literal href/src inside inline code or script bodies is ignored.
+// Root-absolute paths must use SITE_BASE; relative paths resolve from the page URL.
+// External, protocol and fragment-only values are skipped.
 // Run: `SITE_BASE=/ node scripts/check-links.mjs` after `npm run build`.
 // Tests: node --test scripts/check-links.mjs (including link resolution fixtures).
 // Do not: follow external links (no network in CI for this check).
@@ -23,6 +24,7 @@ import {
 } from './doc-redirects.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const linkFixtures = join(here, 'fixtures', 'link-gate');
 const siteRoot = join(here, '..');
 const repoRoot = join(siteRoot, '..');
 const dist = join(siteRoot, 'dist');
@@ -97,13 +99,27 @@ export function distRelExists(distDir, rel) {
   return false;
 }
 
+const LINK_ATTR_RE = /\s(?:href|src)="([^"#?]*)(?:[#?][^"]*)?"/g;
+
+/** HTML with script bodies removed and inline code text stripped so literal href/src examples are skipped. */
+export function htmlForLinkScan(html) {
+  let scan = html;
+  scan = scan.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (block) => {
+    const openEnd = block.indexOf('>');
+    if (openEnd < 0) return block;
+    return `${block.slice(0, openEnd + 1)}</script>`;
+  });
+  scan = scan.replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, (block) => (block.match(/<[^>]*>/g) ?? []).join(''));
+  return scan;
+}
+
 export function collectLinkProblems(distDir, basePath) {
   const problems = [];
   let checked = 0;
   for (const file of walk(distDir)) {
-    const html = readFileSync(file, 'utf8');
+    const html = htmlForLinkScan(readFileSync(file, 'utf8'));
     const pagePath = distFileToPagePath(file, distDir, basePath);
-    for (const m of html.matchAll(/\s(?:href|src)="([^"#?]*)(?:[#?][^"]*)?"/g)) {
+    for (const m of html.matchAll(LINK_ATTR_RE)) {
       const link = m[1];
       if (shouldSkipLinkTarget(link)) continue;
       let sitePath;
@@ -278,6 +294,107 @@ test('external_mailto_and_fragment_links_still_skip_file_existence_check', () =>
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('inline_code_literal_href_and_src_are_ignored', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'x'), { recursive: true });
+      writeFileSync(join(distDir, 'x', 'index.html'), readFileSync(join(linkFixtures, 'inline-code.html'), 'utf8'));
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('script_body_literal_href_and_src_are_ignored', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), readFileSync(join(linkFixtures, 'script-body.html'), 'utf8'));
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('broken_href_inside_code_element_is_still_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        readFileSync(join(linkFixtures, 'code-real-anchor.html'), 'utf8'),
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /missing-inside-code\//);
+    },
+  );
+});
+
+test('script_tag_src_attribute_is_still_checked', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), '<script src="absent.js"></script>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /absent\.js/);
+    },
+  );
+});
+
+test('real_element_href_and_src_are_still_checked', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'good'), { recursive: true });
+      writeFileSync(join(distDir, 'good', 'index.html'), '<p>target</p>');
+      writeFileSync(join(distDir, 'good.png'), '');
+      writeFileSync(join(distDir, 'good.js'), '');
+      writeFileSync(
+        join(distDir, 'index.html'),
+        readFileSync(join(linkFixtures, 'real-and-script-src.html'), 'utf8'),
+      );
+    },
+    (distDir) => {
+      const { problems, checked } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+      assert.equal(checked, 3);
+    },
+  );
+});
+
+test('fixtures_cover_inline_code_script_body_and_real_attributes', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'good'), { recursive: true });
+      writeFileSync(join(distDir, 'good', 'index.html'), '<p>target</p>');
+      writeFileSync(join(distDir, 'good.png'), '');
+      writeFileSync(join(distDir, 'good.js'), '');
+      writeFileSync(
+        join(distDir, 'index.html'),
+        [
+          readFileSync(join(linkFixtures, 'inline-code.html'), 'utf8'),
+          readFileSync(join(linkFixtures, 'script-body.html'), 'utf8'),
+          readFileSync(join(linkFixtures, 'real-and-script-src.html'), 'utf8'),
+        ].join('\n'),
+      );
+    },
+    (distDir) => {
+      const { problems, checked } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+      assert.equal(checked, 3);
     },
   );
 });
