@@ -352,6 +352,8 @@ impl Workspace for ManufactureWorkspace {
                 }
                 app.drill_table_section(ui);
                 app.artifact_outputs_section(ui);
+                app.artifact_text_preview_ui(ui);
+                app.sync_artifact_plot_preview();
                 if app.browser {
                     return;
                 }

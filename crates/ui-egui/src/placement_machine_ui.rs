@@ -34,7 +34,8 @@ struct CncIsolationPreviewCache {
     revision: u64,
     machine_id: String,
     params: Value,
-    result: Value,
+    /// `Err` means the engine refused this key; do not call again until the key changes.
+    result: Result<Value, String>,
 }
 
 /// Egui memory id for the isolation preview of machine `machine_id`.
@@ -778,6 +779,7 @@ impl App {
     /// # Rules
     /// - Cache lives in egui memory under the machine id.
     /// - A new revision or a change to the derived tool params clears the row.
+    /// - A refused answer is cached like a success so repaints do not rerun the engine.
     /// - On refusal, the error string is the engine sentence unchanged for the UI to map.
     ///
     /// # Dependencies
@@ -804,18 +806,19 @@ impl App {
                 &params,
             )
         {
-            return Ok(hit.result);
+            return hit.result;
         }
-        let out = self
+        let answer = self
             .session
             .lock()
             .map_err(|_| t!("dialogs.run.session_unavailable"))?
             .execute("cam.isolation_paths", params.clone(), Some(self.revision))
-            .map_err(|e| e.to_string())?;
-        let result = out
-            .pointer("/result")
-            .cloned()
-            .ok_or_else(|| t!("manufacture.cnc_preview.failed"))?;
+            .map_err(|e| e.to_string())
+            .and_then(|out| {
+                out.pointer("/result")
+                    .cloned()
+                    .ok_or_else(|| t!("manufacture.cnc_preview.failed"))
+            });
         ctx.data_mut(|d| {
             d.insert_temp(
                 cache_id,
@@ -823,11 +826,11 @@ impl App {
                     revision: self.revision,
                     machine_id: machine.id.clone(),
                     params,
-                    result: result.clone(),
+                    result: answer.clone(),
                 },
             );
         });
-        Ok(result)
+        answer
     }
 
     fn paint_cnc_paths(&self, ui: &mut egui::Ui, paths: &[Value], accent: egui::Color32) {
@@ -1175,6 +1178,13 @@ mod cnc_isolation_cache_tests {
     use pcbcraft_mcp::SharedSession;
     use serde_json::json;
 
+    fn read_isolation_cache(
+        ctx: &egui::Context,
+        machine_id: &str,
+    ) -> Option<CncIsolationPreviewCache> {
+        ctx.data(|d| d.get_temp(cnc_isolation_cache_id(machine_id)))
+    }
+
     /// A board with copper and a built-in mill machine, session and app revision in sync.
     fn app_with_mill() -> Result<(App, MachineProfile, SharedSession), String> {
         let shared = pcbcraft_mcp::shared(Session::default());
@@ -1216,6 +1226,147 @@ mod cnc_isolation_cache_tests {
             .cloned()
             .ok_or("the project needs a mill machine")?;
         Ok((app, machine, shared))
+    }
+
+    /// Copper sits outside the default CNC work area so `cam.isolation_paths` refuses late.
+    fn app_with_mill_outside_work_area() -> Result<(App, MachineProfile, SharedSession), String> {
+        let shared = pcbcraft_mcp::shared(Session::default());
+        let mut session = shared.lock().map_err(|e| e.to_string())?;
+        session
+            .execute(
+                "board.set_outline",
+                json!({"points":[[0.0,0.0],[40.0,0.0],[40.0,30.0],[0.0,30.0]]}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let net = session
+            .execute("net.create", json!({"name":"SIG"}), None)
+            .map_err(|e| e.to_string())?["result"]["id"]
+            .as_u64()
+            .ok_or("the preview board needs a net id")?;
+        session
+            .execute(
+                "track.add",
+                json!({"net":net,"start":[330.0,5.0],"end":[340.0,5.0],"width":0.3,"layer":"F.Cu"}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        session
+            .execute(
+                "machine.add",
+                json!({"preset": "snapmaker-2-a350t-200w-cnc"}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        drop(session);
+        let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+        app.refresh();
+        let machine = app
+            .project
+            .machine_profiles
+            .iter()
+            .find(|m| m.kind == "cnc_mill")
+            .cloned()
+            .ok_or("the project needs a mill machine")?;
+        Ok((app, machine, shared))
+    }
+
+    #[test]
+    fn refused_cnc_isolation_preview_is_cached_under_revision_machine_and_params()
+    -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let (app, machine, _) = app_with_mill_outside_work_area()?;
+        let tool = machine.mill.tool.first().ok_or("a mill tool")?;
+        let params = App::cnc_isolation_params(&machine, tool);
+        assert!(
+            app.cnc_isolation_preview(&ctx, &machine).is_err(),
+            "copper outside the work area must refuse the preview"
+        );
+        let hit =
+            read_isolation_cache(&ctx, &machine.id).ok_or("refusal must store a cache row")?;
+        assert!(cnc_isolation_preview_cache_fresh(
+            hit.revision,
+            &hit.machine_id,
+            &hit.params,
+            app.revision,
+            &machine.id,
+            &params,
+        ));
+        assert!(
+            hit.result.is_err(),
+            "a refusal row keeps no preview payload"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn repaint_with_unchanged_key_does_not_call_engine_after_refusal() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let (app, machine, shared) = app_with_mill_outside_work_area()?;
+        assert!(app.cnc_isolation_preview(&ctx, &machine).is_err());
+        let (_, _, shared_succeeding) = app_with_mill()?;
+        let succeeding = shared_succeeding.lock().map_err(|e| e.to_string())?;
+        assert_eq!(
+            succeeding.revision, app.revision,
+            "fixtures must share a revision so a stale guard is not the explanation"
+        );
+        let replacement = succeeding.clone();
+        drop(succeeding);
+        {
+            let mut guard = shared.lock().map_err(|e| e.to_string())?;
+            *guard = replacement;
+        }
+        assert!(
+            app.cnc_isolation_preview(&ctx, &machine).is_err(),
+            "cached refusal must block a rerun even when the session would now succeed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn revision_or_mill_settings_change_reruns_preview_after_refusal() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let (mut app, machine, shared) = app_with_mill_outside_work_area()?;
+        assert!(app.cnc_isolation_preview(&ctx, &machine).is_err());
+        let net = app.project.nets.first().ok_or("a routed net")?.id;
+        shared
+            .lock()
+            .map_err(|e| e.to_string())?
+            .execute("net.unroute", json!({"net": net}), None)
+            .map_err(|e| e.to_string())?;
+        shared
+            .lock()
+            .map_err(|e| e.to_string())?
+            .execute(
+                "track.add",
+                json!({"net":net,"start":[5.0,5.0],"end":[15.0,5.0],"width":0.3,"layer":"F.Cu"}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        app.refresh();
+        let after_revision = app
+            .cnc_isolation_preview(&ctx, &machine)
+            .ok()
+            .ok_or("a new revision must rerun the preview after a cache miss")?;
+        assert!(
+            after_revision
+                .get("paths")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty()),
+            "in-board copper must preview once the refusal key is stale"
+        );
+
+        let (app2, machine2, _) = app_with_mill_outside_work_area()?;
+        let ctx2 = egui::Context::default();
+        assert!(app2.cnc_isolation_preview(&ctx2, &machine2).is_err());
+        let mut wider = machine2.clone();
+        wider.mill.tool[0].diameter_mm += 0.05;
+        let new_params = App::cnc_isolation_params(&wider, &wider.mill.tool[0]);
+        assert!(app2.cnc_isolation_preview(&ctx2, &wider).is_err());
+        let hit =
+            read_isolation_cache(&ctx2, &machine2.id).ok_or("mill change must refresh cache")?;
+        assert_eq!(hit.params, new_params);
+        Ok(())
     }
 
     #[test]
