@@ -658,7 +658,7 @@ mod tests {
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(920.0, 1400.0),
+                        egui::vec2(crate::ui_kit::gallery::SWATCH_ROW_MIN_WIDTH, 1400.0),
                     )),
                     ..Default::default()
                 },

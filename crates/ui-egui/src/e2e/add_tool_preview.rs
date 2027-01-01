@@ -242,3 +242,43 @@ fn a_still_pointer_with_a_ghost_asks_for_no_more_repaints_than_without() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_sees_scissors_under_the_cutout_pointer() -> Result<(), String> {
+    use crate::cutout_edit::CutoutKind;
+    for kind in [CutoutKind::Rectangle, CutoutKind::Circle] {
+        let (mut app, ctx) = sample(Tab::Pcb);
+        tap_strip(&ctx, &mut app, "button:Cutout")?;
+        app.cutout_ui.kind = kind;
+        let at = app.canvas_rect.center();
+        hover(&ctx, &mut app, at);
+        let out = hover(&ctx, &mut app, at);
+        assert_eq!(
+            out.platform_output.cursor_icon,
+            egui::CursorIcon::Crosshair,
+            "{kind:?}: the pointer is a crosshair"
+        );
+        let badge = Rect::from_min_size(
+            camera(&app).screen(app.ghost.ok_or("no cut-out pointer")?.at, app.canvas_rect)
+                + egui::Vec2::splat(9.0),
+            egui::Vec2::splat(16.0),
+        );
+        assert!(
+            out.shapes.iter().any(|clipped| {
+                clipped.shape.texture_id() != egui::TextureId::default()
+                    && clipped.shape.visual_bounding_rect().intersects(badge)
+            }),
+            "{kind:?}: the scissors badge sits beside the pointer"
+        );
+        let ringed = out.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Circle(c)
+                if c.stroke.color == app.ghost_tint() && app.canvas_rect.contains(c.center))
+        });
+        assert_eq!(
+            ringed,
+            kind == CutoutKind::Circle,
+            "{kind:?}: only a circular cut-out shows a circle"
+        );
+    }
+    Ok(())
+}

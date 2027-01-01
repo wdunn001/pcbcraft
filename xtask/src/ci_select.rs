@@ -34,6 +34,9 @@ const CORE: [&str; 4] = [
 /// Packages every run tests: they read the source of other crates and the repository.
 const ALWAYS: [&str; 2] = ["pcbcraft-text", "xtask"];
 
+/// Repository paths the shot harness tests read (`shots::docs` in `pcbcraft-ui-egui`).
+pub const GUIDE_TEST_PREFIXES: [&str; 2] = ["docs/guide/", "docs/shots/"];
+
 /// Crates outside the app workspace; `cargo xtask test` runs them with `datasheet_spike`.
 pub const STANDALONE_TEST_PACKAGES: [&str; 1] = ["datasheet-spike"];
 
@@ -265,6 +268,9 @@ pub struct Plan {
     pub stories: Stories,
     /// Whether the wasm jobs run.
     pub wasm: bool,
+    /// A change touched [`GUIDE_TEST_PREFIXES`].
+    #[serde(default)]
+    pub guide: bool,
 }
 
 impl Plan {
@@ -275,6 +281,7 @@ impl Plan {
             packages: BTreeSet::new(),
             stories: Stories::All,
             wasm: true,
+            guide: true,
         }
     }
 
@@ -282,6 +289,12 @@ impl Plan {
     pub fn strip_standalone_packages(&mut self) {
         self.packages
             .retain(|name| !STANDALONE_TEST_PACKAGES.contains(&name.as_str()));
+    }
+
+    /// Whether the unit job runs the `pcbcraft-ui-egui` shot harness, including
+    /// `shots::docs` on guide paths.
+    pub fn runs_shots_harness(&self) -> bool {
+        self.full || self.guide || self.packages.contains(UI)
     }
 
     /// E2E jobs to split the stories over. `main` has one runner for them.
@@ -384,8 +397,20 @@ fn is_datasheet_spike_path(path: &str) -> bool {
     path == "examples/datasheet-spike" || path.starts_with("examples/datasheet-spike/")
 }
 
-/// The paths the `Changes` job treats as documentation: no test reads them.
+/// True when a path is under [`GUIDE_TEST_PREFIXES`].
+pub fn is_guide_tested(path: &str) -> bool {
+    GUIDE_TEST_PREFIXES
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
+
+/// Paths that are documentation only for selection: they do not by themselves select
+/// tests, apart from guide and shot paths, which set [`Plan::guide`]. Some tests
+/// still read other documents at runtime.
 fn is_documentation(path: &str) -> bool {
+    if is_guide_tested(path) {
+        return false;
+    }
     path.ends_with(".md")
         || path.starts_with("docs/")
         || path.starts_with(".github/ISSUE_TEMPLATE/")
@@ -429,6 +454,7 @@ pub fn select(
     let mut every_story = false;
     let mut stories = BTreeSet::new();
     let mut wasm = false;
+    let mut guide = false;
     let shipped_in_web: BTreeSet<String> = {
         // Everything the web app is built from: the packages whose dependents reach it.
         graph
@@ -444,6 +470,10 @@ pub fn select(
     {
         // The website: its data is read by xtask tests, and the Site job builds it.
         if path.starts_with("site/") {
+            continue;
+        }
+        if is_guide_tested(path) {
+            guide = true;
             continue;
         }
         // Standalone crate under examples/: `cargo xtask test` runs it with `datasheet_spike`.
@@ -506,6 +536,7 @@ pub fn select(
         packages,
         stories,
         wasm,
+        guide,
     };
     plan.strip_standalone_packages();
     plan
@@ -642,7 +673,10 @@ mod tests {
             p.packages,
             names(&["pcbcraft-portal", "pcbcraft-text", "xtask"])
         );
-        assert_eq!((p.full, p.stories, p.wasm), (false, Stories::None, false));
+        assert_eq!(
+            (p.full, p.stories, p.wasm, p.guide),
+            (false, Stories::None, false, false)
+        );
     }
 
     #[test]
@@ -691,6 +725,16 @@ mod tests {
         );
         assert!(p.wasm);
         assert!(!p.packages.contains("pcbcraft-engine"));
+        assert!(p.runs_shots_harness());
+    }
+
+    #[test]
+    fn a_ui_or_engine_change_runs_the_shot_harness_without_guide_paths() {
+        for path in ["crates/ui-egui/src/minimap.rs", "crates/engine/src/lib.rs"] {
+            let p = plan(&[path], true);
+            assert!(!p.guide, "{path}");
+            assert!(p.runs_shots_harness(), "{path}");
+        }
     }
 
     #[test]
@@ -757,7 +801,25 @@ mod tests {
             p.packages,
             names(&["pcbcraft-io", "pcbcraft-text", "xtask"])
         );
-        assert_eq!((p.stories, p.wasm), (Stories::None, false));
+        assert!(!p.runs_shots_harness());
+        assert_eq!((p.stories, p.wasm, p.guide), (Stories::None, false, false));
+    }
+
+    #[test]
+    fn a_guide_or_scene_change_runs_the_guide_test_without_every_story() {
+        for path in [
+            "docs/guide/en/start/x.md",
+            "docs/shots/guide.scenes",
+            "docs/shots/catalog.toml",
+        ] {
+            let p = plan(&[path], true);
+            assert!(p.guide, "{path}");
+            assert!(p.runs_shots_harness(), "{path}");
+            assert_eq!(
+                (p.full, p.stories, p.packages.contains(UI)),
+                (false, Stories::None, false)
+            );
+        }
     }
 
     #[test]

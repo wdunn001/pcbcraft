@@ -105,6 +105,7 @@ mod motion;
 mod no_connect;
 mod number_entry;
 mod outline_arcs;
+mod pad_info;
 mod pad_tool;
 mod page_part;
 mod page_scope;
@@ -148,7 +149,7 @@ mod sheet_table_tool;
 mod sheet_text_tool;
 mod shell_layout;
 #[cfg(feature = "shots")]
-mod shots;
+pub mod shots;
 mod showcase;
 mod si_findings;
 mod sources;
@@ -1450,7 +1451,21 @@ impl Camera {
         )
     }
     /// Maps a world point onto the canvas rectangle after pan, zoom, mirror and turns.
+    ///
+    /// # Rules
+    /// - With `up` set, no mirror and no quarter turn, calls
+    ///   `pcbcraft_geom::view::board_view_screen`.
     fn screen(self, p: Point, rect: Rect) -> egui::Pos2 {
+        if self.up && !self.mirror && self.turns.is_multiple_of(4) {
+            let center = rect.center();
+            let s = pcbcraft_geom::view::board_view_screen(
+                p,
+                self.center,
+                f64::from(self.zoom),
+                Point::new(f64::from(center.x), f64::from(center.y)),
+            );
+            return egui::Pos2::new(s.x as f32, s.y as f32);
+        }
         let (x, y) = self.turn(p.x - self.center.x, p.y - self.center.y);
         rect.center() + Vec2::new(x as f32 * self.zoom, y as f32 * self.zoom)
     }
@@ -1525,6 +1540,10 @@ pub struct App {
     edit: editing::EditState,
     view3d: board3d::View3d,
     highlight_net: Option<Id>,
+    /// The pad or pin picked by a click or a pin table row.
+    pin_focus: Option<pad_info::PinFocus>,
+    /// The pad or pin under the pointer.
+    pin_hover: Option<pad_info::PinFocus>,
     selected_unit: u32,
     route_layer: pcbcraft_doc::Layer,
     /// What the drawing tools draw on; the Layers tree, toolbar and status bar share it.
@@ -2535,6 +2554,8 @@ impl App {
             edit: editing::EditState::default(),
             view3d: board3d::View3d::for_config(&config),
             highlight_net: None,
+            pin_focus: None,
+            pin_hover: None,
             selected_unit: 1,
             route_layer: pcbcraft_doc::Layer::Front,
             target: draw_target::Target::Copper(pcbcraft_doc::Layer::Front),
@@ -2999,12 +3020,50 @@ impl App {
         self.export_panel_files_confirmed();
     }
     fn export_panel_files_confirmed(&mut self) {
+        self.run("panel.set", self.panel_set_params());
+        if self.host.takes_bytes() {
+            let stem = std::path::Path::new(&self.path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("design");
+            let files = match pcbcraft_mcp::write_tool_files(
+                &self.session,
+                "panel.export",
+                &json!({"directory": "."}),
+            ) {
+                Ok(files) if !files.is_empty() => files,
+                Ok(_) => {
+                    self.message = t!("status.panel_export_unavailable");
+                    return;
+                }
+                Err(e) => {
+                    self.message = e;
+                    return;
+                }
+            };
+            let names = files
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let zip_name = format!("{stem}-panel.zip");
+            self.message = match self.host.save_zip(&zip_name, &files) {
+                Ok(()) => t!(
+                    "status.panel_export_downloaded",
+                    name = zip_name,
+                    files = names
+                ),
+                Err(e) => e,
+            };
+            self.refresh();
+            return;
+        }
         let directory = self.make_directory();
         if std::fs::create_dir_all(std::path::Path::new(&directory)).is_err() {
             self.message = t!("status.write_job_file.that_folder_could_not_be");
             return;
         }
-        self.run("panel.set", self.panel_set_params());
         let out = self.run_and_keep("panel.export", json!({"directory": &directory}));
         if let Some(files) = out.get("files").and_then(Value::as_array) {
             let names = files
@@ -3022,7 +3081,7 @@ impl App {
     }
     /// Parses the command palette JSON draft and sends it through `run`.
     fn execute_palette_params(&mut self) {
-        match serde_json::from_str(&self.params.clone()) {
+        match pcbcraft_engine::command_params_from_json(&self.command, &self.params) {
             Ok(v) => {
                 let command = self.command.clone();
                 self.run(&command, v);
@@ -3145,6 +3204,7 @@ impl App {
     ///
     /// # Rules
     /// - Uses the same stale revision guard as `run`.
+    /// - One command names that command on success; more than one uses `batch`.
     ///
     /// # Dependencies
     /// - crates/engine/src/lib.rs (`Session::batch`)
@@ -3167,7 +3227,12 @@ impl App {
         match outcome {
             Ok(v) => {
                 self.canvas_refusal = None;
-                self.message = t!("dialogs.run.command_committed", command = "batch");
+                let status_command = if commands.len() == 1 {
+                    commands[0].command.as_str()
+                } else {
+                    "batch"
+                };
+                self.message = t!("dialogs.run.command_committed", command = status_command);
                 let mut last_component: Option<pcbcraft_doc::Id> = None;
                 if let Some(results) = v.get("results").and_then(Value::as_array) {
                     for (result, cmd) in results.iter().zip(commands.iter()) {
@@ -3184,10 +3249,12 @@ impl App {
                         self.selected_unit = 1;
                     }
                     self.selected = Some(id);
-                    self.attach_pending_source(id);
                 }
                 self.refresh();
                 self.adopt_active_layer(&known);
+                if let Some(id) = last_component {
+                    self.attach_pending_source(id);
+                }
                 true
             }
             Err(e) => {
@@ -8112,6 +8179,8 @@ impl App {
         self.store_library_source_prefs();
         if self.shortcuts_open {
             let muted = self.muted();
+            let single_key = self.single_key_shortcuts_enabled();
+            let help_rows = self.preferences.active_keymap().rows_for_help(single_key);
             // The list is longer than a laptop screen, so it scrolls inside the window.
             let tallest = ui.ctx().content_rect().height() * 0.7;
             egui::Window::new(t!("board.footer.keyboard_shortcuts"))
@@ -8123,9 +8192,7 @@ impl App {
                         .max_height(tallest)
                         .show(ui, |ui| {
                             ui.set_width(width);
-                            for (keys, action, context) in
-                                self.preferences.active_keymap().rows_for_help()
-                            {
+                            for (keys, action, context) in &help_rows {
                                 ui.horizontal_top(|ui| {
                                     ui.label(crate::fonts::mono(keys).strong());
                                     ui.vertical(|ui| {
@@ -10111,7 +10178,169 @@ mod tests {
             app.project.components.len() > before,
             "the batch still adds the part"
         );
+        assert!(
+            app.message.contains("component.add"),
+            "one command in a batch names that command: {}",
+            app.message
+        );
         Ok(())
+    }
+
+    #[test]
+    fn outline_edit_status_line_shows_set_outline_committed() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("new_design", json!({}));
+        app.run(
+            "board.set_rectangle",
+            json!({"width": 72.0, "height": 60.0}),
+        );
+        app.tab = Tab::Pcb;
+        app.outline_move_side(0, Point::new(1.0, 0.0));
+        let want = t!(
+            "dialogs.run.command_committed",
+            command = "board.set_outline"
+        );
+        assert_eq!(
+            app.message, want,
+            "the status line names the outline command"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn layer_shape_edit_status_line_shows_layer_shape_set_committed() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("new_design", json!({}));
+        app.run(
+            "board.set_rectangle",
+            json!({"width": 72.0, "height": 60.0}),
+        );
+        app.run(
+            "board.layer_shape_set",
+            json!({
+                "layer": "F.Cu",
+                "points": [
+                    {"x": 0.0, "y": 0.0},
+                    {"x": 72.0, "y": 0.0},
+                    {"x": 72.0, "y": 60.0},
+                    {"x": 0.0, "y": 60.0}
+                ]
+            }),
+        );
+        app.tab = Tab::Pcb;
+        app.outline_move_side(0, Point::new(1.0, 0.0));
+        let want = t!(
+            "dialogs.run.command_committed",
+            command = "board.layer_shape_set"
+        );
+        assert_eq!(
+            app.message, want,
+            "the status line names the layer shape command"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn refused_shape_edit_status_line_shows_refusal_reason() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("new_design", json!({}));
+        app.run(
+            "board.set_rectangle",
+            json!({"width": 72.0, "height": 60.0}),
+        );
+        app.tab = Tab::Pcb;
+        shared
+            .lock()
+            .map_err(|_| "session unavailable".to_owned())?
+            .execute("board.resize", json!({"width": 73.0, "height": 60.0}), None)
+            .map_err(|e| e.to_string())?;
+        app.outline_move_side(0, Point::new(1.0, 0.0));
+        assert!(
+            app.message.contains("stale revision"),
+            "a refused shape edit keeps the engine reason on the status line: {}",
+            app.message
+        );
+        Ok(())
+    }
+
+    fn pending_source_fixture() -> pcbcraft_library::sources::PartResult {
+        pcbcraft_library::sources::PartResult {
+            source: "fixture".into(),
+            mpn: "TEST-MPN-2489".into(),
+            manufacturer: "Fixture Maker".into(),
+            description: String::new(),
+            kind: String::new(),
+            distributor: String::new(),
+            sku: String::new(),
+            stock: 0,
+            price_breaks: vec![],
+            lifecycle: String::new(),
+            datasheet_url: String::new(),
+            product_url: String::new(),
+            retrieved_at: 1_790_000_000,
+            package: String::new(),
+        }
+    }
+
+    fn pending_source_survives_run_together(bottom_layer: bool) -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.tab = Tab::Pcb;
+        if bottom_layer {
+            app.route_layer = app.project.bottom_layer();
+            assert!(
+                app.route_on_bottom(),
+                "the bottom copper layer should be active for routing"
+            );
+        }
+        app.tool = Tool::Place("resistor".into());
+        app.pending_source = Some(pending_source_fixture());
+        let ok = app.run_together(&[pcbcraft_engine::Command {
+            command: "component.add".into(),
+            params: json!({"kind":"resistor","position":{"x":15.0,"y":15.0}}),
+        }]);
+        assert!(ok, "the batch add should commit: {}", app.message);
+        let id = app
+            .selected
+            .ok_or("component.add should leave the new part selected")?;
+        let sourcing = app
+            .project
+            .component(id)
+            .map(|c| c.sourcing.clone())
+            .ok_or("the new component should be in the project")?;
+        assert_eq!(
+            sourcing.manufacturer, "Fixture Maker",
+            "the maker should survive refresh before attach: {}",
+            app.message
+        );
+        assert_eq!(
+            sourcing.mpn, "TEST-MPN-2489",
+            "the part number should survive refresh before attach: {}",
+            app.message
+        );
+        assert!(
+            app.pending_source.is_none(),
+            "a successful attach clears the pending source"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pending_source_survives_run_together_after_refresh_with_place_tool() -> Result<(), String> {
+        pending_source_survives_run_together(false)
+    }
+
+    #[test]
+    fn pending_source_survives_run_together_with_bottom_layer_active() -> Result<(), String> {
+        pending_source_survives_run_together(true)
     }
 
     #[test]
@@ -10798,6 +11027,28 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn board_layout_camera_screen_matches_board_view_screen() {
+        let cam = Camera {
+            center: Point::new(0.0, 0.0),
+            zoom: 1024.0,
+            mirror: false,
+            turns: 0,
+            up: true,
+        };
+        let rect = Rect::from_center_size(egui::Pos2::new(400.0, 300.0), Vec2::new(800.0, 600.0));
+        let world = Point::new(-0.390625 + 1e-9, 0.0);
+        let from_camera = cam.screen(world, rect);
+        let from_geom = pcbcraft_geom::view::board_view_screen(
+            world,
+            cam.center,
+            f64::from(cam.zoom),
+            Point::new(f64::from(rect.center().x), f64::from(rect.center().y)),
+        );
+        assert_eq!(from_camera.x, from_geom.x as f32);
+        assert_eq!(from_camera.y, from_geom.y as f32);
+    }
+
+    #[test]
     fn camera_quarter_turn_runs_counter_clockwise_on_the_board_view() {
         let cam = Camera {
             center: Point::new(0.0, 0.0),
@@ -11223,6 +11474,12 @@ mod tests {
 
 #[cfg(test)]
 mod e2e;
+/// The two story helpers the shot runner drives the app with, without the stories.
+#[cfg(all(not(test), feature = "shots"))]
+mod e2e {
+    pub(crate) mod audit;
+    pub(crate) mod support;
+}
 #[cfg(any(test, feature = "shots"))]
 pub(crate) mod e2e_session;
 

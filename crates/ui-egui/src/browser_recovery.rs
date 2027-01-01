@@ -14,7 +14,8 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/lib.rs (`App::save`)
-//! - apps/pcbcraft-web/src/main.rs (`opening_session`)
+//! - crates/engine/src/lib.rs (`Session::sample`)
+//! - apps/pcbcraft-web/src/main.rs (calls `opening_session` at start)
 //!
 //! # Do not
 //! - Reuse the desktop recovery window; that needs a folder on disk.
@@ -124,6 +125,37 @@ pub(crate) fn note_recovery_store_outcome(app: &mut App, outcome: RecoveryStoreO
             app.message = recovery_store_warning_message(outcome);
         }
     }
+}
+
+/// Session installed before the first frame: recovery snapshot or the demo board.
+///
+/// When Discard cleared storage and the person has not edited again, this returns the
+/// demo board with parts, not an empty session.
+///
+/// # Rules
+/// - Never panic; fall back to the sample board, then to an empty session.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/browser_recovery.rs (`recovery_project_from_storage`)
+/// - crates/ui-egui/src/browser_recovery.rs (`demo_session`)
+///
+/// # Do not
+/// - Read files from disk; the browser has none.
+pub fn opening_session(storage: Option<&dyn eframe::Storage>) -> pcbcraft_engine::Session {
+    if let Some(storage) = storage
+        && let Some(project) = recovery_project_from_storage(storage)
+    {
+        let mut session = pcbcraft_engine::Session::default();
+        if session.replace(project).is_ok() {
+            return session;
+        }
+    }
+    demo_session()
+}
+
+/// The session the demo opens with when nothing is stored yet.
+pub fn demo_session() -> pcbcraft_engine::Session {
+    pcbcraft_engine::Session::sample().unwrap_or_default()
 }
 
 /// Read and validate the `recovery` blob when it is present and within the size limit.
@@ -302,12 +334,7 @@ mod tests {
     }
 
     fn browser_app_matching_recovery(storage: &MemoryStorage) -> Result<App, String> {
-        let project = recovery_project_from_storage(storage)
-            .ok_or("storage should hold a recovery copy to reopen")?;
-        let mut session = pcbcraft_engine::Session::default();
-        session
-            .replace(project)
-            .map_err(|e| format!("the recovery copy opens: {e}"))?;
+        let session = opening_session(Some(storage));
         let mut app = App::create(
             pcbcraft_mcp::shared(session),
             Preferences::default(),
@@ -380,6 +407,13 @@ mod tests {
                 .iter()
                 .any(|c| (c.position.x - 40.0).abs() < 0.01),
             "recovery storage should not bring the discarded design back"
+        );
+        let opened = opening_session(Some(&storage));
+        assert!(
+            opened.project.components.iter().any(|c| {
+                (c.position.x - 12.0).abs() < 0.01 && (c.position.y - 34.0).abs() < 0.01
+            }),
+            "opening_session should install the post-discard edit like the web entry point"
         );
         Ok(())
     }

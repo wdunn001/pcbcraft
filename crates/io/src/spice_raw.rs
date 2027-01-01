@@ -3,9 +3,11 @@
 //! # Rules
 //! - The header follows the published rawfile layout: `Plotname`, `Flags`, counts,
 //!   `Variables`, then `Values:` (ASCII) or `Binary:` (little endian `f64` payload).
-//! - One call reads the first plot only. Complex plots store `re,im` in ASCII and
-//!   pairs of doubles in binary.
+//! - One call reads the first plot only; further plots in the file are ignored.
+//!   Complex plots store `re,im` in ASCII and pairs of doubles in binary.
 //! - `MAX_RAW_BYTES`, `MAX_HEADER_LINES`, `MAX_VARIABLES` and `MAX_POINTS` bound input.
+//! - `MAX_QUOTED_ERROR_LINE_BYTES` caps bad variable lines copied into parse errors.
+//! - ASCII `Values:` columns reserve capacity only after the section has enough lines.
 //!
 //! # Dependencies
 //! - crates/sim/src/wave.rs (`MAX_SAMPLES`)
@@ -22,6 +24,9 @@ pub const MAX_HEADER_LINES: usize = 4096;
 pub const MAX_VARIABLES: usize = 4096;
 /// Most points per variable column.
 pub const MAX_POINTS: usize = pcbcraft_sim::MAX_SAMPLES;
+/// Longest offending header line copied into a parse error message.
+pub const MAX_QUOTED_ERROR_LINE_BYTES: usize = 120;
+const QUOTED_LINE_SHORTENED_SUFFIX: &str = " (shortened)";
 
 /// One variable row from the `Variables:` table.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +83,7 @@ impl SpiceRawPlot {
 ///
 /// # Rules
 /// - Refuses empty input, non text headers, counts above limits, and short data.
+/// - Ignores bytes after the first plot when the file holds more than one plot.
 pub fn read_spice_raw(bytes: &[u8]) -> Result<SpiceRawPlot, String> {
     if bytes.is_empty() {
         return Err("the raw file is empty".to_string());
@@ -93,7 +99,7 @@ pub fn read_spice_raw(bytes: &[u8]) -> Result<SpiceRawPlot, String> {
 }
 
 fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
-    const BINARY_MARKERS: &[&[u8]] = &[b"\nBinary:\n", b"\r\nBinary:\r\n"];
+    const BINARY_MARKERS: &[&[u8]] = &[b"\nBinary:\n", b"\nBinary:\r\n", b"\r\nBinary:\r\n"];
     for needle in BINARY_MARKERS {
         if let Some(at) = find_subslice(bytes, needle) {
             let header = std::str::from_utf8(&bytes[..at])
@@ -113,6 +119,11 @@ fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
 
 fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn binary_tail_is_next_plot_header(tail: &[u8]) -> bool {
+    let tail = tail.trim_ascii_start();
+    tail.starts_with(b"Title:") || tail.starts_with(b"Plotname:") || tail.starts_with(b"Date:")
 }
 
 fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String> {
@@ -139,6 +150,9 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
             }
         }
         if let Some(rest) = line.strip_prefix("Values:") {
+            if matches!(mode, HeaderMode::ValuesTail) {
+                break;
+            }
             let mut block = String::new();
             if !rest.is_empty() {
                 block.push_str(rest.trim_start());
@@ -165,13 +179,20 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
             }
             HeaderMode::Variables => {
                 if line.starts_with("Binary:") {
-                    return Err(format!("the variable line is not valid: {line}"));
+                    let quoted = quoted_offending_line(line);
+                    return Err(format!("the variable line is not valid: {quoted}"));
                 }
                 let expected = u32::try_from(variables.len())
                     .map_err(|_| "the raw file lists too many variables".to_string())?;
                 variables.push(parse_variable_line(line, expected)?);
             }
             HeaderMode::ValuesTail => {
+                if line.starts_with("Title:")
+                    || line.starts_with("Plotname:")
+                    || line.starts_with("Date:")
+                {
+                    break;
+                }
                 let block = values_block.get_or_insert_with(String::new);
                 if !block.is_empty() {
                     block.push('\n');
@@ -206,13 +227,19 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
         }
         read_ascii_values(&text, n_vars, n_points, complex)?
     } else if !binary.is_empty() {
-        if binary.len() != need_bytes {
+        if binary.len() < need_bytes {
             return Err(format!(
                 "the raw binary payload is {} bytes but needs {need_bytes}",
                 binary.len()
             ));
         }
-        read_binary_columns(binary, n_vars, n_points, complex)?
+        if binary.len() > need_bytes && !binary_tail_is_next_plot_header(&binary[need_bytes..]) {
+            return Err(format!(
+                "the raw binary payload is {} bytes but needs {need_bytes}",
+                binary.len()
+            ));
+        }
+        read_binary_columns(&binary[..need_bytes], n_vars, n_points, complex)?
     } else {
         return Err("the raw file has no Values or Binary data".to_string());
     };
@@ -229,6 +256,22 @@ enum HeaderMode {
     Preamble,
     Variables,
     ValuesTail,
+}
+
+/// Returns a copy of `line` for error text, capped at [`MAX_QUOTED_ERROR_LINE_BYTES`].
+fn quoted_offending_line(line: &str) -> String {
+    if line.len() <= MAX_QUOTED_ERROR_LINE_BYTES {
+        return line.to_owned();
+    }
+    let budget = MAX_QUOTED_ERROR_LINE_BYTES - QUOTED_LINE_SHORTENED_SUFFIX.len();
+    let mut cut = budget;
+    while cut > 0 && !line.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    if cut == 0 {
+        return QUOTED_LINE_SHORTENED_SUFFIX.trim().to_owned();
+    }
+    format!("{}{}", &line[..cut], QUOTED_LINE_SHORTENED_SUFFIX)
 }
 
 fn parse_usize(text: &str, field: &str) -> Result<usize, String> {
@@ -266,7 +309,7 @@ fn parse_variable_line(line: &str, expected_index: u32) -> Result<SpiceRawVariab
         .next()
         .ok_or("a variable line is empty".to_string())?
         .parse::<u32>()
-        .map_err(|_| "a variable index is not an integer".to_string())?;
+        .map_err(|_| format!("a variable index is not an integer: {line}"))?;
     if index != expected_index {
         return Err(format!(
             "variable index {expected_index} expected but read {index}"
@@ -274,7 +317,7 @@ fn parse_variable_line(line: &str, expected_index: u32) -> Result<SpiceRawVariab
     }
     let name = parts
         .next()
-        .ok_or("a variable line has no name".to_string())?
+        .ok_or_else(|| format!("a variable line has no name: {line}"))?
         .to_string();
     let kind = parts.next().unwrap_or("").to_string();
     Ok(SpiceRawVariable { index, name, kind })
@@ -286,6 +329,15 @@ fn read_ascii_values(
     n_points: usize,
     complex: bool,
 ) -> Result<Vec<Vec<SpiceRawSample>>, String> {
+    let need_lines = n_points
+        .checked_mul(n_vars)
+        .ok_or("the Values point and variable counts overflow".to_string())?;
+    let have_lines = text.lines().filter(|line| !line.trim().is_empty()).count();
+    if have_lines < need_lines {
+        return Err(format!(
+            "the Values section has {have_lines} lines but needs at least {need_lines} for {n_points} points and {n_vars} variables"
+        ));
+    }
     let mut columns = vec![Vec::with_capacity(n_points); n_vars];
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     for point in 0..n_points {
@@ -416,4 +468,46 @@ fn read_f64_le(bytes: &[u8], offset: &mut usize) -> Result<f64, String> {
         return Err("a binary value is not finite".to_string());
     }
     Ok(v)
+}
+
+#[cfg(test)]
+mod quoted_line_tests {
+    use super::*;
+
+    #[test]
+    fn quoted_binary_line_in_variables_error_is_capped() {
+        let line = format!("Binary: {}", "x".repeat(10_000));
+        let quoted = quoted_offending_line(&line);
+        assert!(
+            quoted.len() <= MAX_QUOTED_ERROR_LINE_BYTES,
+            "quoted len {} above cap",
+            quoted.len()
+        );
+    }
+
+    #[test]
+    fn capped_quoted_line_shows_shortened_marker() {
+        let line = format!("Binary: {}", "z".repeat(500));
+        let quoted = quoted_offending_line(&line);
+        assert!(quoted.contains("(shortened)"));
+        assert!(quoted.len() <= MAX_QUOTED_ERROR_LINE_BYTES);
+    }
+
+    #[test]
+    fn quoted_line_truncation_does_not_split_utf8() {
+        let line = format!("Binary: {}{}", "a".repeat(100), "\u{03a9}".repeat(40));
+        let quoted = quoted_offending_line(&line);
+        assert!(std::str::from_utf8(quoted.as_bytes()).is_ok());
+        assert!(quoted.len() <= MAX_QUOTED_ERROR_LINE_BYTES);
+        if line.len() > MAX_QUOTED_ERROR_LINE_BYTES {
+            assert!(quoted.ends_with(QUOTED_LINE_SHORTENED_SUFFIX));
+        }
+    }
+
+    #[test]
+    fn a_short_offending_line_is_quoted_unchanged() {
+        let line = "Binary: misplaced";
+        let quoted = quoted_offending_line(line);
+        assert_eq!(quoted, line);
+    }
 }

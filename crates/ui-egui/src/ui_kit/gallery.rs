@@ -27,8 +27,18 @@ use super::select;
 use super::status_item;
 use super::tab_bar::{self, TabItem, TabSize};
 use crate::fonts;
-use crate::theme::{CanvasColors, Tokens};
+use crate::theme::{CanvasColors, SPACE, Tokens};
 use egui::{Color32, Sense, Stroke, Vec2};
+
+/// Width of one colour tile on the swatch page.
+const SWATCH_TILE_WIDTH: f32 = 96.0;
+
+/// How many swatches `swatch_rows` lays out on one line.
+const SWATCHES_PER_ROW: usize = 9;
+
+/// Minimum viewport width so a full row of nine swatches is not clipped.
+pub const SWATCH_ROW_MIN_WIDTH: f32 =
+    SWATCHES_PER_ROW as f32 * SWATCH_TILE_WIDTH + (SWATCHES_PER_ROW as f32 - 1.0) * SPACE[1];
 
 /// Which gallery page to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +123,7 @@ impl GalleryState {
 
 fn swatch(ui: &mut egui::Ui, t: &Tokens, name: &str, color: Color32) {
     ui.vertical(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(96.0, 40.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(SWATCH_TILE_WIDTH, 40.0), Sense::hover());
         ui.painter().rect_filled(rect, 4.0, color);
         ui.painter().rect_stroke(
             rect,
