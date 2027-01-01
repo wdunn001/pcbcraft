@@ -1270,6 +1270,8 @@ impl App {
         self.paint_edit_overlay(&painter, rect, camera);
         self.sync_si_focus_from_findings();
         self.paint_si_finding_overlay(&painter, rect, camera);
+        self.refresh_artifact_preview();
+        self.paint_artifact_preview_overlay(ui.ctx(), &painter, rect, camera);
         if matches!(self.tab, Tab::Schematic | Tab::Pcb) {
             self.probe_badges(ui, rect, camera);
         }

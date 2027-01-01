@@ -4689,7 +4689,8 @@ pub fn valid_parameter_value(value: f64) -> bool {
 ///
 /// # Dependencies
 /// - crates/rules/src/decoupling.rs (reads the rule)
-/// - crates/engine/src/lib.rs for writes the rule via `rules.decoupling_set`
+/// - crates/engine/src/lib.rs
+/// - `rules.decoupling_set`
 ///
 /// # Do not
 /// - Store per-part overrides here; part rules belong on the component rule record.

@@ -170,6 +170,8 @@ pub(crate) struct Dock {
     reveal: u8,
     /// Symbol and footprint file import: the dialog and the files dropped on the window.
     pub(crate) drop: crate::library_drop::DropState,
+    /// Latest part service link click, anywhere in the window; used for the next archive import.
+    pub(crate) part_service_pick: Option<crate::part_service_ui::PartServicePick>,
     /// Folders to read instead of the user's installed ones (tests).
     pub(crate) roots: Option<Vec<std::path::PathBuf>>,
     sent: String,
@@ -290,6 +292,7 @@ impl Default for Dock {
             test_point: Default::default(),
             reveal: 0,
             drop: Default::default(),
+            part_service_pick: None,
             roots: None,
             sent: String::new(),
             wanted: String::new(),
@@ -344,15 +347,41 @@ pub(crate) enum Card {
 }
 
 impl Card {
-    /// A stable name for favourites and caches.
+    /// A stable name for favourites and caches. Distributor rows use the seller number so
+    /// packaging variations with the same maker part number stay distinct.
     pub(crate) fn key(&self) -> String {
         match self {
             Card::BuiltIn(kind, _) => format!("built-in/{kind}"),
             Card::Project(d) => format!("project/{}", d.name),
             Card::Record(id) => format!("part-record/{id}"),
             Card::Installed(i) => format!("installed/{}/{}", i.path, i.name),
-            Card::Online(p, _) => format!("online/{}/{}", p.source, p.mpn),
+            Card::Online(p, _) => {
+                if p.sku.is_empty() {
+                    format!("online/{}/{}", p.source, p.mpn)
+                } else {
+                    format!("online/{}/{}", p.source, p.sku)
+                }
+            }
         }
+    }
+
+    /// Preference key from before distributor rows used the seller number in `key()`.
+    pub(crate) fn legacy_favourite_key(&self) -> Option<String> {
+        match self {
+            Card::Online(p, _) if !p.sku.is_empty() => {
+                Some(format!("online/{}/{}", p.source, p.mpn))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether this card is starred, including keys saved before SKU-based identity.
+    pub(crate) fn is_favourited(&self, favourites: &[String]) -> bool {
+        if favourites.contains(&self.key()) {
+            return true;
+        }
+        self.legacy_favourite_key()
+            .is_some_and(|legacy| legacy != self.key() && favourites.contains(&legacy))
     }
 
     pub(crate) fn name(&self) -> String {
@@ -422,6 +451,13 @@ impl Entry {
             Entry::BridgeGenerator => "generator/bridge".into(),
             Entry::TestPoint(OpenTestPoint::RoundSmd) => "generator/test_point_smd".into(),
             Entry::TestPoint(OpenTestPoint::RoundThru) => "generator/test_point_thru".into(),
+        }
+    }
+
+    fn is_favourited(&self, favourites: &[String]) -> bool {
+        match self {
+            Entry::Part(card) => card.is_favourited(favourites),
+            _ => favourites.contains(&self.key()),
         }
     }
 
@@ -1183,7 +1219,13 @@ impl App {
             self.dock_empty_state(ui, &text);
         }
         // Under the cards, so the links never push a result out of the dock.
-        crate::part_service_ui::links(ui, self.part_search.trim(), self.muted());
+        crate::part_service_ui::links(
+            ui,
+            self.part_search.trim(),
+            self.muted(),
+            &mut self.dock.part_service_pick,
+            None,
+        );
         self.dock_library_notices(ui);
     }
 
@@ -1375,7 +1417,7 @@ impl App {
         }
         let favourites = self.preferences.library_favourites.clone();
         if self.dock.favourites_only {
-            cards.retain(|c| favourites.contains(&c.key()));
+            cards.retain(|c| c.is_favourited(&favourites));
         }
         let total = cards.len();
         let footprints = cards.iter().filter(|c| c.has_footprint()).count();
@@ -2241,7 +2283,7 @@ impl App {
                 } else if p.distributor.is_empty() && p.price_breaks.is_empty() {
                     p.sku.clone()
                 } else {
-                    sources::stock_line(p)
+                    sources::distributor_row_line(p)
                 };
                 if let (Some(_), Some((_, Some(fp)))) = (alone, def) {
                     meta = format!(
@@ -2665,7 +2707,7 @@ impl App {
             _ => Color32::from_rgb(230, 180, 60),
         };
         let key = card.key();
-        let starred = self.preferences.library_favourites.contains(&key);
+        let starred = card.is_favourited(&self.preferences.library_favourites);
         let width = ui.available_width();
         // The id comes from the part, not from its place in the list: a line that comes or goes
         // above the cards while a search runs would otherwise close this card's open menu.
@@ -3341,6 +3383,19 @@ impl App {
         }
     }
 
+    fn dock_toggle_favourite_card(&mut self, card: &Card) {
+        let all = &mut self.preferences.library_favourites;
+        if card.is_favourited(all) {
+            let key = card.key();
+            all.retain(|k| k != &key);
+            if let Some(legacy) = card.legacy_favourite_key() {
+                all.retain(|k| k != &legacy);
+            }
+        } else {
+            all.push(card.key());
+        }
+    }
+
     /// Place an online card on the first of several quick clicks on it.
     ///
     /// # Rules
@@ -3418,7 +3473,7 @@ impl App {
                 Card::Online(part, _) => self.dock_fetch_online_import(ctx, part),
                 _ => {}
             },
-            CardAction::Favourite => self.dock_toggle_favourite(card.key()),
+            CardAction::Favourite => self.dock_toggle_favourite_card(card),
             CardAction::Datasheet(url) => {
                 self.open_datasheet(ctx, url);
             }
@@ -4213,6 +4268,108 @@ pub(crate) fn footprint_image(
         fill(&mut pixels, &pad.drill_outline_points(), hole);
     }
     egui::ColorImage::new([n, n], pixels)
+}
+
+#[cfg(test)]
+mod footprint_preview_corner {
+    use super::footprint_image;
+    use egui::Color32;
+    use pcbcraft_geom::Point;
+    use pcbcraft_library::{FootprintDefinition, read_footprint};
+
+    type CopperBlob = (Point, usize);
+    type TwoCopperBlobs = (CopperBlob, CopperBlob);
+
+    const SKEWED: &str = "(footprint \"Skewed\" (layer \"F.Cu\") \
+        (pad \"1\" smd rect (at -2 -1) (size 1 1) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")) \
+        (pad \"2\" smd rect (at 2 1) (size 2 2) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")))";
+
+    fn near_color(got: Color32, want: Color32) -> bool {
+        let [r1, g1, b1, _] = got.to_srgba_unmultiplied();
+        let [r2, g2, b2, _] = want.to_srgba_unmultiplied();
+        r1.abs_diff(r2) <= 2 && g1.abs_diff(g2) <= 2 && b1.abs_diff(b2) <= 2
+    }
+
+    fn copper_blob_centroids(
+        image: &egui::ColorImage,
+        copper: Color32,
+    ) -> Result<TwoCopperBlobs, String> {
+        let w = image.width();
+        let mid = w / 2;
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for row in 0..image.height() {
+            for col in 0..w {
+                if near_color(image[(col, row)], copper) {
+                    let p = Point::new(col as f64, row as f64);
+                    if col < mid {
+                        left.push(p);
+                    } else {
+                        right.push(p);
+                    }
+                }
+            }
+        }
+        if left.len() < 4 || right.len() < 4 {
+            return Err(format!(
+                "expected two copper pads in the preview, saw {} and {} pixels",
+                left.len(),
+                right.len()
+            ));
+        }
+        let (mut pad_one, mut pad_two) = (
+            (centroid(&left), left.len()),
+            (centroid(&right), right.len()),
+        );
+        if pad_one.0.x > pad_two.0.x {
+            std::mem::swap(&mut pad_one, &mut pad_two);
+        }
+        Ok((pad_one, pad_two))
+    }
+
+    fn centroid(pts: &[Point]) -> Point {
+        let n = pts.len() as f64;
+        let (sx, sy) = pts.iter().fold((0.0, 0.0), |(x, y), p| (x + p.x, y + p.y));
+        Point::new(sx / n, sy / n)
+    }
+
+    fn pad_centres(def: &FootprintDefinition) -> Result<(Point, Point), String> {
+        let one = def
+            .pads
+            .iter()
+            .find(|p| p.number == "1")
+            .map(|p| p.position)
+            .ok_or("pad 1 missing")?;
+        let two = def
+            .pads
+            .iter()
+            .find(|p| p.number == "2")
+            .map(|p| p.position)
+            .ok_or("pad 2 missing")?;
+        Ok((one, two))
+    }
+
+    #[test]
+    fn footprint_preview_image_puts_pad_one_top_left() -> Result<(), String> {
+        let def = read_footprint(SKEWED).map_err(|e| e.to_string())?;
+        let (one, two) = pad_centres(&def)?;
+        assert!(
+            one.x < two.x && one.y < two.y,
+            "datasheet space should put pad 1 top left: {one:?} vs {two:?}"
+        );
+        let image = footprint_image(&def, Color32::WHITE, Color32::GRAY, Color32::BLACK);
+        let ((one_px, one_px_count), (two_px, two_px_count)) =
+            copper_blob_centroids(&image, Color32::WHITE)?;
+        assert!(
+            one_px.x < two_px.x && one_px.y < two_px.y,
+            "pad 1 should paint north west of pad 2 in the preview image: {one_px:?} vs {two_px:?}"
+        );
+        assert!(
+            one_px_count * 2 < two_px_count,
+            "pad 2 is twice the size of pad 1 in the footprint file: {one_px_count} vs {two_px_count} pixels"
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]

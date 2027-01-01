@@ -3254,6 +3254,11 @@ pub fn commands() -> Vec<CommandSpec> {
             schema(json!({}), &[]),
         ),
         (
+            "emc.risks",
+            "Ranked EMC risks from layout estimates and fast-net checks; changes nothing in the project",
+            schema(json!({}), &[]),
+        ),
+        (
             "cam.isolation",
             "Generate isolation milling G-code for one copper side without editing the project; returns named file bodies, a time estimate and toolpath gap findings",
             schema(
@@ -11961,7 +11966,8 @@ fn label_style(kind: &str, style: Option<&str>) -> Result<String, Error> {
 /// - The name is 1 to 128 bytes after trimming and holds no control characters.
 ///
 /// # Dependencies
-/// - crates/engine/src/lib.rs for `net.rename` applies the same length bound
+/// - crates/engine/src/lib.rs
+/// - `net.rename` applies the same length bound
 ///
 /// # Do not
 /// - Store the untrimmed text: a stray space would make two labels of one
@@ -12506,9 +12512,16 @@ fn bring_up_preview(p: &Project) -> Result<Value, String> {
     Ok(json!({"findings": findings}))
 }
 
+fn emc_risks_preview(p: &Project) -> Result<Value, String> {
+    p.validate()?;
+    let risks = pcbcraft_rules::emc_risks(p);
+    Ok(json!({"count": risks.len(), "risks": risks}))
+}
+
 fn run_read_only(p: &Project, command: &str, params: &Value) -> Result<Value, Error> {
     match command {
         "bring_up.preview" => bring_up_preview(p).map_err(Error::Invalid),
+        "emc.risks" => emc_risks_preview(p).map_err(Error::Invalid),
         "cam.isolation" => cam_isolation(p, params).map_err(Error::Invalid),
         "cam.isolation_paths" => cam_isolation_paths(p, params).map_err(Error::Invalid),
         "sim.dc" => sim::run_read(p, params),
@@ -12774,6 +12787,7 @@ fn run_command(
         || command == "sim.dc"
         || command == "sim.tran"
         || command == "bring_up.preview"
+        || command == "emc.risks"
         || probe::handles_read(command)
         || scope_cmd::handles_read(command)
         || publication::handles(command)

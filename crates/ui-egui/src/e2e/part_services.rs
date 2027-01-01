@@ -75,6 +75,51 @@ fn a_newcomer_drops_a_part_download_and_gets_symbol_and_footprint() -> Result<()
 }
 
 #[test]
+fn a_newcomer_chooses_snapmagic_part_in_library_tab() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    app.part_search = "TPS7A3301".into();
+    let ctx = egui::Context::default();
+    assert!(
+        waits_for_text(&ctx, &mut app, "SnapMagic")?,
+        "the Library tab links to SnapMagic search"
+    );
+    let snapmagic = leftmost_painted_text_center_filtered(&ctx, &mut app, "SnapMagic", |_| true)?
+        .ok_or("the SnapMagic link is on screen")?;
+    tap_at(&ctx, &mut app, snapmagic)?;
+    let zip = pcbcraft_io::zip_entries(&[
+        ("ZIP_U.kicad_sym".into(), SYMBOL.as_bytes().to_vec()),
+        ("ZIP_FP.kicad_mod".into(), FOOTPRINT.as_bytes().to_vec()),
+    ])?;
+    assert!(
+        app.import_part_archive("snapmagic.zip", &zip, None),
+        "{}",
+        app.message
+    );
+    assert!(
+        app.project
+            .library
+            .symbols
+            .iter()
+            .any(|s| s.name == "ZIP_U"),
+        "the imported symbol is in the project library"
+    );
+    let notice = app
+        .project
+        .library
+        .notices
+        .first()
+        .ok_or("import records a source notice")?;
+    assert!(
+        notice.contains("SnapMagic") && notice.contains("terms"),
+        "the notice names SnapMagic and its terms: {notice}"
+    );
+    Ok(())
+}
+
+#[test]
 fn ultra_librarian_listed_in_library_tab() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
@@ -106,6 +151,141 @@ fn sample_part(mpn: &str) -> PartResult {
         retrieved_at: 0,
         package: String::new(),
     }
+}
+
+#[test]
+fn a_newcomer_second_archive_import_does_not_reuse_an_earlier_service_pick() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    app.part_search = "TPS7A3301".into();
+    let ctx = egui::Context::default();
+    let snapmagic = leftmost_painted_text_center_filtered(&ctx, &mut app, "SnapMagic", |_| true)?
+        .ok_or("the SnapMagic link is on screen")?;
+    tap_at(&ctx, &mut app, snapmagic)?;
+    let zip = |sym: &str, fp: &str| {
+        pcbcraft_io::zip_entries(&[
+            (
+                format!("{sym}.kicad_sym"),
+                SYMBOL.replace("ZIP_U", sym).into_bytes(),
+            ),
+            (
+                format!("{fp}.kicad_mod"),
+                FOOTPRINT.replace("ZIP_FP", fp).into_bytes(),
+            ),
+        ])
+    };
+    assert!(
+        app.import_part_archive("first.zip", &zip("ZIP_U", "ZIP_FP")?, None),
+        "{}",
+        app.message
+    );
+    assert!(
+        app.project
+            .library
+            .notices
+            .iter()
+            .any(|n| n.contains("SnapMagic")),
+        "the first import names SnapMagic"
+    );
+    assert!(
+        app.import_part_archive("second.zip", &zip("ZIP_V", "ZIP_FP2")?, None),
+        "{}",
+        app.message
+    );
+    let other = app
+        .project
+        .library
+        .notices
+        .iter()
+        .find(|n| n.contains("ZIP_V"))
+        .ok_or("the second import records a notice")?;
+    assert!(
+        !other.contains("SnapMagic"),
+        "the second import must not still name SnapMagic: {other}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_placing_dialog_import_without_link_keeps_part_mpn() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    app.distributor_place_open(
+        &ctx,
+        sample_part("LM358-NOPB"),
+        "board",
+        pcbcraft_geom::Point::new(20.0, 20.0),
+        None,
+    );
+    let zip = pcbcraft_io::zip_entries(&[
+        ("ZIP_U.kicad_sym".into(), SYMBOL.as_bytes().to_vec()),
+        ("ZIP_FP.kicad_mod".into(), FOOTPRINT.as_bytes().to_vec()),
+    ])?;
+    assert!(
+        app.import_part_archive("hand.zip", &zip, None),
+        "{}",
+        app.message
+    );
+    let notice = app
+        .project
+        .library
+        .notices
+        .first()
+        .ok_or("import records a source notice")?;
+    assert!(
+        notice.contains("LM358-NOPB"),
+        "the notice names the distributor part number, not only the symbol: {notice}"
+    );
+    assert!(
+        !notice.contains("SnapMagic"),
+        "without a service link the notice must not name a part service: {notice}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_part_service_pick_clears_on_new_design() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    app.part_search = "TPS7A3301".into();
+    let ctx = egui::Context::default();
+    let snapmagic = leftmost_painted_text_center_filtered(&ctx, &mut app, "SnapMagic", |_| true)?
+        .ok_or("the SnapMagic link is on screen")?;
+    tap_at(&ctx, &mut app, snapmagic)?;
+    assert!(app.tool_call("new_design", json!({})), "{}", app.message);
+    let zip = pcbcraft_io::zip_entries(&[
+        (
+            "ZIP_W.kicad_sym".into(),
+            SYMBOL.replace("ZIP_U", "ZIP_W").into_bytes(),
+        ),
+        (
+            "ZIP_FP3.kicad_mod".into(),
+            FOOTPRINT.replace("ZIP_FP", "ZIP_FP3").into_bytes(),
+        ),
+    ])?;
+    assert!(
+        app.import_part_archive("other.zip", &zip, None),
+        "{}",
+        app.message
+    );
+    let notice = app
+        .project
+        .library
+        .notices
+        .first()
+        .ok_or("import records a notice")?;
+    assert!(
+        !notice.contains("SnapMagic"),
+        "a pick from the previous project must not attribute this import: {notice}"
+    );
+    Ok(())
 }
 
 #[test]

@@ -767,7 +767,7 @@ mod tests {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0xb551_92fd_f336_b5a0, 107_186),
+            (0x869e_6aca_56c6_112b, 107_217),
             "the schematic drawing changed the board"
         );
         Ok(())
