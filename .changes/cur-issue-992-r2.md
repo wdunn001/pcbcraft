@@ -1,8 +1,8 @@
 ---
-type: feature
+type: test
 area: library
 issues: [992]
-user_visible: true
-docs: [crates/library/data/parts/SCHEMA.md, crates/library/src/builtin_part/mod.rs, crates/ui-egui/src/library_dock_part.rs]
-summary: Place cited PIC microcontrollers from the Library tab in DIP or SOIC with pin types for rule checks.
+user_visible: false
+docs: n/a: tests only, the PIC parts and their documentation are already in the app
+summary: Tests now check built-in PIC pinouts, pad layout, fabrication outline, and MCU category.
 ---

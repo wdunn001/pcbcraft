@@ -43,6 +43,10 @@ mod model_vendor_zip;
 mod orientation;
 mod parametric_body;
 mod placement_flavour;
+#[cfg(not(target_arch = "wasm32"))]
+mod replace;
+#[cfg(not(target_arch = "wasm32"))]
+pub use replace::replace_with_backup;
 #[cfg(feature = "plugin-firmware-target")]
 pub mod plugins;
 mod silk_font;
@@ -322,7 +326,10 @@ pub use raster::{
     layer_raster, raster_bmp, raster_job_pngs, raster_png, raster_svg, rasterize_shapes,
 };
 pub use registry::{build_catalogue, generate_index_html, rebuild_site, verify_registry_manifest};
-pub use schematic_sim::{SchematicNetlist, build_schematic_netlist, sim_pins, spice_netlist};
+pub use schematic_sim::{
+    SchematicNetlist, build_schematic_netlist, build_schematic_netlist_for_dc, sim_pins,
+    spice_netlist,
+};
 pub use scope_export::{ScopePngOptions, render_scope_png, write_scope_csv};
 pub use si_export::{impedance_table_csv, si_net_results_csv, touchstone_text};
 pub use snapmaker::{
@@ -361,14 +368,14 @@ pub use spice_netlist::{TranCard, spice_number, write_spice_netlist};
 /// # Dependencies
 /// - crates/io/src/spice_raw.rs
 pub use spice_raw::{
-    MAX_HEADER_LINES, MAX_POINTS, MAX_RAW_BYTES, MAX_VARIABLES, SpiceRawPlot, SpiceRawSample,
-    SpiceRawVariable, read_spice_raw,
+    MAX_HEADER_LINES, MAX_POINTS, MAX_QUOTED_ERROR_LINE_BYTES, MAX_RAW_BYTES, MAX_VARIABLES,
+    SpiceRawPlot, SpiceRawSample, SpiceRawVariable, read_spice_raw,
 };
 pub use starter_models::{cache_subdir, materialize, resolve_path};
 pub use stencil::{
     AreaRatioWarning, StencilCutFile, StencilManifest, StencilOptions, area_ratio_warnings,
     paste_gerber_files, stencil_cut_files, stencil_cut_svg, stencil_files, stencil_manifest_text,
-    stencil_options_from_settings, validate_stencil_options,
+    stencil_options_from_settings, validate_stencil_kerf_mm, validate_stencil_options,
 };
 pub use stencil_laser::{LaserBoardCutOptions, laser_board_cut_dxf, laser_board_cut_svg};
 pub use step_read::STEP_TOLERANCE_MM;
@@ -427,18 +434,23 @@ pub fn load_text_for_open(text: &str) -> Result<Project, String> {
     Ok(project)
 }
 /// Read a text file at the given path, enforcing the 8 MiB size limit.
+/// # Rules
+/// - Reads raw bytes up to the limit plus one, rejects by byte length, then checks UTF-8.
+///
 /// # Do not
 /// - Call with paths to binary files
 pub fn read_text(path: &Path) -> Result<String, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
-        .read_to_string(&mut text)
+        .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if text.len() as u64 > MAX_FILE_BYTES {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err("project exceeds 8 MiB".into());
     }
-    Ok(text)
+    std::str::from_utf8(&bytes)
+        .map(|text| text.to_owned())
+        .map_err(|e| e.to_string())
 }
 /// Read a binary file at the given path, enforcing the 8 MiB size limit.
 pub fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
@@ -478,9 +490,9 @@ pub fn atomic_write(_path: &Path, _bytes: &[u8]) -> Result<(), String> {
 }
 /// Save a project to a JSON file at the given path.
 ///
-/// When `previous_path` names another file and the new path sits in a different folder, the
-/// `companion-cad` tree beside the old design is copied beside the new one so folder-relative
-/// companion model paths keep working.
+/// When `previous_path` names another file and the new path sits in a different folder, each
+/// referenced companion model file and its STEP sidecars are copied beside the new design so
+/// folder-relative companion model paths keep working.
 /// # Rules
 /// - Validates the project before saving
 /// - Uses atomic write to prevent corruption
@@ -857,8 +869,9 @@ pub fn archive_project(bytes: &[u8]) -> Result<Project, String> {
     }
     let design = design.ok_or_else(|| "archive holds no design.json".to_string())?;
     let text = std::str::from_utf8(design).map_err(|_| "design.json is not UTF-8".to_string())?;
-    let project =
+    let mut project =
         migrate::parse_project(text).map_err(|e| format!("design.json is invalid: {e}"))?;
+    project.prune_variant_component_refs();
     project
         .validate()
         .map_err(|e| format!("archived design is invalid: {e}"))?;
@@ -1896,6 +1909,7 @@ pub fn hpgl_plot(p: &Project, view: &str) -> Result<String, String> {
 /// dependency.
 pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     p.validate()?;
+    fab_layers::ensure_odb_features_stems_distinct(p)?;
     const MAX_FEATURES: usize = 100_000;
     const MAX_SYMBOLS: usize = 256;
     const MAX_COMPONENTS: usize = 5_000;
@@ -2041,7 +2055,14 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     let copper_layers = p.copper_layers();
     let mut copper_feats: BTreeMap<String, Feat> = BTreeMap::new();
     for layer in &copper_layers {
-        copper_feats.insert(fab_layers::odb_features_key(p, *layer), Feat::new());
+        let key = fab_layers::odb_features_key(p, *layer);
+        let layer_name = p.layer_name(*layer);
+        if copper_feats.contains_key(&key) {
+            return Err(format!(
+                "odb export cannot map copper layer \"{layer_name}\" to features/{key}: another layer already uses that key"
+            ));
+        }
+        copper_feats.insert(key, Feat::new());
     }
     fn copper_feat<'a>(
         copper_feats: &'a mut BTreeMap<String, Feat>,
@@ -2176,6 +2197,22 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     for v in &p.board.vias {
         let name = symbol(format!("C{}", um(v.diameter)), v.diameter, v.diameter, true)?;
         for layer in p.via_span_layers(v) {
+            if !p.via_conducting_layers(v).contains(&layer) {
+                continue;
+            }
+            if p.remove_unused_inner_pads_enabled()
+                && !p.copper_layer_is_end(layer)
+                && !pcbcraft_doc::fill::plated_item_connected_on_layer(
+                    p,
+                    v.net,
+                    v.position,
+                    v.diameter / 2.0,
+                    layer,
+                    pcbcraft_doc::fill::PlatedConnectKind::Via,
+                )
+            {
+                continue;
+            }
             let flip = fab_layers::copper_mirror_for_fabrication(p, layer);
             let file = copper_feat(&mut copper_feats, p, layer)?;
             file.symbol(&name, mirror(v.position.x, flip), v.position.y, 0.0)?;
@@ -2206,9 +2243,10 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     let mut matrix_layers = String::new();
     for (i, layer) in copper_layers.iter().enumerate() {
         let row = i + 1;
+        let name = fab_layers::odb_features_key(p, *layer);
         let suffix = fab_layers::odb_layer_suffix(p, *layer);
         matrix_layers.push_str(&format!(
-            "\t\t.Layer L{row} {suffix} {row} 0 0 Polarity\n\t\t.EndLayer\n"
+            "\t\t.Layer {name} {suffix} {row} 0 0 Polarity\n\t\t.EndLayer\n"
         ));
     }
     let misc_row = copper_layers.len() + 1;
@@ -4663,6 +4701,22 @@ fn gerber_files_core(
         let d = (v.diameter * 1_000.0).round() as u64;
         let ap = Ap::Via(d.max(1));
         for layer in p.via_span_layers(v) {
+            if !p.via_conducting_layers(v).contains(&layer) {
+                continue;
+            }
+            if p.remove_unused_inner_pads_enabled()
+                && !p.copper_layer_is_end(layer)
+                && !pcbcraft_doc::fill::plated_item_connected_on_layer(
+                    p,
+                    v.net,
+                    v.position,
+                    v.diameter / 2.0,
+                    layer,
+                    pcbcraft_doc::fill::PlatedConnectKind::Via,
+                )
+            {
+                continue;
+            }
             let index = usize::from(layer.index()).min(bottom);
             let code = copper[index].code(ap.clone())?;
             copper[index].flash(code, v.position.x, v.position.y)?;
@@ -4760,7 +4814,7 @@ fn gerber_files_core(
     let origin = p.board.drill_origin;
     let plated_drill = excellon_drill_file(&hits, origin, inch, scale, Some(true))?;
     let npth_drill = excellon_drill_file(&hits, origin, inch, scale, Some(false))?;
-    let drill_map = fab_export::drill_map_plot(p)?;
+    let drill_map = fab_export::drill_map_plot_at(p, creation)?;
     let mut files = BTreeMap::new();
     for (index, file) in copper.iter().enumerate() {
         let layer = pcbcraft_doc::Layer::from_index(index as u8)?;
@@ -4788,7 +4842,7 @@ fn gerber_files_core(
     ] {
         files.insert(
             format!("pcb-{name}.SilkS.gbr"),
-            gerber::gerber_silk(p, layer)?,
+            gerber::gerber_silk_at(p, layer, creation)?,
         );
     }
     files.insert(
@@ -4804,7 +4858,9 @@ fn gerber_files_core(
     for (name, text) in assembly_profiles::gerber_component_layers(p, None)? {
         files.insert(name, text);
     }
-    let extras = fab_export::gerber_files(p)?;
+    let stack_masks = gerber_fidelity::mask_stack_gerber_files_at(p, creation)?;
+    let skip_fab_masks = gerber_fidelity::fab_soldermask_keys_superseded_by_stack(p);
+    let extras = fab_export::gerber_files_at(p, creation)?;
     for key in [
         "pcb-F.Mask.gbr",
         "pcb-B.Mask.gbr",
@@ -4814,6 +4870,9 @@ fn gerber_files_core(
         "pcb-NPTH.drl",
         "pcb-Rout.drl",
     ] {
+        if skip_fab_masks.contains(&key) {
+            continue;
+        }
         if let Some(text) = extras.get(key) {
             files.insert(key.to_string(), text.clone());
         }
@@ -4829,13 +4888,13 @@ fn gerber_files_core(
     if !files.contains_key("pcb-Plated.drl") {
         files.insert("pcb-Plated.drl".into(), plated_drill);
     }
-    for (name, text) in gerber_fidelity::mask_stack_gerber_files(p)? {
+    for (name, text) in stack_masks {
         files.insert(name, text);
     }
     if gerber_fidelity::board_needs_viafill(p) {
         files.insert(
             "pcb-Viafill.gbr".into(),
-            gerber_fidelity::gerber_viafill(p)?,
+            gerber_fidelity::gerber_viafill_at(p, creation)?,
         );
     }
     // One design origin for every layer: the drill writers already subtract
@@ -5206,19 +5265,12 @@ pub fn bom_rows_grouped(
         let mpn = c.bom_value("MPN");
         let distributor_pn = c.bom_value("Distributor PN");
         let property_values: Vec<String> = keys.iter().map(|key| c.bom_value(key)).collect();
-        let is_dnp = variant.is_some_and(|v| v.dnp.contains(&c.id))
-            || c.fields.iter().any(|f| {
-                let name = f.key.to_lowercase();
-                (name == "dnp" || name == "exclude from bom")
-                    && matches!(
-                        f.value.trim().to_lowercase().as_str(),
-                        "yes" | "y" | "true" | "x" | "dnp" | "1"
-                    )
-            });
+        let is_dnp = variant.is_some_and(|v| v.dnp.contains(&c.id)) || c.field_marks_left_off();
         let apart = if group {
             if is_dnp {
                 variant
                     .and_then(|v| v.omitted_parts.get(&c.id))
+                    .filter(|rec| !rec.is_empty())
                     .map(|rec| {
                         format!(
                             "{}\0{}\0{}",
@@ -5247,10 +5299,10 @@ pub fn bom_rows_grouped(
             entry.distributor_pns.insert(distributor_pn);
         }
         entry.references.push(c.reference.clone());
+        entry.component_ids.push(c.id);
     }
-    let lines = build_bom_lines(groups);
-    let mut dnp_lines = build_bom_lines(dnp_groups);
-    attach_omitted_part_fields(p, variant, &mut dnp_lines);
+    let lines = build_bom_lines(groups, variant, false);
+    let dnp_lines = build_bom_lines(dnp_groups, variant, true);
     let part_count = lines
         .iter()
         .fold(0usize, |acc, line| acc.saturating_add(line.quantity));
@@ -5265,18 +5317,26 @@ pub fn bom_rows_grouped(
 #[derive(Default)]
 struct BomGroup {
     references: Vec<String>,
+    component_ids: Vec<u64>,
     manufacturer: String,
     distributor_pns: BTreeSet<String>,
 }
 
 fn build_bom_lines(
     groups: BTreeMap<(String, String, String, Vec<String>, String), BomGroup>,
+    variant: Option<&Variant>,
+    attach_omit_fields: bool,
 ) -> Vec<BomLine> {
     let mut lines: Vec<BomLine> = Vec::new();
     for ((value, footprint, mpn, property_values, _), group) in groups {
         let mut references = group.references;
         references.sort_by(|a, b| natural_key(a, b));
         let quantity = references.len();
+        let (omit_reason, omit_first_value, omit_risk) = if attach_omit_fields {
+            omitted_part_strings(variant, &group.component_ids)
+        } else {
+            (String::new(), String::new(), String::new())
+        };
         lines.push(BomLine {
             references,
             quantity,
@@ -5286,38 +5346,32 @@ fn build_bom_lines(
             mpn,
             distributor_pns: group.distributor_pns.into_iter().collect(),
             property_values,
-            omit_reason: String::new(),
-            omit_first_value: String::new(),
-            omit_risk: String::new(),
+            omit_reason,
+            omit_first_value,
+            omit_risk,
         });
     }
     lines
 }
 
-fn attach_omitted_part_fields(p: &Project, variant: Option<&Variant>, lines: &mut [BomLine]) {
+fn omitted_part_strings(
+    variant: Option<&Variant>,
+    component_ids: &[u64],
+) -> (String, String, String) {
     let Some(v) = variant else {
-        return;
+        return (String::new(), String::new(), String::new());
     };
-    for line in lines {
-        let Some(reference) = line.references.first() else {
-            continue;
-        };
-        let Some(c) = p.components.iter().find(|c| &c.reference == reference) else {
-            continue;
-        };
-        let Some(rec) = v.omitted_parts.get(&c.id) else {
-            continue;
-        };
-        if let Some(reason) = rec.reason.as_deref() {
-            line.omit_reason = reason.to_string();
-        }
-        if let Some(first) = rec.first_value.as_deref() {
-            line.omit_first_value = first.to_string();
-        }
-        if let Some(risk) = rec.risk.as_deref() {
-            line.omit_risk = risk.to_string();
-        }
-    }
+    let Some(id) = component_ids.first() else {
+        return (String::new(), String::new(), String::new());
+    };
+    let Some(rec) = v.omitted_parts.get(id) else {
+        return (String::new(), String::new(), String::new());
+    };
+    (
+        rec.reason.clone().unwrap_or_default(),
+        rec.first_value.clone().unwrap_or_default(),
+        rec.risk.clone().unwrap_or_default(),
+    )
 }
 
 fn natural_key(a: &str, b: &str) -> std::cmp::Ordering {
@@ -5375,6 +5429,8 @@ fn bom_artifact_row(line: &BomLine) -> Vec<String> {
 /// - The header and body are returned as separate vectors so callers can
 ///   serialize them in different formats.
 /// - Property columns use the same key selection rule as bom_rows.
+/// - Reason, first value and risk columns appear only when DNP rows are listed
+///   and at least one omitted part has text for them.
 ///
 /// # Dependencies
 ///
@@ -5429,11 +5485,12 @@ pub fn bom_artifact_table_grouped(
     for (_, label) in &columns {
         header.push(label.clone());
     }
-    let include_omit_columns = artifact.dnp_lines.iter().any(|line| {
-        !line.omit_reason.is_empty()
-            || !line.omit_first_value.is_empty()
-            || !line.omit_risk.is_empty()
-    });
+    let include_omit_columns = dnp == BomDnp::List
+        && artifact.dnp_lines.iter().any(|line| {
+            !line.omit_reason.is_empty()
+                || !line.omit_first_value.is_empty()
+                || !line.omit_risk.is_empty()
+        });
     if include_omit_columns {
         header.push("Reason".into());
         header.push("First value to try".into());
@@ -6325,7 +6382,10 @@ pub fn stackup_text(p: &Project) -> Result<String, String> {
             let label = fab_layers::copper_fabrication_label(p, layer);
             let name = p.layer_name(layer);
             let function = fab_layers::copper_gerber_file_function(p, layer);
-            out.push_str(&format!("{position},{label},{name},{function}\n"));
+            out.push_str(&format!(
+                "{position},{label},{name},{}\n",
+                csv_cell(&function)
+            ));
         }
     }
     if let Some(m) = &p.board.machining {
@@ -10626,6 +10686,85 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn oversized_non_ascii_temp_path(suffix: &str) -> Result<std::path::PathBuf, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "pcbcraft-io-oversized-{suffix}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(dir.join("payload.txt"))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_oversized_file_with_split_multibyte(path: &Path) -> Result<(), String> {
+        let mut bytes = vec![b'a'; MAX_FILE_BYTES as usize - 1];
+        bytes.extend_from_slice(&[0xe2, 0x82, 0xac]);
+        bytes.push(b'z');
+        std::fs::write(path, &bytes).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn oversized_non_ascii_cut_returns_size_limit_not_utf8() -> Result<(), String> {
+        let path = oversized_non_ascii_temp_path("limit")?;
+        write_oversized_file_with_split_multibyte(&path)?;
+        let err = read_text(&path).err().ok_or("oversized file should fail")?;
+        assert_eq!(
+            err, "project exceeds 8 MiB",
+            "size limit must win over UTF-8 decode: {err}"
+        );
+        let parent = path
+            .parent()
+            .ok_or("temp path should have a parent directory")?;
+        let _ = std::fs::remove_dir_all(parent);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn within_limit_invalid_utf8_still_returns_utf8_error() -> Result<(), String> {
+        let path = oversized_non_ascii_temp_path("utf8")?;
+        std::fs::write(&path, [0xff, 0xfe]).map_err(|e| e.to_string())?;
+        let err = read_text(&path).err().ok_or("invalid UTF-8 should fail")?;
+        assert_ne!(
+            err, "project exceeds 8 MiB",
+            "small invalid UTF-8 is not a size error: {err}"
+        );
+        let parent = path
+            .parent()
+            .ok_or("temp path should have a parent directory")?;
+        let _ = std::fs::remove_dir_all(parent);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn oversized_multi_byte_across_cut_is_regression_covered() -> Result<(), String> {
+        use std::io::Read;
+        let path = oversized_non_ascii_temp_path("split")?;
+        write_oversized_file_with_split_multibyte(&path)?;
+        let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let mut probe = Vec::new();
+        file.take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut probe)
+            .map_err(|e| e.to_string())?;
+        assert!(
+            std::str::from_utf8(&probe).is_err(),
+            "the limit-plus-one cut should split a multibyte character"
+        );
+        let err = read_text(&path)
+            .err()
+            .ok_or("oversized split multibyte file should fail")?;
+        assert_eq!(err, "project exceeds 8 MiB", "got: {err}");
+        let parent = path
+            .parent()
+            .ok_or("temp path should have a parent directory")?;
+        let _ = std::fs::remove_dir_all(parent);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn read_bytes_round_trips_binary_data() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("pcbcraft-io-bytes-{}", std::process::id()));
@@ -10702,6 +10841,7 @@ mod tests {
                 raw_source: String::new(),
                 unsupported: vec![],
                 box_body: Default::default(),
+                source: None,
                 retained: Default::default(),
             },
         });
@@ -11385,8 +11525,8 @@ mod tests {
             "the tree carries matrix, symbols, feature and component files"
         );
         assert!(
-            text.contains(".Layer L1 GTL") && text.contains(".Layer L2 GBL"),
-            "both copper layers are listed in the matrix"
+            text.contains(".Layer top GTL") && text.contains(".Layer bottom GBL"),
+            "matrix row names match the copper feature paths"
         );
         assert!(
             text.contains(".Symbol C600") && text.contains(".EndSymbol"),
@@ -11498,16 +11638,271 @@ mod tests {
         let project = four_layer_sig_gnd_fixture()?;
         let package = odb_package(&project)?;
         validate_odb_package(&package)?;
-        let text = String::from_utf8_lossy(&package);
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
         assert!(
-            text.contains(".Layer L1 GTL")
-                && text.contains(".Layer L2 GP")
-                && text.contains(".Layer L3 GP")
-                && text.contains(".Layer L4 GBL"),
-            "the matrix lists every copper layer in order"
+            matrix.contains(".Layer f_cu GTL")
+                && matrix.contains(".Layer in1_cu GP")
+                && matrix.contains(".Layer in2_cu SG")
+                && matrix.contains(".Layer b_cu GBL"),
+            "matrix row names and types match each copper feature file"
         );
-        assert!(text.contains("untitled_circuit/features/in1_cu"));
-        assert!(text.contains(".Line 0.250000"), "inner track is exported");
+        let in1 = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/in1_cu"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "in1_cu features are not UTF-8".to_string())?;
+        assert!(
+            in1.contains(".Line 0.250000"),
+            "the inner plane track is written in the in1_cu feature file"
+        );
+        for other in ["f_cu", "in2_cu", "b_cu"] {
+            let text = String::from_utf8(
+                stored_zip_entry(&package, &format!("{prefix}/features/{other}"))
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|_| format!("{other} features are not UTF-8"))?;
+            assert!(
+                !text.contains(".Line 0.250000"),
+                "the inner plane track must only appear in the in1_cu feature file, not {other}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn three_copper_layers_with_slash_in_layer_name_odb_export_single_features_tree()
+    -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "GND/PWR".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.nets.push(pcbcraft_doc::Net {
+            id: 1,
+            name: "NET1".into(),
+            ..Default::default()
+        });
+        project.board.tracks.push(pcbcraft_doc::Track {
+            id: 100,
+            net: 1,
+            start: Point::new(0.0, 0.0),
+            end: Point::new(5.0, 0.0),
+            width: 0.25,
+            layer: pcbcraft_doc::Layer::from_index(1)?,
+            arc: None,
+            preserved: Default::default(),
+        });
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        assert!(
+            names
+                .iter()
+                .any(|n| n == &format!("{prefix}/features/gnd_pwr")),
+            "inner slash layer must land in one features file, not a nested folder"
+        );
+        assert!(
+            !names.iter().any(|n| n.contains("/features/gnd/pwr")),
+            "slash in the layer name must not create nested feature folders"
+        );
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
+        assert!(
+            matrix.contains(".Layer gnd_pwr GP") || matrix.contains(".Layer gnd_pwr SG"),
+            "matrix row must use the same key as the features file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn odb_export_refuses_two_copper_layers_that_share_a_features_key_after_rewrite()
+    -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a/b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let err = odb_package(&project)
+            .err()
+            .ok_or("two rewritten layer names must not share one features key")?;
+        assert!(
+            err.contains("a b") || err.contains("a/b"),
+            "refusal must name the layer: {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn four_layer_odb_package_passes_when_inner_copper_name_contains_spaces() -> Result<(), String>
+    {
+        let mut project = four_layer_sig_gnd_fixture()?;
+        for rec in &mut project.board.layer_records {
+            if rec.name == "In1.Cu" {
+                rec.name = "Inner GND".into();
+                break;
+            }
+        }
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
+        assert!(
+            matrix.contains(".Layer inner_gnd GP"),
+            "matrix type token must stay one word when the layer name has spaces"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn odb_package_places_back_mounted_surface_pads_on_bottom_copper_only() -> Result<(), String> {
+        let smd_pad = pcbcraft_doc::Pad {
+            number: "1".into(),
+            offset: Point::new(0.0, 0.0),
+            diameter: 1.0,
+            net: None,
+            castellated: None,
+            geometry: Some(pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: Point::new(0.0, 0.0),
+                rotation: 0.0,
+                size: Point::new(1.0, 1.0),
+                layers: vec!["F.Cu".into()],
+                drill: None,
+                roundrect_ratio: None,
+                chamfer: None,
+                polygon: vec![],
+                raw_source: String::new(),
+            }),
+        };
+        let mut project = Project::default();
+        project.components.push(pcbcraft_doc::Component {
+            id: 1,
+            reference: "U1".into(),
+            value: "part".into(),
+            kind: "ic".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sheet: Default::default(),
+            sourcing: Default::default(),
+        });
+        project.board.footprints.push(pcbcraft_doc::Footprint {
+            id: 2,
+            component: 1,
+            position: Point::new(5.0, 5.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(pcbcraft_doc::Layer::Back),
+            pads: vec![smd_pad],
+            preserved: Default::default(),
+        });
+        crate::test_support::embed_pad_geometry(&mut project);
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let top = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/top"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "top copper features are not UTF-8")?;
+        let bottom = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/bottom"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "bottom copper features are not UTF-8")?;
+        let comps_bottom = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/components/bottom"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "bottom components file is not UTF-8")?;
+        assert!(
+            bottom.contains(".Symbol S1000x1000"),
+            "the back-mounted pad lands in bottom copper features"
+        );
+        assert!(
+            !top.contains(".Symbol S1000x1000"),
+            "top copper must not plot a back-mounted surface pad"
+        );
+        assert!(
+            comps_bottom.contains(".Component \"U1\""),
+            "back-mounted parts list under components/bottom"
+        );
         Ok(())
     }
 
@@ -11532,8 +11927,8 @@ mod tests {
         let project = four_layer_sig_gnd_fixture()?;
         let stackup = stackup_text(&project)?;
         assert!(stackup.contains("POSITION,LABEL,NAME,GERBER_FUNCTION"));
-        assert!(stackup.contains("2,Inner 1,In1.Cu,Copper,L2,Inr,Plane"));
-        assert!(stackup.contains("4,Bottom,B.Cu,Copper,L4,Bot"));
+        assert!(stackup.contains("2,Inner 1,In1.Cu,\"Copper,L2,Inr,Plane\""));
+        assert!(stackup.contains("4,Bottom,B.Cu,\"Copper,L4,Bot\""));
         Ok(())
     }
 
@@ -13787,6 +14182,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     model: Default::default(),
                     retained: Default::default(),
                     rules: Default::default(),
@@ -14022,6 +14418,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         model: Default::default(),
                         retained: Default::default(),
                         rules: Default::default(),
@@ -14130,6 +14527,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         model: Default::default(),
                         retained: Default::default(),
                         rules: Default::default(),
@@ -14445,6 +14843,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -14625,6 +15024,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -14964,6 +15364,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -15009,6 +15410,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -15145,6 +15547,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -15988,6 +16391,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -16870,6 +17274,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -16943,6 +17348,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: Vec::new(),
             retained: Default::default(),
@@ -17222,6 +17628,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -17390,6 +17797,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -18852,6 +19260,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: Default::default(),
@@ -19660,6 +20069,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -19752,6 +20162,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -20013,6 +20424,7 @@ mod tests {
                         keywords: String::new(),
                         pads: vec![oval_geometry()],
                         graphics: vec![],
+                        source: None,
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
@@ -20468,6 +20880,7 @@ mod tests {
                     model: None,
                     rules: None,
                     box_body: None,
+                    source: None,
                     raw_source: String::new(),
                     unsupported: vec![],
                     retained: Default::default(),
@@ -21145,6 +21558,7 @@ fn idf_library_includes_3d_model_reference_when_present() -> Result<(), String> 
                 raw_source: String::new(),
                 unsupported: vec![],
                 box_body: Default::default(),
+                source: None,
                 retained: Default::default(),
             },
         }),

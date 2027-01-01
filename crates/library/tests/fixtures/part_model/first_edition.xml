@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by hand for the PCBCraft tests. The part and its maker do not exist. -->
+<PartModel xmlns="http://JEDEC.org/PartModel" ComplianceToPartModelSchemaVersion="1.0.0">
+  <ManufacturerPartNumbers>
+    <OrderablePartNumber><PartNumber>OLD7</PartNumber></OrderablePartNumber>
+  </ManufacturerPartNumbers>
+  <Electrical>
+    <TerminalDetails>
+      <TerminalMap-Array>
+        <TerminalMap><Map><TerminalName>IN</TerminalName><TerminalNumber>1</TerminalNumber></Map><PropertyID>i</PropertyID></TerminalMap>
+        <TerminalMap><Map><TerminalName>OUT</TerminalName><TerminalNumber>2</TerminalNumber></Map></TerminalMap>
+      </TerminalMap-Array>
+      <Properties-Array>
+        <Properties><ID>i</ID><Direction><Input/></Direction></Properties>
+      </Properties-Array>
+    </TerminalDetails>
+  </Electrical>
+  <Package-Array>
+    <Package>
+      <ID>p</ID>
+      <ManufacturerPackageCode>X2</ManufacturerPackageCode>
+      <DimensionUOM>mm</DimensionUOM>
+      <TerminalGroups>
+        <TerminalGroup-Array><TerminalGroup><ID>g</ID></TerminalGroup></TerminalGroup-Array>
+      </TerminalGroups>
+    </Package>
+  </Package-Array>
+</PartModel>

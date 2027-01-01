@@ -174,6 +174,142 @@ pub(super) fn sign_in_again_tip() -> String {
     t!("assistant.sign_in.again.tip")
 }
 
+pub(super) fn queued_now() -> String {
+    t!("assistant.queued.now")
+}
+
+pub(super) fn queued_now_tip() -> String {
+    t!("assistant.queued.now.tip")
+}
+
+pub(super) fn queued_edit() -> String {
+    t!("assistant.queued.edit")
+}
+
+pub(super) fn queued_edit_tip() -> String {
+    t!("assistant.queued.edit.tip")
+}
+
+pub(super) fn queued_remove() -> String {
+    t!("assistant.queued.remove")
+}
+
+pub(super) fn queued_remove_tip() -> String {
+    t!("assistant.queued.remove.tip")
+}
+
+pub(super) fn permission_pick() -> String {
+    t!("assistant.permission.pick")
+}
+
+pub(super) fn permission_pick_tip() -> String {
+    t!("assistant.permission.pick.tip")
+}
+
+pub(super) fn queue_full(max: usize) -> String {
+    t!("assistant.queued.full", max = max)
+}
+
+pub(super) fn copy_code_tip() -> String {
+    t!("assistant.code.copy.tip")
+}
+
+pub(super) fn add_file() -> String {
+    t!("assistant.file.add")
+}
+
+pub(super) fn add_file_tip() -> String {
+    t!("assistant.file.add.tip")
+}
+
+pub(super) fn files_sent(names: &str) -> String {
+    t!("assistant.file.sent", names = names)
+}
+
+pub(super) fn files_full(max: usize) -> String {
+    t!("assistant.file.full", max = max)
+}
+
+pub(super) fn file_not_taken(name: &str) -> String {
+    t!("assistant.file.not_taken", name = name)
+}
+
+pub(super) fn file_too_large(name: &str) -> String {
+    t!("assistant.file.too_large", name = name)
+}
+
+pub(super) fn file_chip(name: &str) -> String {
+    t!("assistant.file.chip", name = name)
+}
+
+pub(super) fn link_tip(label: &str, url: &str) -> String {
+    t!("assistant.link.tip", label = label, url = url)
+}
+
+pub(super) fn file_chip_tip(name: &str) -> String {
+    t!("assistant.file.chip.tip", name = name)
+}
+
+pub(super) fn file_unreadable(name: &str, why: &str) -> String {
+    t!("assistant.file.unreadable", name = name, why = why)
+}
+
+pub(super) fn window_title() -> String {
+    t!("assistant.window.title")
+}
+
+pub(super) fn window_out() -> String {
+    t!("assistant.window.out")
+}
+
+pub(super) fn window_out_tip() -> String {
+    t!("assistant.window.out.tip")
+}
+
+pub(super) fn window_back() -> String {
+    t!("assistant.window.back")
+}
+
+pub(super) fn window_back_tip() -> String {
+    t!("assistant.window.back.tip")
+}
+
+pub(super) fn window_elsewhere() -> String {
+    t!("assistant.window.elsewhere")
+}
+
+pub(super) fn disconnect() -> String {
+    t!("assistant.disconnect")
+}
+
+pub(super) fn disconnect_tip() -> String {
+    t!("assistant.disconnect.tip")
+}
+
+pub(super) fn new_chat_question() -> String {
+    t!("assistant.new_chat.question")
+}
+
+pub(super) fn new_chat_start() -> String {
+    t!("assistant.new_chat.start")
+}
+
+pub(super) fn paste_file() -> String {
+    t!("assistant.file.paste")
+}
+
+pub(super) fn paste_file_tip() -> String {
+    t!("assistant.file.paste.tip")
+}
+
+pub(super) fn copied_picture() -> String {
+    t!("assistant.file.copied")
+}
+
+pub(super) fn nothing_copied() -> String {
+    t!("assistant.file.nothing")
+}
+
 pub(super) fn connect_title() -> String {
     t!("assistant.connect.title")
 }

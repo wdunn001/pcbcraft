@@ -1,7 +1,7 @@
 #!/bin/sh
 # Takes every screenshot of the site again from the current app, then cuts the site images.
 # Context: the shots are listed in site/shots.json and rendered headlessly by the shot harness
-# (crates/ui-egui/src/shots/catalog.rs); no display is needed, only a Vulkan driver (software
+# (crates/ui-egui/src/shots/site_catalog.rs); no display is needed, only a Vulkan driver (software
 # Mesa is enough). make-screens.mjs then crops the captures by site/src/data/*.json.
 # Run from anywhere: site/scripts/reshoot.sh            all shots and the site images, not the guide's
 #                    site/scripts/reshoot.sh NAME,NAME  render only these, into target/site-shots

@@ -50,6 +50,7 @@ fn browser_app(fetch: Arc<CannedFetch>, keys: Arc<PageKeys>) -> App {
         http: None,
         transport: Some(fetch),
         keys: Some(keys),
+        clipboard: None,
     });
     app.browser = true;
     app.refresh();

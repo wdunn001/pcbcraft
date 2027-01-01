@@ -33,7 +33,6 @@ truck-stepio.workspace = true
 truck-meshalgo.workspace = true
 
 [dev-dependencies]
-gerber_parser.workspace = true
 pcbcraft-engine.workspace = true
 pcbcraft-testkit.workspace = true
 

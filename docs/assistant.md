@@ -57,7 +57,14 @@ The pane also shows the models and modes a running agent reports (`models`, `mod
 session `configOptions`) and keeps the model chosen for each agent.
 When the agent asks before it runs something of its own, the pane shows its question with
 its options. Questions about PCBCraft's own tools are allowed at once, because the
-review card already asks about the change.
+review card already asks about the change. Commands that only read never ask.
+Add file, a drop on the pane or a pasted picture sends pictures, text files and PDFs with a message, up to
+eight at a time; `crates/assistant/src/attach.rs` holds the limits.
+Own window moves the conversation out of the side panel; it opens again at its last place.
+Replies are drawn from their Markdown; a code block has a Copy button.
+Enter sends, Shift+Enter starts a new line and Escape stops the model. Messages sent
+while it works wait above the box, where each can be edited, removed or sent at once
+(Ctrl+Enter). The permission choice beside the box applies to the running agent.
 An agent that needs a sign-in shows how, and gets the message once it is ready. When its
 program ends, the pane shows its last error lines. A change left unanswered for four
 minutes is declined, before the agent's own call runs out.

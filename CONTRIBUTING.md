@@ -242,7 +242,7 @@ Acceptance:
 
 Tests: first lines of the `cargo xtask ci` output, not the word green. CI run: <link>.
 
-Files touched: list, and "crates/ui-egui/src/lib.rs untouched" or the lane ticket number. English UI strings live in `crates/text/strings/en.json`; locale overrides are `de.txt`, `es.txt`, `fr.txt` and `pt-BR.txt` beside it, not `en.txt`. A new English string needs no translation: a language that lacks a key shows the English text ([docs/localization.md](docs/localization.md)).
+Files touched: list, and "crates/ui-egui/src/lib.rs untouched" or the lane ticket number.
 
 Screenshots: before and after, in this body (UI changes only).
 
@@ -253,6 +253,8 @@ Definition of Done:
 
 Issues: #N
 ```
+
+English UI strings live in `crates/text/strings/en.json`; locale overrides are `de.txt`, `es.txt`, `fr.txt` and `pt-BR.txt` beside it, not `en.txt`. A new English string needs no translation: a language that lacks a key shows the English text ([docs/localization.md](docs/localization.md)).
 
 The last line names the issues the pull request moves, and says which ROADMAP.md lines it advances. Nothing else is required of the worker; the integrator picks the pull request up once CI is green.
 

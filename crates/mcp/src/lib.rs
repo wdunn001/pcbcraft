@@ -7,15 +7,28 @@
 //! # Dependencies
 //! - crates/engine/src/lib.rs (`Session`, `commands()`)
 //! - crates/mcp/src/document_hub.rs (several open designs)
+//! - crates/mcp/src/agent_setup.rs (our entry in the assistants' own settings)
+//! - crates/mcp/src/core_tools.rs (the short tool list, find and call)
+//! - crates/mcp/src/live.rs (the open window's channel for outside agents)
 //! - crates/mcp/src/tool_files.rs (byte blobs for browser download)
 #![warn(missing_docs)]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod agent_setup;
+mod core_tools;
 mod document_hub;
 #[cfg(not(target_arch = "wasm32"))]
 mod gated_bridge;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
-pub use gated_bridge::{ToolRequest, start_gated_bridge};
+mod live;
+pub use core_tools::ToolSet;
+#[cfg(not(target_arch = "wasm32"))]
+pub use gated_bridge::{GatedBridge, ToolRequest, start_gated_bridge};
+#[cfg(not(target_arch = "wasm32"))]
+pub use live::{
+    LiveError, LiveServer, WINDOW_TOOLS, WindowCall, WindowLink, serve_window, tool_reply,
+};
 mod project_host;
 mod prompts;
 mod resources;
@@ -151,6 +164,7 @@ pub fn tool_list() -> Value {
         json!({"name":"plot_csv.write","description":"Write a fabrication plot report CSV (per copper layer: element counts and bounding box in millimetres, plus a totals row) into a directory without editing the project","inputSchema":object(json!({"path":{"type":"string"}}),&["path"])}),
         json!({"name":"library.starter_models.list","description":"List bundled starter 3D models shipped with the app, with licence titles and matching footprint names","inputSchema":object(json!({}),&[])}),
         json!({"name":"library.connector.generate","description":"Generate a connector footprint, symbol and 3D body for a Samtec series from positions, rows and stack code","inputSchema":object(json!({"series_id":{"type":"string"},"positions_per_row":{"type":"integer","minimum":1,"maximum":150},"rows":{"type":"integer","enum":[1,2]},"lead_code":{"type":"string"},"stack_code":{"type":"string"},"alignment_posts":{"type":"boolean"}}),&["series_id","positions_per_row","rows"])}),
+        json!({"name":"library.builtin.generate","description":"Generate symbol and footprint for an embedded cited part from a library.list row or from part_id and optional package_id; read-only","inputSchema":object(json!({"part_id":{"type":"string"},"package_id":{"type":"string"},"listing":{"type":"object"}}),&[])}),
         json!({"name":"library.catalog","description":"Discover installed symbol and footprint libraries on the host","inputSchema":object(json!({}),&[])}),
         json!({"name":"library.search","description":"Search a symbol file or footprint directory without altering the project","inputSchema":object(json!({"path":{"type":"string"},"kind":{"type":"string","enum":["symbol","footprint"]},"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}}),&["path","kind"])}),
         json!({"name":"library.list","description":"List parts as one common record across fixture, project, installed and listed distributor sources, filtered by category, package, value range, minimum voltage, temperature span, stock, lifecycle, source and RoHS. A listing with an empty number never matches a numeric filter. Results are grouped by source in each source's own order, not ranked across sources; read-only","inputSchema":object(json!({"filter":{"type":"object"},"limit":{"type":"integer","minimum":1,"maximum":100},"cursor":{"type":"object"},"listings":{"type":"array","maxItems":5000,"items":{"type":"object"}}}),&[])}),
@@ -187,7 +201,7 @@ pub fn tool_list() -> Value {
         json!({"name":"open","description":"Open and validate a .pcbcraft project from the server host; replacement is undoable","inputSchema":object(json!({"path":{"type":"string"}}),&["path"])}),
         json!({"name":"save","description":"Atomically save the current project on the server host","inputSchema":object(json!({"path":{"type":"string"},"previous_path":{"type":"string"}}),&["path"])}),
         json!({"name":"export","description":"Export the supported PCB subset to a board interchange text file, or export a schematic/PCB preview as an SVG vector file or a PNG raster file","inputSchema":object(json!({"path":{"type":"string"},"format":{"type":"string","enum":["kicad_pcb","svg","png"]},"view":{"type":"string","enum":["schematic","pcb"]}}),&["path","format"])}),
-        json!({"name":"screenshot","description":"Return a PNG design preview from current session state (not a desktop UI screenshot)","inputSchema":object(json!({"view":{"type":"string","enum":["schematic","pcb"]}}),&["view"])}),
+        json!({"name":"screenshot","description":"Return a PNG picture. schematic and pcb draw the design and need no window; window is the open PCBCraft window as the person sees it","inputSchema":object(json!({"view":{"type":"string","enum":["schematic","pcb","window"]}}),&["view"])}),
     ];
     let mut engine_names = std::collections::HashSet::new();
     for tool in &tools {
@@ -234,6 +248,7 @@ fn tool_kind(name: &str) -> ToolKind {
         "library.catalog",
         "library.starter_models.list",
         "library.connector.generate",
+        "library.builtin.generate",
         "library.search",
         "library.list",
         "library.drop_in_check",
@@ -309,6 +324,11 @@ fn title_for(name: &str) -> String {
 /// A successful tool result: the value as text and as structured content.
 pub(crate) fn text_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
+}
+/// A picture as a tool result, with a line of text beside it.
+pub fn picture_result(png: &[u8], caption: &str) -> Value {
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    json!({"content":[{"type":"image","mimeType":"image/png","data":data},{"type":"text","text":caption}],"isError":false})
 }
 /// A failed tool result that carries the reason as text.
 pub(crate) fn error_result(error: String) -> Value {
@@ -457,6 +477,7 @@ pub(crate) fn invoke_session(
         "library.catalog",
         "library.starter_models.list",
         "library.connector.generate",
+        "library.builtin.generate",
         "library.search",
         "library.inspect_symbol",
         "library.inspect_footprint",
@@ -968,10 +989,12 @@ pub(crate) fn invoke_session(
         }
         "screenshot" => {
             let view = string(args, "view")?;
+            if view == "window" {
+                return Err("no window can be pictured here: this session is not connected to an open PCBCraft window. Turn on Let AI agents connect in Preferences, Assistant, or use view schematic or pcb".into());
+            }
             let bytes = pcbcraft_io::preview_png(&s.project, view)?;
-            return Ok(
-                json!({"content":[{"type":"image","mimeType":"image/png","data":base64::engine::general_purpose::STANDARD.encode(bytes)},{"type":"text","text":format!("{view} design preview; revision {}",s.revision)}],"isError":false}),
-            );
+            let caption = format!("{view} design preview; revision {}", s.revision);
+            return Ok(picture_result(&bytes, &caption));
         }
         command => s
             .execute_as(SessionActor::Agent, command, args.clone(), None)
@@ -1061,6 +1084,26 @@ fn validate_schema(value: &Value, schema: &Value, path: &str) -> Result<(), Stri
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
+/// The refusal of a `tools/call` whose text repeats a `part.place` parameter key, if it does.
+///
+/// # Rules
+/// - `message` is the text `request` was parsed from; the parsed value no longer shows a repeat.
+/// - The refusal is a tool failure under the request's own id, like every other bad argument.
+/// - A notification gets none. It runs nothing, so there is nothing to refuse.
+///
+/// # Dependencies
+/// - crates/engine/src/repeated_keys.rs (`check_call_keys`)
+///
+/// # Do not
+/// - Call it before the token and session checks of a transport.
+pub(crate) fn repeated_key_reply(message: &str, request: &Value) -> Option<Value> {
+    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return None;
+    }
+    let id = request.get("id")?;
+    let error = pcbcraft_engine::check_call_keys(message).err()?;
+    Some(json!({"jsonrpc":"2.0","id":id,"result":error_result(error.to_string())}))
+}
 /// Answers one JSON-RPC request. Returns `None` for a notification.
 ///
 /// # Rules
@@ -1120,7 +1163,7 @@ pub fn handle_rpc(
             } else {
                 "2025-11-25"
             };
-            json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"pcbcraft","version":env!("CARGO_PKG_VERSION")},"instructions":"100% Rust EDA engine. Use inspect_design and list_commands before edits; batches are atomic. Check capability limits and checks.scope."})
+            json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"pcbcraft","version":env!("CARGO_PKG_VERSION")},"instructions":"100% Rust EDA engine. Read design.summary before edits; batches are atomic. Check capability limits and checks.scope."})
         }
         "ping" => json!({}),
         "tools/list" => tool_list(),
@@ -1192,16 +1235,20 @@ pub fn handle_rpc(
 
 /// Reads one line of at most `MAX_MESSAGE` bytes. `None` means the input ended.
 fn read_message(reader: &mut impl BufRead) -> Result<Option<String>, String> {
+    read_line(reader, MAX_MESSAGE)
+}
+/// Reads one line of at most `limit` bytes. `None` means the input ended.
+fn read_line(reader: &mut impl BufRead, limit: u64) -> Result<Option<String>, String> {
     let mut bytes = vec![];
     let count = reader
-        .take(MAX_MESSAGE + 1)
+        .take(limit + 1)
         .read_until(b'\n', &mut bytes)
         .map_err(|e| e.to_string())?;
     if count == 0 {
         return Ok(None);
     }
-    if count as u64 > MAX_MESSAGE {
-        return Err("message exceeds 1 MiB".into());
+    if count as u64 > limit {
+        return Err(format!("message exceeds {} MiB", limit / (1024 * 1024)));
     }
     String::from_utf8(bytes)
         .map(Some)
@@ -1226,6 +1273,29 @@ pub fn serve(
     connect: Option<&str>,
     bridge_token: Option<&str>,
 ) -> Result<(), String> {
+    serve_tools(reader, writer, hub, connect, bridge_token, ToolSet::All)
+}
+/// [`serve`], listing only the tools in `tools`.
+pub fn serve_tools(
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    hub: &DocumentHub,
+    connect: Option<&str>,
+    bridge_token: Option<&str>,
+    tools: ToolSet,
+) -> Result<(), String> {
+    serve_with(reader, writer, |request| {
+        tools.answer(request, |request| {
+            handle_rpc(hub, request, connect, bridge_token)
+        })
+    })
+}
+/// The loop behind [`serve`]: `answer` gets each request once the session is initialized.
+pub(crate) fn serve_with(
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    mut answer: impl FnMut(Value) -> Option<Value>,
+) -> Result<(), String> {
     let mut initialized = false;
     while let Some(line) = read_message(reader)? {
         let response = match serde_json::from_str::<Value>(&line) {
@@ -1235,9 +1305,11 @@ pub fn serve(
                     request
                         .get("id")
                         .map(|id| rpc_error(id.clone(), -32002, "initialize the MCP session first"))
+                } else if let Some(refused) = repeated_key_reply(&line, &request) {
+                    Some(refused)
                 } else {
                     let initialize = method == Some("initialize");
-                    let response = handle_rpc(hub, request, connect, bridge_token);
+                    let response = answer(request);
                     if initialize && response.as_ref().is_some_and(|r| r.get("result").is_some()) {
                         initialized = true;
                     }
@@ -1265,6 +1337,10 @@ fn loopback(address: &str) -> Result<std::net::SocketAddr, String> {
     }
     Ok(address)
 }
+/// Largest reply a client reads from the desktop, in bytes: 64 MiB. A picture or a full design is
+/// much larger than any request.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_REPLY: u64 = 64 * 1024 * 1024;
 /// Sends one request to a running desktop and returns its reply.
 ///
 /// # Rules
@@ -1278,6 +1354,21 @@ pub fn forward(
     request: &Value,
     bridge_token: Option<&str>,
 ) -> Result<Value, String> {
+    let reply_wait = if request.get("method").and_then(Value::as_str) == Some("tools/call") {
+        gated_bridge::TOOL_TIMEOUT + std::time::Duration::from_secs(10)
+    } else {
+        std::time::Duration::from_secs(15)
+    };
+    forward_within(address, request, bridge_token, reply_wait)
+}
+/// [`forward`], giving up when the reply takes longer than `patience`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn forward_within(
+    address: &str,
+    request: &Value,
+    bridge_token: Option<&str>,
+    patience: std::time::Duration,
+) -> Result<Value, String> {
     let mut payload = request.clone();
     if let Some(token) = bridge_token
         && let Some(obj) = payload.as_object_mut()
@@ -1290,21 +1381,16 @@ pub fn forward(
         std::time::Duration::from_secs(3),
     )
     .map_err(|e| e.to_string())?;
-    let reply_wait = if request.get("method").and_then(Value::as_str) == Some("tools/call") {
-        gated_bridge::TOOL_TIMEOUT + std::time::Duration::from_secs(10)
-    } else {
-        std::time::Duration::from_secs(15)
-    };
     stream
-        .set_read_timeout(Some(reply_wait))
+        .set_read_timeout(Some(patience))
         .map_err(|e| e.to_string())?;
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(3)))
         .map_err(|e| e.to_string())?;
     serde_json::to_writer(&mut stream, &payload).map_err(|e| e.to_string())?;
     stream.write_all(b"\n").map_err(|e| e.to_string())?;
-    let text =
-        read_message(&mut BufReader::new(stream))?.ok_or("bridge closed without a response")?;
+    let text = read_line(&mut BufReader::new(stream), MAX_REPLY)?
+        .ok_or("bridge closed without a response")?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 /// Serves `hub` on a loopback port from a background thread.
@@ -1328,8 +1414,9 @@ pub fn start_bridge(hub: DocumentHub, address: &str) -> Result<(), String> {
                 if let Ok(reader) = stream.try_clone() {
                     let mut reader = BufReader::new(reader);
                     if let Ok(Some(line)) = read_message(&mut reader) {
-                        let response = match serde_json::from_str(&line) {
-                            Ok(request) => handle_rpc(&hub, request, None, None),
+                        let response = match serde_json::from_str::<Value>(&line) {
+                            Ok(request) => repeated_key_reply(&line, &request)
+                                .or_else(|| handle_rpc(&hub, request, None, None)),
                             Err(_) => Some(rpc_error(Value::Null, -32700, "parse error")),
                         };
                         if let Some(response) = response {
@@ -1418,6 +1505,42 @@ mod tests {
         if after != before {
             return Err("the refused snapshot changed the project".into());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn panel_export_write_tool_files_requires_a_directory_argument() -> Result<(), String> {
+        let session = shared(Session::sample().map_err(|e| e.to_string())?);
+        session
+            .lock()
+            .map_err(|e| e.to_string())?
+            .execute(
+                "panel.set",
+                json!({
+                    "enabled": true,
+                    "columns": 2,
+                    "rows": 2,
+                    "pitch_x": 2.0,
+                    "pitch_y": 2.0,
+                    "rail": 5.0,
+                    "tab_channel": 2.0,
+                    "separation": "tab"
+                }),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let err = write_tool_files(&session, "panel.export", &json!({}))
+            .err()
+            .ok_or("missing directory should be rejected")?;
+        assert!(
+            err.contains("directory"),
+            "schema rejection should name the field: {err}"
+        );
+        let files = write_tool_files(&session, "panel.export", &json!({"directory": "."}))?;
+        assert!(
+            files.iter().any(|(name, _)| name == "panel-placement.txt"),
+            "panel export should include placement text"
+        );
         Ok(())
     }
 
@@ -3689,6 +3812,18 @@ mod tests {
         );
         assert!(tool["inputSchema"]["properties"]["rows"].is_object());
         assert!(tool_kind("library.connector.generate") == ToolKind::ReadOnly);
+        Ok(())
+    }
+
+    #[test]
+    fn library_builtin_generate_is_listed_with_its_schema() -> Result<(), String> {
+        let tools = tool_list();
+        let tool = tools["tools"]
+            .as_array()
+            .and_then(|l| l.iter().find(|t| t["name"] == "library.builtin.generate"))
+            .ok_or("library.builtin.generate missing from tool_list")?;
+        assert!(tool["inputSchema"]["properties"]["listing"].is_object());
+        assert!(tool_kind("library.builtin.generate") == ToolKind::ReadOnly);
         Ok(())
     }
 

@@ -3,8 +3,8 @@
 ## Getting started
 
 Build the CLI, start MCP on stdio, and call `design.summary` and `inspect_design` before any edit.
-For the same project the desktop shows, run the app with `--control` and connect
-with `pcbcraft-cli mcp --connect`. Tool and command counts on fork `main` are in
+To work in the design the desktop shows, turn on **Let AI agents connect** in
+Preferences, Assistant (see [The open window](#the-open-window)). Tool and command counts on fork `main` are in
 [getting-started.md](getting-started.md).
 
 ```sh
@@ -18,9 +18,60 @@ The executable `pcbcraft-cli mcp` implements a stdio MCP server. It negotiates
 2025-11-25, 2025-06-18 or 2024-11-05 protocol versions, advertises tools, and returns
 tool failures as `isError` responses. Messages are capped at 1 MiB. Until a
 successful `initialize`, the stdio server answers every request except `initialize` and
-`ping` with error -32002; notifications get no reply.
+`ping` with error -32002; notifications get no reply. A call that gives the same
+`part.place` parameter key twice is a tool failure and places nothing.
 
-Example client configuration after `cargo build -p pcbcraft-cli`:
+### Set up the assistants on this computer
+
+In the app: Help, **Connect AI assistants**. Each assistant found has a Connect button, which adds
+the `pcbcraft` entry and turns on **Let AI agents connect**, so the assistant works in the open
+window. Disconnect takes the entry out, and turns window access off when no other assistant is
+connected.
+
+The app also adds the entry by itself each time it starts, to every assistant found except those
+disconnected in that window. This gives an assistant the command only; window access stays off
+until it is turned on. Preferences, Assistant, **Make PCBCraft available to AI apps on this
+computer** turns this off and takes the entries out. A development build never does it.
+Resetting the Assistant tab in Preferences does not clear that disconnect list or turn this
+checkbox on when it was off.
+
+From a terminal:
+
+```sh
+pcbcraft-cli mcp setup             # every assistant found
+pcbcraft-cli mcp setup --dry-run   # say what would change, write nothing
+pcbcraft-cli mcp setup --client opencode
+pcbcraft-cli mcp setup --remove
+```
+
+This adds one entry named `pcbcraft`, with the path of this `pcbcraft-cli`, to each assistant whose
+settings folder exists:
+
+| `--client` | File |
+| --- | --- |
+| `opencode` | `~/.config/opencode/opencode.json`, or `opencode.jsonc` when only that exists |
+| `claude-desktop` | `claude_desktop_config.json` in the app's settings folder |
+| `claude-code` | `~/.claude.json` |
+| `cursor` | `~/.cursor/mcp.json` |
+| `codex` | `~/.codex/config.toml`, or in `CODEX_HOME` |
+| `gemini` | `~/.gemini/settings.json` |
+| `copilot` | `~/.copilot/mcp-config.json` |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` |
+| `zed` | `~/.config/zed/settings.json` |
+| `vscode` | `mcp.json` in the user settings folder |
+| `muse` | `~/.config/muse/settings.json` |
+| `atomcode` | `~/.atomcode/mcp.json`, or in `ATOMCODE_HOME` |
+
+- Comments, other servers and other settings stay as they are. The version before the change is
+  kept beside the file as `NAME.bak`.
+- An entry that points at another copy of `pcbcraft-cli` is updated. An entry with other arguments
+  or another program is yours and is left alone, also by `--remove`.
+- A file that does not parse is reported and left alone, and an entry to paste is printed.
+- From the AppImage the entry names `~/.local/bin/pcbcraft-cli`, a small launcher the AppImage
+  writes when it starts. From the Flatpak it runs `flatpak run --command=pcbcraft-cli`. The Flatpak
+  cannot see the assistants' own folders, so there setup prints the entry to paste.
+
+Restart an assistant that is running for it to see the entry. To write the entry by hand:
 
 ```json
 {
@@ -33,7 +84,33 @@ Example client configuration after `cargo build -p pcbcraft-cli`:
 }
 ```
 
-For a visible session, launch:
+### The open window
+
+Preferences, Assistant, **Let AI agents connect** is off for a new install. While it is on,
+`pcbcraft-cli mcp` with no flags edits the design in the open window, and the person sees each
+change and can undo it.
+
+- The window listens on a free loopback port. Other computers cannot reach it.
+- It writes `control/PORT.json` in the PCBCraft settings folder, with the address and a random
+  token made for this launch. Only the user can read the file and its folder. The file goes when
+  the setting is turned off or the app closes.
+- A request without the token is refused with error `-32001` and runs nothing.
+- `open`, `save`, `new_design` and `sample_design` are answered by the window itself, so its title
+  and file follow. The other tools also work while the window is minimised.
+- `screenshot` with `view: "window"` returns a PNG of the window as the person sees it, at most 2000
+  pixels on its longer side. A minimised window, or a session with no window, gets an error that
+  says so; `schematic` and `pcb` draw the design without a window.
+- With several windows, the one that turned the setting on last is used.
+- With no window, the tools work on a private design. Once that design has edits the session stays
+  on it. Once a session has used a window and the window goes away, calls fail and say why, until a
+  window is back.
+- `--headless`, `--project FILE` and `--sample` always use a private design.
+
+The code is `crates/mcp/src/live.rs` and `crates/ui-egui/src/agent_access.rs`.
+
+### A fixed port without a token
+
+For local automation, launch:
 
 ```sh
 pcbcraft --sample --control 127.0.0.1:7991
@@ -116,6 +193,10 @@ filter (`categories`, `packages`, `value_min`, `value_max`, `voltage_min`,
 numeric filter. Results are grouped by source in each source's own order and are
 not ranked across sources. Optional `listings` carries already loaded
 distributor pages to filter with the same rules. It is read-only.
+Embedded cited parts (`source_id` `builtin-part`) include `symbol`, `footprint` and
+`package_key` for the default package. Call `library.builtin.generate` with that
+row (or with `part_id` and optional `package_id`), then `part.place` with the
+returned symbol and footprint objects.
 
 `library.catalog` discovers host folders and returns `configurable_connectors` (the embedded Samtec series catalog; see docs/samtec-library.md). `library.search` accepts `path`, `kind`
 (`symbol` or `footprint`), optional `query`, and `limit` (1–100). A symbol path is
@@ -254,7 +335,7 @@ Probes are stored with the design, and a probe whose net or pin is deleted is dr
 The readings are DC only and follow the limits of `sim.dc`: R, V, I, C and L parts with a
 `sim.model` field (L is a short at DC in the netlist; C is open at DC and is omitted from it), and a net named GND or 0 for ground. A modelled part has pins 1 and 2, or
 names two of its pins in a `sim.pins` field, plus first: `2,1` on a connector makes it a source
-with pin 2 positive. The showcase sample uses this for its connector, regulator and load switch;
+with pin 2 positive. `sim.dc` refuses an inductor with both pins on one net, and parallel inductors or ferrites modelled as `L` as a DC loop. The showcase sample uses this for its connector, regulator and load switch;
 its rail voltages are the values set on those sources, not a model of the regulator.
 
 A probe can also say what it should read, which turns it into a behaviour test. The expected range
@@ -284,9 +365,24 @@ follows `sim.dc`.
 but it is not built yet (#482): a call inside the bounds returns an error that says so. No
 waveform is produced until then.
 
+## The tool list
+
+`pcbcraft-cli mcp` lists 15 tools, about 10 KB, instead of the full list of over 600 tools and
+400 KB, which would fill much of a model's memory. The 15 are the usual ones (`design.summary`,
+`inspect_design`, `checks`, `screenshot`, `batch`, `dry_run`, `undo`, `redo`, `new_design`, `open`,
+`save`, `export`, `help.term`) and two that reach everything else:
+
+- `find_commands {query, limit?}` gives the best matches for a few words, each with its name,
+  description and input schema. `limit` is 5 unless given, 25 at most.
+- `call_command {name, params}` runs one. It is turned into a plain call of that tool, so its own
+  checks apply, and the desktop assistant asks for approval by its real name.
+
+Any tool can still be called by its own name. `--all-tools`, or `PCBCRAFT_MCP_ALL_TOOLS=1`, lists
+them all. The same holds for `--connect` and `--http`. The code is `crates/mcp/src/core_tools.rs`.
+
 ## Limits
 
-MCP messages are capped at 1 MiB. The live bridge is loopback-only trusted
+MCP requests are capped at 1 MiB, and a reply read from the desktop at 64 MiB. The live bridge is loopback-only trusted
 automation with no remote authentication. Initial checks exposed through `checks`
 are not full ERC/DRC. Preview `export` supports PNG and SVG for schematic/PCB
 views; it does not write fabrication BMP rasters (those PNGs come from output
