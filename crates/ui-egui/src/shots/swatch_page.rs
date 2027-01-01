@@ -113,6 +113,7 @@ mod tests {
         let x_in_left = x_left + SWATCH_FILL_INSET;
         let x_in_right = x_right.saturating_sub(SWATCH_FILL_INSET + 1);
         let x_last = x_in_right.min(w.saturating_sub(1));
+        let x_mid = x_in_left + (x_last - x_in_left) / 2;
         let mut ymin = h;
         let mut ymax = 0u32;
         for y in 0..h {
@@ -132,8 +133,11 @@ mod tests {
                 "ninth swatch colour band is {band}px tall, expected about {SWATCH_TILE_HEIGHT}px"
             ));
         }
-        let y_top = ymin + SWATCH_FILL_INSET;
-        let y_bot = ymin + SWATCH_TILE_HEIGHT - SWATCH_FILL_INSET - 1;
+        let ymin_mid = (0..h)
+            .find(|&y| matches_rgb(image.get_pixel(x_mid, y), swatch))
+            .ok_or_else(|| format!("no ninth swatch colour on column {x_mid}"))?;
+        let y_top = ymin_mid + SWATCH_FILL_INSET;
+        let y_bot = ymin_mid + SWATCH_TILE_HEIGHT - SWATCH_FILL_INSET - 1;
         for (x, y) in [
             (x_in_left, y_top),
             (x_last, y_top),
