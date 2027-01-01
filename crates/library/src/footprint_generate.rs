@@ -219,6 +219,7 @@ fn require_pin_count(count: u32, min: u32, max: u32, label: &str) -> Result<u32,
 /// # Rules
 /// - Pad centres and sizes follow nominal IPC land tables for the body length and width.
 /// - Fabrication text uses prefix `CAPMP` for moulded polarised chip capacitors, not `RESC` or unpolarised `CAPC`.
+/// - The height field after `X` is body height in hundredths of a millimetre for A to D.
 ///
 /// # Dependencies
 /// - crates/library/src/footprint_generate.rs [`LandPatternParams`], [`base_footprint`]
@@ -229,6 +230,7 @@ fn tantalum_molded(
     let body_l = require_finite_positive(params.body_length, "body length")?;
     let body_w = require_finite_positive(params.body_width, "body width")?;
     let (center_x, pad_l, pad_w, roundrect) = tantalum_nominal_pads(body_l, body_w)?;
+    let height_hundredths = tantalum_molded_height_hundredths(body_l, body_w)?;
     let excess = density.courtyard_excess();
     let half_x = center_x + pad_l / 2.0 + excess;
     let half_y = pad_w / 2.0 + excess;
@@ -244,12 +246,35 @@ fn tantalum_molded(
         half_x,
         half_y,
         format!(
-            "{prefix}{metric}X70{density}",
+            "{prefix}{metric}X{height_hundredths:02}{density}",
             prefix = MOLDED_POLARISED_CAP_FAB_PREFIX,
             metric = metric_code(body_l, body_w),
+            height_hundredths = height_hundredths,
             density = density.suffix()
         ),
     ))
+}
+
+/// Nominal body height for molded tantalum cases A to D, in hundredths of a millimetre.
+///
+/// EIA height suffixes are tenths of a millimetre; nominal cases 3216-18 through 7343-31
+/// map to 180, 210, 280 and 310 hundredths. See IPC-7351B molded polarized naming.
+fn tantalum_molded_height_hundredths(body_l: f64, body_w: f64) -> Result<u32, String> {
+    const EPS: f64 = 0.05;
+    let near = |a: f64, b: f64| (a - b).abs() <= EPS;
+    if near(body_l, 3.2) && near(body_w, 1.6) {
+        Ok(180)
+    } else if near(body_l, 3.5) && near(body_w, 2.8) {
+        Ok(210)
+    } else if near(body_l, 6.0) && near(body_w, 3.2) {
+        Ok(280)
+    } else if near(body_l, 7.3) && near(body_w, 4.3) {
+        Ok(310)
+    } else {
+        Err(format!(
+            "body {body_l} x {body_w} mm is not a supported tantalum molded case"
+        ))
+    }
 }
 
 fn tantalum_nominal_pads(body_l: f64, body_w: f64) -> Result<(f64, f64, f64, f64), String> {

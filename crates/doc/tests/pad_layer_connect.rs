@@ -1,8 +1,12 @@
 //! Inner-layer pad export when connectivity is judged from the pad outline.
 use pcbcraft_doc::fill::pad_exports_on_layer;
-use pcbcraft_doc::{Component, Footprint, Layer, Net, Pad, Pin, Project, Track};
+use pcbcraft_doc::{Component, CopperZone, Footprint, Layer, Net, Pad, Pin, Project, Track, Via};
 use pcbcraft_geom::Point;
 use pcbcraft_library::{Drill, FootprintPad};
+
+const OVAL_PAD_LONG_HALF_MM: f64 = 1.5;
+const FOOTPRINT_CENTER: Point = Point { x: 12.0, y: 10.0 };
+const FOOTPRINT_ROTATION_DEG: f64 = 90.0;
 
 fn stack_layers(count: u8) -> Project {
     let mut p = Project::default();
@@ -46,6 +50,53 @@ fn oval_tht_pad(number: &str, net: u64) -> Pad {
         }),
         ..Default::default()
     }
+}
+
+/// World point at the long end of the rotated oval fixture; a centre-disc check misses it.
+fn rotated_oval_long_end_world() -> Point {
+    let local_long_end = Point::new(OVAL_PAD_LONG_HALF_MM, 0.0);
+    FOOTPRINT_CENTER
+        .offset(Point::new(local_long_end.x, -local_long_end.y).rotate(FOOTPRINT_ROTATION_DEG))
+}
+
+fn rotated_oval_fixture(net: u64) -> Result<(Project, Footprint, Pad, Layer), String> {
+    let mut project = stack_layers(6);
+    project.nets.push(Net {
+        id: net,
+        name: "SIG".into(),
+        ..Default::default()
+    });
+    let pad = oval_tht_pad("1", net);
+    project.components.push(Component {
+        id: 10,
+        reference: "J1".into(),
+        value: "CONN".into(),
+        pins: vec![Pin {
+            number: "1".into(),
+            net: Some(net),
+            ..Default::default()
+        }],
+        library_footprint: Some(pcbcraft_doc::LibraryFootprint {
+            library: "Test".into(),
+            definition: pcbcraft_library::FootprintDefinition {
+                name: "OVAL".into(),
+                pads: pad.geometry.iter().cloned().collect(),
+                ..Default::default()
+            },
+        }),
+        ..Default::default()
+    });
+    let footprint = Footprint {
+        id: 1010,
+        component: 10,
+        position: FOOTPRINT_CENTER,
+        rotation: FOOTPRINT_ROTATION_DEG,
+        pads: vec![pad.clone()],
+        ..Default::default()
+    };
+    project.board.footprints.push(footprint.clone());
+    let inner = Layer::from_index(2)?;
+    Ok((project, footprint, pad, inner))
 }
 
 #[test]
@@ -101,6 +152,101 @@ fn an_oval_pad_reached_at_its_long_end_still_exports_on_an_inner_layer() -> Resu
     assert!(
         pad_exports_on_layer(&project, &footprint, &pad, inner),
         "the inner layer should keep the pad when copper reaches the outline"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_track_still_exports_on_an_inner_layer()
+-> Result<(), String> {
+    let net = 1u64;
+    let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
+    let long_end = rotated_oval_long_end_world();
+    project.board.tracks.push(Track {
+        id: 20,
+        net,
+        start: long_end,
+        end: Point::new(long_end.x, long_end.y + 2.0),
+        width: 0.25,
+        layer: inner,
+        arc: None,
+        preserved: Default::default(),
+    });
+    project.validate()?;
+    assert!(
+        long_end.distance(FOOTPRINT_CENTER) > OVAL_PAD_LONG_HALF_MM * 0.9,
+        "fixture: copper must sit past a centre disc on the short axis"
+    );
+    assert!(
+        pad_exports_on_layer(&project, &footprint, &pad, inner),
+        "the inner layer should keep the pad when a track reaches the rotated outline"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_zone_still_exports_on_an_inner_layer()
+-> Result<(), String> {
+    let net = 1u64;
+    let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
+    let long_end = rotated_oval_long_end_world();
+    let half = 0.35;
+    project.board.zones.push(CopperZone {
+        id: 30,
+        net,
+        layer: inner,
+        outline: vec![
+            Point::new(long_end.x - half, long_end.y - 0.05),
+            Point::new(long_end.x + half, long_end.y - 0.05),
+            Point::new(long_end.x + half, long_end.y + 0.9),
+            Point::new(long_end.x - half, long_end.y + 0.9),
+            Point::new(long_end.x - half, long_end.y - 0.05),
+        ],
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: None,
+        preserved: Default::default(),
+    });
+    assert!(
+        !pcbcraft_geom::point_in_polygon(FOOTPRINT_CENTER, &project.board.zones[0].outline),
+        "fixture: pad centre stays outside the zone outline"
+    );
+    project.validate()?;
+    assert!(
+        pad_exports_on_layer(&project, &footprint, &pad, inner),
+        "the inner layer should keep the pad when zone copper reaches the rotated outline"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_via_still_exports_on_an_inner_layer()
+-> Result<(), String> {
+    let net = 1u64;
+    let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
+    let long_end = rotated_oval_long_end_world();
+    project.board.vias.push(Via {
+        id: 40,
+        net,
+        position: long_end,
+        diameter: 0.6,
+        drill: 0.3,
+        from_layer: None,
+        to_layer: None,
+        covering: None,
+        covering_bottom: None,
+        backdrill: None,
+        preserved: Default::default(),
+    });
+    assert!(
+        long_end.distance(FOOTPRINT_CENTER) > 0.55,
+        "fixture: via centre must sit beyond a disc at the pad centre"
+    );
+    project.validate()?;
+    assert!(
+        pad_exports_on_layer(&project, &footprint, &pad, inner),
+        "the inner layer should keep the pad when a same-net via reaches the rotated outline"
     );
     Ok(())
 }

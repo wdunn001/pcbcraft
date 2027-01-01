@@ -171,6 +171,48 @@ fn a_newcomer_types_a_comma_decimal_into_the_impedance_panel_in_german() -> Resu
     Ok(())
 }
 
+#[test]
+fn a_newcomer_sees_tune_length_boxes_in_mils_when_the_project_uses_mils() -> Result<(), String> {
+    let mut app = fresh();
+    app.tool_call("sample_design", json!({}));
+    app.tool_call(
+        "track.route",
+        json!({"from":{"footprint":10,"pad":"1"},"to":{"footprint":11,"pad":"1"},"layer":"F.Cu"}),
+    );
+    app.refresh();
+    let middle = app
+        .project
+        .board
+        .tracks
+        .first()
+        .map(|t| Point::new((t.start.x + t.end.x) / 2.0, (t.start.y + t.end.y) / 2.0))
+        .ok_or("routing should leave a wire to tune")?;
+    app.change_tab(Tab::Files);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "mil")?;
+    assert_eq!(app.project.unit, "mil", "the project stores mils");
+    app.change_tab(Tab::Pcb);
+    app.canvas_click(middle, 15.0);
+    app.impedance_ui.tune_tolerance = 0.254;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let allowed_miss_spin = format!(
+        "spinbutton:{}",
+        pcbcraft_text::lookup("a11y.allowed_miss", &[])
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "mil")?,
+        "the allowed-miss box should name mils: {}",
+        app.message
+    );
+    type_into(&ctx, &mut app, &allowed_miss_spin, "20")?;
+    assert!(
+        (app.impedance_ui.tune_tolerance - 20.0 * 0.0254).abs() < 1e-6,
+        "typing 20 stores twenty mils in millimetres"
+    );
+    Ok(())
+}
+
 /// Turn the wheel once over the board and report the zoom before and after.
 fn zoom_after_one_wheel_frame(reduced: bool) -> (f32, f32) {
     let mut app = fresh();

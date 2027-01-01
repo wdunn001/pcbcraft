@@ -747,3 +747,45 @@ fn a_newcomer_keeps_project_settings_open_while_the_folder_chooser_handles_keys(
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_keeps_rivet_sizes_after_switching_the_layer_connection_method() -> Result<(), String>
+{
+    let (ctx, mut app) = board();
+    open_tab(&ctx, &mut app, "Design rules")?;
+    pick(&ctx, &mut app, "Connection method", "Hollow rivets")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    press(&ctx, &mut app, "Add rivet size")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project.board.layer_connection.rivet.len(),
+        1,
+        "one rivet size was added: {}",
+        app.message
+    );
+    let name = app.project.board.layer_connection.rivet[0].name.clone();
+    pick(&ctx, &mut app, "Connection method", "Plated holes")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project.board.layer_connection.rivet.len(),
+        1,
+        "plated holes still keeps the rivet list: {}",
+        app.message
+    );
+    pick(&ctx, &mut app, "Connection method", "Hollow rivets")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project.board.layer_connection.rivet[0].name, name,
+        "switching back shows the same rivet size: {}",
+        app.message
+    );
+    Ok(())
+}

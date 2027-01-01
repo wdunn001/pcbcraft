@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// A board with an MCU and a firmware design file, like the sample but with
 /// pins already assigned to functions.
-fn firmware_project() -> Project {
+pub(crate) fn firmware_project() -> Project {
     let design_text = include_str!("../../../library/tests/fixtures/firmware-design.toml");
     let mcu_text = include_str!("../../../library/tests/fixtures/stm32f405-fixture.mcu.toml");
     let mut project = Project::default();

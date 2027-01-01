@@ -2,7 +2,7 @@
 
 `cargo xtask i18n` is the CI job **Localization**. The catalog is `crates/text/strings/`:
 `en.json` is the English base catalog (a flat JSON object mapping each key to its text), and
-`de.txt`, `es.txt`, `fr.txt` and `pt-BR.txt` override it as `key = value` text files. Undefined keys and
+`de.txt`, `es.txt`, `fr.txt`, `ja.txt` and `pt-BR.txt` override it as `key = value` text files. Undefined keys and
 literals inside converted functions are caught by `cargo xtask strings check` (job "UI strings
 are in the catalog"); this check adds the rest. Job wiring: [ci.md](ci.md).
 

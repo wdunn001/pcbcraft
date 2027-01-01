@@ -20,7 +20,7 @@ pin_count = 3
 body_length_mm = 10.16
 body_width_mm = 4.7
 pinout = "Figure 5-2, KCS or KCT package, page 5"
-drawing = "KCS0003B outline and board layout 4222214/B"
+drawing = "KCS0003B outline and board layout 4222214/B, page 39"
 
 [package.land]
 style = "single"

@@ -7,7 +7,8 @@
 //! the document changes only on the second click.
 //!
 //! # Dependencies
-//! - crates/engine/src/lib.rs for `graphic.add`
+//! - crates/engine/src/lib.rs
+//! - `graphic.add`
 //! - crates/ui-egui/src/canvas.rs (snap, preview painting)
 //! - crates/text/strings/en.json (every label and tooltip)
 //!
@@ -104,7 +105,8 @@ impl App {
     ///   and at least three vertices are known.
     ///
     /// # Dependencies
-    /// - `crates/engine/src/lib.rs` for `graphic.add`
+    /// - crates/engine/src/lib.rs
+    /// - `graphic.add`
     pub(crate) fn sheet_shape_click(&mut self, kind: SheetShapeKind, pos: Point) {
         let snapped = snap(pos);
         match kind {
