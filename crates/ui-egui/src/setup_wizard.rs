@@ -12,6 +12,10 @@ const TWO_LAYERS: &[StackLayer] = &[
     ("Bottom copper", "copper", 0.035),
 ];
 
+/// Board clearance and track width limits, matching the engine `fab_mm_ok` range.
+const BOARD_MM_MIN: f64 = 0.001;
+const BOARD_MM_MAX: f64 = 100.0;
+
 const FOUR_LAYERS: &[StackLayer] = &[
     ("Top copper", "copper", 0.035),
     ("Prepreg", "prepreg", 0.2),
@@ -175,7 +179,7 @@ impl State {
     }
 
     fn mm_default_ok(v: f64, label: String) -> Result<(), String> {
-        if !v.is_finite() || !(0.01..=10.0).contains(&v) {
+        if !v.is_finite() || !(BOARD_MM_MIN..=BOARD_MM_MAX).contains(&v) {
             return Err(t!("setup.wizard.err.mm_range", label = label));
         }
         Ok(())
@@ -305,7 +309,11 @@ fn mm_field(ui: &mut egui::Ui, label: &str, tip: &str, value: &mut f64, project_
         ui.label(label);
         crate::number_entry::length_mm_drag(ui, value, project_unit, 3, |d| {
             d.speed(pcbcraft_text::length_mm_to_project(0.01, project_unit))
-                .range(pcbcraft_text::length_mm_range(0.01, 10.0, project_unit))
+                .range(pcbcraft_text::length_mm_range(
+                    BOARD_MM_MIN,
+                    BOARD_MM_MAX,
+                    project_unit,
+                ))
         })
         .named(label)
         .on_hover_text(tip);
@@ -789,6 +797,60 @@ mod tests {
             (state.signal_clearance - 0.2).abs() < 1e-12
                 && (state.signal_width - 0.18).abs() < 1e-12,
             "an existing Signal class should seed the net classes step"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn clearance_one_thousandth_mm_shows_unchanged_and_finishes() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.clearance = 0.001;
+        let state = State::open_for_project(&project);
+        assert!(
+            (state.default_clearance - 0.001).abs() < 1e-12,
+            "the wizard should keep a 0.001 mm board clearance"
+        );
+        state.finish_commands(&project)?;
+        Ok(())
+    }
+
+    #[test]
+    fn track_width_one_hundred_mm_shows_unchanged_and_finishes() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.track_width = 100.0;
+        let state = State::open_for_project(&project);
+        assert!(
+            (state.default_width - 100.0).abs() < 1e-9,
+            "the wizard should keep a 100 mm board track width"
+        );
+        state.finish_commands(&project)?;
+        Ok(())
+    }
+
+    #[test]
+    fn clearance_outside_engine_range_is_refused() -> Result<(), String> {
+        let label = t!("setup.wizard.clearance");
+        assert!(
+            State::mm_default_ok(0.0005, label.clone()).is_err(),
+            "clearance below 0.001 mm should be refused"
+        );
+        assert!(
+            State::mm_default_ok(100.1, label).is_err(),
+            "clearance above 100 mm should be refused"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn track_width_outside_engine_range_is_refused() -> Result<(), String> {
+        let label = t!("setup.wizard.track_width");
+        assert!(
+            State::mm_default_ok(0.0005, label.clone()).is_err(),
+            "track width below 0.001 mm should be refused"
+        );
+        assert!(
+            State::mm_default_ok(100.1, label).is_err(),
+            "track width above 100 mm should be refused"
         );
         Ok(())
     }

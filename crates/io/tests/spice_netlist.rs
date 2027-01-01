@@ -65,6 +65,11 @@ fn one_farad_is_not_written_as_1F() -> Result<(), String> {
 
 #[test]
 fn rc_fixture_netlist_golden() -> Result<(), String> {
+    ordinary_reference_output_is_unchanged_for_write_spice_netlist()
+}
+
+#[test]
+fn ordinary_reference_output_is_unchanged_for_write_spice_netlist() -> Result<(), String> {
     let (net, names) = rc(1e-6)?;
     let text = write_spice_netlist("rc step", &net, &names, Some(CARD))?;
     assert_eq!(text, include_str!("fixtures/sim/rc_step.cir"));
@@ -125,6 +130,82 @@ fn title_and_net_names_replace_control_characters() -> Result<(), String> {
         if line == "extra" || line.starts_with(".tran") {
             return Err(format!("control text became a card: {line}"));
         }
+    }
+    Ok(())
+}
+
+fn assert_element_lines_are_whole(text: &str) -> Result<(), String> {
+    for line in text.lines() {
+        if line.starts_with('*') || line == ".END" || line.starts_with(".tran") {
+            continue;
+        }
+        if line.split_whitespace().count() < 4 {
+            return Err(format!(
+                "element line looks split, perhaps from a reference line break: {line:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn reference_with_line_feed_does_not_inject_a_line_in_write_spice_netlist_output()
+-> Result<(), String> {
+    let mut net = Netlist::new(3)?;
+    net.add(Element::Resistor {
+        name: "R\x0a1".to_string(),
+        a: 1,
+        b: 2,
+        ohms: 1000.0,
+    })?;
+    let names = ["GND", "IN", "OUT"].map(str::to_string).to_vec();
+    let text = write_spice_netlist("rc", &net, &names, None)?;
+    assert_element_lines_are_whole(&text)?;
+    if !text.contains("R_u000a_1 1 2 ") {
+        return Err(text);
+    }
+    Ok(())
+}
+
+#[test]
+fn reference_with_carriage_return_does_not_inject_a_line_in_write_spice_netlist_output()
+-> Result<(), String> {
+    let mut net = Netlist::new(3)?;
+    net.add(Element::Resistor {
+        name: "R\x0d1".to_string(),
+        a: 1,
+        b: 2,
+        ohms: 1000.0,
+    })?;
+    let names = ["GND", "IN", "OUT"].map(str::to_string).to_vec();
+    let text = write_spice_netlist("rc", &net, &names, None)?;
+    assert_element_lines_are_whole(&text)?;
+    if !text.contains("R_u000d_1 1 2 ") {
+        return Err(text);
+    }
+    Ok(())
+}
+
+#[test]
+fn two_references_that_differ_only_by_control_chars_do_not_collide_as_element_names()
+-> Result<(), String> {
+    let mut net = Netlist::new(3)?;
+    net.add(Element::Resistor {
+        name: "R\x0a1".to_string(),
+        a: 1,
+        b: 2,
+        ohms: 1000.0,
+    })?;
+    net.add(Element::Resistor {
+        name: "R\x0d1".to_string(),
+        a: 1,
+        b: 0,
+        ohms: 2000.0,
+    })?;
+    let names = ["GND", "IN", "OUT"].map(str::to_string).to_vec();
+    let text = write_spice_netlist("rc", &net, &names, None)?;
+    if !text.contains("R_u000a_1 1 2 ") || !text.contains("R_u000d_1 1 0 ") {
+        return Err(text);
     }
     Ok(())
 }

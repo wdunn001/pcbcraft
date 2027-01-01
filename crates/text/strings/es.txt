@@ -54,6 +54,7 @@ a11y.apply_substrate = Aplicar sustrato
 a11y.hole_size = Tamaño del agujero
 a11y.renumber_prefix = Prefijo de renumeración
 a11y.pin_to_connect = Pin para conectar
+a11y.programming_recovery_note = Nota de recuperación tras programar
 a11y.board_width = Ancho de placa
 a11y.board_height = Alto de placa
 a11y.cutout_x = Recorte X

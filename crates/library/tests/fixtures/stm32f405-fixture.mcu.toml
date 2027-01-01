@@ -110,3 +110,13 @@ kind = "timer"
 id = "TIM3"
 signals = ["TIM3_CH1", "TIM3_CH2"]
 dma = ["TIM3_UP"]
+
+[[loading]]
+id = "swd"
+label = "debug wire"
+pins = ["PA13", "PA14"]
+
+[[loading]]
+id = "serial"
+label = "serial boot"
+pins = ["PA9", "PA10"]

@@ -125,12 +125,14 @@ pub fn validate_stencil_options(o: &StencilOptions) -> Result<(), String> {
         return Err("stencil thickness must be 0.02 to 0.5 mm".into());
     }
     let name = validated_stencil_cut_file_name(&o.cut_file_name)?;
-    for layer in [Layer::Front, Layer::Back] {
-        let resolved = stencil_cut_relative_name(name, layer);
-        if stencil_cut_resolved_name_collides_with_package_file(&resolved) {
-            return Err(format!(
-                "stencil cut file name {resolved} is already used by another file in the stencil package"
-            ));
+    if o.cut_file {
+        for layer in [Layer::Front, Layer::Back] {
+            let resolved = stencil_cut_relative_name(name, layer);
+            if stencil_cut_resolved_name_collides_with_package_file(&resolved) {
+                return Err(format!(
+                    "stencil cut file name {resolved} is already used by another file in the stencil package"
+                ));
+            }
         }
     }
     Ok(())
@@ -832,22 +834,43 @@ mod stencil_tests {
     }
 
     #[test]
-    fn stencil_cut_file_name_equal_to_another_output_is_refused() -> Result<(), String> {
-        for bad in [
+    fn cut_file_false_allows_colliding_cut_file_name() -> Result<(), String> {
+        for colliding in [
             "paste-top.gbr",
             "paste-bottom.gbr",
             "manifest.json",
             "paste-{side}.gbr",
         ] {
             let opts = StencilOptions {
-                cut_file_name: bad.into(),
+                cut_file: false,
+                cut_file_name: colliding.into(),
+                ..StencilOptions::default()
+            };
+            validate_stencil_options(&opts).map_err(|err| {
+                format!("cut_file false must allow colliding name {colliding:?}, got {err}")
+            })?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cut_file_true_refuses_colliding_cut_file_name() -> Result<(), String> {
+        for colliding in [
+            "paste-top.gbr",
+            "paste-bottom.gbr",
+            "manifest.json",
+            "paste-{side}.gbr",
+        ] {
+            let opts = StencilOptions {
+                cut_file: true,
+                cut_file_name: colliding.into(),
                 ..StencilOptions::default()
             };
             let err = match validate_stencil_options(&opts) {
                 Err(message) => message,
                 Ok(()) => {
                     return Err(format!(
-                        "expected refusal for stencil cut file name {bad:?}"
+                        "cut_file true must refuse colliding name {colliding:?}"
                     ));
                 }
             };

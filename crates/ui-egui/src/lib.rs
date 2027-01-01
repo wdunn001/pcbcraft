@@ -99,6 +99,7 @@ mod library_workspace;
 mod manufacture_coverage;
 mod manufacture_toolbar;
 mod mcu_pin_table;
+mod mcu_programming;
 mod minimap;
 mod mixed_line;
 mod model_transform;

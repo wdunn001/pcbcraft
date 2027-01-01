@@ -11567,6 +11567,56 @@ mod tests {
         Ok(())
     }
 
+    /// Exports a board whose third copper layer has `name`, a spelling of the
+    /// reserved outline folder, and checks that copper and outline stay apart.
+    fn check_reserved_name_exports_apart_from_outline(name: &str) -> Result<(), String> {
+        let mut project = four_layer_sig_gnd_fixture()?;
+        for rec in &mut project.board.layer_records {
+            if rec.name == "In2.Cu" {
+                rec.name = name.into();
+                break;
+            }
+        }
+        project.board.tracks.push(pcbcraft_doc::Track {
+            id: 101,
+            net: 1,
+            start: Point::new(0.0, 0.0),
+            end: Point::new(10.0, 0.0),
+            width: 0.35,
+            layer: pcbcraft_doc::Layer::from_index(2)?,
+            arc: None,
+            preserved: Default::default(),
+        });
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let read = |path: &str| -> Result<String, String> {
+            String::from_utf8(stored_zip_entry(&package, &format!("{prefix}/{path}"))?)
+                .map_err(|_| format!("{path} is not UTF-8"))
+        };
+        let matrix = read("matrix/matrix")?;
+        assert!(
+            matrix.contains(".Layer misc_l3 SG 3 ") && matrix.contains(".Layer MISC GML 5 "),
+            "the copper layer named {name} needs its own row beside the outline row: {matrix}"
+        );
+        assert!(
+            read("features/misc_l3")?.contains(".Line 0.350000"),
+            "the track on the layer named {name} is written in its own copper file"
+        );
+        let outline = read("features/misc")?;
+        assert!(
+            outline.contains("board outline and cutouts") && !outline.contains(".Line 0.350000"),
+            "the outline file holds no copper from the layer named {name}"
+        );
+        Ok(())
+    }
+
     fn four_layer_sig_gnd_fixture() -> Result<Project, String> {
         let mut project = Project::default();
         project.board.layer_records = vec![
@@ -11699,6 +11749,11 @@ mod tests {
     }
 
     #[test]
+    fn copper_layer_named_misc_exports_apart_from_the_outline() -> Result<(), String> {
+        check_reserved_name_exports_apart_from_outline("misc")
+    }
+
+    #[test]
     fn three_copper_layers_with_slash_in_layer_name_odb_export_single_features_tree()
     -> Result<(), String> {
         let mut project = Project::default();
@@ -11762,6 +11817,11 @@ mod tests {
             "matrix row must use the same key as the features file"
         );
         Ok(())
+    }
+
+    #[test]
+    fn copper_layer_named_misc_in_uppercase_exports_apart_from_the_outline() -> Result<(), String> {
+        check_reserved_name_exports_apart_from_outline("MISC")
     }
 
     #[test]

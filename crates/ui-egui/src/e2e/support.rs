@@ -617,6 +617,81 @@ fn scroll_left_dock_until_on_screen(
     Ok(control_center_in_library_dock(ctx, app, button_id).ok())
 }
 
+fn control_visible_in_properties(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.rect.height() >= 1.0
+                && c.rect.center().x >= PROPERTIES_LEFT
+                && c.id.as_deref() == Some(control_id)
+        })
+        .find(|c| {
+            let y = c.rect.center().y;
+            (40.0..920.0).contains(&y)
+        })
+        .map(|c| c.rect.center()))
+}
+
+fn scroll_properties_until_on_screen(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    let x = 1440.0 - right_aside() / 2.0;
+    let lanes = [(x, 500.0), (x, 300.0), (x, 700.0), (x, 880.0)];
+    for step in 0..300 {
+        if let Some(pos) = control_visible_in_properties(ctx, app, control_id)? {
+            return Ok(Some(pos));
+        }
+        let (lane_x, lane_y) = lanes[step % lanes.len()];
+        let direction = if step < 150 { -60.0 } else { 60.0 };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, direction),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(egui::pos2(lane_x, lane_y)), wheel],
+            egui::Modifiers::NONE,
+        );
+    }
+    control_visible_in_properties(ctx, app, control_id)
+}
+
+/// Scroll the Properties column until `control_id` sits in the viewport.
+pub(crate) fn scroll_properties_until_control(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<(), String> {
+    if scroll_properties_until_on_screen(ctx, app, control_id)?.is_some() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{control_id} never scrolled into view in Properties"
+        ))
+    }
+}
+
+/// Scroll the Properties column until `needle` appears in visible text.
+pub(crate) fn scroll_properties_until_text(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<bool, String> {
+    let x = 1440.0 - right_aside() / 2.0;
+    scrolled_to_at(ctx, app, needle, x)
+}
+
 /// Scroll one panel until `needle` matches a visible label exactly.
 ///
 /// Contract: crates/ui-egui/src/e2e/support.rs

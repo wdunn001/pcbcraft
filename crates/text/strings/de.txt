@@ -1792,6 +1792,7 @@ a11y.apply_substrate = Substrat anwenden
 a11y.hole_size = Bohrungsgröße
 a11y.renumber_prefix = Präfix für Neu nummerierung
 a11y.pin_to_connect = Pin zum Verbinden
+a11y.programming_recovery_note = Notiz zur Wiederherstellung nach Programmierung
 a11y.board_width = Platinenbreite
 a11y.board_height = Platinenhöhe
 a11y.cutout_x = Ausschnitt X

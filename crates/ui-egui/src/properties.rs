@@ -456,6 +456,7 @@ impl App {
             },
         );
         crate::mcu_pin_table::mcu_pin_functions_section(self, ui, c);
+        crate::mcu_programming::mcu_programming_section(self, ui, c);
         self.pin_table_section(ui, c);
         if on_board {
             self.pads_section(ui, id);

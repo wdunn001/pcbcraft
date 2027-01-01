@@ -1741,6 +1741,7 @@ a11y.apply_substrate = Appliquer le substrat
 a11y.hole_size = Taille du trou
 a11y.renumber_prefix = Préfixe de renumérotation
 a11y.pin_to_connect = Broche à connecter
+a11y.programming_recovery_note = Note de récupération après programmation
 a11y.board_width = Largeur de carte
 a11y.board_height = Hauteur de carte
 a11y.cutout_x = Découpe X
