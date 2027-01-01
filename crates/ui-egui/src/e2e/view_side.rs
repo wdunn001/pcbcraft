@@ -341,23 +341,18 @@ fn board_camera(mirror: bool, turns: u8) -> Camera {
     }
 }
 
-/// Pan, zoom and centre used by `crates/io/tests/footprint_handedness.rs`.
-const HANDEDNESS_LAYOUT_CENTER: pcbcraft_geom::Point = pcbcraft_geom::Point { x: 28.0, y: 12.0 };
-const HANDEDNESS_LAYOUT_ZOOM: f32 = 10.0;
-const HANDEDNESS_RECT_CENTER: pcbcraft_geom::Point = pcbcraft_geom::Point { x: 200.0, y: 150.0 };
-
 #[test]
 fn footprint_handedness_layout_screen_matches_the_board_camera() {
+    let rect_center = pcbcraft_geom::view::HANDEDNESS_LAYOUT_RECT_CENTER;
     let rect = Rect::from_center_size(
-        egui::Pos2::new(
-            HANDEDNESS_RECT_CENTER.x as f32,
-            HANDEDNESS_RECT_CENTER.y as f32,
-        ),
+        egui::Pos2::new(rect_center.x as f32, rect_center.y as f32),
         Vec2::new(400.0, 300.0),
     );
+    let layout_center = pcbcraft_geom::view::HANDEDNESS_LAYOUT_CENTER;
+    let layout_zoom = pcbcraft_geom::view::HANDEDNESS_LAYOUT_ZOOM;
     let camera = Camera {
-        center: HANDEDNESS_LAYOUT_CENTER,
-        zoom: HANDEDNESS_LAYOUT_ZOOM,
+        center: layout_center,
+        zoom: layout_zoom as f32,
         mirror: false,
         turns: 0,
         up: true,
@@ -367,12 +362,8 @@ fn footprint_handedness_layout_screen_matches_the_board_camera() {
         pcbcraft_geom::Point::new(30.0, 11.0),
         pcbcraft_geom::Point::new(28.0, 12.0),
     ] {
-        let from_geom = pcbcraft_geom::view::board_view_screen(
-            world,
-            HANDEDNESS_LAYOUT_CENTER,
-            f64::from(HANDEDNESS_LAYOUT_ZOOM),
-            HANDEDNESS_RECT_CENTER,
-        );
+        let from_geom =
+            pcbcraft_geom::view::board_view_screen(world, layout_center, layout_zoom, rect_center);
         let from_camera = camera.screen(world, rect);
         assert!(
             (from_geom.x - f64::from(from_camera.x)).abs() < 1e-6

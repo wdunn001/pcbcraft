@@ -154,6 +154,7 @@ impl App {
         self.cloud_sent.remove(&old);
         self.design_uid = self.design_uid.saturating_add(1).max(1);
         self.drop_sheet_output_run();
+        self.clear_part_service_pick();
     }
 
     /// Open the share dialog on the open cloud document.

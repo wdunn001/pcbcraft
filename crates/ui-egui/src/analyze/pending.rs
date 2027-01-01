@@ -486,6 +486,8 @@ fn spec(page: Page) -> &'static PageSpec {
         Page::Checks | Page::NetClasses | Page::RuleSets | Page::Pending => &PLAIN,
         // Tab routing uses `analyze_eye_center` instead; this arm keeps `spec` exhaustive.
         Page::EyeDiagram => &PLAIN,
+        // Tab routing uses `analyze_emc_center` instead; this arm keeps `spec` exhaustive.
+        Page::EmcRisks => &PLAIN,
     }
 }
 

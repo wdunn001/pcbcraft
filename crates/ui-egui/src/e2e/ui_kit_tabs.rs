@@ -23,7 +23,8 @@ use crate::ui_kit::gallery::{GalleryState, Page, tabs};
 use crate::ui_kit::segmented::{Segment, TRACK_HEIGHT, group_id, segmented};
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
 use crate::ui_kit::testing::{context, frame, key};
-use egui::{Color32, Key};
+use egui::accesskit::Role;
+use egui::{Color32, Key, Pos2};
 
 /// The tabs page after two frames, on a screen that holds all of it: egui paints
 /// nothing for a widget that is off the screen.
@@ -217,6 +218,135 @@ fn copper_tab_bars(out: &egui::FullOutput, t: &Tokens) -> usize {
         .count()
 }
 
+/// Center of the painted text. A centred galley is laid out around `pos`, not to
+/// the right of it, so the galley rectangle gives the place, not its size alone.
+fn text_center(out: &egui::FullOutput, needle: &str) -> Option<Pos2> {
+    out.shapes.iter().find_map(|s| {
+        let egui::Shape::Text(t) = &s.shape else {
+            return None;
+        };
+        if !t.galley.text().contains(needle) {
+            return None;
+        }
+        Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+    })
+}
+
+fn text_ink(out: &egui::FullOutput, needle: &str) -> Option<Color32> {
+    out.shapes.iter().find_map(|s| {
+        let egui::Shape::Text(t) = &s.shape else {
+            return None;
+        };
+        if !t.galley.text().contains(needle) {
+            return None;
+        }
+        Some(t.override_text_color.unwrap_or(t.fallback_color))
+    })
+}
+
+/// Cards on the tabs page: `panel` fill and a `line` border.
+fn stroked_panel_cards(out: &egui::FullOutput, t: &Tokens) -> Vec<egui::Rect> {
+    out.shapes
+        .iter()
+        .filter_map(|s| {
+            let egui::Shape::Rect(r) = &s.shape else {
+                return None;
+            };
+            if r.fill == t.panel && r.stroke.color == t.line {
+                Some(r.rect)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// A horizontal rule in `line` between two y coordinates inside the card width.
+fn header_rule_y_in_card(out: &egui::FullOutput, card: egui::Rect, line: Color32) -> Option<f32> {
+    out.shapes
+        .iter()
+        .filter_map(|s| {
+            let egui::Shape::LineSegment { stroke, points } = &s.shape else {
+                return None;
+            };
+            if stroke.color != line || (points[0].y - points[1].y).abs() > 0.5 {
+                return None;
+            }
+            let y = points[0].y;
+            if y <= card.min.y + 1.0 || y >= card.max.y - 1.0 {
+                return None;
+            }
+            let span = (points[0].x - points[1].x).abs();
+            if span < card.width() * 0.5 {
+                return None;
+            }
+            Some(y)
+        })
+        .min_by(|a, b| a.total_cmp(b))
+}
+
+/// Panel card with a 44 px header, matching `card::card`.
+fn has_card_panel_and_header(out: &egui::FullOutput, t: &Tokens) -> bool {
+    let Some(title) = text_center(out, "Board outline") else {
+        return false;
+    };
+    let Some(card) = stroked_panel_cards(out, t)
+        .into_iter()
+        .find(|r| r.contains(title) && r.width() > 400.0)
+    else {
+        return false;
+    };
+    let Some(rule_y) = header_rule_y_in_card(out, card, t.line) else {
+        return false;
+    };
+    rect_height_near(rule_y - card.min.y, 44.0)
+}
+
+/// Empty state disc: 40 px on `raised`, above the title.
+fn has_empty_state_raised_disc(out: &egui::FullOutput, t: &Tokens) -> bool {
+    let Some(title) = text_center(out, "No fabrication files yet") else {
+        return false;
+    };
+    out.shapes.iter().any(|s| {
+        let egui::Shape::Circle(c) = &s.shape else {
+            return false;
+        };
+        c.fill == t.raised
+            && rect_height_near(c.radius * 2.0, 40.0)
+            && c.center.y < title.y
+            && title.distance(c.center) < 60.0
+    })
+}
+
+fn status_button_bounds(out: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
+    let update = out.platform_output.accesskit_update.as_ref()?;
+    update.nodes.iter().find_map(|(_, node)| {
+        if node.role() != Role::Button || node.label() != Some(label) {
+            return None;
+        }
+        let b = node.bounds()?;
+        Some(egui::Rect::from_min_max(
+            egui::pos2(b.x0 as f32, b.y0 as f32),
+            egui::pos2(b.x1 as f32, b.y1 as f32),
+        ))
+    })
+}
+
+fn has_status_items_sized_and_muted(out: &egui::FullOutput, t: &Tokens) -> bool {
+    for label in ["Ready", "0 errors", "3 warnings"] {
+        let Some(rect) = status_button_bounds(out, label) else {
+            return false;
+        };
+        if !rect_height_near(rect.height(), 24.0) {
+            return false;
+        }
+        if text_ink(out, label) != Some(t.muted) {
+            return false;
+        }
+    }
+    true
+}
+
 /// The tabs gallery page paints the segmented control demos in both themes.
 #[test]
 fn a_newcomer_sees_segmented_control_in_gallery() -> Result<(), String> {
@@ -323,6 +453,11 @@ fn a_newcomer_sees_card_in_gallery() -> Result<(), String> {
             "theme {:?} missing card body text",
             t.theme
         );
+        assert!(
+            has_card_panel_and_header(&out, &t),
+            "theme {:?} missing a panel card with a 44 px header rule",
+            t.theme
+        );
     }
     Ok(())
 }
@@ -343,6 +478,11 @@ fn a_newcomer_sees_empty_state_in_gallery() -> Result<(), String> {
             "theme {:?} missing empty state button",
             t.theme
         );
+        assert!(
+            has_empty_state_raised_disc(&out, &t),
+            "theme {:?} missing the 40 px raised disc above the empty state title",
+            t.theme
+        );
     }
     Ok(())
 }
@@ -360,6 +500,11 @@ fn a_newcomer_sees_status_item_in_gallery() -> Result<(), String> {
                 t.theme
             );
         }
+        assert!(
+            has_status_items_sized_and_muted(&out, &t),
+            "theme {:?} missing 24 px status items in muted ink",
+            t.theme
+        );
     }
     Ok(())
 }

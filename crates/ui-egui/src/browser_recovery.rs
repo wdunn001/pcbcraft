@@ -9,6 +9,7 @@
 //!   read of the `recovery` entry at start, not merely because the key was non-empty.
 //! - Discard runs `new_design`, hides the banner, removes `recovery` on the next save, and
 //!   skips writing recovery again until the person edits.
+//! - Open, `new_design`, and `sample_design` hide the banner when they replace the design.
 //! - When recovery storage is off, a top warning stays until a save succeeds; the status line
 //!   speaks once per outcome kind.
 //!
@@ -186,6 +187,13 @@ pub(crate) fn apply_browser_recovery_banner(app: &mut App, storage: Option<&dyn 
     }
 }
 
+/// Hide the recovery banner after the person opens or starts a different design.
+pub(crate) fn clear_browser_recovery_banner_on_design_change(app: &mut App) {
+    if app.browser {
+        app.browser_recovery_banner = false;
+    }
+}
+
 impl App {
     /// Top strip: last session came back from this browser; Discard starts fresh.
     pub(crate) fn browser_recovery_banner(&mut self, ui: &mut egui::Ui) {
@@ -264,6 +272,7 @@ impl App {
 mod tests {
     use super::*;
     use eframe::Storage as _;
+    use serde_json::Value;
     use std::collections::BTreeMap;
 
     #[derive(Default)]
@@ -359,6 +368,49 @@ mod tests {
         );
         eframe::App::save(&mut app, storage);
         browser_app_matching_recovery(storage)
+    }
+
+    #[test]
+    fn assistant_new_design_hides_the_recovery_banner() -> Result<(), String> {
+        let mut storage = MemoryStorage::default();
+        let mut app = sample_with_marker_in_storage(&mut storage)?;
+        assert!(
+            app.browser_recovery_banner,
+            "reload from recovery should turn the banner on"
+        );
+        app.preferences.assistant_mode = pcbcraft_assistant::Mode::All;
+        let result = app.assistant_tool_call_for_tests("new_design", json!({}))?;
+        if result.get("isError").and_then(Value::as_bool) == Some(true) {
+            return Err(format!(
+                "assistant new_design should succeed in a browser app: {result}"
+            ));
+        }
+        assert!(
+            !app.browser_recovery_banner,
+            "assistant new_design should hide the recovery banner"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn another_design_hides_the_recovery_banner() -> Result<(), String> {
+        let mut storage = MemoryStorage::default();
+        let mut app = sample_with_marker_in_storage(&mut storage)?;
+        assert!(
+            app.browser_recovery_banner,
+            "reload from recovery should turn the banner on"
+        );
+        app.tool_call("sample_design", json!({}));
+        assert!(
+            !app.browser_recovery_banner,
+            "starting another design should hide the banner"
+        );
+        app.tool_call("new_design", json!({}));
+        assert!(
+            !app.browser_recovery_banner,
+            "a blank design should keep the banner off"
+        );
+        Ok(())
     }
 
     #[test]

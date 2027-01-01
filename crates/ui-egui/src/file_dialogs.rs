@@ -174,40 +174,33 @@ pub(crate) fn package_option_lines(def: &PackageDef) -> Vec<(String, String)> {
 pub(crate) fn packages(project: &Project) -> Vec<Package> {
     let mut result = Vec::new();
     for d in pcbcraft_io::bundled_packages().iter() {
-        let a = match pcbcraft_io::availability(d) {
-            Ok(a) => a,
-            Err(_) => continue,
-        };
-        let mut tip = d.audience.clone();
-        if !a.available {
-            tip.push_str("\nNot available yet: ");
-            tip.push_str(&a.reasons.join("; "));
-        }
-        result.push(Package {
-            id: d.id.clone(),
-            label: d.name.clone(),
-            tip,
-            available: a.available,
-        });
+        result.push(package_list_entry(d, d.name.clone()));
     }
     for d in project.packages.iter() {
-        let a = match pcbcraft_io::availability(d) {
-            Ok(a) => a,
-            Err(_) => continue,
-        };
-        let mut tip = d.audience.clone();
-        if !a.available {
-            tip.push_str("\nNot available yet: ");
-            tip.push_str(&a.reasons.join("; "));
-        }
-        result.push(Package {
-            id: d.id.clone(),
-            label: t!("export.package.mine", name = d.name.clone()),
-            tip,
-            available: a.available,
-        });
+        result.push(package_list_entry(
+            d,
+            t!("export.package.mine", name = d.name.clone()),
+        ));
     }
     result
+}
+
+fn package_list_entry(def: &PackageDef, label: String) -> Package {
+    let (available, reasons) = match pcbcraft_io::availability(def) {
+        Ok(a) => (a.available, a.reasons),
+        Err(reason) => (false, vec![reason]),
+    };
+    let mut tip = def.audience.clone();
+    if !available {
+        tip.push_str("\nNot available yet: ");
+        tip.push_str(&reasons.join("; "));
+    }
+    Package {
+        id: def.id.clone(),
+        label,
+        tip,
+        available,
+    }
 }
 
 /// What the open dialog remembers between frames.
@@ -2102,6 +2095,45 @@ mod tests {
         assert!(
             lines.is_empty(),
             "ipc2581 has no content options, so should return empty lines"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_saved_package_that_fails_availability_is_listed_disabled_with_the_reason()
+    -> Result<(), String> {
+        use pcbcraft_doc::PackageContent;
+        use std::collections::BTreeMap;
+
+        let mut project = sample_project()?;
+        project.packages.push(PackageDef {
+            id: "bad_saved".into(),
+            name: "Bad saved".into(),
+            audience: "A saved bundle for tests".into(),
+            container: "zip".into(),
+            archive: "{project}.zip".into(),
+            experimental: false,
+            files: vec![PackageContent {
+                kind: "gerbers".into(),
+                format: "not_a_real_format".into(),
+                name: "out.gbr".into(),
+                options: BTreeMap::new(),
+            }],
+        });
+        let bad = packages(&project)
+            .into_iter()
+            .find(|p| p.id == "bad_saved")
+            .ok_or("a saved package that fails availability should still appear in the list")?;
+        assert!(!bad.available, "the package should be disabled");
+        assert!(
+            bad.tip.contains("Not available yet"),
+            "the tooltip should say why it cannot run: {}",
+            bad.tip
+        );
+        assert!(
+            bad.tip.contains("unknown format") && bad.tip.contains("not_a_real_format"),
+            "the tooltip should carry the availability error: {}",
+            bad.tip
         );
         Ok(())
     }

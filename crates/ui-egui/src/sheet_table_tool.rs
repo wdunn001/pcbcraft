@@ -5,7 +5,8 @@
 //! Local rules: nothing is stored on the app between clicks; each click edits the sheet.
 //!
 //! # Dependencies
-//! - crates/engine/src/lib.rs for `schematic.table`
+//! - crates/engine/src/lib.rs
+//! - `schematic.table`
 //! - crates/ui-egui/src/canvas.rs (`snap`)
 //! - crates/text/strings/en.json (every label and tooltip)
 //!
@@ -22,7 +23,8 @@ impl App {
     /// - One click places the default reference and value table at the snapped point.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs for default `schematic.table` fields
+    /// - crates/engine/src/lib.rs
+    /// - `schematic.table` default fields
     pub(crate) fn sheet_table_click(&mut self, pos: Point) {
         self.run(
             "schematic.table",

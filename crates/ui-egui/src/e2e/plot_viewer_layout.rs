@@ -7,11 +7,15 @@ const REFLOW: egui::Vec2 = egui::Vec2::new(320.0, 640.0);
 /// Narrow width with extra height: stacked layout used to grow the canvas with the window.
 const NARROW_TALL: egui::Vec2 = egui::Vec2::new(320.0, 1200.0);
 const REFLOW_SCROLL_X: f32 = REFLOW.x / 2.0;
+/// Half of the 28 point side margin of the page (see `App::page_margins`).
+const PAGE_MARGIN_MIDDLE: f32 = 14.0;
 /// Stacked layout caps the canvas at this height (see `plot_viewer.rs`).
 const STACKED_CANVAS_MAX_HEIGHT: f32 = 280.0;
 /// Apertures should sit just below the canvas, not far down the scroll area.
 const APERTURES_BELOW_CANVAS_TOL: f32 = 48.0;
 const WIDE: egui::Vec2 = egui::Vec2::new(1280.0, 800.0);
+/// A full desktop monitor: the centre between the asides is wider than the readable text column.
+const LARGE: egui::Vec2 = egui::Vec2::new(1920.0, 1080.0);
 /// Tall enough that the headings of every column are on screen without scrolling.
 const MEDIUM: egui::Vec2 = egui::Vec2::new(680.0, 1200.0);
 const LOAD_ROW_Y_TOL: f32 = 5.0;
@@ -25,10 +29,33 @@ const OLD_CANVAS_HEIGHT: f32 = 180.0;
 const APERTURE_COLUMN_MIN: f32 = 120.0;
 /// Narrow reserved-column layout kept the canvas below this width at 1280 points (issue #1545).
 const REGRESSION_CANVAS_MAX: f32 = 320.0;
+/// Short enough that the Manufacture centre scrolls with a loaded plot package.
+const SCROLL_TEST: egui::Vec2 = egui::Vec2::new(900.0, 420.0);
+const SCROLL_MARKER_Y_TOL: f32 = 0.5;
+const SCROLL_SETTLE_STABLE_FRAMES: usize = 4;
+const SCROLL_SETTLE_MAX_FRAMES: usize = 120;
+const ZOOM_CHANGE_TOL: f32 = 0.01;
+/// Height at which the pointer turns the wheel beside the canvas.
+const SCROLL_LANE_Y: f32 = 240.0;
+/// Canvas height that must be on screen before the pointer goes to it.
+const CANVAS_VISIBLE_MIN: f32 = 40.0;
+const CANVAS_REVEAL_MAX_STEPS: usize = 80;
 
 /// Gerber without layer metadata so the viewer shows the filename guess hint.
 const GUESS_HINT_GERBER: &str =
     "%FSLAX24Y24*%\n%MOMM*%\n%ADD10C,0.2*%\nG01*\nD10*\nX100000Y100000D03*\nM02*\n";
+
+/// Two flashes far apart so fit zoom stays inside the wheel clamp (0.5-120).
+const WHEEL_SCROLL_GERBER: &str = concat!(
+    "%FSLAX24Y24*%\n",
+    "%MOMM*%\n",
+    "%ADD10C,0.2*%\n",
+    "G01*\n",
+    "D10*\n",
+    "X000000Y000000D03*\n",
+    "X100000Y100000D03*\n",
+    "M02*\n",
+);
 
 fn fresh_plot_tab() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -110,6 +137,126 @@ fn horizontal_centre_delta(output: &egui::FullOutput, needle: &str) -> Option<f3
 fn write_hint_plot(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("layer.gbr"), GUESS_HINT_GERBER).map_err(|e| e.to_string())
+}
+
+fn write_wheel_scroll_plot(dir: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("layer.gbr"), WHEEL_SCROLL_GERBER).map_err(|e| e.to_string())
+}
+
+/// Top edge of the plot canvas after the last frame. It moves with the page, also while the
+/// canvas is scrolled out of view.
+fn plot_scroll_marker(app: &App) -> Result<f32, String> {
+    app.plot_viewer
+        .test_canvas_rect()
+        .map(|rect| rect.min.y)
+        .ok_or_else(|| "the plot canvas should have a place on the page".to_string())
+}
+
+/// Scroll the page down until a usable part of the plot canvas is on screen, and return that part.
+fn scroll_canvas_into_view(
+    ctx: &egui::Context,
+    app: &mut App,
+    lane_x: f32,
+) -> Result<egui::Rect, String> {
+    let canvas_id = egui::Id::new(("manufacture", "plot-canvas"));
+    for _ in 0..CANVAS_REVEAL_MAX_STEPS {
+        // `interact_rect` is the canvas cut to the visible part of the page.
+        if let Some(visible) = ctx.read_response(canvas_id).map(|r| r.interact_rect)
+            && visible.height() >= CANVAS_VISIBLE_MIN
+        {
+            return Ok(visible);
+        }
+        wheel_at(
+            ctx,
+            app,
+            SCROLL_TEST,
+            egui::pos2(lane_x, SCROLL_LANE_Y),
+            -CANVAS_VISIBLE_MIN,
+        );
+        wait_plot_scroll_settled(ctx, app)?;
+    }
+    Err("scrolling the Manufacture page should bring the plot canvas on screen".to_string())
+}
+
+fn wheel_at(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: egui::Vec2,
+    at: egui::Pos2,
+    delta_y: f32,
+) -> egui::FullOutput {
+    frame_at(
+        ctx,
+        app,
+        size,
+        vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, delta_y),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        egui::Modifiers::NONE,
+    )
+}
+
+fn settled_wheel_plot_scroll_test(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    write_wheel_scroll_plot(dir.path())?;
+    load_plot_folder(ctx, app, dir.path())?;
+    for _ in 0..2 {
+        settled_at(ctx, app, SCROLL_TEST);
+    }
+    Ok(())
+}
+
+/// Empty frames until the Manufacture scroll marker stops moving (egui smooth scroll).
+fn wait_plot_scroll_settled(ctx: &egui::Context, app: &mut App) -> Result<f32, String> {
+    let mut stable = 0_usize;
+    settled_at(ctx, app, SCROLL_TEST);
+    let mut last = plot_scroll_marker(app)?;
+    for _ in 0..SCROLL_SETTLE_MAX_FRAMES {
+        frame_at(ctx, app, SCROLL_TEST, vec![], egui::Modifiers::NONE);
+        let next = plot_scroll_marker(app)?;
+        if (next - last).abs() <= SCROLL_MARKER_Y_TOL {
+            stable += 1;
+            if stable >= SCROLL_SETTLE_STABLE_FRAMES {
+                return Ok(next);
+            }
+        } else {
+            stable = 0;
+            last = next;
+        }
+    }
+    Err("the plot viewer page scroll should settle after wheel input".to_string())
+}
+
+fn scroll_page_outside_canvas(
+    ctx: &egui::Context,
+    app: &mut App,
+    lane_x: f32,
+    steps: usize,
+) -> Result<f32, String> {
+    settled_at(ctx, app, SCROLL_TEST);
+    let mut marker = plot_scroll_marker(app)?;
+    for _ in 0..steps {
+        wheel_at(
+            ctx,
+            app,
+            SCROLL_TEST,
+            egui::pos2(lane_x, SCROLL_LANE_Y),
+            -80.0,
+        );
+        let next = plot_scroll_marker(app)?;
+        if (next - marker).abs() > SCROLL_MARKER_Y_TOL {
+            return wait_plot_scroll_settled(ctx, app);
+        }
+        marker = next;
+    }
+    Err("wheel outside the plot canvas should scroll the Manufacture page".to_string())
 }
 
 /// A plot folder without layer metadata for stories that load from disk.
@@ -200,16 +347,23 @@ fn a_newcomer_fits_a_loaded_plot_viewer_at_three_hundred_twenty_points() -> Resu
         spills.is_empty(),
         "the loaded plot viewer should not spill past 320 points: {spills:?}"
     );
+    // The stacked canvas is as wide as the page content and keeps the wheel for zoom, so the
+    // page scrolls past it with the pointer in the margin beside it.
+    let canvas = app
+        .plot_viewer
+        .test_canvas_rect()
+        .ok_or("the plot canvas should have a place on the page at 320 points")?;
+    let margin_x = canvas.min.x - PAGE_MARGIN_MIDDLE;
     assert!(
-        scrolled_to_at_size(&ctx, &mut app, "Layers", REFLOW_SCROLL_X, REFLOW)?,
+        scrolled_to_at_size(&ctx, &mut app, "Layers", margin_x, REFLOW)?,
         "the layer list heading should be visible at 320 points"
     );
     assert!(
-        scrolled_to_at_size(&ctx, &mut app, "Apertures", REFLOW_SCROLL_X, REFLOW)?,
+        scrolled_to_at_size(&ctx, &mut app, "Apertures", margin_x, REFLOW)?,
         "the apertures heading should be visible at 320 points"
     );
     assert!(
-        scrolled_to_at_size(&ctx, &mut app, "Drill tools", REFLOW_SCROLL_X, REFLOW)?,
+        scrolled_to_at_size(&ctx, &mut app, "Drill tools", margin_x, REFLOW)?,
         "the drill tools heading should be visible at 320 points"
     );
     Ok(())
@@ -303,30 +457,109 @@ fn narrow_tall_window_places_apertures_heading_for_layout_test() -> Result<(), S
 /// A newcomer sees a larger plot canvas on a large window.
 #[test]
 fn a_newcomer_sees_a_larger_plot_on_a_large_window() -> Result<(), String> {
+    let wide = loaded_canvas_at(WIDE)?;
+    assert!(
+        wide.width() > REGRESSION_CANVAS_MAX,
+        "the plot canvas should use the width left after the layers column on a wide window: width {}",
+        wide.width()
+    );
+    assert!(
+        wide.height() > OLD_CANVAS_HEIGHT,
+        "the plot canvas should grow taller than the old fixed height on a wide window: height {}",
+        wide.height()
+    );
+    let large = loaded_canvas_at(LARGE)?;
+    assert!(
+        large.width() > OLD_CANVAS_MAX_WIDTH,
+        "the plot canvas should grow past the old width cap on a large window: width {}",
+        large.width()
+    );
+    assert!(
+        large.height() > wide.height(),
+        "the plot canvas should be taller on a large window than on a wide one: large {}, wide {}",
+        large.height(),
+        wide.height()
+    );
+    Ok(())
+}
+
+/// The plot canvas rect after a fresh app opens at `size` and loads a plot folder.
+fn loaded_canvas_at(size: egui::Vec2) -> Result<egui::Rect, String> {
     let (ctx, mut app) = fresh_plot_tab();
     let dir = hint_plot_tempdir()?;
     // Open at the size under test first: the asides remember the width of the window they first
-    // showed in, and loading runs in a wider window that would leave them too wide for this one.
-    // `replay_frame` keeps this size for the font pass too; `frame_at` runs that pass wider.
+    // showed in, and loading runs in a window of another size that would leave them wrong for
+    // this one. `replay_frame` keeps this size for the font pass too; `frame_at` does not.
+    replay_frame(&ctx, &mut app, size.x, size.y, |_| {});
+    load_plot_folder(&ctx, &mut app, dir.path())?;
+    settled_at(&ctx, &mut app, size);
+    widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas"))).ok_or_else(|| {
+        format!(
+            "a loaded plot viewer should register the plot canvas rect at {} by {} points",
+            size.x, size.y
+        )
+    })
+}
+
+fn scroll_manufacture_page(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: egui::Vec2,
+    direction: f32,
+    steps: usize,
+) {
+    let x = size.x / 2.0;
+    let lanes = [(x, size.y * 0.35), (x, size.y * 0.5), (x, size.y * 0.65)];
+    for step in 0..steps {
+        let (lane_x, lane_y) = lanes[step % lanes.len()];
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, direction),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_at(
+            ctx,
+            app,
+            size,
+            vec![egui::Event::PointerMoved(egui::pos2(lane_x, lane_y)), wheel],
+            egui::Modifiers::NONE,
+        );
+    }
+}
+
+/// A newcomer scrolling the plot page sees a stable canvas height and a scroll end.
+#[test]
+fn a_newcomer_keeps_plot_canvas_height_stable_when_scrolling_the_page() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    write_hint_plot(dir.path())?;
     replay_frame(&ctx, &mut app, WIDE.x, WIDE.y, |_| {});
     load_plot_folder(&ctx, &mut app, dir.path())?;
     settled_at(&ctx, &mut app, WIDE);
-    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
-        .ok_or("a loaded plot viewer should register the plot canvas rect on a large window")?;
+    let canvas_id = egui::Id::new(("manufacture", "plot-canvas"));
+    let height_at_start = widget_rect(&ctx, canvas_id)
+        .ok_or("a loaded plot viewer should register the plot canvas rect on a large window")?
+        .height();
+    scroll_manufacture_page(&ctx, &mut app, WIDE, -60.0, 280);
+    let height_after_scroll = widget_rect(&ctx, canvas_id)
+        .ok_or("the plot canvas should keep a layout rect while the page scrolls")?
+        .height();
+    scroll_manufacture_page(&ctx, &mut app, WIDE, -60.0, 80);
+    let height_at_end = widget_rect(&ctx, canvas_id)
+        .ok_or("the plot canvas should keep a layout rect after more scrolling")?
+        .height();
     assert!(
-        canvas.width() > REGRESSION_CANVAS_MAX,
-        "the plot canvas should use the width left after the layers column on a large window: width {}",
-        canvas.width()
+        (height_at_start - height_after_scroll).abs() < 0.5,
+        "page scroll should not change the plot canvas height: before {}, after {}",
+        height_at_start,
+        height_after_scroll
     );
     assert!(
-        canvas.width() <= OLD_CANVAS_MAX_WIDTH,
-        "the plot canvas should stay within the side-by-side width cap: width {}",
-        canvas.width()
-    );
-    assert!(
-        canvas.height() > OLD_CANVAS_HEIGHT,
-        "the plot canvas should grow taller than the old fixed height on a large window: height {}",
-        canvas.height()
+        (height_after_scroll - height_at_end).abs() < 0.5,
+        "extra page scroll at the end should not grow the plot canvas: mid {}, end {}",
+        height_after_scroll,
+        height_at_end
     );
     Ok(())
 }
@@ -347,6 +580,56 @@ fn a_newcomer_sees_the_plot_load_hint_wrap_at_three_hundred_twenty_points() -> R
     assert!(
         spills.is_empty(),
         "the load hint should wrap inside 320 points: {spills:?}"
+    );
+    Ok(())
+}
+
+/// Wheel over the plot canvas changes zoom without shifting Manufacture page scroll.
+#[test]
+fn wheel_over_plot_canvas_zooms_without_scrolling_page() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    settled_wheel_plot_scroll_test(&ctx, &mut app)?;
+    let canvas = app
+        .plot_viewer
+        .test_canvas_rect()
+        .ok_or_else(|| "the plot canvas should have a size".to_string())?;
+    let outside_x = (canvas.min.x - 24.0).max(80.0);
+    scroll_page_outside_canvas(&ctx, &mut app, outside_x, 80)?;
+    // The canvas starts below the visible page in this short window, so its centre may be off
+    // screen; the pointer has to go to the part that shows.
+    let visible = scroll_canvas_into_view(&ctx, &mut app, outside_x)?;
+    let marker = wait_plot_scroll_settled(&ctx, &mut app)?;
+    let zoom_before = app.plot_viewer.test_camera_zoom();
+    wheel_at(&ctx, &mut app, SCROLL_TEST, visible.center(), 72.0);
+    let zoom_after = app.plot_viewer.test_camera_zoom();
+    assert!(
+        zoom_after > zoom_before + ZOOM_CHANGE_TOL,
+        "the wheel over the canvas should zoom in: {zoom_before} to {zoom_after} with the pointer in {visible:?}"
+    );
+    let marker_after = wait_plot_scroll_settled(&ctx, &mut app)?;
+    assert!(
+        (marker_after - marker).abs() <= SCROLL_MARKER_Y_TOL,
+        "wheel zoom should not move the page: canvas top at {marker}, then {marker_after}"
+    );
+    Ok(())
+}
+
+/// Wheel outside the plot canvas still scrolls the Manufacture page.
+#[test]
+fn wheel_outside_plot_canvas_scrolls_page() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    settled_wheel_plot_scroll_test(&ctx, &mut app)?;
+    let canvas = app
+        .plot_viewer
+        .test_canvas_rect()
+        .ok_or_else(|| "the plot canvas should have a size".to_string())?;
+    let outside_x = (canvas.min.x - 24.0).max(80.0);
+    settled_at(&ctx, &mut app, SCROLL_TEST);
+    let before = plot_scroll_marker(&app)?;
+    let after = scroll_page_outside_canvas(&ctx, &mut app, outside_x, 80)?;
+    assert!(
+        (after - before).abs() > SCROLL_MARKER_Y_TOL,
+        "wheel outside the canvas should scroll the page: canvas top at {before}, then {after}"
     );
     Ok(())
 }

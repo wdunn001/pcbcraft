@@ -107,7 +107,7 @@ fn a_symmetric_part_keeps_its_copper_through_every_way_of_opening() -> T {
         }
     }
     for p in opened {
-        assert_eq!(p.version, 3);
+        assert_eq!(p.version, pcbcraft_doc::FORMAT_VERSION);
         assert!(p.reroute_parts.is_empty(), "{:?}", p.reroute_parts);
         for (a, b) in new_pads(&p)?.into_iter().zip(&want) {
             assert!(near(a, *b), "{a:?} moved from {b:?}");

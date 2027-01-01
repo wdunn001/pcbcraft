@@ -20,7 +20,8 @@ fn showcase() -> Result<(egui::Context, App), String> {
     // Every page's parts sit on Main, so open them all up to click any of them.
     app.main_open.all = true;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    // Each story sets its own zoom. A panel that opens or closes must not fit the sheet again.
+    // Each story sets its own zoom. A panel that opens or closes must not fit the sheet again:
+    // at that zoom a click on a small part lands on the net label at its pin.
     pin_schematic_view(&mut app, &ctx);
     Ok((ctx, app))
 }

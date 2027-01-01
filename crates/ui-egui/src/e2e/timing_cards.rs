@@ -51,6 +51,73 @@ fn open_timing_card(ctx: &egui::Context, app: &mut App, card: &str) -> Result<()
     Ok(())
 }
 
+fn undo(app: &mut App) -> Result<(), String> {
+    app.session
+        .lock()
+        .map_err(|_| "session is busy".to_owned())?
+        .undo()
+        .map_err(|e| e.to_string())?;
+    app.refresh();
+    Ok(())
+}
+
+fn pin_map_line(pin: &str, pad: &str) -> String {
+    format!("Pin {pin} goes to pad {pad}.")
+}
+
+fn assert_crystal_pin_map_visible(
+    ctx: &egui::Context,
+    app: &mut App,
+    pinout: CrystalPinout,
+) -> Result<(), String> {
+    let x1_pad = pinout
+        .pad_for_logical("X1")
+        .ok_or_else(|| "unknown logical pin X1".to_owned())?;
+    assert!(
+        scrolled_to_left(ctx, app, &pin_map_line("X1", x1_pad))?,
+        "the crystal pin map scrolls into view"
+    );
+    for logical in ["X1", "X2", "CASE1", "CASE2"] {
+        let pad = pinout
+            .pad_for_logical(logical)
+            .ok_or_else(|| format!("unknown logical pin {logical}"))?;
+        assert!(
+            paints_text(ctx, app, &pin_map_line(logical, pad))?,
+            "the pin map shows where {logical} reaches"
+        );
+    }
+    Ok(())
+}
+
+fn assert_crystal_pins_on_symbol(
+    app: &App,
+    mpn: &str,
+    pinout: CrystalPinout,
+) -> Result<(), String> {
+    let sym = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == mpn)
+        .ok_or("the generated symbol is in the project library")?;
+    for logical in ["X1", "X2", "CASE1", "CASE2"] {
+        let pad = pinout
+            .pad_for_logical(logical)
+            .ok_or_else(|| format!("unknown logical pin {logical}"))?;
+        let pin = sym
+            .pins
+            .iter()
+            .find(|p| p.name == logical)
+            .ok_or_else(|| format!("the symbol has logical pin {logical}"))?;
+        assert_eq!(
+            pin.number, pad,
+            "logical {logical} reaches pad {pad} on the placed part"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_makes_a_sixteen_megahertz_crystal_from_its_card_and_places_it_on_the_schematic()
 -> Result<(), String> {
@@ -88,7 +155,22 @@ fn a_newcomer_makes_a_sixteen_megahertz_crystal_from_its_card_and_places_it_on_t
         )?,
         "the form shows the part number and frequency it makes"
     );
+    assert_crystal_pin_map_visible(&ctx, &mut app, CrystalPinout::CaseOn24)?;
     let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(app.project.components.len(), before + 1);
+    assert_crystal_pins_on_symbol(&app, &made.mpn, CrystalPinout::CaseOn24)?;
+    undo(&mut app)?;
+    assert_eq!(app.project.components.len(), before, "one undo removes it");
+    assert!(
+        !app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == made.footprint.name),
+        "the footprint goes with it"
+    );
     tap_id(&ctx, &mut app, "button:Place on schematic")?;
     settle(&ctx, &mut app);
     assert_eq!(app.project.components.len(), before + 1);
@@ -107,6 +189,7 @@ fn a_newcomer_makes_a_sixteen_megahertz_crystal_from_its_card_and_places_it_on_t
         OscillatorPinout::VddOnPin4,
     )?;
     assert_ne!(made.mpn, second.mpn);
+    assert_crystal_pin_map_visible(&ctx, &mut app, CrystalPinout::CaseOn13)?;
     tap_id(&ctx, &mut app, "button:Place on schematic")?;
     settle(&ctx, &mut app);
     assert_eq!(
@@ -114,6 +197,7 @@ fn a_newcomer_makes_a_sixteen_megahertz_crystal_from_its_card_and_places_it_on_t
         before + 2,
         "a second pinout must place without replacing the first symbol"
     );
+    assert_crystal_pins_on_symbol(&app, &second.mpn, CrystalPinout::CaseOn13)?;
     Ok(())
 }
 
@@ -143,5 +227,46 @@ fn a_newcomer_makes_a_sixteen_megahertz_oscillator_from_its_card_and_places_it_o
     tap_id(&ctx, &mut app, "button:Place on schematic")?;
     settle(&ctx, &mut app);
     assert_eq!(app.project.components.len(), before + 1);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_makes_an_hc49_crystal_from_its_card_and_checks_the_pin_map() -> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Crystal generator")?;
+    press(&ctx, &mut app, "Button HC-49 can")?;
+    let made = generate_timing_part(
+        TimingKind::Crystal,
+        16e6,
+        TimingPackage::Hc49Can,
+        "18 pF",
+        "",
+        CrystalPinout::CaseOn24,
+        OscillatorPinout::VddOnPin4,
+    )?;
+    assert!(
+        paints_text_tall(
+            &ctx,
+            &mut app,
+            &format!("Makes {}, 16 MHz, load {}", made.mpn, made.load_capacitance)
+        )?,
+        "the form shows the HC-49 part number, frequency and load it makes"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Pin X1 goes to pad 1.")?,
+        "the form shows which pad the X1 pin reaches"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Pin X2 goes to pad 2.")?,
+        "the form shows which pad the X2 pin reaches"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "the HC-49 crystal was placed on the schematic"
+    );
     Ok(())
 }

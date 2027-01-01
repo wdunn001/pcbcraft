@@ -351,3 +351,153 @@ fn a_part_search_posts_the_documented_json_body()
     );
     Ok(())
 }
+
+#[test]
+fn a_kept_mouser_part_with_null_description_lists_with_an_empty_description()
+-> Result<(), pcbcraft_library::sources::SourceError> {
+    let body = r#"{
+        "SearchResults": {
+            "Parts": [{
+                "ManufacturerPartNumber": "KEPT-MPN",
+                "Manufacturer": "Acme",
+                "Description": null,
+                "Availability": "5 In Stock",
+                "DataSheetUrl": "https://example.invalid/d.pdf",
+                "ProductDetailUrl": "https://example.invalid/p",
+                "PriceBreaks": [{"Quantity": 1, "Price": "$1.00", "Currency": "USD"}]
+            }]
+        },
+        "Errors": []
+    }"#;
+    let found = search_with_body("KEPT-MPN", body)?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].mpn, "KEPT-MPN");
+    assert!(found[0].description.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_kept_mouser_part_with_null_mouser_part_number_and_category_lists_with_empty_sku_and_kind()
+-> Result<(), pcbcraft_library::sources::SourceError> {
+    let body = r#"{
+        "SearchResults": {
+            "Parts": [{
+                "ManufacturerPartNumber": "KEPT-MPN",
+                "MouserPartNumber": null,
+                "Manufacturer": "Acme",
+                "Description": "still listed",
+                "Category": null,
+                "Availability": "5 In Stock",
+                "DataSheetUrl": "https://example.invalid/d.pdf",
+                "ProductDetailUrl": "https://example.invalid/p",
+                "PriceBreaks": [{"Quantity": 1, "Price": "$1.00", "Currency": "USD"}]
+            }]
+        },
+        "Errors": []
+    }"#;
+    let found = search_with_body("KEPT-MPN", body)?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].mpn, "KEPT-MPN");
+    assert!(found[0].sku.is_empty());
+    assert!(found[0].kind.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_kept_mouser_part_with_null_datasheet_url_lists_with_an_empty_datasheet_url()
+-> Result<(), pcbcraft_library::sources::SourceError> {
+    let body = r#"{
+        "SearchResults": {
+            "Parts": [{
+                "ManufacturerPartNumber": "KEPT-MPN",
+                "Manufacturer": "Acme",
+                "Description": "still listed",
+                "Availability": "5 In Stock",
+                "DataSheetUrl": null,
+                "ProductDetailUrl": "https://example.invalid/p",
+                "PriceBreaks": [{"Quantity": 1, "Price": "$1.00", "Currency": "USD"}]
+            }]
+        },
+        "Errors": []
+    }"#;
+    let found = search_with_body("KEPT-MPN", body)?;
+    assert_eq!(found.len(), 1);
+    assert!(found[0].datasheet_url.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_kept_mouser_part_with_null_quantity_uses_one_as_the_break_quantity()
+-> Result<(), pcbcraft_library::sources::SourceError> {
+    let body = r#"{
+        "SearchResults": {
+            "Parts": [{
+                "ManufacturerPartNumber": "KEPT-MPN",
+                "Manufacturer": "Acme",
+                "Description": "part",
+                "Availability": "5 In Stock",
+                "DataSheetUrl": "",
+                "ProductDetailUrl": "",
+                "PriceBreaks": [{"Quantity": null, "Price": "$1.50", "Currency": "USD"}]
+            }]
+        },
+        "Errors": []
+    }"#;
+    let found = search_with_body("KEPT-MPN", body)?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].price_breaks.len(), 1);
+    assert_eq!(found[0].price_breaks[0].quantity, 1);
+    assert!((found[0].price_breaks[0].unit_price - 1.5).abs() < f64::EPSILON);
+    Ok(())
+}
+
+#[test]
+fn a_kept_mouser_part_with_null_price_has_no_price_for_that_break()
+-> Result<(), pcbcraft_library::sources::SourceError> {
+    let body = r#"{
+        "SearchResults": {
+            "Parts": [{
+                "ManufacturerPartNumber": "KEPT-MPN",
+                "Manufacturer": "Acme",
+                "Description": "part",
+                "Availability": "5 In Stock",
+                "DataSheetUrl": "",
+                "ProductDetailUrl": "",
+                "PriceBreaks": [{"Quantity": 1, "Price": null, "Currency": "USD"}]
+            }]
+        },
+        "Errors": []
+    }"#;
+    let found = search_with_body("KEPT-MPN", body)?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].mpn, "KEPT-MPN");
+    assert!(found[0].price_breaks.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_kept_mouser_error_with_null_resource_key_refuses_the_search_without_key_wording()
+-> Result<(), pcbcraft_library::sources::SourceError> {
+    let body = r#"{
+        "Errors": [{"ResourceKey": null}],
+        "SearchResults": {
+            "Parts": [{
+                "ManufacturerPartNumber": "KEPT-MPN",
+                "Manufacturer": "Acme",
+                "Description": "part",
+                "Availability": "5 In Stock",
+                "DataSheetUrl": "",
+                "ProductDetailUrl": "",
+                "PriceBreaks": []
+            }]
+        }
+    }"#;
+    let refused = search_with_body("KEPT-MPN", body);
+    assert_eq!(
+        refused,
+        Err(pcbcraft_library::sources::SourceError::Unavailable(
+            "the distributor refused the search".into()
+        ))
+    );
+    Ok(())
+}

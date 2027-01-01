@@ -4,10 +4,13 @@
 //! keys are fake placeholders held in memory; no story reaches a host.
 use super::super::*;
 use super::support::*;
-use crate::library_workspace::Page;
+use crate::library_dock::Card;
+use crate::library_workspace::{Active, Page};
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
+use pcbcraft_library::digikey::SOURCE_ID as DIGIKEY_SOURCE_ID;
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use pcbcraft_library::open_library::CardScope;
+use pcbcraft_library::sources::DEFAULT_CACHE_SECS;
 use pcbcraft_library::sources::{DISTRIBUTOR_KEY_HINT, PartResult};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -41,9 +44,17 @@ struct Recorded {
 
 impl Recorded {
     fn good() -> Result<Self, String> {
+        Self::with_search(recorded("digikey_search.json")?)
+    }
+
+    fn with_variations() -> Result<Self, String> {
+        Self::with_search(recorded("digikey_search_variations.json")?)
+    }
+
+    fn with_search(search: Vec<u8>) -> Result<Self, String> {
         Ok(Self {
             token: recorded("digikey_token.json")?,
-            search: recorded("digikey_search.json")?,
+            search,
             details: recorded("digikey_details_rc0603.json")?,
             token_status: 200,
             search_status: 200,
@@ -406,6 +417,48 @@ fn with_no_key_the_dock_builds_no_digikey_source_and_shows_no_error() -> Result<
     Ok(())
 }
 
+fn library_tab_dock(
+    http: Arc<Recorded>,
+    store: Arc<MemoryKeyStore>,
+) -> Result<(egui::Context, App), String> {
+    let (ctx, mut app) = dock(http, store);
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Library);
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    Ok((ctx, app))
+}
+
+fn dock_row_center(ctx: &egui::Context, app: &mut App, needle: &str) -> Result<egui::Pos2, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                text.galley
+                    .text()
+                    .contains(needle)
+                    .then(|| shape.clip_rect.center())
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| format!("no library row shows {needle}"))
+}
+
+fn showing_online_sku(app: &App) -> Result<&str, String> {
+    let i = match app.libws.active {
+        Active::Part(i) => i,
+        Active::Compare => return Err("the library compare view is open, not one part".into()),
+    };
+    match &app.libws.parts[i].card {
+        Card::Online(p, _) => Ok(p.sku.as_str()),
+        _ => Err("the open library tab is not a distributor card".into()),
+    }
+}
+
 fn keyed_store() -> Result<Arc<MemoryKeyStore>, String> {
     let store = Arc::new(MemoryKeyStore::default());
     store
@@ -617,6 +670,66 @@ fn a_newcomer_searches_a_distributor_offline_and_sees_the_dated_answer() -> Resu
         later.calls.load(Ordering::SeqCst),
         0,
         "no connection opened"
+    );
+    Ok(())
+}
+
+fn distributor_response_files(
+    cache_root: &std::path::Path,
+    source: &str,
+) -> Result<Vec<String>, String> {
+    let dir = cache_root.join("responses").join(source);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .map(|e| {
+            e.file_name()
+                .into_string()
+                .map_err(|_| "bad file name".to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn expired_answers_of_a_switched_off_distributor_are_removed_when_the_app_starts()
+-> Result<(), String> {
+    let folder = tempfile::TempDir::new().map_err(|e| e.to_string())?;
+    let now = pcbcraft_clock::unix_secs();
+    let expired_at = now.saturating_sub(DEFAULT_CACHE_SECS + 120);
+    let fresh_at = now.saturating_sub(60);
+    let digikey_dir = folder.path().join("responses").join(DIGIKEY_SOURCE_ID);
+    std::fs::create_dir_all(&digikey_dir).map_err(|e| e.to_string())?;
+    std::fs::write(
+        digikey_dir.join("expired.json"),
+        format!("{expired_at}\n[]"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(digikey_dir.join("fresh.json"), format!("{fresh_at}\n[]"))
+        .map_err(|e| e.to_string())?;
+
+    let mut prefs = Preferences::default();
+    prefs
+        .library_sources_off
+        .push("distributor:Digi-Key".to_owned());
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let http = Arc::new(Recorded::good()?);
+    let store = keyed_store()?;
+    let app = App::create(shared, prefs, None, None)
+        .with_distributors(http, store)
+        .with_distributor_cache_dir(Some(folder.path().to_path_buf()));
+
+    assert!(
+        app.library_source_is_off("distributor:Digi-Key"),
+        "the test keeps Digi-Key switched off"
+    );
+    assert_eq!(
+        distributor_response_files(folder.path(), DIGIKEY_SOURCE_ID)?,
+        vec!["fresh.json".to_owned()],
+        "only the fresh answer stays on disk after start"
     );
     Ok(())
 }
@@ -896,6 +1009,112 @@ fn with_no_key_the_open_library_card_shows_a_stock_hint() -> Result<(), String> 
     assert!(
         !paints_text(&ctx, &mut app, "450000 in stock")?,
         "no distributor stock without a key"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_each_digi_key_packaging_row_and_places_the_one_they_picked()
+-> Result<(), String> {
+    const FIRST: &str = "296-NE555P-ND";
+    const SECOND: &str = "296-NE555PE3-ND";
+    let http = Arc::new(Recorded::with_variations()?);
+    let (ctx, mut app) = library_tab_dock(http, keyed_store()?)?;
+    search_for(&ctx, &mut app, "NE555P")?;
+    assert!(
+        paints_text(&ctx, &mut app, FIRST)? && paints_text(&ctx, &mut app, SECOND)?,
+        "each packaging number is visible on its row: {}",
+        app.distributors_state()
+    );
+    let first_center = dock_row_center(&ctx, &mut app, FIRST)?;
+    double_click_at(&ctx, &mut app, first_center)?;
+    assert_eq!(
+        showing_online_sku(&app)?,
+        FIRST,
+        "the first row opens its own packaging number"
+    );
+    let second_center = dock_row_center(&ctx, &mut app, SECOND)?;
+    double_click_at(&ctx, &mut app, second_center)?;
+    assert_eq!(
+        showing_online_sku(&app)?,
+        SECOND,
+        "the second row opens its own packaging number, not the first tab"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place in schematic")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "Place NE555P")?,
+        "Place opens the dialog for the open card: {}",
+        app.message
+    );
+    if paints_text_tall(&ctx, &mut app, "I compared the pins with the datasheet")? {
+        tap_id(
+            &ctx,
+            &mut app,
+            "checkbox:I compared the pins with the datasheet",
+        )?;
+    }
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "Place puts the part on the schematic: {}",
+        app.message
+    );
+    let part = app.project.components.last().ok_or("no part placed")?;
+    assert_eq!(
+        part.sourcing.supplier_number("Digi-Key"),
+        Some(SECOND),
+        "the placed part keeps the Digi-Key number from the row that was open"
+    );
+    Ok(())
+}
+
+fn library_card_star_rect(app: &App, card_key: &str) -> Result<egui::Rect, String> {
+    let id = format!("library-card-star-{card_key}");
+    app.icon_rects()
+        .get(&id)
+        .copied()
+        .ok_or_else(|| format!("{id} is not on screen"))
+}
+
+fn hover_pointer(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos)],
+        egui::Modifiers::NONE,
+    );
+}
+
+#[test]
+fn a_newcomer_keeps_a_star_saved_with_the_old_online_key_and_can_unstar_it() -> Result<(), String> {
+    const FIRST_SKU: &str = "296-NE555P-ND";
+    const MPN: &str = "NE555P";
+    const LEGACY: &str = "online/Digi-Key/NE555P";
+    let card_key = format!("online/Digi-Key/{FIRST_SKU}");
+    let http = Arc::new(Recorded::with_variations()?);
+    let (ctx, mut app) = library_tab_dock(http, keyed_store()?)?;
+    app.preferences.library_favourites.push(LEGACY.to_owned());
+    search_for(&ctx, &mut app, MPN)?;
+    assert!(
+        waits_for_text(&ctx, &mut app, FIRST_SKU)?,
+        "the search row is on screen: {}",
+        app.distributors_state()
+    );
+    let row = dock_row_center(&ctx, &mut app, FIRST_SKU)?;
+    hover_pointer(&ctx, &mut app, row);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let star_center = library_card_star_rect(&app, &card_key)?.center();
+    tap_at(&ctx, &mut app, star_center)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !app.preferences
+            .library_favourites
+            .iter()
+            .any(|k| k == LEGACY || k == &card_key),
+        "unstarring drops the legacy key and does not leave the SKU key: {:?}",
+        app.preferences.library_favourites
     );
     Ok(())
 }

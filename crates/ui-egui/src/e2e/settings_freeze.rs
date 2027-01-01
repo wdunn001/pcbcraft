@@ -52,9 +52,9 @@ fn runs(app: &App) -> u64 {
 }
 
 /// The findings and airwires of a session with no memory of earlier runs.
-fn full_run(app: &App) -> Value {
+fn full_run(project: pcbcraft_doc::Project) -> Value {
     let mut other = pcbcraft_engine::Session::default();
-    if other.replace(app.project.clone()).is_err() {
+    if other.replace(project).is_err() {
         return Value::Null;
     }
     let checks = other.checks();
@@ -82,9 +82,14 @@ fn step(
         slowest = slowest.max(ms(&start));
     }
     let on_frame = runs(app) - runs_before;
+    // The frames are measured, so the comparison run can share the wait for the worker.
+    let project = app.project.clone();
+    let full = std::thread::spawn(move || full_run(project));
     app.finish_board_check();
     let settled = ms(&start);
-    let exact = json!([app.checks["drc"], app.checks["airwires"]]) == full_run(app);
+    let exact = full
+        .join()
+        .is_ok_and(|full| json!([app.checks["drc"], app.checks["airwires"]]) == full);
     rows.push(Row {
         setting: setting.to_owned(),
         command: command_ms,

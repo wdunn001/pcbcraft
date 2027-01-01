@@ -531,6 +531,43 @@ fn a_newcomer_is_told_their_last_session_came_back() -> Result<(), String> {
     Ok(())
 }
 
+/// After recovery reload, starting another design must not keep the recovery strip up.
+#[test]
+fn a_newcomer_opening_another_design_hides_the_recovery_banner() -> Result<(), String> {
+    let mut before = app_in(true);
+    before.tool_call("sample_design", json!({}));
+    before.tool_call(
+        "component.add",
+        json!({"kind":"resistor","position":{"x":1,"y":2}}),
+    );
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(&mut before, &mut storage);
+
+    let mut app = app_after_reload(&storage)?;
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "Recovered your last session")?,
+        "the recovery banner should show after reload"
+    );
+
+    app.tool_call("new_design", json!({}));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        !app.browser_recovery_banner,
+        "new_design should hide the recovery banner"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "Recovered your last session")?,
+        "the recovery banner text should leave the screen"
+    );
+    Ok(())
+}
+
 /// Discard clears storage; a reload must not show the recovery banner.
 #[test]
 fn a_newcomer_sees_no_recovery_banner_after_discard_and_reload() -> Result<(), String> {

@@ -183,12 +183,42 @@ fn i18n_pseudo_locale_fits_every_screen_at_1280_and_320() -> Result<(), String> 
     Ok(())
 }
 
+fn settle_fonts(ctx: &egui::Context) {
+    let mut output = ctx.run_ui(egui::RawInput::default(), |_ui| {});
+    output.textures_delta.clear();
+}
+
+fn add_fallback_for_tag(ctx: &egui::Context, tag: &str) -> Result<(), String> {
+    let Some(file) = crate::fonts::font_file_for(tag) else {
+        return Ok(());
+    };
+    let path = format!("{}/assets/fonts/{file}", env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if !bytes.is_empty() {
+        crate::fonts::add_fallback(ctx, crate::fonts::font_stem(file), bytes);
+        settle_fonts(ctx);
+    }
+    Ok(())
+}
+
+fn missing_glyphs_in_values(ctx: &egui::Context, label: &str, values: &[String]) -> Vec<String> {
+    let font = crate::fonts::Role::Body.font();
+    let mut chars = std::collections::BTreeSet::new();
+    for value in values {
+        chars.extend(value.chars().filter(|c| !c.is_control()));
+    }
+    let mut missing = Vec::new();
+    for c in chars {
+        if !ctx.fonts_mut(|f| f.has_glyph(&font, c)) {
+            missing.push(format!("{label}: U+{:04X} {c}", c as u32));
+        }
+    }
+    missing
+}
+
 #[test]
 fn i18n_every_character_of_every_locale_has_a_glyph() -> Result<(), String> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/strings");
-    let (ctx, mut app) = practice();
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let font = crate::fonts::Role::Body.font();
     let mut missing = Vec::new();
     let entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
     for entry in entries.flatten() {
@@ -201,25 +231,64 @@ fn i18n_every_character_of_every_locale_has_a_glyph() -> Result<(), String> {
         {
             continue;
         }
+        let tag = if is_english_json {
+            "en".to_owned()
+        } else {
+            name.strip_suffix(".txt").unwrap_or(&name).to_owned()
+        };
         let text = std::fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
-        let mut chars = std::collections::BTreeSet::new();
-        let entries = if is_english_json {
+        let catalog = if is_english_json {
             pcbcraft_text::parse_json(&text).0
         } else {
             pcbcraft_text::parse(&text).0
         };
-        for (_, value) in entries {
-            chars.extend(value.chars().filter(|c| !c.is_control()));
-        }
-        for c in chars {
-            if !ctx.fonts_mut(|f| f.has_glyph(&font, c)) {
-                missing.push(format!("{name}: U+{:04X} {c}", c as u32));
-            }
-        }
+        let values: Vec<String> = catalog.into_iter().map(|(_, v)| v).collect();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        add_fallback_for_tag(&ctx, &tag)?;
+        settle_fonts(&ctx);
+        missing.extend(missing_glyphs_in_values(&ctx, &name, &values));
     }
     assert!(
         missing.is_empty(),
         "characters no loaded font can draw (add a fallback font in fonts.rs):\n{}",
+        missing.join("\n")
+    );
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_newcomer_sees_shipped_language_names_drawn_in_the_picker_while_english_is_active()
+-> Result<(), String> {
+    let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
+    let _guard = crate::fonts::push_test_fonts_dir(fonts);
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.catalog = Arc::new(pcbcraft_text::Catalog::for_language("en"));
+    pcbcraft_text::activate(&app.catalog);
+    app.preferences.language = "en".to_owned();
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    app.open_preferences(crate::preferences::TAB_LANGUAGE);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let mut missing = Vec::new();
+    for language in pcbcraft_text::shipped_languages() {
+        if !language.name.is_ascii() {
+            missing.extend(missing_glyphs_in_values(
+                &ctx,
+                &format!("picker:{}", language.tag),
+                std::slice::from_ref(&language.name),
+            ));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "the Language tab loads shipped name fonts before drawing the list:\n{}",
         missing.join("\n")
     );
     Ok(())

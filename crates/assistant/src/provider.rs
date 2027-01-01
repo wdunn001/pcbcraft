@@ -12,7 +12,7 @@ use crate::api::{
     ANTHROPIC_MAX_TOKENS, ANTHROPIC_VERSION, Protocol, REQUEST_TIMEOUT_S, endpoint, http_error,
     key_safe_for, redact,
 };
-use crate::backend::{HttpFn, HttpRequest, HttpResponse};
+use crate::backend::{HttpFn, HttpRequest, HttpResponse, USER_CANCELLED};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -153,6 +153,7 @@ pub type Done<T> = Box<dyn FnOnce(Result<T, String>) + Send>;
 /// - crates/assistant/src/provider.rs (ThreadTransport)
 /// - apps/pcbcraft-web/src/browser_keys.rs (BrowserTransport, with fetch)
 /// - crates/ui-egui/src/e2e/assistant_browser.rs (a canned fetch, test only)
+/// - crates/assistant/src/question.rs (HeldTransport, test only)
 ///
 /// # Dependencies
 /// - crates/assistant/src/backend.rs (HttpRequest, HttpResponse)
@@ -179,12 +180,21 @@ pub struct ThreadTransport(pub HttpFn);
 /// Contract: crates/assistant/src/provider.rs
 impl Transport for ThreadTransport {
     fn send(&self, request: HttpRequest, done: Done<HttpResponse>) {
+        if request.user_cancelled() {
+            return done(Err(USER_CANCELLED.into()));
+        }
         let http = self.0.clone();
         let slot = Arc::new(Mutex::new(Some(done)));
         let held = slot.clone();
         let started = std::thread::Builder::new()
             .name("assistant-send".into())
             .spawn(move || {
+                if request.user_cancelled() {
+                    if let Some(done) = take(&held) {
+                        done(Err(USER_CANCELLED.into()));
+                    }
+                    return;
+                }
                 if let Some(done) = take(&held) {
                     done(http(&request));
                 }
@@ -247,6 +257,8 @@ pub struct ChatRequest {
     pub messages: Vec<Value>,
     /// The tools the model may call.
     pub tools: Vec<Value>,
+    /// When set, a true value cancels the request before its answer is reported.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Answers one chat request.
@@ -259,6 +271,8 @@ pub struct ChatRequest {
 ///
 /// # Implementations
 /// - crates/assistant/src/provider.rs (CloudProvider, MemProvider)
+/// - crates/assistant/src/question.rs (HeldProvider, test only)
+/// - crates/ui-egui/src/part_draft.rs (HeldProvider, test only)
 ///
 /// # Dependencies
 /// - crates/assistant/src/provider_backend.rs (the backend that drives it)
@@ -383,6 +397,7 @@ impl ModelProvider for CloudProvider {
             body: Some(self.body(&request).to_string().into_bytes()),
             timeout_s: REQUEST_TIMEOUT_S,
             stream_out: None,
+            cancel: request.cancel.clone(),
         };
         let secret = key.map(|k| k.expose().to_string());
         self.transport.send(
@@ -454,8 +469,15 @@ impl ModelProvider for MemProvider {
         "test model".into()
     }
     fn send(&self, request: ChatRequest, done: Done<Value>) {
+        let cancelled = request
+            .cancel
+            .as_ref()
+            .is_some_and(|watch| watch.load(std::sync::atomic::Ordering::Relaxed));
         if let Ok(mut s) = self.seen.lock() {
             s.push(request);
+        }
+        if cancelled {
+            return done(Err(USER_CANCELLED.into()));
         }
         let next = self.replies.lock().ok().and_then(|mut q| q.pop_front());
         done(next.unwrap_or_else(|| Err("No canned reply left.".into())));
@@ -465,6 +487,10 @@ impl ModelProvider for MemProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wait_tests::wait_until;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
 
     struct Canned(Mutex<Vec<HttpRequest>>, u16, &'static str);
 
@@ -504,6 +530,7 @@ mod tests {
                 system: "s".into(),
                 messages: vec![json!({"role": "user", "content": "hi"})],
                 tools: vec![],
+                cancel: None,
             },
             Box::new(move |r| {
                 if let Ok(mut g) = sink.lock() {
@@ -557,6 +584,7 @@ mod tests {
             system: String::new(),
             messages: vec![],
             tools: vec![],
+            cancel: None,
         };
         let got = Arc::new(Mutex::new(Vec::new()));
         for _ in 0..2 {
@@ -572,5 +600,42 @@ mod tests {
         }
         assert_eq!(got.lock().map_or(0, |g| g.len()), 2);
         assert_eq!(p.requests(), 2);
+    }
+
+    #[test]
+    fn thread_transport_ends_a_waiting_request_when_cancelled() -> Result<(), String> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (started, waiting) = channel();
+        let http: HttpFn = Arc::new(move |request: &HttpRequest| {
+            let _ = started.send(());
+            wait_until("the cancel flag", || request.user_cancelled())?;
+            Err(USER_CANCELLED.into())
+        });
+        let transport = ThreadTransport(http);
+        let (tx, rx) = channel();
+        transport.send(
+            HttpRequest {
+                method: "GET",
+                url: "http://127.0.0.1/".into(),
+                headers: Vec::new(),
+                body: None,
+                timeout_s: 60,
+                stream_out: None,
+                cancel: Some(stop.clone()),
+            },
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        waiting
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "the request never started".to_string())?;
+        assert!(rx.try_recv().is_err(), "it answered before the cancel");
+        stop.store(true, Ordering::Relaxed);
+        let got = rx
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|_| "the transport never answered".to_string())?;
+        assert_eq!(got.err().as_deref(), Some(USER_CANCELLED));
+        Ok(())
     }
 }

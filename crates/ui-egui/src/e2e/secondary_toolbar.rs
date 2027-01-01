@@ -176,8 +176,8 @@ fn layout_tab_shows_correct_tools() -> Result<(), String> {
         );
     }
     assert!(
-        on_screen(&ctx, &mut app, "icon:tool-box"),
-        "the Layout strip keeps shape tools on the row"
+        !on_screen(&ctx, &mut app, "icon:tool-box"),
+        "shape tools wait in More while copper is the drawing layer"
     );
     // The tools that do not fit fold into More, where Measure can still be picked.
     tap_strip(&ctx, &mut app, "icon:tool-measure")?;

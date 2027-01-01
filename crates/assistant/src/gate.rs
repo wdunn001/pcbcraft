@@ -8,8 +8,12 @@
 //! refused with the engine's reason. Every tool in the list gets a verdict in every mode.
 //! Do not: let a tool that writes a file or replaces the design into the read list.
 
+use crate::rules_edit::tool_touches_rules_edit;
 use pcbcraft_engine::Session;
 use serde_json::Value;
+
+/// Why the gate waits before a rules, net class or severity edit runs.
+pub const RULES_EDIT_REASON: &str = "changes a design rule, net class or check severity";
 
 /// How much the assistant may do without asking.
 #[derive(
@@ -321,6 +325,15 @@ pub fn request(
     }
     if calls_plugin_approve(tool, args) && mode != Mode::All {
         return Verdict::Ask("plugin approval is your decision".into());
+    }
+    if tool_touches_rules_edit(tool, args) {
+        return if mode == Mode::All {
+            Verdict::Run {
+                change: edits_design(tool, args),
+            }
+        } else {
+            Verdict::Ask(RULES_EDIT_REASON.into())
+        };
     }
     if mode != Mode::Ask || always.contains(&tool_key(tool, args)) {
         Verdict::Run { change: true }
@@ -786,6 +799,22 @@ mod tests {
             "component value"
         );
         Ok(())
+    }
+
+    #[test]
+    fn rules_edits_ask_even_in_edits_mode() {
+        let call = json!({
+            "command": "board.clearance.set",
+            "params": {"clearance": 0.3},
+        });
+        assert_eq!(
+            request("execute", &call, Mode::Edits, 0, &[]),
+            Verdict::Ask(RULES_EDIT_REASON.into())
+        );
+        assert_eq!(
+            request("execute", &call, Mode::All, 0, &[]),
+            Verdict::Run { change: true }
+        );
     }
 
     #[test]

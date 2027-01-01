@@ -609,6 +609,8 @@ fn reroute_indices_for_trial(
 /// # Rules
 /// - Keeps a change only when total routed length plus via cost falls and no
 ///   new check error appears.
+/// - Rips only vias recorded on routed steps for the trial nets; other vias on
+///   those nets, such as stitching grids, stay.
 /// - Trial order depends only on `seed` and the routed connection count.
 /// - Stops after `max_attempts` trials even when improvement is still possible.
 ///
@@ -678,9 +680,9 @@ fn improve_routed(
                 rip_tracks.insert(t.id);
             }
         }
-        for v in &p.board.vias {
-            if trial_nets.contains(&v.net) && !opts.protected_vias.contains(&v.id) {
-                rip_vias.insert(v.id);
+        for step in routed.iter() {
+            if trial_nets.contains(&step.conn.net) {
+                rip_vias.extend(step.vias.iter().copied());
             }
         }
         remove_copper(
@@ -2444,6 +2446,60 @@ mod tests {
         assert!(
             airwires(&s.project).iter().all(|w| w.net != net),
             "both pads must stay connected"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn route_auto_improve_with_keep_existing_false_keeps_stitching_vias() -> Result<(), Error> {
+        let mut s = detour_auto_route_fixture()?;
+        // A via smaller than the pad it sits in adds no open connection and no obstacle,
+        // so the detour and its improvement are those of the bare fixture. Both nets get
+        // one, so whichever net a kept trial re-routes has a via to lose.
+        for (net, reference) in [("N_LONG", "R1"), ("N_BLOCK", "R2")] {
+            let net = net_named(&s, net)?;
+            let position = pin_one(&s, reference)?;
+            s.execute(
+                "via.place",
+                json!({
+                    "net":net,
+                    "position":{"x":position.x,"y":position.y},
+                    "diameter":0.8,
+                    "drill":0.4
+                }),
+                None,
+            )?;
+        }
+        let vias_before = serde_json::to_string(&s.project.board.vias)
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let r = s.execute(
+            "route.auto",
+            json!({
+                "scope":"board",
+                "keep_existing":false,
+                "improve":true,
+                "mode":"octilinear",
+                "seed":1,
+                "max_improvement_attempts":128
+            }),
+            None,
+        )?;
+        let kept = r["result"]["improvements_kept"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("improvements_kept missing".into()))?;
+        assert!(
+            kept > 0,
+            "a rejected trial restores the board, so at least one trial must be kept"
+        );
+        assert_eq!(
+            serde_json::to_string(&s.project.board.vias)
+                .map_err(|e| Error::Invalid(e.to_string()))?,
+            vias_before,
+            "the stitching vias on both nets must survive a kept trial"
+        );
+        assert!(
+            airwires(&s.project).is_empty(),
+            "every connection must be routed after auto"
         );
         Ok(())
     }
