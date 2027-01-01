@@ -99,15 +99,24 @@ pub const FITTED_BOARD_PX_PER_MM: f64 = 729.0 / WIDTH;
 /// Clearance on each side of a painted board label in pixels (`board_labels::LABEL_CLEARANCE_PAD_PX`).
 const LABEL_CLEARANCE_PAD_PX: f64 = 1.0;
 
-/// Conservative mean glyph width in pixels for board reference labels at the fitted showcase zoom.
-pub const REFERENCE_LABEL_PX_PER_CHAR: f64 = 9.5;
+/// Width in pixels allowed for an ordinary character of a board reference at the fitted showcase zoom.
+pub const REFERENCE_LABEL_PX_PER_CHAR: f64 = 10.5;
 
-/// Conservative mean glyph width in pixels for board value labels at the fitted showcase zoom.
-pub const VALUE_LABEL_PX_PER_CHAR: f64 = 7.5;
+/// Width in pixels allowed for an ordinary character of a board value at the fitted showcase zoom.
+pub const VALUE_LABEL_PX_PER_CHAR: f64 = 8.25;
+
+/// Width of `c` as a share of an ordinary character: board labels use a proportional face.
+fn char_width_share(c: char) -> f64 {
+    match c {
+        'M' | 'W' | 'm' | 'w' => 1.5,
+        ' ' | '.' | 'i' | 'l' | 'r' | 't' => 0.65,
+        _ => 1.0,
+    }
+}
 
 /// Width in pixels of `text` at the fitted zoom using the audit's per-character estimate.
 pub fn estimated_label_width_px(text: &str, px_per_char: f64) -> f64 {
-    text.chars().count() as f64 * px_per_char + 2.0 * LABEL_CLEARANCE_PAD_PX
+    text.chars().map(char_width_share).sum::<f64>() * px_per_char + 2.0 * LABEL_CLEARANCE_PAD_PX
 }
 
 /// Pixels per millimetre of the canvas when the whole board is fitted.
