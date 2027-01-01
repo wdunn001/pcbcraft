@@ -219,6 +219,9 @@ pub struct Part {
     pub requirements: Vec<Requirement>,
     #[serde(default)]
     pub layout_notes: Vec<String>,
+    /// The support parts and layout rules its datasheet asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<crate::circuit::Circuit>,
     #[serde(default)]
     pub verification: Verification,
     #[serde(default)]

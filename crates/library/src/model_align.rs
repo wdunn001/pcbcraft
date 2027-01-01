@@ -211,6 +211,7 @@ mod tests {
             raw_source: String::new(),
             unsupported: vec![],
             box_body: None,
+            source: None,
             retained: vec![],
         }
     }

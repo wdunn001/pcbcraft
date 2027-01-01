@@ -591,6 +591,37 @@ fn place_online_applies_fields_and_rotation() -> Result<(), Error> {
 }
 
 #[test]
+fn place_online_saves_sourcing_on_the_placed_part() -> Result<(), Error> {
+    let mut s = Session::default();
+    let mut params = place_params("schematic", 40.0, 30.0)?;
+    params["sourcing"] = json!({
+        "manufacturer": "Yageo",
+        "mpn": "RC0805FR-0710KL",
+        "description": "10 k 1%",
+        "suppliers": [
+            {"supplier": "Digi-Key", "part_number": "311-10.0KCRCT-ND"}
+        ],
+        "lifecycle": "active",
+    });
+    let out = s.execute("library.place_online", params, None)?;
+    let id = out["result"]["component"].as_u64().ok_or_else(missing)?;
+    let c = s.project.component(id).ok_or_else(missing)?;
+    assert_eq!(c.sourcing.manufacturer, "Yageo");
+    assert_eq!(c.sourcing.mpn, "RC0805FR-0710KL");
+    assert_eq!(c.sourcing.description, "10 k 1%");
+    assert_eq!(
+        c.sourcing.supplier_number("Digi-Key"),
+        Some("311-10.0KCRCT-ND")
+    );
+    assert_eq!(
+        c.sourcing.lifecycle,
+        Some(pcbcraft_library::listing::Lifecycle::Active),
+        "typed sourcing must persist on the new component"
+    );
+    Ok(())
+}
+
+#[test]
 fn place_online_refuses_positions_out_of_range() -> Result<(), Error> {
     let mut s = Session::default();
     let params = place_params("schematic", 1.0e9, 0.0)?;

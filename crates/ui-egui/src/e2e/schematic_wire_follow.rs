@@ -489,6 +489,149 @@ fn a_newcomer_group_move_leaves_behind_only_the_parts_that_are_refused() -> Resu
 }
 
 #[test]
+fn a_newcomer_group_move_slides_wired_parts_together_when_a_refused_part_sits_in_the_selection()
+-> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 50.0, 0.0)?;
+    let from = app
+        .project
+        .component(a)
+        .and_then(|c| c.pin_position("2"))
+        .ok_or("pin 2 should exist on the first part")?;
+    let to = pin_of(&app, b)?;
+    app.run("net.create", json!({"name": "SIG"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    app.run(
+        "wire.place",
+        json!({
+            "points": [from, to],
+            "pins": [
+                {"component": a, "pin": "2"},
+                {"component": b, "pin": "1"}
+            ],
+            "net": net
+        }),
+    );
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the wire should be placed")?
+        .id;
+    app.run(
+        "label.place",
+        json!({"kind": "junction", "net": net, "position": from}),
+    );
+    let junction = app
+        .project
+        .labels
+        .last()
+        .filter(|l| l.kind == "junction")
+        .ok_or("the junction should be placed")?
+        .id;
+    let (stuck, _) = resistor(&mut app, 0.0, 40.0)?;
+    app.run(
+        "component.move",
+        json!({"id": stuck, "position": {"x": 99_999.0, "y": 40.0}}),
+    );
+    let at = |app: &App, id: Id| -> Result<Point, String> {
+        Ok(app.project.component(id).ok_or("part")?.position)
+    };
+    let stuck_before = at(&app, stuck)?;
+    let a_before = at(&app, a)?;
+    let b_before = at(&app, b)?;
+    // Sliding by the length of the wire puts the first part's pin on the far
+    // pin. Alone, that removes the wire and leaves the junction on nothing.
+    let dx = to.x - from.x;
+    assert!(
+        dx > 1.0 && (to.y - from.y).abs() < 1e-9,
+        "the wire should run straight right between the parts: {from:?} {to:?}"
+    );
+    let slide = |id: Id, was: Point| pcbcraft_engine::Command {
+        command: "component.move".into(),
+        params: json!({"id": id, "position": {"x": was.x + dx, "y": was.y}}),
+    };
+    let move_a = slide(a, a_before);
+    let move_b = slide(b, b_before);
+    let move_stuck = slide(stuck, stuck_before);
+    let Ok(session) = app.session.lock() else {
+        return Err("the engine session should be available".into());
+    };
+    assert!(
+        session.preview(std::slice::from_ref(&move_a)).is_err(),
+        "the first part should be refused alone, because its junction would lose the wire"
+    );
+    assert!(
+        session.preview(&[move_a.clone(), move_b.clone()]).is_ok(),
+        "the two wired parts should be accepted when they move together"
+    );
+    assert!(
+        session.preview(&[move_stuck, move_a, move_b]).is_err(),
+        "the whole selection should be refused while the over-limit part is in it"
+    );
+    drop(session);
+    let rev = app.revision;
+    app.set_selection(vec![stuck, a, b]);
+    app.move_selection(dx, 0.0);
+    assert_eq!(
+        app.revision,
+        rev + 1,
+        "the pair should move in one step without the refused part: {}",
+        app.message
+    );
+    assert!(
+        (at(&app, stuck)?.x - stuck_before.x).abs() < 1e-6,
+        "the refused part should stay put: {}",
+        app.message
+    );
+    assert!(
+        (at(&app, a)?.x - a_before.x - dx).abs() < 1e-6
+            && (at(&app, b)?.x - b_before.x - dx).abs() < 1e-6,
+        "the wired pair should slide together: {}",
+        app.message
+    );
+    let junction_after = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == junction)
+        .ok_or("the junction should remain")?
+        .position;
+    assert!(
+        junction_after.distance(Point::new(from.x + dx, from.y)) < 1e-6,
+        "the junction should ride along on the first part's pin: {junction_after:?}"
+    );
+    let wire_after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    let expected = [from, to].map(|q| Point::new(q.x + dx, q.y));
+    assert!(
+        wire_after.len() == expected.len()
+            && wire_after
+                .iter()
+                .zip(expected)
+                .all(|(q, wanted)| q.distance(wanted) < 1e-6),
+        "the whole wire should slide with the pair: {wire_after:?}"
+    );
+    assert!(
+        app.message.contains("stayed"),
+        "the status should mention that one part stayed behind: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
     let (a, _) = resistor(&mut app, 0.0, 0.0)?;
@@ -640,6 +783,119 @@ fn a_newcomer_group_move_counts_only_objects_that_slid() -> Result<(), String> {
     assert!(
         app.message.contains("Moved 1 objects together"),
         "only the part should count as moved when the wire is not attached: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_group_move_with_a_loose_wire_and_an_attached_wire_selected_together()
+-> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
+    let from = app
+        .project
+        .component(a)
+        .and_then(|c| c.pin_position("2"))
+        .ok_or("pin 2 should exist on the first part")?;
+    let to = pin_of(&app, b)?;
+    app.run("net.create", json!({"name": "SIG"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let mid = Point::new((from.x + to.x) / 2.0, from.y);
+    let elbow = Point::new(mid.x, to.y);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [from, mid, elbow, to],
+            "pins": [
+                {"component": a, "pin": "2"},
+                {"component": b, "pin": "1"}
+            ],
+            "net": net
+        }),
+    );
+    let attached = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the attached wire should be placed")?
+        .id;
+    let loose_origin = Point::new(from.x + 40.0, from.y + 30.0);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [loose_origin, Point::new(loose_origin.x + 10.0, loose_origin.y)],
+            "net": net
+        }),
+    );
+    let loose = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the loose wire should be placed")?
+        .id;
+    let attached_before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == attached)
+        .map(|w| w.points.clone())
+        .ok_or("the attached wire should remain")?;
+    let loose_before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == loose)
+        .map(|w| w.points.clone())
+        .ok_or("the loose wire should remain")?;
+    let pos_a = app.project.component(a).ok_or("part a")?.position;
+    let pos_b = app.project.component(b).ok_or("part b")?.position;
+    let dx = 5.0;
+    app.set_selection(vec![a, b, loose, attached]);
+    app.move_selection(dx, 0.0);
+    let after_a = app.project.component(a).ok_or("part a")?.position;
+    let after_b = app.project.component(b).ok_or("part b")?.position;
+    assert!(
+        (after_a.x - pos_a.x - dx).abs() < 1e-9 && (after_b.x - pos_b.x - dx).abs() < 1e-9,
+        "both wired parts should move: {:?} {:?}",
+        after_a,
+        after_b
+    );
+    let attached_after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == attached)
+        .map(|w| w.points.clone())
+        .ok_or("the attached wire should remain")?;
+    let shifted: Vec<Point> = attached_before
+        .iter()
+        .map(|q| Point::new(q.x + dx, q.y))
+        .collect();
+    assert_eq!(
+        attached_after, shifted,
+        "the attached wire should slide with the parts: {attached_after:?}"
+    );
+    let loose_after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == loose)
+        .map(|w| w.points.clone())
+        .ok_or("the loose wire should remain")?;
+    assert_eq!(
+        loose_after, loose_before,
+        "the loose wire should stay put when it is not joined to the move: {loose_after:?}"
+    );
+    assert!(
+        app.message.contains("Moved 3 objects together"),
+        "two parts and the attached wire count; the loose wire does not: {}",
         app.message
     );
     Ok(())

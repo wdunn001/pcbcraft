@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Hosts the open library source reads from.
-pub const OPEN_LIBRARY_HOSTS: &[&str] = &["gitlab.com"];
+pub const OPEN_LIBRARY_HOSTS: &[&str] = &["gitlab.com", "raw.githubusercontent.com"];
 /// Most redirects followed for one call.
 pub const MAX_REDIRECTS: usize = 3;
 

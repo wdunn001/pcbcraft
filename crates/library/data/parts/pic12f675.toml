@@ -51,7 +51,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "4"
-name = "GP3/MCLR/VPP"
+name = "GP3/~MCLR/VPP"
 kind = "input"
 
 [[package.pin]]
@@ -108,7 +108,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "4"
-name = "GP3/MCLR/VPP"
+name = "GP3/~MCLR/VPP"
 kind = "input"
 
 [[package.pin]]
