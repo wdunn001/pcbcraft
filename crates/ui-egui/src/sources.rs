@@ -114,6 +114,20 @@ fn short_size(bytes: u64) -> String {
     }
 }
 
+/// One plain line for a distributor search row: number, package when known, then stock and price.
+pub(super) fn distributor_row_line(part: &PartResult) -> String {
+    let mut bits = Vec::new();
+    if !part.sku.is_empty() {
+        bits.push(part.sku.as_str());
+    }
+    if !part.package.is_empty() {
+        bits.push(part.package.as_str());
+    }
+    let stock = stock_line(part);
+    bits.push(stock.as_str());
+    bits.join(" \u{b7} ")
+}
+
 /// One plain line about a result's stock, plus the first price break if any.
 pub(super) fn stock_line(part: &PartResult) -> String {
     let stock = if part.stock == 0 {

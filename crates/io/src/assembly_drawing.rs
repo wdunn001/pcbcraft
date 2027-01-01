@@ -1,4 +1,5 @@
 //! Top and bottom assembly drawings: outline, designators, pin 1, fiducials.
+use crate::board_mesh::footprint_graphic_on_layer;
 use crate::{DrawPage, Point};
 use pcbcraft_doc::{Layer, Project};
 use pcbcraft_library::Graphic;
@@ -294,12 +295,15 @@ fn draw_footprint_silk(
     let Some(lib) = c.library_footprint.as_ref() else {
         return Ok(());
     };
-    let want_prefix = if back { "B." } else { "F." };
+    let export = if back { Layer::Back } else { Layer::Front };
     for g in &lib.definition.graphics {
         let layer = lib_graphic_layer(g);
-        if !layer.starts_with(want_prefix) || !silk_or_fab_layer(layer) {
+        if !silk_or_fab_layer(layer) {
             continue;
         }
+        let Some(mirror_local) = footprint_graphic_on_layer(f, layer, export) else {
+            continue;
+        };
         let mut g = g.clone();
         if let Graphic::Text { text, .. } = &mut g {
             *text = text
@@ -308,7 +312,14 @@ fn draw_footprint_silk(
                 .replace("%R", &c.reference)
                 .replace("%V", &c.value);
         }
-        let spin = |pt: Point| map(f.place(pt));
+        let spin = |pt: Point| {
+            let local = if mirror_local {
+                Point::new(-pt.x, pt.y)
+            } else {
+                pt
+            };
+            map(f.place(local))
+        };
         if let Graphic::Text {
             position,
             size,

@@ -1,6 +1,6 @@
 //! MCU pin-mux and peripheral conflict checks from the firmware design record.
 use pcbcraft_doc::firmware_design::{FirmwareContext, load_firmware_context};
-use pcbcraft_doc::{Id, Project};
+use pcbcraft_doc::{Id, Project, loading_connection_reachable};
 use pcbcraft_library::mcu_record::{McuPin, function_instance};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -259,6 +259,27 @@ fn check_boot_pins(ctx: &FirmwareContext, project: &Project, out: &mut Vec<Findi
     }
 }
 
+fn check_loading_reachability(ctx: &FirmwareContext, project: &Project, out: &mut Vec<Finding>) {
+    if ctx.mcu.loading.is_empty() {
+        return;
+    }
+    if loading_connection_reachable(project, ctx) {
+        return;
+    }
+    let id = ctx.mcu_component.id;
+    push(
+        project,
+        out,
+        "peripheral_loading_unreachable",
+        "warning",
+        format!(
+            "{} has loading pins but no connector or test point reaches them on the schematic",
+            ctx.mcu_component.reference
+        ),
+        vec![id],
+    );
+}
+
 fn check_debug_reuse(ctx: &FirmwareContext, project: &Project, out: &mut Vec<Finding>) {
     let id = ctx.mcu_component.id;
     for assign in &ctx.design.assignment {
@@ -292,6 +313,7 @@ pub fn peripheral(project: &Project) -> Vec<Finding> {
     check_uart_sets(&ctx, project, &mut out);
     check_5v_tolerance(&ctx, project, &mut out);
     check_boot_pins(&ctx, project, &mut out);
+    check_loading_reachability(&ctx, project, &mut out);
     check_debug_reuse(&ctx, project, &mut out);
     out
 }
@@ -415,6 +437,76 @@ mod tests {
             finding.message.contains("+5V"),
             "expected +5V in message, got: {}",
             finding.message
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_part_with_no_reachable_loading_connection_is_warned() -> Result<(), String> {
+        let findings = peripheral(&fixture_project());
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "expected loading reachability warning: {:?}",
+            findings
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_connector_on_a_loading_net_clears_the_unreachable_warning() -> Result<(), String> {
+        let mut project = fixture_project();
+        project.components[0].pins.push(Pin {
+            number: "PA13".into(),
+            name: "PA13".into(),
+            offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            net: Some(12),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 12,
+            name: "SWD".into(),
+            ..Net::default()
+        });
+        project.components.push(Component {
+            id: 2,
+            reference: "J1".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(12),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        });
+        assert!(
+            !peripheral(&project)
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "connector on SWD should clear the warning"
         );
         Ok(())
     }

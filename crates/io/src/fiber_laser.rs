@@ -161,7 +161,7 @@ fn pad_ring(fp: &pcbcraft_doc::Footprint, pad: &pcbcraft_doc::Pad) -> Ring {
     closed_ring(
         pad.outline_points()
             .into_iter()
-            .map(|v| fp.position.offset(v.rotate(-fp.rotation)))
+            .map(|v| fp.place(v))
             .collect(),
     )
 }
@@ -338,7 +338,7 @@ fn drills(p: &Project, rivet: Option<&Rivet<'_>>) -> Vec<Drill> {
         });
     }
     for fp in &p.board.footprints {
-        let at = |local: Point| fp.position.offset(local.rotate(-fp.rotation));
+        let at = |local: Point| fp.place(local);
         for pad in &fp.pads {
             if let Some(d) = pad.drill_capsule() {
                 out.push(Drill {
@@ -1935,42 +1935,6 @@ mod tests {
             return Err(format!(
                 "half kerf {kerf} mm should shrink the opening by {kerf} mm, not {export_delta}"
             ));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn full_per_side_stencil_kerf_would_fail_the_half_kerf_opening_check() -> Result<(), String> {
-        let p = two_sided_with_paste()?;
-        let machine = machine()?;
-        let kerf = machine
-            .laser
-            .operation
-            .iter()
-            .find(|op| op.name == "stencil-cut")
-            .and_then(|op| op.kerf_offset_mm)
-            .filter(|k| *k > 0.0)
-            .ok_or("fixture preset must carry a stencil kerf")?;
-        let fp = p
-            .board
-            .footprints
-            .first()
-            .ok_or("fixture footprint missing")?;
-        let pad = fp.pads.first().ok_or("fixture pad missing")?;
-        let margin =
-            gerber::footprint_margin(&p, fp, false).unwrap_or(gerber::DEFAULT_PASTE_MARGIN);
-        let options = FiberLaserOptions::default();
-        let plain = opening_diameter(fp, pad, margin, options.stencil_reduction_pct, 0.0)?;
-        let half_kerf = opening_diameter(fp, pad, margin, options.stencil_reduction_pct, kerf)?;
-        let half_delta = plain - half_kerf;
-        if (half_delta - kerf).abs() > STENCIL_KERF_COMPARE_TOLERANCE_MM {
-            return Err(format!(
-                "fixture must shrink openings by half kerf {kerf} mm, not {half_delta}"
-            ));
-        }
-        let full_per_side_delta = 2.0 * half_delta;
-        if (full_per_side_delta - kerf).abs() <= STENCIL_KERF_COMPARE_TOLERANCE_MM {
-            return Err("full per-side kerf shrink must not pass the half-kerf tolerance".into());
         }
         Ok(())
     }

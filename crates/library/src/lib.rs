@@ -39,6 +39,7 @@ pub mod http_client;
 pub mod ipc7351;
 pub mod jlcpcb;
 pub mod lcsc;
+pub mod lcsc_drawings;
 pub mod listing;
 pub mod listing_adapters;
 pub mod listing_compare;
@@ -75,6 +76,7 @@ pub mod schlib;
 pub mod server_sources;
 mod sexpr;
 pub mod shared_parts;
+pub mod snapmagic;
 pub mod source_errors;
 pub mod source_hosts;
 pub mod source_log;
@@ -1086,8 +1088,8 @@ pub use bridge_pinout::{
 };
 pub use header_generator::{
     GeneratedHeader, HeaderConnectorKind, HeaderGeneratorInput, HeaderPinout, PITCHES_MM,
-    POSITIONS_PER_ROW_MAX, POSITIONS_PER_ROW_MIN, generate_header, header_physical_pad_labels,
-    pin_pad_preview_rows, swap_pin_pad_on_strip,
+    POSITIONS_PER_ROW_MAX, POSITIONS_PER_ROW_MIN, generate_header, header_input_uses_custom_map,
+    header_physical_pad_labels, pin_pad_preview_rows, swap_pin_pad_on_strip,
 };
 pub use inductor_generator::{
     GeneratedInductor, INDUCTOR_PINOUTS, InductorPinout, generate_inductor,

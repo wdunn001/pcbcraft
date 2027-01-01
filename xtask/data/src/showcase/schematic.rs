@@ -9,10 +9,14 @@
 //! # Dependencies
 //! - xtask/data/src/showcase/design.rs (pin to net assignments)
 //! - xtask/data/src/showcase/mod.rs (`Gen`, `outward`)
-//! - crates/engine/src/lib.rs for `wire.draw`
-//! - crates/engine/src/lib.rs for `wire.connect`
-//! - crates/engine/src/lib.rs for `label.place`
-//! - crates/engine/src/lib.rs for `schematic.place_port`
+//! - crates/engine/src/lib.rs
+//! - `wire.draw`
+//! - crates/engine/src/lib.rs
+//! - `wire.connect`
+//! - crates/engine/src/lib.rs
+//! - `label.place`
+//! - crates/engine/src/lib.rs
+//! - `schematic.place_port`
 //!
 //! # Do not
 //! - Change a net: this file only draws what the netlist already says.
@@ -195,7 +199,13 @@ impl Pen<'_> {
         let net_id = self.net(net)?;
         let r = self.g.cmd(
             "label.place",
-            json!({"kind": kind, "net": net_id, "position": pt(at), "rotation": 0.0}),
+            json!({
+                "kind": kind,
+                "net": net_id,
+                "position": pt(at),
+                "rotation": 0.0,
+                "sheet": self.sheets[self.page],
+            }),
         )?;
         self.note(&r)?;
         Ok(())
@@ -243,14 +253,21 @@ impl Pen<'_> {
         Ok(end)
     }
 
+    /// Stub plus a junction dot; paint a net label separately when the name must show.
+    fn stub_dot(&mut self, net: &str, reference: &str, number: &str, len: f64) -> Res<()> {
+        let end = self.stub(net, reference, number, len)?;
+        self.dot(net, end)
+    }
+
     /// Stub plus a net label sitting above its outer part.
     fn sig(&mut self, net: &str, reference: &str, number: &str, len: f64) -> Res<()> {
         let end = self.stub(net, reference, number, len)?;
         self.dot(net, end)?;
         let d = self.out(reference, number)?;
         let w = net.chars().count() as f64 * CHAR_MM;
-        let back = w / 2.0 + 1.27;
-        self.tag(net, Point::new(end.x - d.x * back, end.y))
+        let back = w / 2.0 + 2.54;
+        let along = Point::new(end.x - d.x * back, end.y);
+        self.tag(net, Point::new(along.x, along.y - 24.0 / PX))
     }
 
     /// Stub plus a page port that continues the line.
@@ -275,13 +292,6 @@ impl Pen<'_> {
         self.flag(net, end)
     }
 
-    /// A plain wire between two pins with the net name above its middle.
-    fn run(&mut self, net: &str, a: (&str, &str), b: (&str, &str)) -> Res<()> {
-        let (pa, pb) = (self.at(a.0, a.1)?, self.at(b.0, b.1)?);
-        self.wire(net, &[pa, pb])?;
-        self.tag(net, Point::new((pa.x + pb.x) / 2.0, pa.y))
-    }
-
     /// Stub plus a supply symbol: a stub of zero length puts the symbol on the pin.
     fn rail(&mut self, net: &str, reference: &str, number: &str, len: f64) -> Res<()> {
         let end = if len > 0.0 {
@@ -291,6 +301,56 @@ impl Pen<'_> {
         };
         self.flag(net, end)
     }
+}
+
+/// Two schematic points this close are one spot, in millimetres.
+const SAME_SPOT: f64 = 0.05;
+
+/// Drop net labels left on pin centres by wiring repair once stubs exist.
+///
+/// # Rules
+/// - Only `label` and `power` kinds on a wired pin centre are removed.
+///
+/// # Dependencies
+/// - crates/doc/src/wire_repair.rs (labels it adds before the pages are drawn)
+/// - crates/engine/src/lib.rs (`object.delete`)
+///
+/// # Do not
+/// - Remove power symbols or junctions.
+pub fn drop_stale_pin_labels(g: &mut Gen) -> Res<()> {
+    let p = &g.s.project;
+    let mut drop = Vec::new();
+    'label: for l in &p.labels {
+        if l.kind != "label" && l.kind != "power" {
+            continue;
+        }
+        for c in &p.components {
+            for pin in &c.pins {
+                if pin.net != Some(l.net) {
+                    continue;
+                }
+                let Some(at) = c.pin_position(&pin.number) else {
+                    continue;
+                };
+                if at.distance(l.position) >= SAME_SPOT {
+                    continue;
+                }
+                let wired = p.drawn_wires.iter().any(|w| {
+                    w.net == Some(l.net) && w.points.iter().any(|q| q.distance(at) < SAME_SPOT)
+                });
+                if wired {
+                    drop.push(l.id);
+                    continue 'label;
+                }
+            }
+        }
+    }
+    drop.sort_unstable();
+    drop.dedup();
+    for id in drop {
+        g.cmd("object.delete", json!({"id": id}))?;
+    }
+    Ok(())
 }
 
 /// Draw every page and return each object made with the page it must show on.
@@ -350,32 +410,32 @@ fn power(p: &mut Pen) -> Res<()> {
     // Supply from the connector, through the fuse, to the charger.
     p.wire(
         "VBUS_RAW",
-        &[p.at("J1", "2")?, gp(24.0, 18.0), p.at("F1", "1")?],
+        &[p.at("J1", "2")?, gp(28.0, 18.0), p.at("F1", "1")?],
     )?;
     p.wire(
         "VBUS_RAW",
-        &[p.at("J1", "7")?, gp(24.0, 20.0), gp(24.0, 18.0)],
+        &[p.at("J1", "7")?, gp(28.0, 20.0), gp(28.0, 18.0)],
     )?;
-    p.dot("VBUS_RAW", gp(24.0, 18.0))?;
-    p.flag("VBUS_RAW", gp(24.0, 18.0))?;
+    p.dot("VBUS_RAW", gp(28.0, 18.0))?;
+    p.flag("VBUS_RAW", gp(28.0, 18.0))?;
     p.wire("VBUS", &[p.at("F1", "2")?, p.at("U1", "1")?])?;
     p.tag("VBUS", gp(58.0, 18.0))?;
     // Configuration and data lines.
-    p.sig("CC1", "J1", "3", 6.0)?;
-    p.sig("CC2", "J1", "6", 6.0)?;
+    p.stub_dot("CC1", "J1", "3", 6.0)?;
+    p.stub_dot("CC2", "J1", "6", 6.0)?;
     p.off("USB_DP", "J1", "4", 3.0)?;
     p.off("USB_DN", "J1", "5", 3.0)?;
     for (r, net) in [("R1", "CC1"), ("R2", "CC2")] {
-        p.sig(net, r, "1", 6.0)?;
+        p.stub_dot(net, r, "1", 6.0)?;
         p.rail("GND", r, "2", 2.0)?;
     }
     // Charger.
-    p.run("PROG", ("U1", "4"), ("R3", "1"))?;
+    p.wire("PROG", &[p.at("U1", "4")?, p.at("R3", "1")?])?;
     p.rail("GND", "R3", "2", 2.0)?;
     p.side("GND", "U1", "2", 1.0, 6.0)?;
     p.rail("VBAT", "U1", "3", 2.0)?;
-    p.run("STAT", ("U1", "5"), ("D1", "2"))?;
-    p.run("CHG_A", ("D1", "1"), ("R4", "2"))?;
+    p.wire("STAT", &[p.at("U1", "5")?, p.at("D1", "2")?])?;
+    p.wire("CHG_A", &[p.at("D1", "1")?, p.at("R4", "2")?])?;
     p.rail("VBUS", "R4", "1", 2.0)?;
     // Protection and bulk capacitors, each between its supply and ground.
     p.rail("GND", "D2", "1", 2.0)?;
@@ -409,10 +469,18 @@ fn compute(p: &mut Pen) -> Res<()> {
         ("5", "27", "UART_TX"),
         ("6", "26", "UART_RX"),
     ] {
-        p.wire(net, &[p.at("J3", a)?, p.at("U3", b)?])?;
+        if net == "SWDIO" {
+            // Placed name: sits on its own wire, right of the 3V3 stub above it.
+            let end = p.stub(net, "J3", a, 3.0)?;
+            p.dot(net, end)?;
+            p.tag(net, gp(20.0, 18.0))?;
+            p.wire(net, &[end, p.at("U3", b)?])?;
+        } else {
+            p.wire(net, &[p.at("J3", a)?, p.at("U3", b)?])?;
+        }
     }
     p.rail("3V3", "J3", "1", 2.0)?;
-    p.sig("NRST", "J3", "7", 8.0)?;
+    p.stub_dot("NRST", "J3", "7", 8.0)?;
     p.rail("GND", "J3", "2", 2.0)?;
     // Flash on the SPI lines.
     for (a, b, net) in [
@@ -421,7 +489,7 @@ fn compute(p: &mut Pen) -> Res<()> {
         ("22", "3", "SPI_MOSI"),
         ("21", "4", "SPI_MISO"),
     ] {
-        p.run(net, ("U3", a), ("U4", b))?;
+        p.wire(net, &[p.at("U3", a)?, p.at("U4", b)?])?;
     }
     // Its supply: the top pin and the two strap pins share one rail, with the
     // capacitor beside it.
@@ -513,7 +581,7 @@ fn compute(p: &mut Pen) -> Res<()> {
     p.dot("GND", low[1])?;
     p.flag("GND", end)?;
     // Reset and clock.
-    p.sig("NRST", "U3", "25", 6.0)?;
+    p.stub_dot("NRST", "U3", "25", 6.0)?;
     p.sig("XIN", "U3", "3", 6.0)?;
     p.wire(
         "XOUT",
@@ -523,6 +591,14 @@ fn compute(p: &mut Pen) -> Res<()> {
     p.tag("XOUT", gp(42.0, 46.0))?;
     let xin = gp(13.0, 46.0);
     p.wire("XIN", &[p.at("Y1", "2")?, xin])?;
+    let c5 = p.at("C5", "1")?;
+    if c5.distance(xin) > SAME_SPOT {
+        if (c5.y - xin.y).abs() < 1e-6 {
+            p.wire("XIN", &[c5, xin])?;
+        } else {
+            p.wire("XIN", &[c5, Point::new(xin.x, c5.y), xin])?;
+        }
+    }
     p.tag("XIN", xin)?;
     p.wire("GND", &[p.at("C5", "2")?, gp(13.0, 50.0)])?;
     p.flag("GND", gp(13.0, 50.0))?;
@@ -533,7 +609,7 @@ fn compute(p: &mut Pen) -> Res<()> {
     p.dot("GND", gp(23.0, 49.0))?;
     p.flag("GND", gp(30.0, 49.0))?;
     p.rail("3V3", "R5", "1", 2.0)?;
-    p.run("NRST", ("R5", "2"), ("SW1", "1"))?;
+    p.wire("NRST", &[p.at("R5", "2")?, p.at("SW1", "1")?])?;
     p.rail("GND", "SW1", "2", 2.0)?;
     Ok(())
 }
@@ -541,10 +617,15 @@ fn compute(p: &mut Pen) -> Res<()> {
 /// One indicator branch: the line arrives by a port, passes the resistor and
 /// the diode, and ends on ground.
 fn branch(p: &mut Pen, net: &str, resistor: &str, diode: &str) -> Res<()> {
-    p.off(net, resistor, "1", 3.0)?;
+    let end = p.stub(net, resistor, "1", 3.0)?;
+    p.dot(net, end)?;
+    let d = p.out(resistor, "1")?;
+    let w = (net.chars().count() + 2) as f64 * CHAR_MM;
+    let push = w / 2.0 + 1.27;
+    p.port(net, Point::new(end.x + d.x * push, end.y - 4.0 * GRID))?;
     let node = format!("{net}_A");
     p.wire(&node, &[p.at(resistor, "2")?, p.at(diode, "1")?])?;
-    p.rail("GND", diode, "2", 0.0)
+    p.rail("GND", diode, "2", 2.0)
 }
 
 fn sensors(p: &mut Pen) -> Res<()> {
@@ -624,9 +705,9 @@ fn sensors(p: &mut Pen) -> Res<()> {
         branch(p, &format!("LED{i}"), r, d)?;
     }
     p.off("BTN1", "SW2", "1", 3.0)?;
-    p.rail("GND", "SW2", "2", 0.0)?;
+    p.rail("GND", "SW2", "2", 2.0)?;
     p.off("BTN2", "SW3", "1", 3.0)?;
-    p.rail("GND", "SW3", "2", 0.0)?;
+    p.rail("GND", "SW3", "2", 2.0)?;
     Ok(())
 }
 
@@ -854,13 +935,7 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
                 out.segments
                     .push((p.net_name(w.net).to_string(), s[0], s[1]));
             }
-            if let Some(run) = longest_run(&path) {
-                let mid = Point::new((run.0.x + run.1.x) / 2.0, (run.0.y + run.1.y) / 2.0);
-                out.texts.push((
-                    format!("{} wire label", p.net_name(w.net)),
-                    text_box(p.net_name(w.net), 12.0, mid.x, mid.y - 6.0 / PX, 'b'),
-                ));
-            }
+            push_wire_label(&mut out, p, page, w.net, p.net_name(w.net), &path, false);
         }
     }
     for w in &p.drawn_wires {
@@ -870,6 +945,11 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
         let net = w.net.map_or("", |n| p.net_name(n)).to_string();
         for s in w.points.windows(2) {
             out.segments.push((net.clone(), s[0], s[1]));
+        }
+        if let Some(net_id) = w.net
+            && w.points.len() >= 2
+        {
+            push_wire_label(&mut out, p, page, net_id, &net, &w.points, true);
         }
     }
     for l in &p.labels {
@@ -921,18 +1001,156 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
     out
 }
 
-/// The longest horizontal run of a path, else the longest run, as the canvas
-/// picks where a wire's net name goes.
-fn longest_run(path: &[Point]) -> Option<(Point, Point)> {
-    let len = |a: &Point, b: &Point| a.distance(*b);
-    path.windows(2)
-        .filter(|w| (w[0].y - w[1].y).abs() < 1e-6)
-        .max_by(|a, b| len(&a[0], &a[1]).total_cmp(&len(&b[0], &b[1])))
+/// Along-run fraction for a net name on a wire, as `paint_schematic` passes it.
+fn wire_label_fraction(p: &pcbcraft_doc::Project, net: u64) -> Option<f64> {
+    if power_kind(p.net_name(net)) == Some(PowerLabel::Ground) {
+        return None;
+    }
+    Some(if canvas_power_net(p, net) { 0.72 } else { 0.5 })
+}
+
+/// Ground or supply naming, mirrored from the canvas `power_kind`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PowerLabel {
+    Ground,
+    Rail,
+}
+
+fn power_kind(name: &str) -> Option<PowerLabel> {
+    let n = name.trim().to_ascii_uppercase();
+    let n = n.trim_start_matches('+');
+    if n.is_empty() || n == "UNASSIGNED" {
+        return None;
+    }
+    if n.starts_with("GND") || matches!(n, "VSS" | "0V" | "EARTH" | "AGND" | "DGND" | "PGND") {
+        return Some(PowerLabel::Ground);
+    }
+    let digit_v = n.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && n.chars().any(|c| c == 'V')
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+    if n.starts_with("VCC")
+        || n.starts_with("VDD")
+        || matches!(n, "VBUS" | "VIN" | "VBAT" | "V")
+        || digit_v
+    {
+        return Some(PowerLabel::Rail);
+    }
+    None
+}
+
+/// Nets the canvas paints as a supply symbol, by name or `power` label.
+fn canvas_power_net(p: &pcbcraft_doc::Project, net: u64) -> bool {
+    if power_kind(p.net_name(net)).is_some() {
+        return true;
+    }
+    p.labels.iter().any(|l| l.kind == "power" && l.net == net)
+}
+
+fn run_point(run: (Point, Point), fraction: f64) -> Point {
+    Point::new(
+        run.0.x + (run.1.x - run.0.x) * fraction,
+        run.0.y + (run.1.y - run.0.y) * fraction,
+    )
+}
+
+fn push_wire_label(
+    out: &mut Page,
+    p: &pcbcraft_doc::Project,
+    page: u64,
+    net: u64,
+    name: &str,
+    path: &[Point],
+    drawn: bool,
+) {
+    if path.len() == 2 && segment_len(path[0], path[1]) <= 7.0 * GRID {
+        return;
+    }
+    if p.labels
+        .iter()
+        .any(|l| l.kind == "label" && l.net == net && p.on_schematic_page(page, l.id))
+    {
+        return;
+    }
+    if drawn && canvas_power_net(p, net) {
+        return;
+    }
+    if drawn && p.ports.iter().any(|q| q.sheet == page && q.net == net) {
+        return;
+    }
+    let Some(fraction) = wire_label_fraction(p, net) else {
+        return;
+    };
+    let Some(run) = net_label_run(path) else {
+        return;
+    };
+    let at = run_point(run, fraction);
+    let vertical = (run.0.x - run.1.x).abs() < 1e-6;
+    let key = format!("{name} wire label");
+    if vertical {
+        out.texts
+            .push((key, text_box(name, 12.0, at.x + 7.0 / PX, at.y, 'm')));
+    } else {
+        out.texts.push((key, text_box(name, 12.0, at.x, at.y, 'b')));
+    }
+}
+
+/// The longest horizontal segment among these pairs, else the longest segment.
+fn longest_segment(segments: &[(Point, Point)]) -> Option<(Point, Point)> {
+    let len = |a: Point, b: Point| a.distance(b);
+    let horizontal = |a: Point, b: Point| (a.y - b.y).abs() < 1e-6;
+    segments
+        .iter()
+        .filter(|(a, b)| horizontal(*a, *b))
+        .max_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
         .or_else(|| {
-            path.windows(2)
-                .max_by(|a, b| len(&a[0], &a[1]).total_cmp(&len(&b[0], &b[1])))
+            segments
+                .iter()
+                .max_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
         })
-        .map(|w| (w[0], w[1]))
+        .copied()
+}
+
+const MIN_RUN_MM: f64 = 1e-6;
+const PIN_STUB_MM: f64 = 3.0;
+
+fn segment_len(a: Point, b: Point) -> f64 {
+    a.distance(b)
+}
+
+fn pin_stub_segment(a: Point, b: Point) -> bool {
+    let l = segment_len(a, b);
+    MIN_RUN_MM < l && l <= PIN_STUB_MM + 0.5
+}
+
+/// Interior wire segment where the canvas paints the net name, skipping pin stubs.
+fn net_label_run(path: &[Point]) -> Option<(Point, Point)> {
+    if path.len() < 2 {
+        return None;
+    }
+    let segments: Vec<(Point, Point)> = path.windows(2).map(|w| (w[0], w[1])).collect();
+    let meaningful: Vec<(Point, Point)> = segments
+        .iter()
+        .copied()
+        .filter(|(a, b)| segment_len(*a, *b) > MIN_RUN_MM)
+        .collect();
+    if meaningful.is_empty() {
+        return None;
+    }
+    let pick_from = if segments.len() > 2
+        && pin_stub_segment(segments[0].0, segments[0].1)
+        && pin_stub_segment(
+            segments[segments.len() - 1].0,
+            segments[segments.len() - 1].1,
+        ) {
+        segments[1..segments.len() - 1]
+            .iter()
+            .copied()
+            .filter(|(a, b)| segment_len(*a, *b) > MIN_RUN_MM)
+            .collect::<Vec<_>>()
+    } else {
+        meaningful.clone()
+    };
+    longest_segment(&pick_from).or_else(|| longest_segment(&meaningful))
 }
 
 /// The inner frame of the sheet and its title block, in millimetres, as the
@@ -1008,12 +1226,6 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
             let own = |x: &str, y: &str| x.split(' ').next() == y.split(' ').next();
             for (nb, b) in c.texts.iter().skip(i + 1) {
                 let numbers = na.contains("pin number") && nb.contains("pin number");
-                let pin_caption = |s: &str| s.contains("pin number") || s.contains("pin name");
-                let net_caption = |s: &str| {
-                    s.starts_with("label ") || s.starts_with("supply ") || s.starts_with("port ")
-                };
-                let stub_join =
-                    pin_caption(na) && net_caption(nb) || pin_caption(nb) && net_caption(na);
                 let label_pair = na.starts_with("label ") && nb.starts_with("label ");
                 let port_caption = |s: &str| s.starts_with("port ");
                 let beside_port = na.starts_with("label ") && port_caption(nb)
@@ -1021,6 +1233,10 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
                 let part_value = |s: &str| s.contains(" value");
                 let value_near_label = (part_value(na) && nb.starts_with("label "))
                     || (part_value(nb) && na.starts_with("label "));
+                let pin_caption = |s: &str| s.contains("pin number") || s.contains("pin name");
+                let supply_at_pin = |s: &str| s.starts_with("supply ") || s.starts_with("ground ");
+                let stub_join =
+                    pin_caption(na) && supply_at_pin(nb) || pin_caption(nb) && supply_at_pin(na);
                 if hit(tight, grow(*b, -0.3))
                     && !(numbers && own(na, nb))
                     && !stub_join
@@ -1051,7 +1267,8 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
                 }
             }
             for (net, s0, s1) in &c.segments {
-                let names_wire = *na == format!("label {net}");
+                let names_wire =
+                    *na == format!("label {net}") || *na == format!("{net} wire label");
                 if cuts((*s0, *s1), tight) && !names_wire {
                     out.push(at(&format!("{na} sits on a wire of {net}")));
                 }

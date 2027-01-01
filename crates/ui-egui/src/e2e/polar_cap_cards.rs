@@ -2,10 +2,12 @@
 
 use super::super::*;
 use super::support::*;
-use pcbcraft_library::{PolarCapKind, generate_electrolytic, generate_tantalum};
+use pcbcraft_library::{GeneratedPolarCap, PolarCapKind, generate_electrolytic, generate_tantalum};
 
 const PASSIVE_CHIP: &str =
     "Show only resistors, capacitors, inductors, diodes and similar parts. Click again to clear.";
+
+const POSITIVE_PAD_2_MAP: &str = "Pin - on pad 1, pin + on pad 2.";
 
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -38,25 +40,26 @@ fn open_card(ctx: &egui::Context, app: &mut App, card: &str) -> Result<(), Strin
     Ok(())
 }
 
-fn press(ctx: &egui::Context, app: &mut App, name: &str) -> Result<(), String> {
-    tap_named_holding(ctx, app, name, egui::Modifiers::NONE)?;
+fn press(ctx: &egui::Context, app: &mut App, spoken: &str, visible: &str) -> Result<(), String> {
+    assert!(
+        scrolled_to_left(ctx, app, visible)?,
+        "the chip {visible} is visible in the library dock"
+    );
+    tap_named_holding(ctx, app, spoken, egui::Modifiers::NONE)?;
     settle(ctx, app);
     Ok(())
 }
 
-#[test]
-fn a_newcomer_makes_a_ten_microfarad_electrolytic_from_its_card_and_places_it() -> Result<(), String>
-{
-    let (ctx, mut app) = dock();
-    open_card(&ctx, &mut app, "Electrolytic capacitor generator")?;
-    press(&ctx, &mut app, "Button 1 uF")?;
-    press(&ctx, &mut app, "Button 10 uF")?;
-    let made = generate_electrolytic(10e-6, "16 V", "P2.5", "positive_pad_1")?;
-    let value_label = app.dock.polar_cap.value_label();
+fn assert_makes_line(
+    ctx: &egui::Context,
+    app: &mut App,
+    made: &GeneratedPolarCap,
+    value_label: &str,
+) -> Result<(), String> {
     assert!(
         paints_text_tall(
-            &ctx,
-            &mut app,
+            ctx,
+            app,
             &format!(
                 "Makes {}, {}, {}",
                 made.generic_name, value_label, made.voltage_rating
@@ -64,43 +67,91 @@ fn a_newcomer_makes_a_ten_microfarad_electrolytic_from_its_card_and_places_it() 
         )?,
         "the form shows the generic name, value and voltage"
     );
+    Ok(())
+}
+
+fn place_and_check_footprint_and_value(
+    ctx: &egui::Context,
+    app: &mut App,
+    made: &GeneratedPolarCap,
+    value_label: &str,
+    kind: PolarCapKind,
+) -> Result<(), String> {
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
+    tap_id(ctx, app, "button:Place on schematic")?;
+    settle(ctx, app);
     assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    assert_eq!(app.dock.polar_cap.open_for_test(), Some(kind));
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    let expected = app.dock.polar_cap.make(kind)?;
     assert_eq!(
-        app.dock.polar_cap.open_for_test(),
-        Some(PolarCapKind::Electrolytic)
+        placed.field("voltage_rating"),
+        Some(made.voltage_rating.as_str())
+    );
+    assert_eq!(
+        placed.field("package"),
+        made.parameters.get("package").map(String::as_str)
+    );
+    assert_eq!(
+        placed.field("value_f"),
+        expected.parameters.get("value_f").map(String::as_str)
+    );
+    let expected_value = format!("{value_label} {}", made.voltage_rating);
+    assert_eq!(
+        placed.value, expected_value,
+        "the part value must match the value and voltage chips"
+    );
+    let linked = placed
+        .library_footprint
+        .as_ref()
+        .ok_or("the placed part keeps its library footprint")?;
+    assert_eq!(
+        linked.definition.name, made.footprint.name,
+        "placement must attach the generated footprint to the part"
+    );
+    assert_eq!(
+        linked.definition.pads.len(),
+        2,
+        "polar capacitors use a two pad footprint"
     );
     Ok(())
 }
 
 #[test]
-fn a_newcomer_makes_a_chip_tantalum_from_its_card_and_places_it() -> Result<(), String> {
+fn a_newcomer_clicks_each_chip_on_the_electrolytic_card_and_places_the_part() -> Result<(), String>
+{
     let (ctx, mut app) = dock();
-    open_card(&ctx, &mut app, "Tantalum capacitor generator")?;
-    press(&ctx, &mut app, "Button 2.2 uF")?;
-    let made = generate_tantalum(2.2e-6, "16 V", "B", "positive_pad_1")?;
-    let value_label = app.dock.polar_cap.value_label();
+    open_card(&ctx, &mut app, "Electrolytic capacitor generator")?;
+    press(&ctx, &mut app, "Button E24", "E24")?;
+    press(&ctx, &mut app, "Button 100 nF", "100 nF")?;
+    press(&ctx, &mut app, "Button 220 nF", "220 nF")?;
+    press(&ctx, &mut app, "Button 470 nF", "470 nF")?;
+    press(&ctx, &mut app, "Button 25 V", "25 V")?;
+    press(&ctx, &mut app, "Button P3.5", "P3.5")?;
+    press(
+        &ctx,
+        &mut app,
+        "Button Positive on pad 2",
+        "Positive on pad 2",
+    )?;
     assert!(
-        paints_text_tall(
-            &ctx,
-            &mut app,
-            &format!(
-                "Makes {}, {}, {}",
-                made.generic_name, value_label, made.voltage_rating
-            )
-        )?,
-        "the form shows the generic name, value and voltage"
+        scrolled_to_left(&ctx, &mut app, POSITIVE_PAD_2_MAP)?,
+        "the electrolytic pin map scrolls into view"
     );
-    let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
-    assert_eq!(
-        app.dock.polar_cap.open_for_test(),
-        Some(PolarCapKind::Tantalum)
+    assert!(
+        paints_text(&ctx, &mut app, POSITIVE_PAD_2_MAP)?,
+        "the pin map reflects the chosen pinout"
     );
+    let made = generate_electrolytic(470e-9, "25 V", "P3.5", "positive_pad_2")?;
+    let value_label = app.dock.polar_cap.value_label();
+    assert_makes_line(&ctx, &mut app, &made, &value_label)?;
+    place_and_check_footprint_and_value(
+        &ctx,
+        &mut app,
+        &made,
+        &value_label,
+        PolarCapKind::Electrolytic,
+    )?;
     Ok(())
 }
 
@@ -109,24 +160,54 @@ fn a_newcomer_makes_a_1000_microfarad_electrolytic_from_its_card_and_places_it()
 -> Result<(), String> {
     let (ctx, mut app) = dock();
     open_card(&ctx, &mut app, "Electrolytic capacitor generator")?;
-    press(&ctx, &mut app, "Button 1000 uF")?;
+    press(&ctx, &mut app, "Button 1000 uF", "1000 uF")?;
     let made = generate_electrolytic(1000e-6, "16 V", "P2.5", "positive_pad_1")?;
     let value_label = app.dock.polar_cap.value_label();
+    assert_makes_line(&ctx, &mut app, &made, &value_label)?;
+    place_and_check_footprint_and_value(
+        &ctx,
+        &mut app,
+        &made,
+        &value_label,
+        PolarCapKind::Electrolytic,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_clicks_each_chip_on_the_tantalum_card_and_places_the_part() -> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Tantalum capacitor generator")?;
+    press(&ctx, &mut app, "Button E24", "E24")?;
+    press(&ctx, &mut app, "Button 100 nF", "100 nF")?;
+    press(&ctx, &mut app, "Button 330 nF", "330 nF")?;
+    press(&ctx, &mut app, "Button 470 nF", "470 nF")?;
+    press(&ctx, &mut app, "Button 35 V", "35 V")?;
+    press(&ctx, &mut app, "Button C", "C")?;
+    press(
+        &ctx,
+        &mut app,
+        "Button Positive on pad 2",
+        "Positive on pad 2",
+    )?;
     assert!(
-        paints_text_tall(
-            &ctx,
-            &mut app,
-            &format!(
-                "Makes {}, {}, {}",
-                made.generic_name, value_label, made.voltage_rating
-            )
-        )?,
-        "the form shows the generic name, value and voltage"
+        scrolled_to_left(&ctx, &mut app, POSITIVE_PAD_2_MAP)?,
+        "the tantalum pin map scrolls into view"
     );
-    let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    assert!(
+        paints_text(&ctx, &mut app, POSITIVE_PAD_2_MAP)?,
+        "the pin map reflects the chosen pinout"
+    );
+    let made = generate_tantalum(470e-9, "35 V", "C", "positive_pad_2")?;
+    let value_label = app.dock.polar_cap.value_label();
+    assert_makes_line(&ctx, &mut app, &made, &value_label)?;
+    place_and_check_footprint_and_value(
+        &ctx,
+        &mut app,
+        &made,
+        &value_label,
+        PolarCapKind::Tantalum,
+    )?;
     Ok(())
 }
 
@@ -134,7 +215,7 @@ fn a_newcomer_makes_a_1000_microfarad_electrolytic_from_its_card_and_places_it()
 fn a_newcomer_sees_electrolytic_body_size_before_placing() -> Result<(), String> {
     let (ctx, mut app) = dock();
     open_card(&ctx, &mut app, "Electrolytic capacitor generator")?;
-    press(&ctx, &mut app, "Button 1000 uF")?;
+    press(&ctx, &mut app, "Button 1000 uF", "1000 uF")?;
     let (_, body_l, body_w) = pcbcraft_library::electrolytic_land_dims(1000e-6, "16 V", "P2.5")?;
     let length = if (body_l.fract()).abs() < 1e-6 {
         format!("{body_l:.0}")

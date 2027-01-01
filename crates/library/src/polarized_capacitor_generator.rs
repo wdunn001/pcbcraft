@@ -4,6 +4,7 @@
 //! - Electrolytic parts use radial two lead land patterns; tantalum uses molded chip lands.
 //! - Pinouts are chosen by name; symbol pin numbers match the footprint pads you pick.
 //! - Voltage rating text is stored as entered; capacitance value is stored as farads internally.
+//! - Symbol value labels round nF and uF to two decimal places and omit trailing zeros.
 //! - Radial electrolytic body size follows value and voltage, then lead pitch; implausible mixes fail.
 //! - Parts use generic names and keywords, not manufacturer part numbers.
 //!
@@ -137,6 +138,7 @@ pub fn generate_electrolytic(
     };
     let mut footprint = generate_footprint("radial", LandPatternDensity::Nominal, &params)?;
     footprint.name.clone_from(&generic_name);
+    strip_default_pin1_silk_dot(&mut footprint);
     apply_positive_mark(&mut footprint, pinout.positive_pad)?;
     let value_label = value_label_farads(value);
     let symbol = polar_cap_symbol(
@@ -188,6 +190,7 @@ pub fn generate_tantalum(
     let mut footprint =
         generate_footprint("tantalum_molded", LandPatternDensity::Nominal, &params)?;
     footprint.name.clone_from(&generic_name);
+    strip_default_pin1_silk_dot(&mut footprint);
     apply_positive_mark(&mut footprint, pinout.positive_pad)?;
     let value_label = value_label_farads(value);
     let symbol = polar_cap_symbol(
@@ -380,11 +383,25 @@ fn value_label_farads(value: f64) -> String {
     }
 }
 
+/// Drop the generic pin 1 silk circle; polarity uses the plus mark on the positive pad.
+fn strip_default_pin1_silk_dot(footprint: &mut FootprintDefinition) {
+    footprint.graphics.retain(|g| {
+        !matches!(
+            g,
+            Graphic::Circle {
+                layer,
+                fill,
+                ..
+            } if layer == SILK && fill.is_empty()
+        )
+    });
+}
+
 fn format_microfarads_label(uf: f64) -> String {
     if (uf.fract()).abs() < 1e-6 {
         format!("{uf:.0} uF")
     } else {
-        format!("{uf:.2} uF")
+        format!("{} uF", (uf * 100.0).round() / 100.0)
     }
 }
 
@@ -578,7 +595,55 @@ pub fn pins_match_pads(part: &GeneratedPolarCap) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Graphic;
     use crate::footprint_check::{FindingSeverity, check_footprint};
+
+    fn has_pin1_silk_dot(footprint: &FootprintDefinition) -> bool {
+        footprint.graphics.iter().any(|g| {
+            matches!(
+                g,
+                Graphic::Circle {
+                    layer,
+                    fill,
+                    ..
+                } if layer == SILK && fill.is_empty()
+            )
+        })
+    }
+
+    fn negative_pad_for_pinout(pinout: &PolarCapPinout) -> &'static str {
+        if pinout.positive_pad == "1" { "2" } else { "1" }
+    }
+
+    fn pad_has_chamfer(footprint: &FootprintDefinition, pad_number: &str) -> bool {
+        footprint
+            .pads
+            .iter()
+            .any(|p| p.number == pad_number && p.chamfer.is_some())
+    }
+
+    #[test]
+    fn positive_pad_2_parts_drop_the_pin1_dot_and_keep_polarity_on_the_positive_pad()
+    -> Result<(), String> {
+        let pinout = pinout_by_id("positive_pad_2").ok_or("positive_pad_2 missing")?;
+        let negative = negative_pad_for_pinout(pinout);
+        let electrolytic = generate_electrolytic(10e-6, "16 V", "P2.5", pinout.id)?;
+        let tantalum = generate_tantalum(2.2e-6, "10 V", "B", pinout.id)?;
+        for part in [&electrolytic, &tantalum] {
+            assert!(
+                !has_pin1_silk_dot(&part.footprint),
+                "{} still draws a pin 1 silk dot",
+                part.generic_name
+            );
+            assert!(
+                !pad_has_chamfer(&part.footprint, negative),
+                "{} chamfers the negative pad like a polarity mark",
+                part.generic_name
+            );
+            assert!(positive_pad_marked(&part.footprint, pinout.positive_pad));
+        }
+        Ok(())
+    }
 
     fn positive_pad_marked(footprint: &FootprintDefinition, positive_pad: &str) -> bool {
         footprint
@@ -617,6 +682,30 @@ mod tests {
         let part = generate_tantalum(4.7e-9, "10 V", "A", POLAR_CAP_PINOUTS[0].id)?;
         assert_eq!(part.symbol.value, "4.7 nF");
         Ok(())
+    }
+
+    #[test]
+    fn a_fractional_microfarad_value_shows_on_the_symbol_without_trailing_zero()
+    -> Result<(), String> {
+        let part = generate_electrolytic(4.7e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
+        assert_eq!(part.symbol.value, "4.7 uF");
+        assert_eq!(value_label_farads(4.7e-6), "4.7 uF");
+        Ok(())
+    }
+
+    #[test]
+    fn a_whole_microfarad_value_shows_on_the_symbol_without_decimals() -> Result<(), String> {
+        let part = generate_electrolytic(10e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
+        assert_eq!(part.symbol.value, "10 uF");
+        assert_eq!(value_label_farads(10e-6), "10 uF");
+        Ok(())
+    }
+
+    #[test]
+    fn a_finer_microfarad_value_keeps_up_to_two_decimals_like_nanofarads() {
+        assert_eq!(value_label_farads(2.25e-6), "2.25 uF");
+        assert_eq!(value_label_farads(1.234e-6), "1.23 uF");
+        assert_eq!(value_label_farads(1.236e-6), "1.24 uF");
     }
 
     #[test]
@@ -823,6 +912,18 @@ mod tests {
         for case in TANTALUM_CASES {
             for pinout in offered_pinouts() {
                 let part = generate_tantalum(2.2e-6, "10 V", case, pinout.id)?;
+                let errs = footprint_errors(&part);
+                assert!(errs.is_empty(), "{}: {errs:?}", part.generic_name);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cans_much_wider_than_the_lead_pitch_pass_footprint_check() -> Result<(), String> {
+        for (value, pitch) in [(1000e-6, "P2.5"), (1000e-6, "P3.5"), (2.2e-3, "P5.0")] {
+            for pinout in offered_pinouts() {
+                let part = generate_electrolytic(value, "16 V", pitch, pinout.id)?;
                 let errs = footprint_errors(&part);
                 assert!(errs.is_empty(), "{}: {errs:?}", part.generic_name);
             }
