@@ -2181,7 +2181,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/ui-egui/src/authoring.rs (library_editor_canvas, footprint_wizard)
-    /// - crates/text/strings/en.json for library.editor string keys
+    /// - crates/text/strings/en.json (library editor string keys)
     ///
     /// # Do not
     /// - Change the save flow without updating the tool call names.

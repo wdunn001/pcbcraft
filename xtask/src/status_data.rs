@@ -763,10 +763,18 @@ fn merge_platforms(status: &str, overrides: &BTreeMap<String, String>) -> Value 
 
 /// True when an issue row carries `kind:epic`.
 fn is_epic_issue(issue: &Value) -> bool {
-    issue
+    let from_tags_array = issue
         .get("tags")
         .and_then(Value::as_array)
-        .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("kind:epic")))
+        .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("kind:epic")));
+    if from_tags_array {
+        return true;
+    }
+    issue
+        .get("tags_line")
+        .and_then(Value::as_str)
+        .and_then(parse_tags)
+        .is_some_and(|tags| tags.all.iter().any(|t| t == "kind:epic"))
 }
 
 /// Ranks delivery states for comparisons. Lower is less advanced.

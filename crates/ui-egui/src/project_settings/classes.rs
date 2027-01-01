@@ -6,13 +6,20 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`NetClass`, `ClassPairRule`)
-//! - crates/engine/src/lib.rs for `netclass.add`
-//! - crates/engine/src/lib.rs for `netclass.set`
-//! - crates/engine/src/lib.rs for `netclass.clearance`
-//! - crates/engine/src/lib.rs for `netclass.remove`
-//! - crates/engine/src/lib.rs for `netclass.assign`
-//! - crates/engine/src/lib.rs for `rules.class_pair_set`
-//! - crates/engine/src/lib.rs for `rules.class_pair_remove`
+//! - crates/engine/src/lib.rs
+//! - `netclass.add`
+//! - crates/engine/src/lib.rs
+//! - `netclass.set`
+//! - crates/engine/src/lib.rs
+//! - `netclass.clearance`
+//! - crates/engine/src/lib.rs
+//! - `netclass.remove`
+//! - crates/engine/src/lib.rs
+//! - `netclass.assign`
+//! - crates/engine/src/lib.rs
+//! - `rules.class_pair_set`
+//! - crates/engine/src/lib.rs
+//! - `rules.class_pair_remove`
 //!
 //! # Do not
 //! - Offer a pair of one class with itself. The engine refuses it.
