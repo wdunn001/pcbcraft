@@ -348,12 +348,6 @@
   issues: [325]
   evidence: [test:a_newcomer_adds_a_downloaded_footprint_file_by_dropping_it]
 - area: libraries
-  name: Shared part libraries
-  summary: Search public git libraries of finished parts before the open library, and save a part you made for one of them.
-  status: available
-  issues: [1799]
-  evidence: [test:a_newcomer_places_a_part_from_the_shared_library_after_comparing_it, test:a_newcomer_adds_and_removes_a_shared_library]
-- area: libraries
   name: Part archive import
   summary: Drop a downloaded part archive on the Library tab so its symbol, footprint and 3D model join the project library in one step.
   status: desktop
