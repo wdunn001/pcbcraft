@@ -112,45 +112,42 @@ mod tests {
         }
         let x_in_left = x_left + SWATCH_FILL_INSET;
         let x_in_right = x_right.saturating_sub(SWATCH_FILL_INSET + 1);
-        let swatch_band_at_x = |x: u32| -> Option<(u32, u32)> {
-            if x >= w {
-                return None;
-            }
-            let mut ymin = h;
-            let mut ymax = 0u32;
-            for y in 0..h {
+        let x_last = x_in_right.min(w.saturating_sub(1));
+        let mut ymin = h;
+        let mut ymax = 0u32;
+        for y in 0..h {
+            for x in x_in_left..=x_last {
                 if matches_rgb(image.get_pixel(x, y), swatch) {
                     ymin = ymin.min(y);
                     ymax = ymax.max(y);
                 }
             }
-            (ymin <= ymax).then_some((ymin, ymax))
-        };
-        let min_band = SWATCH_TILE_HEIGHT.saturating_sub(4);
-        for &x in &[x_in_left, x_in_right] {
-            let Some((ymin, ymax)) = swatch_band_at_x(x) else {
-                return Err(format!(
-                    "no pixels of the ninth swatch colour at x={x} in its column"
-                ));
-            };
-            let band = ymax - ymin + 1;
-            if band < min_band {
-                return Err(format!(
-                    "ninth swatch colour band at x={x} is {band}px tall, expected about {SWATCH_TILE_HEIGHT}px"
-                ));
+        }
+        if ymin > ymax {
+            return Err("no pixels of the ninth swatch colour in its tile band".into());
+        }
+        let band = ymax - ymin + 1;
+        if band < SWATCH_TILE_HEIGHT.saturating_sub(4) {
+            return Err(format!(
+                "ninth swatch colour band is {band}px tall, expected about {SWATCH_TILE_HEIGHT}px"
+            ));
+        }
+        let y_top = ymin + SWATCH_FILL_INSET;
+        let y_bot = ymin + SWATCH_TILE_HEIGHT - SWATCH_FILL_INSET - 1;
+        for (x, y) in [
+            (x_in_left, y_top),
+            (x_last, y_top),
+            (x_in_left, y_bot),
+            (x_last, y_bot),
+        ] {
+            if y >= h {
+                return Err(format!("ninth swatch tile row {y} is outside the image"));
             }
-            let y_top = ymin + SWATCH_FILL_INSET;
-            let y_bot = ymin + SWATCH_TILE_HEIGHT - SWATCH_FILL_INSET - 1;
-            for y in [y_top, y_bot] {
-                if y >= h {
-                    return Err(format!("ninth swatch tile row {y} is outside the image"));
-                }
-                if !matches_rgb(image.get_pixel(x, y), swatch) {
-                    return Err(format!(
-                        "ninth swatch tile corner ({x},{y}) is not the expected colour (got {:?})",
-                        pixel_rgb(image.get_pixel(x, y))
-                    ));
-                }
+            if !matches_rgb(image.get_pixel(x, y), swatch) {
+                return Err(format!(
+                    "ninth swatch tile corner ({x},{y}) is not the expected colour (got {:?})",
+                    pixel_rgb(image.get_pixel(x, y))
+                ));
             }
         }
         Ok(())
