@@ -152,6 +152,31 @@ fn row(ctx: &egui::Context, app: &mut App, label: &str) -> Result<egui::Pos2, St
         .ok_or_else(|| format!("no row called {label} is on screen"))
 }
 
+/// Where the name of the row that also shows `number` is painted.
+///
+/// A row clips its words to itself, so a search field that holds the same name never counts.
+fn row_with_number(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+    number: &str,
+) -> Result<egui::Pos2, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let texts = || {
+        output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some((shape.clip_rect, text)),
+            _ => None,
+        })
+    };
+    texts()
+        .filter(|(_, text)| text.galley.text() == label)
+        .find(|(clip, _)| {
+            texts().any(|(other, text)| other == *clip && text.galley.text().contains(number))
+        })
+        .map(|(_, text)| text.pos + text.galley.size() / 2.0)
+        .ok_or_else(|| format!("no row called {label} with the number {number} is on screen"))
+}
+
 /// Press on a row, move to `to` and let go.
 fn drag_row(ctx: &egui::Context, app: &mut App, label: &str, to: egui::Pos2) -> Result<(), String> {
     let from = row(ctx, app, label)?;
@@ -529,7 +554,8 @@ fn a_newcomer_parses_a_digikey_search_in_the_parts_list() -> Result<(), String> 
     let (ctx, mut app) = parts_list_digikey()?;
     search(&ctx, &mut app, "RC0603FR-0710KL", "RC0603FR-0710KL")?;
     let before = app.project.components.len();
-    let card = row(&ctx, &mut app, "RC0603FR-0710KL")?;
+    // The search field holds the same words, so the row is told apart by its order number.
+    let card = row_with_number(&ctx, &mut app, "RC0603FR-0710KL", "311-10KLCT-ND")?;
     tap_at(&ctx, &mut app, card)?;
     assert!(
         waits_for_text(&ctx, &mut app, "Place RC0603FR-0710KL")?,
