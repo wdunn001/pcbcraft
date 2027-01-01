@@ -181,6 +181,7 @@ pub fn write_tool_files(
             let text = pcbcraft_io::plot_csv(project)?;
             Ok(vec![("plot-report.csv".into(), text.into_bytes())])
         }
+        "panel.export" => panel_export_files(project),
         "export" => export_files(project, args),
         _ => Err(format!("tool {name} does not produce downloadable files")),
     }
@@ -209,6 +210,19 @@ fn gerber_files(project: &Project) -> Result<Vec<(String, Vec<u8>)>, String> {
         .into_iter()
         .map(|(name, text)| (name, text.into_bytes()))
         .collect())
+}
+
+fn panel_export_files(project: &Project) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if !project.panel.enabled {
+        return Err("panel export needs enabled panel settings".into());
+    }
+    let mut files: Vec<(String, Vec<u8>)> = pcbcraft_io::panel_fabrication_files(project)?
+        .into_iter()
+        .map(|(name, text)| (name, text.into_bytes()))
+        .collect();
+    let placement = pcbcraft_io::panel_placement_text(project)?;
+    files.push(("panel-placement.txt".into(), placement.into_bytes()));
+    Ok(files)
 }
 
 fn export_library_item(
@@ -291,6 +305,33 @@ mod tests {
         let files = write_tool_files(&project, "gerber.export", &json!({"path":"/tmp/out"}))?;
         assert!(!files.is_empty());
         assert!(files.iter().all(|(name, _)| !name.is_empty()));
+        Ok(())
+    }
+
+    #[test]
+    fn panel_export_collector_includes_placement_when_panel_is_enabled() -> Result<(), String> {
+        let mut session = pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?;
+        session
+            .execute(
+                "panel.set",
+                json!({
+                    "enabled": true,
+                    "columns": 2,
+                    "rows": 2,
+                    "pitch_x": 2.0,
+                    "pitch_y": 2.0,
+                    "rail": 5.0,
+                    "tab_channel": 2.0,
+                    "separation": "tab"
+                }),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let files = write_tool_files(&session.project, "panel.export", &json!({}))?;
+        assert!(
+            files.iter().any(|(name, _)| name == "panel-placement.txt"),
+            "panel export should include placement text"
+        );
         Ok(())
     }
 

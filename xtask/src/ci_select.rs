@@ -34,6 +34,12 @@ const CORE: [&str; 4] = [
 /// Packages every run tests: they read the source of other crates and the repository.
 const ALWAYS: [&str; 2] = ["pcbcraft-text", "xtask"];
 
+/// Repository paths the shot harness tests read (`shots::docs` in `pcbcraft-ui-egui`).
+pub const GUIDE_TEST_PREFIXES: [&str; 2] = ["docs/guide/", "docs/shots/"];
+
+/// Crates outside the app workspace; `cargo xtask test` runs them with `datasheet_spike`.
+pub const STANDALONE_TEST_PACKAGES: [&str; 1] = ["datasheet-spike"];
+
 /// Story modules every run with stories includes: the frame of the app and the walks
 /// over every screen. The control coverage gate reads the walk of `audit`.
 pub const SMOKE: [&str; 4] = ["a11y_gate", "audit", "i18n", "shell"];
@@ -142,7 +148,15 @@ pub const STORY_MAP: &[(&str, &[&str])] = &[
     ("analyze/net_classes.rs", ANALYZE_RULES),
     ("analyze/rules.rs", ANALYZE_RULES),
     ("analyze/", ANALYZE),
-    ("assistant/", &["assistant", "assistant_browser", "collab"]),
+    (
+        "assistant/",
+        &[
+            "assistant",
+            "assistant_agents",
+            "assistant_browser",
+            "collab",
+        ],
+    ),
     (
         "board3d.rs",
         &[
@@ -254,6 +268,9 @@ pub struct Plan {
     pub stories: Stories,
     /// Whether the wasm jobs run.
     pub wasm: bool,
+    /// A change touched [`GUIDE_TEST_PREFIXES`].
+    #[serde(default)]
+    pub guide: bool,
 }
 
 impl Plan {
@@ -264,7 +281,20 @@ impl Plan {
             packages: BTreeSet::new(),
             stories: Stories::All,
             wasm: true,
+            guide: true,
         }
+    }
+
+    /// Drops [`STANDALONE_TEST_PACKAGES`]: nextest only builds workspace members.
+    pub fn strip_standalone_packages(&mut self) {
+        self.packages
+            .retain(|name| !STANDALONE_TEST_PACKAGES.contains(&name.as_str()));
+    }
+
+    /// Whether the unit job runs the `pcbcraft-ui-egui` shot harness, including
+    /// `shots::docs` on guide paths.
+    pub fn runs_shots_harness(&self) -> bool {
+        self.full || self.guide || self.packages.contains(UI)
     }
 
     /// E2E jobs to split the stories over. `main` has one runner for them.
@@ -311,6 +341,9 @@ impl Graph {
             let name = package["name"]
                 .as_str()
                 .ok_or("cargo metadata: a package without a name")?;
+            if STANDALONE_TEST_PACKAGES.contains(&name) {
+                continue;
+            }
             let folder = package["manifest_path"]
                 .as_str()
                 .and_then(|p| p.strip_prefix(root))
@@ -359,8 +392,25 @@ impl Graph {
     }
 }
 
-/// The paths the `Changes` job treats as documentation: no test reads them.
+/// Paths of the standalone datasheet spike harness under `examples/`.
+fn is_datasheet_spike_path(path: &str) -> bool {
+    path == "examples/datasheet-spike" || path.starts_with("examples/datasheet-spike/")
+}
+
+/// True when a path is under [`GUIDE_TEST_PREFIXES`].
+pub fn is_guide_tested(path: &str) -> bool {
+    GUIDE_TEST_PREFIXES
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
+
+/// Paths that are documentation only for selection: they do not by themselves select
+/// tests, apart from guide and shot paths, which set [`Plan::guide`]. Some tests
+/// still read other documents at runtime.
 fn is_documentation(path: &str) -> bool {
+    if is_guide_tested(path) {
+        return false;
+    }
     path.ends_with(".md")
         || path.starts_with("docs/")
         || path.starts_with(".github/ISSUE_TEMPLATE/")
@@ -404,6 +454,7 @@ pub fn select(
     let mut every_story = false;
     let mut stories = BTreeSet::new();
     let mut wasm = false;
+    let mut guide = false;
     let shipped_in_web: BTreeSet<String> = {
         // Everything the web app is built from: the packages whose dependents reach it.
         graph
@@ -419,6 +470,14 @@ pub fn select(
     {
         // The website: its data is read by xtask tests, and the Site job builds it.
         if path.starts_with("site/") {
+            continue;
+        }
+        if is_guide_tested(path) {
+            guide = true;
+            continue;
+        }
+        // Standalone crate under examples/: `cargo xtask test` runs it with `datasheet_spike`.
+        if is_datasheet_spike_path(path) {
             continue;
         }
         let Some((package, rest)) = graph.owner(path) else {
@@ -471,13 +530,16 @@ pub fn select(
         stories.extend(SMOKE.iter().map(|s| (*s).to_owned()));
         Stories::Some(stories)
     };
-    Plan {
+    let mut plan = Plan {
         full: false,
         reason: "selected from the changed files".to_owned(),
         packages,
         stories,
         wasm,
-    }
+        guide,
+    };
+    plan.strip_standalone_packages();
+    plan
 }
 
 /// The story module files of a checkout.
@@ -553,13 +615,68 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_ci_plan_json_drops_standalone_packages() -> Result<(), String> {
+        let json = r#"{"full":false,"reason":"stale","packages":["datasheet-spike","pcbcraft-io","xtask"],"stories":"none","wasm":false}"#;
+        let mut plan: Plan = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        plan.strip_standalone_packages();
+        assert!(!plan.packages.contains("datasheet-spike"));
+        assert_eq!(plan.packages, names(&["pcbcraft-io", "xtask"]));
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_crates_are_omitted_from_the_metadata_graph() -> Result<(), String> {
+        let json = r#"{
+            "workspace_root":"/repo/",
+            "packages":[
+                {"name":"datasheet-spike","manifest_path":"/repo/examples/datasheet-spike/Cargo.toml","dependencies":[{"name":"pcbcraft-datasheet"}]},
+                {"name":"pcbcraft-datasheet","manifest_path":"/repo/crates/datasheet/Cargo.toml","dependencies":[]},
+                {"name":"pcbcraft-text","manifest_path":"/repo/crates/text/Cargo.toml","dependencies":[]},
+                {"name":"xtask","manifest_path":"/repo/xtask/Cargo.toml","dependencies":[]}
+            ]
+        }"#;
+        let changed = vec!["crates/datasheet/src/lib.rs".to_owned()];
+        let p = select(
+            &changed,
+            &Graph::from_metadata(json)?,
+            &BTreeSet::new(),
+            None,
+        );
+        assert!(!p.packages.contains("datasheet-spike"));
+        assert!(p.packages.contains("pcbcraft-datasheet"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_datasheet_spike_harness_is_outside_workspace_selection() {
+        let mut g = graph();
+        g.add("examples/datasheet-spike", "datasheet-spike", &[]);
+        let changed = vec!["examples/datasheet-spike/tests/spike_acceptance.rs".to_owned()];
+        let modules = BTreeSet::new();
+        let p = select(&changed, &g, &modules, None);
+        assert!(!p.full);
+        assert!(!p.packages.contains("datasheet-spike"));
+        assert_eq!(p.packages, names(&["pcbcraft-text", "xtask"]));
+        let mixed = vec![
+            "crates/portal/src/lib.rs".to_owned(),
+            "examples/datasheet-spike/src/report.rs".to_owned(),
+        ];
+        let p = select(&mixed, &g, &modules, None);
+        assert!(!p.packages.contains("datasheet-spike"));
+        assert!(p.packages.contains("pcbcraft-portal"));
+    }
+
+    #[test]
     fn a_leaf_crate_runs_its_tests_and_no_story() {
         let p = plan(&["crates/portal/src/lib.rs"], true);
         assert_eq!(
             p.packages,
             names(&["pcbcraft-portal", "pcbcraft-text", "xtask"])
         );
-        assert_eq!((p.full, p.stories, p.wasm), (false, Stories::None, false));
+        assert_eq!(
+            (p.full, p.stories, p.wasm, p.guide),
+            (false, Stories::None, false, false)
+        );
     }
 
     #[test]
@@ -608,6 +725,16 @@ mod tests {
         );
         assert!(p.wasm);
         assert!(!p.packages.contains("pcbcraft-engine"));
+        assert!(p.runs_shots_harness());
+    }
+
+    #[test]
+    fn a_ui_or_engine_change_runs_the_shot_harness_without_guide_paths() {
+        for path in ["crates/ui-egui/src/minimap.rs", "crates/engine/src/lib.rs"] {
+            let p = plan(&[path], true);
+            assert!(!p.guide, "{path}");
+            assert!(p.runs_shots_harness(), "{path}");
+        }
     }
 
     #[test]
@@ -674,7 +801,25 @@ mod tests {
             p.packages,
             names(&["pcbcraft-io", "pcbcraft-text", "xtask"])
         );
-        assert_eq!((p.stories, p.wasm), (Stories::None, false));
+        assert!(!p.runs_shots_harness());
+        assert_eq!((p.stories, p.wasm, p.guide), (Stories::None, false, false));
+    }
+
+    #[test]
+    fn a_guide_or_scene_change_runs_the_guide_test_without_every_story() {
+        for path in [
+            "docs/guide/en/start/x.md",
+            "docs/shots/guide.scenes",
+            "docs/shots/catalog.toml",
+        ] {
+            let p = plan(&[path], true);
+            assert!(p.guide, "{path}");
+            assert!(p.runs_shots_harness(), "{path}");
+            assert_eq!(
+                (p.full, p.stories, p.packages.contains(UI)),
+                (false, Stories::None, false)
+            );
+        }
     }
 
     #[test]

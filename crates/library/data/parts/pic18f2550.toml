@@ -36,7 +36,7 @@ basis = "derived"
 
 [[package.pin]]
 number = "1"
-name = "MCLR/VPP/RE3"
+name = "~MCLR/VPP/RE3"
 kind = "input"
 
 [[package.pin]]
@@ -193,7 +193,7 @@ basis = "derived"
 
 [[package.pin]]
 number = "1"
-name = "MCLR/VPP/RE3"
+name = "~MCLR/VPP/RE3"
 kind = "input"
 
 [[package.pin]]

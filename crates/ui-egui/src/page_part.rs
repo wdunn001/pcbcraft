@@ -421,13 +421,16 @@ impl App {
         use crate::ui_kit::checkbox::checkbox;
         let name = t!("schematic.main.open_all");
         let tip = t!("schematic.main.open_all.tip");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_space(16.0);
-            ui.label(crate::fonts::text(crate::fonts::Role::Body, name.clone()).color(t.text))
-                .on_hover_text(&tip);
-            checkbox(ui, &mut self.main_open.all, &name, &tip);
-        });
+        ui.with_layout(
+            crate::shell_layout::end_aligned_layout(self.shell_rtl),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add_space(16.0);
+                ui.label(crate::fonts::text(crate::fonts::Role::Body, name.clone()).color(t.text))
+                    .on_hover_text(&tip);
+                checkbox(ui, &mut self.main_open.all, &name, &tip);
+            },
+        );
     }
 
     /// Join the net of a page part pin to the part pin at the other end of a wire.

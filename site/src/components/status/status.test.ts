@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(here, '..', '..', '..');
 const builtPage = join(siteRoot, 'dist', 'status', 'index.html');
 const builtFeatures = join(siteRoot, 'dist', 'features', 'index.html');
+const builtHome = join(siteRoot, 'dist', 'index.html');
 const fixtureJson = join(here, 'timeline.fixture.json');
 
 function readBuilt(path: string) {
@@ -136,16 +137,23 @@ describe('timeline_table_matches_chart_points', () => {
   });
 });
 
+function featureBadgeHtml(html: string, id: string) {
+  return html.match(
+    new RegExp(`<span\\b[^>]*data-feature-id="${id}"[\\s\\S]*?</span>\\s*</span>`),
+  );
+}
+
 describe('badge_matches_status_page', () => {
   it('shows the same state and maturity as the status table', () => {
     const statusHtml = readBuilt(builtPage);
     const featuresHtml = readBuilt(builtFeatures);
+    const homeHtml = readBuilt(builtHome);
     const data = loadStatusData();
     // The committed snapshot can be older than the list: CD refreshes it before a build.
     // An entry that left the list since then has no card to compare.
-    const listed = new Set(
-      parseFeatures(readFileSync(join(siteRoot, 'src', 'data', 'features.yaml'), 'utf8')).map(featureId),
-    );
+    const entries = parseFeatures(readFileSync(join(siteRoot, 'src', 'data', 'features.yaml'), 'utf8'));
+    const listed = new Set(entries.map(featureId));
+    const onHome = new Set(entries.filter((entry) => entry.key).map(featureId));
     const shared = data.features.filter((feature) => listed.has(feature.id));
     assert.ok(shared.length > 0, 'status.json and features.yaml share no feature');
     for (const feature of shared) {
@@ -154,22 +162,58 @@ describe('badge_matches_status_page', () => {
         new RegExp(`<tr\\b[^>]*data-feature-id="${feature.id}"[\\s\\S]*?</tr>`),
       );
       assert.ok(row, `status table is missing feature ${feature.id}`);
-      const badge = featuresHtml.match(
-        new RegExp(`<span\\b[^>]*data-feature-id="${feature.id}"[\\s\\S]*?</span>\\s*</span>`),
-      );
-      assert.equal(Boolean(badge), labels.length > 0, `features page badge for ${feature.id}`);
-      assert.deepEqual(badge ? pillTexts(badge[0]) : [], labels, `badges for ${feature.id}`);
+      const featuresBadge = featureBadgeHtml(featuresHtml, feature.id);
+      assert.equal(Boolean(featuresBadge), labels.length > 0, `features page badge for ${feature.id}`);
+      assert.deepEqual(featuresBadge ? pillTexts(featuresBadge[0]) : [], labels, `badges for ${feature.id}`);
       assert.deepEqual(pillTexts(row[0]), labels, `status row pills for ${feature.id}`);
+      if (onHome.has(feature.id)) {
+        const homeBadge = featureBadgeHtml(homeHtml, feature.id);
+        assert.equal(Boolean(homeBadge), labels.length > 0, `home page badge for ${feature.id}`);
+        assert.deepEqual(homeBadge ? pillTexts(homeBadge[0]) : [], labels, `home badges for ${feature.id}`);
+      }
     }
   });
 });
 
 describe('default_values_get_no_badge_on_built_pages', () => {
   it('draws no Alpha or Unlinked pill anywhere', () => {
-    for (const page of [builtPage, builtFeatures, join(siteRoot, 'dist', 'index.html')]) {
+    for (const page of [builtPage, builtFeatures, builtHome]) {
       const texts = pillTexts(readBuilt(page));
       assert.ok(!texts.includes('Alpha'), `${page} draws an Alpha pill`);
       assert.ok(!texts.includes(STATE_LABELS.unlinked), `${page} draws an Unlinked pill`);
+    }
+  });
+});
+
+describe('unknown_badge_id_fails_the_build', () => {
+  it('exits non-zero when a page renders StatusBadge with an unlisted id', () => {
+    const probePage = join(siteRoot, 'src/pages/badge-probe.astro');
+    const outDir = join(siteRoot, 'dist-badge-probe');
+    writeFileSync(
+      probePage,
+      `---
+import StatusBadge from '../components/status/StatusBadge.astro';
+---
+<StatusBadge id="not-a-real-feature-id" />
+`,
+    );
+    rmSync(outDir, { recursive: true, force: true });
+    try {
+      assert.throws(
+        () =>
+          execFileSync('npx', ['astro', 'build', '--outDir', outDir], {
+            cwd: siteRoot,
+            stdio: 'pipe',
+          }),
+        (err: unknown) => {
+          const failure = err as Error & { stderr?: Buffer; stdout?: Buffer };
+          const out = `${failure.stderr ?? ''}${failure.stdout ?? ''}${failure.message}`;
+          return /unknown feature id/.test(out);
+        },
+      );
+    } finally {
+      rmSync(probePage, { force: true });
+      rmSync(outDir, { recursive: true, force: true });
     }
   });
 });

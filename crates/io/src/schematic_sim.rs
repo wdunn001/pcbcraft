@@ -1,10 +1,12 @@
 //! Schematic netlist for simulation export and optional DC readouts in SI CSV.
 //!
 //! # Rules
-//! - Parts need `sim.model` (`R`, `V`, `I`, `C`, `L`; `L` is stamped as a short at DC; `C` is open at DC and omitted from the netlist; `D` and `ignore` are skipped).
-//! - Values come from `sim.value` when set, otherwise from `value`.
-//! - A modelled part has pins 1 and 2, or names two of its pins in `sim.pins`.
-//! - Ground is the net named in `sim.ground`, or a net named `GND` or `0`.
+//! - Parts need `sim.model` (`R`, `V`, `I`, `C`, `L`; `L` is a short at DC; `C` is open at DC and omitted; `D` and `ignore` are skipped).
+//! - Values use `sim.value` or `value`. SPICE export needs a parse for every stamped part;
+//!   [`build_schematic_netlist_for_dc`] allows unreadable inductance because DC treats `L` as a short.
+//! - A modelled part has pins 1 and 2, or two pin numbers in `sim.pins`.
+//! - Ground is the net in `sim.ground`, or a net named `GND` or `0`.
+//! - DC refuses an inductor with both pins on one net, and parallel inductors or ferrites modelled as `L` as a loop.
 //!
 //! # Dependencies
 //! - docs/adr-0001-simulation.md
@@ -13,12 +15,28 @@
 //! # Do not
 //! - Run an external program; the SPICE file is the hand-off.
 
+use crate::spice_netlist::spice_comment_fragment;
 use pcbcraft_doc::{Component, Id, Project};
-use pcbcraft_sim::{Element, Netlist, check, parse_value};
+use pcbcraft_sim::{Element, Netlist, check, parse_inductor_value, parse_value};
 use std::collections::BTreeMap;
 
 const MAX_NETS: usize = pcbcraft_sim::MAX_NODES;
 const MAX_ELEMENTS: usize = pcbcraft_sim::MAX_ELEMENTS;
+/// Placeholder henries when an inductor has no readable value; only the DC short stamp uses it.
+const DC_INDUCTOR_PLACEHOLDER_H: f64 = 1.0;
+
+const NO_STAMPED_RLVI_MSG: &str =
+    "no parts have sim.model set to R, L, V or I; mark the parts you want in the netlist first";
+
+fn part_stamps_r_l_v_or_i(comp: &Component) -> bool {
+    let Some(model) = comp.field("sim.model") else {
+        return false;
+    };
+    matches!(
+        model.trim().to_ascii_uppercase().as_str(),
+        "R" | "L" | "V" | "I"
+    )
+}
 
 /// One node in the solved schematic, with its SPICE index and net name.
 #[derive(Clone, Debug)]
@@ -75,15 +93,68 @@ pub fn sim_pins(comp: &Component) -> Result<(String, String), String> {
 }
 
 /// Builds the passive schematic netlist stamped by `sim.model` fields.
+///
+/// Every stamped part needs a value that [`parse_value`] accepts.
 pub fn build_schematic_netlist(p: &Project) -> Result<SchematicNetlist, String> {
+    build_schematic_netlist_inner(p, false)
+}
+
+/// Builds the same netlist as [`build_schematic_netlist`] for a DC solve.
+///
+/// An inductor with no value, a zero value such as `0R`, or a value that does not parse
+/// as inductance, is stamped with a placeholder; the DC solver still treats it as a short.
+pub fn build_schematic_netlist_for_dc(p: &Project) -> Result<SchematicNetlist, String> {
+    build_schematic_netlist_inner(p, true)
+}
+
+fn sim_value(
+    comp: &Component,
+    model: &str,
+    allow_inductor_without_value: bool,
+) -> Result<f64, String> {
+    let value_text = comp
+        .field("sim.value")
+        .or_else(|| Some(comp.value.as_str()).filter(|v| !v.is_empty()));
+    let Some(value_text) = value_text else {
+        if allow_inductor_without_value && model == "L" {
+            return Ok(DC_INDUCTOR_PLACEHOLDER_H);
+        }
+        return Err(format!(
+            "{} needs a value for sim.model {model}",
+            comp.reference
+        ));
+    };
+    let parsed = if model == "L" {
+        parse_inductor_value(value_text)
+    } else {
+        parse_value(value_text)
+    };
+    match parsed {
+        Ok(value) => {
+            if allow_inductor_without_value && model == "L" && value == 0.0 {
+                Ok(DC_INDUCTOR_PLACEHOLDER_H)
+            } else {
+                Ok(value)
+            }
+        }
+        Err(e) => {
+            if allow_inductor_without_value && model == "L" {
+                Ok(DC_INDUCTOR_PLACEHOLDER_H)
+            } else {
+                Err(format!("{}: {e}", comp.reference))
+            }
+        }
+    }
+}
+
+fn build_schematic_netlist_inner(
+    p: &Project,
+    allow_inductor_without_value: bool,
+) -> Result<SchematicNetlist, String> {
     p.validate()?;
-    // A design with no stamped part is reported as such before any ground
-    // question, since there is nothing to ground yet.
-    if !p.components.iter().any(|c| c.field("sim.model").is_some()) {
-        return Err(
-            "no parts have sim.model set to R, V or I; mark the parts you want in the netlist first"
-                .into(),
-        );
+    // At least one R, L, V or I is required before any ground question; C, D and ignore alone are not enough.
+    if !p.components.iter().any(part_stamps_r_l_v_or_i) {
+        return Err(NO_STAMPED_RLVI_MSG.into());
     }
     let ground = pick_ground(p)?;
     let mut node_by_net: BTreeMap<Id, SimNode> = BTreeMap::new();
@@ -168,11 +239,7 @@ pub fn build_schematic_netlist(p: &Project) -> Result<SchematicNetlist, String> 
         if upper.is_empty() || upper == "IGNORE" || upper == "D" || upper == "C" {
             continue;
         }
-        let value_text = comp
-            .field("sim.value")
-            .or_else(|| Some(comp.value.as_str()).filter(|v| !v.is_empty()))
-            .ok_or_else(|| format!("{} needs a value for sim.model {upper}", comp.reference))?;
-        let value = parse_value(value_text).map_err(|e| format!("{}: {e}", comp.reference))?;
+        let value = sim_value(comp, &upper, allow_inductor_without_value)?;
         let (first, second) = sim_pins(comp)?;
         let node_a = node_index(p, &node_by_net, ground.id, comp, &first)?;
         let node_b = node_index(p, &node_by_net, ground.id, comp, &second)?;
@@ -212,10 +279,7 @@ pub fn build_schematic_netlist(p: &Project) -> Result<SchematicNetlist, String> 
         }
     }
     if stamped == 0 {
-        return Err(
-            "no parts have sim.model set to R, V or I; mark the parts you want in the netlist first"
-                .into(),
-        );
+        return Err(NO_STAMPED_RLVI_MSG.into());
     }
     Ok(SchematicNetlist {
         net,
@@ -297,7 +361,7 @@ fn node_index(
             .find(|n| n.id == net)
             .map(|n| {
                 format!(
-                    "net {} is not in the exported circuit; connect it to a stamped part",
+                    "net {} is not in the circuit; connect it to a stamped part",
                     n.name
                 )
             })
@@ -312,22 +376,23 @@ fn spice_value(v: f64) -> String {
 }
 
 /// Writes a SPICE netlist for hand-off to an outside solver.
+///
+/// # Rules
+/// - The project name and net names in comments have control characters replaced before write.
 pub fn spice_netlist(p: &Project) -> Result<String, String> {
     let built = build_schematic_netlist(p)?;
     check(&built.net)?;
-    let title = if p.name.trim().is_empty() {
+    let title = spice_comment_fragment(if p.name.trim().is_empty() {
         "untitled design"
     } else {
         p.name.trim()
-    };
+    });
     let mut out = format!(
         "* SPICE netlist for {title}\n* Generated by PCBCraft; values are parsed, not copied from fields.\n"
     );
     for node in built.node_by_net.values() {
-        out.push_str(&format!(
-            "* net {} is SPICE node {}\n",
-            node.name, node.index
-        ));
+        let net_name = spice_comment_fragment(&node.name);
+        out.push_str(&format!("* net {net_name} is SPICE node {}\n", node.index));
     }
     for element in built.net.elements() {
         let line = match element {
@@ -362,16 +427,569 @@ pub fn spice_netlist(p: &Project) -> Result<String, String> {
     Ok(out)
 }
 
+/// Source, ferrite `120R@100MHz`, and load for DC versus SPICE netlist tests.
+#[cfg(test)]
+pub(crate) fn ferrite_divider_project() -> Project {
+    use pcbcraft_doc::{ComponentField, Net, Pin};
+
+    let mut p = Project {
+        nets: vec![
+            Net {
+                id: 1,
+                name: "GND".into(),
+                private: false,
+                current: Default::default(),
+                impedance_target: Default::default(),
+                impedance_tolerance_pct: Default::default(),
+                instance: Default::default(),
+                insulation: Default::default(),
+                length_tolerance: Default::default(),
+                line_structure: Default::default(),
+                reference_layers: Default::default(),
+                return_path_rule: Default::default(),
+                target_length: Default::default(),
+                temperature_rise: Default::default(),
+                working_voltage: Default::default(),
+                max_length: Default::default(),
+            },
+            Net {
+                id: 2,
+                name: "MID".into(),
+                private: false,
+                current: Default::default(),
+                impedance_target: Default::default(),
+                impedance_tolerance_pct: Default::default(),
+                instance: Default::default(),
+                insulation: Default::default(),
+                length_tolerance: Default::default(),
+                line_structure: Default::default(),
+                reference_layers: Default::default(),
+                return_path_rule: Default::default(),
+                target_length: Default::default(),
+                temperature_rise: Default::default(),
+                working_voltage: Default::default(),
+                max_length: Default::default(),
+            },
+            Net {
+                id: 3,
+                name: "VIN".into(),
+                private: false,
+                current: Default::default(),
+                impedance_target: Default::default(),
+                impedance_tolerance_pct: Default::default(),
+                instance: Default::default(),
+                insulation: Default::default(),
+                length_tolerance: Default::default(),
+                line_structure: Default::default(),
+                reference_layers: Default::default(),
+                return_path_rule: Default::default(),
+                target_length: Default::default(),
+                temperature_rise: Default::default(),
+                working_voltage: Default::default(),
+                max_length: Default::default(),
+            },
+        ],
+        ..Project::default()
+    };
+    let two_pin = |id: u64, reference: &str, value: &str, net_a: u64, net_b: u64| Component {
+        id,
+        reference: reference.into(),
+        value: value.into(),
+        kind: "inductor".into(),
+        position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+        rotation: 0.0,
+        pins: vec![
+            Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(net_a),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+            Pin {
+                number: "2".into(),
+                name: "2".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(net_b),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+        ],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![ComponentField {
+            key: "sim.model".into(),
+            value: "L".into(),
+        }],
+        sheet: 0,
+        compliance: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+        instance: Default::default(),
+        part: None,
+        prototype: Default::default(),
+        sourcing: Default::default(),
+    };
+    p.components.push(Component {
+        id: 10,
+        reference: "V1".into(),
+        value: "".into(),
+        kind: "resistor".into(),
+        position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+        rotation: 0.0,
+        pins: vec![
+            Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(3),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+            Pin {
+                number: "2".into(),
+                name: "2".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(1),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+        ],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![
+            ComponentField {
+                key: "sim.model".into(),
+                value: "V".into(),
+            },
+            ComponentField {
+                key: "sim.value".into(),
+                value: "10".into(),
+            },
+        ],
+        sheet: 0,
+        compliance: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+        instance: Default::default(),
+        part: None,
+        prototype: Default::default(),
+        sourcing: Default::default(),
+    });
+    p.components.push(two_pin(11, "L1", "120R@100MHz", 3, 2));
+    p.components.push(Component {
+        id: 12,
+        reference: "R1".into(),
+        value: "1k".into(),
+        kind: "resistor".into(),
+        position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+        rotation: 0.0,
+        pins: vec![
+            Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(2),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+            Pin {
+                number: "2".into(),
+                name: "2".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(1),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+        ],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![ComponentField {
+            key: "sim.model".into(),
+            value: "R".into(),
+        }],
+        sheet: 0,
+        compliance: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+        instance: Default::default(),
+        part: None,
+        prototype: Default::default(),
+        sourcing: Default::default(),
+    });
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use pcbcraft_doc::{Component, ComponentField, Net, Pin, Project};
+    use pcbcraft_sim::solve_dc;
+
+    fn error_lists_r_l_v_and_i(err: &str) {
+        for letter in ["R", "L", "V", "I"] {
+            assert!(
+                err.contains(letter),
+                "expected {letter} in sim.model hint: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_refuses_when_no_part_has_sim_model() {
+        let p = Project::default();
+        let err = build_schematic_netlist(&p).err().unwrap_or_default();
+        error_lists_r_l_v_and_i(&err);
+    }
+
+    fn two_pin_capacitor_on_nets(net_a: u64, net_b: u64) -> Component {
+        Component {
+            id: 10,
+            reference: "C1".into(),
+            value: "1u".into(),
+            kind: "capacitor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(net_a),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(net_b),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "C".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        }
+    }
+
+    #[test]
+    fn capacitor_only_without_ground_asks_for_r_l_v_or_i() -> Result<(), String> {
+        let mut p = Project {
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "N1".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "N2".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        p.components.push(two_pin_capacitor_on_nets(1, 2));
+        let err = build_schematic_netlist(&p)
+            .err()
+            .ok_or("expected an error for C-only design without ground")?;
+        error_lists_r_l_v_and_i(&err);
+        if err.contains("no ground net") {
+            return Err(format!(
+                "wanted R/L/V/I hint before ground error, got: {err}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn resistor_without_ground_still_reports_ground_error() -> Result<(), String> {
+        let mut p = Project {
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "N1".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "N2".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        p.components.push(Component {
+            id: 11,
+            reference: "R1".into(),
+            value: "1k".into(),
+            kind: "resistor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(1),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "R".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let err = build_schematic_netlist(&p)
+            .err()
+            .ok_or("expected a ground error for R without GND")?;
+        if !err.contains("no ground net") {
+            return Err(format!("wanted ground error, got: {err}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn build_refuses_when_only_non_dc_models_are_set() -> Result<(), String> {
+        let mut p = Project {
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "GND".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "N1".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        p.components.push(Component {
+            id: 10,
+            reference: "C1".into(),
+            value: "1u".into(),
+            kind: "capacitor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(1),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "C".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let err = build_schematic_netlist(&p)
+            .err()
+            .ok_or("expected an error for C-only netlist")?;
+        error_lists_r_l_v_and_i(&err);
+        Ok(())
+    }
 
     #[test]
     fn spice_netlist_refuses_without_stamped_parts() {
         let p = Project::default();
         let err = spice_netlist(&p).err().unwrap_or_default();
-        assert!(err.contains("sim.model"), "unexpected: {err}");
+        error_lists_r_l_v_and_i(&err);
+    }
+
+    #[test]
+    fn a_net_outside_the_stamped_graph_names_the_circuit() -> Result<(), String> {
+        let mut p = Project {
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "GND".into(),
+                    private: false,
+                    current: Default::default(),
+                    impedance_target: Default::default(),
+                    impedance_tolerance_pct: Default::default(),
+                    instance: Default::default(),
+                    insulation: Default::default(),
+                    length_tolerance: Default::default(),
+                    line_structure: Default::default(),
+                    reference_layers: Default::default(),
+                    return_path_rule: Default::default(),
+                    target_length: Default::default(),
+                    temperature_rise: Default::default(),
+                    working_voltage: Default::default(),
+                    max_length: Default::default(),
+                },
+                Net {
+                    id: 2,
+                    name: "FLOAT".into(),
+                    private: false,
+                    current: Default::default(),
+                    impedance_target: Default::default(),
+                    impedance_tolerance_pct: Default::default(),
+                    instance: Default::default(),
+                    insulation: Default::default(),
+                    length_tolerance: Default::default(),
+                    line_structure: Default::default(),
+                    reference_layers: Default::default(),
+                    return_path_rule: Default::default(),
+                    target_length: Default::default(),
+                    temperature_rise: Default::default(),
+                    working_voltage: Default::default(),
+                    max_length: Default::default(),
+                },
+            ],
+            ..Project::default()
+        };
+        p.components.push(Component {
+            id: 10,
+            reference: "R1".into(),
+            value: "1k".into(),
+            kind: "resistor".into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                    net: Some(1),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "R".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let mut node_by_net: BTreeMap<Id, SimNode> = BTreeMap::new();
+        node_by_net.insert(
+            1,
+            SimNode {
+                index: 0,
+                name: "GND".into(),
+            },
+        );
+        let err = match node_index(&p, &node_by_net, 1, &p.components[0], "1") {
+            Err(why) => why,
+            Ok(_) => return Err("wanted node_index to fail for a missing net".into()),
+        };
+        if !err.contains("not in the circuit") || err.contains("exported") {
+            return Err(format!("wanted a circuit net error, got: {err}"));
+        }
+        if !err.contains("FLOAT") {
+            return Err(format!("wanted the net name in the error, got: {err}"));
+        }
+        Ok(())
     }
 
     #[test]
@@ -528,6 +1146,493 @@ mod tests {
         let text = spice_netlist(&p)?;
         if !text.contains("R1") || !text.contains("R2") || !text.contains(".END") {
             return Err("divider netlist incomplete".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spice_netlist_replaces_control_characters_in_title_and_net_comments() -> Result<(), String> {
+        let mut p = Project {
+            name: "div\x0aider".into(),
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "G\x0aND".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "MID".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 3,
+                    name: "VIN".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        p.components.push(Component {
+            id: 10,
+            reference: "R1".into(),
+            value: "1k".into(),
+            kind: "resistor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(3),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(1),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![
+                ComponentField {
+                    key: "sim.model".into(),
+                    value: "R".into(),
+                },
+                ComponentField {
+                    key: "sim.ground".into(),
+                    value: "G\x0aND".into(),
+                },
+            ],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let text = spice_netlist(&p)?;
+        if !text.starts_with("* SPICE netlist for div ider\n") {
+            return Err(text.clone());
+        }
+        if !text.contains("* net G ND is SPICE node") {
+            return Err(text);
+        }
+        if text.lines().any(|line| line == "ider") {
+            return Err("a control character started a new netlist line".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dc_netlist_builds_when_an_inductor_value_does_not_parse() -> Result<(), String> {
+        let built = build_schematic_netlist_for_dc(&ferrite_divider_project())?;
+        let names: Vec<&str> = built.net.elements().iter().map(|e| e.name()).collect();
+        if names != ["V1", "L1", "R1"] {
+            return Err(format!("unexpected elements: {names:?}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spice_export_still_refuses_ferrite_120r_at_100mhz() -> Result<(), String> {
+        let err = spice_netlist(&ferrite_divider_project())
+            .err()
+            .unwrap_or_default();
+        if !err.contains("L1") {
+            return Err(format!("wanted L1 named in the error, got: {err}"));
+        }
+        Ok(())
+    }
+
+    fn vin_gnd_mid_with_inductor(value: &str) -> Project {
+        let mut p = ferrite_divider_project();
+        p.components.retain(|c| c.reference != "L1");
+        p.components.push(Component {
+            id: 11,
+            reference: "L1".into(),
+            value: value.into(),
+            kind: "inductor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(3),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "L".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p
+    }
+
+    fn zero_inductor_divider_project() -> Result<Project, String> {
+        let mut p = ferrite_divider_project();
+        let l1 = p
+            .components
+            .iter_mut()
+            .find(|c| c.reference == "L1")
+            .ok_or_else(|| "ferrite divider fixture missing L1".to_string())?;
+        l1.value = "0R".into();
+        Ok(p)
+    }
+
+    #[test]
+    fn spice_export_refuses_inductor_valued_600r_and_names_part_and_value() -> Result<(), String> {
+        let err = spice_netlist(&vin_gnd_mid_with_inductor("600R"))
+            .err()
+            .ok_or("wanted spice export to refuse 600R on L1")?;
+        if !err.contains("L1") || !err.contains("600R") {
+            return Err(format!("wanted L1 and 600R in the error, got: {err}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dc_netlist_builds_when_an_inductor_value_reads_as_zero() -> Result<(), String> {
+        let built = build_schematic_netlist_for_dc(&zero_inductor_divider_project()?)?;
+        if built.net.elements().iter().all(|e| e.name() != "L1") {
+            return Err("wanted L1 stamped for a zero-valued inductor at DC".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spice_export_refuses_inductor_valued_600_ohm_and_names_part_and_value() -> Result<(), String>
+    {
+        let err = spice_netlist(&vin_gnd_mid_with_inductor("600Ω"))
+            .err()
+            .ok_or("wanted spice export to refuse 600Ω on L1")?;
+        if !err.contains("L1") || !err.contains("600Ω") {
+            return Err(format!("wanted L1 and 600Ω in the error, got: {err}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spice_export_accepts_inductor_10u_and_4_7_uh() -> Result<(), String> {
+        for value in ["10u", "4.7uH"] {
+            let text = spice_netlist(&vin_gnd_mid_with_inductor(value))?;
+            if !text.contains("L1") || !text.contains(".END") {
+                return Err(format!("incomplete netlist for inductor value {value}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sim_dc_solves_and_treats_l_as_short_after_ohm_style_rejection_at_export()
+    -> Result<(), String> {
+        use pcbcraft_sim::solve_dc;
+
+        let p = vin_gnd_mid_with_inductor("600R");
+        let err = spice_netlist(&p)
+            .err()
+            .ok_or("wanted spice export to refuse 600R on L1")?;
+        if !err.contains("L1") {
+            return Err(format!("wanted L1 in spice refusal, got: {err}"));
+        }
+        let built = build_schematic_netlist_for_dc(&p)?;
+        let mid = built
+            .node_by_net
+            .values()
+            .find(|n| n.name == "MID")
+            .ok_or("wanted MID node")?;
+        let solution = solve_dc(&built.net)?;
+        let volts = solution.node_volts[mid.index];
+        if (volts - 10.0).abs() > 1e-9 {
+            return Err(format!(
+                "wanted 10 V on MID with the inductor shorted at DC, got {volts}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spice_export_still_refuses_zero_inductance() -> Result<(), String> {
+        let err = spice_netlist(&zero_inductor_divider_project()?)
+            .err()
+            .unwrap_or_default();
+        if !err.contains("L1") || !err.contains("inductance") {
+            return Err(format!(
+                "wanted L1 and inductance in the zero-L spice refusal, got: {err}"
+            ));
+        }
+        Ok(())
+    }
+
+    fn stamped_inductor_on_one_net_project() -> Project {
+        use pcbcraft_doc::{ComponentField, Net, Pin};
+
+        let net = |id: u64, name: &str| Net {
+            id,
+            name: name.into(),
+            private: false,
+            current: Default::default(),
+            impedance_target: Default::default(),
+            impedance_tolerance_pct: Default::default(),
+            instance: Default::default(),
+            insulation: Default::default(),
+            length_tolerance: Default::default(),
+            line_structure: Default::default(),
+            reference_layers: Default::default(),
+            return_path_rule: Default::default(),
+            target_length: Default::default(),
+            temperature_rise: Default::default(),
+            working_voltage: Default::default(),
+            max_length: Default::default(),
+        };
+        let mut p = Project {
+            nets: vec![net(1, "GND"), net(2, "MID"), net(3, "VIN")],
+            ..Project::default()
+        };
+        let stamp = |model: &str| {
+            vec![ComponentField {
+                key: "sim.model".into(),
+                value: model.into(),
+            }]
+        };
+        p.components.push(Component {
+            id: 10,
+            reference: "V1".into(),
+            value: "10".into(),
+            kind: "resistor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(3),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(1),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: stamp("V"),
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p.components.push(Component {
+            id: 11,
+            reference: "L1".into(),
+            value: "1m".into(),
+            kind: "inductor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: stamp("L"),
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p
+    }
+
+    #[test]
+    fn an_inductor_with_both_pins_on_one_net_is_refused() -> Result<(), String> {
+        let err = build_schematic_netlist_for_dc(&stamped_inductor_on_one_net_project())
+            .err()
+            .unwrap_or_default();
+        if !err.contains("L1") || !err.contains("both ends on node") {
+            return Err(format!(
+                "wanted L1 named in a both-ends refusal, got: {err}"
+            ));
+        }
+        Ok(())
+    }
+
+    fn parallel_inductors_project() -> Project {
+        use pcbcraft_doc::{ComponentField, Net, Pin};
+
+        let net = |id: u64, name: &str| Net {
+            id,
+            name: name.into(),
+            private: false,
+            current: Default::default(),
+            impedance_target: Default::default(),
+            impedance_tolerance_pct: Default::default(),
+            instance: Default::default(),
+            insulation: Default::default(),
+            length_tolerance: Default::default(),
+            line_structure: Default::default(),
+            reference_layers: Default::default(),
+            return_path_rule: Default::default(),
+            target_length: Default::default(),
+            temperature_rise: Default::default(),
+            working_voltage: Default::default(),
+            max_length: Default::default(),
+        };
+        let mut p = Project {
+            nets: vec![net(1, "GND"), net(2, "MID"), net(3, "VIN")],
+            ..Project::default()
+        };
+        let two_pin =
+            |id: u64, reference: &str, value: &str, model: &str, kind: &str, a: u64, b: u64| {
+                Component {
+                    id,
+                    reference: reference.into(),
+                    value: value.into(),
+                    kind: kind.into(),
+                    position: pcbcraft_geom::Point::default(),
+                    rotation: 0.0,
+                    pins: vec![
+                        Pin {
+                            number: "1".into(),
+                            name: "1".into(),
+                            offset: pcbcraft_geom::Point::default(),
+                            net: Some(a),
+                            electrical_type: "passive".into(),
+                            direction: None,
+                            unit: 1,
+                            appearances: Default::default(),
+                        },
+                        Pin {
+                            number: "2".into(),
+                            name: "2".into(),
+                            offset: pcbcraft_geom::Point::default(),
+                            net: Some(b),
+                            electrical_type: "passive".into(),
+                            direction: None,
+                            unit: 1,
+                            appearances: Default::default(),
+                        },
+                    ],
+                    units: vec![],
+                    library_symbol: None,
+                    library_footprint: None,
+                    fields: vec![ComponentField {
+                        key: "sim.model".into(),
+                        value: model.into(),
+                    }],
+                    sheet: 0,
+                    compliance: Default::default(),
+                    include_in_bom: true,
+                    include_in_placement: true,
+                    instance: Default::default(),
+                    part: None,
+                    prototype: Default::default(),
+                    sourcing: Default::default(),
+                }
+            };
+        p.components
+            .push(two_pin(10, "V1", "10", "V", "resistor", 3, 1));
+        p.components
+            .push(two_pin(11, "R1", "1k", "R", "resistor", 3, 2));
+        p.components
+            .push(two_pin(12, "L1", "1m", "L", "inductor", 2, 1));
+        p.components
+            .push(two_pin(13, "L2", "1m", "L", "inductor", 2, 1));
+        p
+    }
+
+    #[test]
+    fn parallel_inductors_are_refused_as_a_loop() -> Result<(), String> {
+        let built = build_schematic_netlist_for_dc(&parallel_inductors_project())?;
+        let names: Vec<&str> = built.net.elements().iter().map(|e| e.name()).collect();
+        if names != ["V1", "R1", "L1", "L2"] {
+            return Err(format!("unexpected stamped elements: {names:?}"));
+        }
+        let err = solve_dc(&built.net)
+            .err()
+            .unwrap_or_else(|| "parallel inductors were solved".into());
+        if !err.contains("L1") || !err.contains("L2") || !err.contains("loop") {
+            return Err(format!(
+                "wanted L1 and L2 named in a loop refusal, got: {err}"
+            ));
         }
         Ok(())
     }

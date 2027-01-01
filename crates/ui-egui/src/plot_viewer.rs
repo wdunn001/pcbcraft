@@ -31,6 +31,8 @@ const APERTURE_LIST_MAX: f32 = 200.0;
 const APERTURE_LIST_MIN: f32 = 130.0;
 /// Minimum plot canvas height when a package is loaded.
 const CANVAS_MIN_HEIGHT: f32 = 180.0;
+/// Maximum plot canvas height in the stacked layout so apertures stay reachable.
+const CANVAS_STACK_MAX_HEIGHT: f32 = 280.0;
 /// Below this panel width the layer list, canvas and aperture list stack vertically.
 const LOADED_STACK_BELOW: f32 = 520.0;
 /// Maximum canvas width in the side-by-side loaded layout.
@@ -66,6 +68,11 @@ fn aperture_column_reserve_x(ui: &egui::Ui) -> f32 {
 /// Width for the path field from the space left on the load row.
 fn path_field_desired_width(available: f32) -> f32 {
     available.clamp(80.0, PATH_FIELD_MAX)
+}
+
+/// Canvas height in the stacked layout from space left after the layer list.
+fn stacked_canvas_height(available: f32) -> f32 {
+    available.clamp(CANVAS_MIN_HEIGHT, CANVAS_STACK_MAX_HEIGHT)
 }
 
 /// Camera for the plot canvas: a world centre in millimetres and a zoom.
@@ -396,21 +403,25 @@ pub fn ui(
 
     let panel_w = ui.available_width();
     let stack = panel_w < LOADED_STACK_BELOW;
-    let canvas_h = ui.available_height().max(CANVAS_MIN_HEIGHT);
-    let panel_rect = Rect::from_min_size(
-        ui.available_rect_before_wrap().min,
-        egui::vec2(panel_w, canvas_h),
-    );
-    ui.interact(panel_rect, plot_panel_id(), egui::Sense::hover());
     if stack {
-        ui.vertical(|ui| {
+        let panel_min = ui.cursor().min;
+        let block = ui.vertical(|ui| {
             layers_column(ui, state, &package, catalog, theme.muted);
             ui.separator();
+            let canvas_h = stacked_canvas_height(ui.available_height());
             canvas_block(ui, state, &package, &theme, panel_w, canvas_h);
             ui.separator();
             apertures_column(ui, state, &package, catalog, theme.muted);
         });
+        let panel_rect = Rect::from_min_max(panel_min, block.response.rect.max);
+        ui.interact(panel_rect, plot_panel_id(), egui::Sense::hover());
     } else {
+        let canvas_h = ui.available_height().max(CANVAS_MIN_HEIGHT);
+        let panel_rect = Rect::from_min_size(
+            ui.available_rect_before_wrap().min,
+            egui::vec2(panel_w, canvas_h),
+        );
+        ui.interact(panel_rect, plot_panel_id(), egui::Sense::hover());
         ui.horizontal_wrapped(|ui| {
             layers_column(ui, state, &package, catalog, theme.muted);
             ui.separator();
@@ -670,7 +681,9 @@ fn paint_canvas(
 
 #[cfg(test)]
 mod tests {
-    use super::path_field_desired_width;
+    use super::{
+        CANVAS_MIN_HEIGHT, CANVAS_STACK_MAX_HEIGHT, path_field_desired_width, stacked_canvas_height,
+    };
 
     #[test]
     fn the_path_field_width_stays_capped_at_two_hundred_twenty_points() {
@@ -678,6 +691,18 @@ mod tests {
         assert_eq!(path_field_desired_width(220.0), 220.0);
         assert_eq!(path_field_desired_width(150.0), 150.0);
         assert_eq!(path_field_desired_width(40.0), 80.0);
+    }
+
+    #[test]
+    fn stacked_layout_canvas_respects_one_eighty_point_minimum() {
+        assert_eq!(stacked_canvas_height(50.0), CANVAS_MIN_HEIGHT);
+        assert_eq!(stacked_canvas_height(180.0), CANVAS_MIN_HEIGHT);
+    }
+
+    #[test]
+    fn stacked_layout_canvas_caps_at_two_eighty_points() {
+        assert_eq!(stacked_canvas_height(400.0), CANVAS_STACK_MAX_HEIGHT);
+        assert_eq!(stacked_canvas_height(1200.0), CANVAS_STACK_MAX_HEIGHT);
     }
 }
 

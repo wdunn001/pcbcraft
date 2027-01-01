@@ -100,6 +100,13 @@ fn sheet_capture_flags(args: &[String]) -> (bool, Option<String>) {
     (open_bottom, page)
 }
 
+/// The `pcbcraft-cli` beside this program: the command AI assistants are given.
+fn command_line_tool() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let exe = exe.canonicalize().unwrap_or(exe);
+    exe.with_file_name(format!("pcbcraft-cli{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// Parses the arguments, starts the control bridge when asked and runs the window.
 fn main() -> eframe::Result {
     system_language::apply_display_language_hint();
@@ -119,6 +126,23 @@ fn main() -> eframe::Result {
     // A word that follows a flag is that flag's value, never the file.
     // Walking the list in order is what tells the two apart.
     let project = |key: &str| option(key).or_else(|| first_bare_word(&args));
+    #[cfg(feature = "shots")]
+    if args.iter().any(|a| a == "--shot-run") {
+        let repo = match std::env::current_dir() {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("shot-run: {err}");
+                std::process::exit(1);
+            }
+        };
+        let out = option("--out").map(std::path::PathBuf::from);
+        let window = args.iter().any(|a| a == "--window");
+        if let Err(err) = pcbcraft_ui_egui::shots::run_cli(&repo, out, window) {
+            eprintln!("shot-run: {err}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "PCBCraft — one-window Rust EDA\n\n--sample | --project FILE\n--control 127.0.0.1:7991\n--size WxH\n--tab files|schematic|pcb|analyze|rules|settings|libraries|project-library|symbol-editor|footprint-editor|3d\n--light\n--capture /absolute/path.png\n--select REFERENCE\n--search WORDS\n--place-first-online\n--left library|layers\n--context-menu\n--show file-export|export-dialog|export-documentation-package|export-flavour|settings-board|settings-rules|settings-classes|settings-electrical|settings-machines|settings-title\n--menu tree-layer|tree-part|tree-net|library-card|finding|page-tab\n--sheet | --sheet PAGE\n--target silk|edge\n--add-tool part|label|power|port|noconnect|pad|via|hole\n--view3d top|front|side|bottom\n--assistant run|run-done|run-open|review|applied|next\n--presence-roster id:Name,id:Name"
@@ -275,7 +299,12 @@ fn main() -> eframe::Result {
                     }))
                     .with_cloud_service(cloud, share);
             }
-            Ok(Box::new(app.with_host(host::host())))
+            let homes = pcbcraft_engine::user_config::ClientHomes::from_environment();
+            Ok(Box::new(
+                app.with_host(host::host())
+                    .with_agent_access()
+                    .with_ai_apps(homes, &command_line_tool(), !cfg!(debug_assertions)),
+            ))
         }),
     )
 }
