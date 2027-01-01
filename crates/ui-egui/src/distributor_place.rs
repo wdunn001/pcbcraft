@@ -269,7 +269,8 @@ impl Draft {
     }
 
     /// Offer a part made from the datasheet, picked for both the symbol and the footprint.
-    fn use_drafted(&mut self, made: DraftedPart) {
+    fn use_drafted(&mut self, mut made: DraftedPart) {
+        made.reconcile_record_height();
         self.circuit = Offer::new(made.part.circuit.as_ref());
         self.drafted = Some(made);
         self.symbol = SymbolPick::Drafted;
@@ -570,6 +571,7 @@ impl App {
         at: Point,
         sheet: Option<Id>,
     ) {
+        self.clear_part_service_pick();
         let mut draft = Box::new(Draft::new(part, target, at, sheet));
         draft.project_found = found_in(
             &draft.wanted,
@@ -873,6 +875,9 @@ impl App {
             Outcome::Cancel => keep = false,
             Outcome::Open => {}
         }
+        if !keep {
+            self.clear_part_service_pick();
+        }
         if keep {
             match (pressed, &own) {
                 (Row::Make, _) => self.part_draft_open(ctx, &draft.part),
@@ -1163,7 +1168,13 @@ impl App {
             &draft.part.sku,
             &draft.part.product_url,
         );
-        crate::part_service_ui::links(ui, &draft.part.mpn, muted, catalogue.as_deref());
+        crate::part_service_ui::links(
+            ui,
+            &draft.part.mpn,
+            muted,
+            &mut self.dock.part_service_pick,
+            catalogue.as_deref(),
+        );
         let mut find = false;
         ui.horizontal(|ui| {
             let field = ui

@@ -8,7 +8,7 @@
 //! # Dependencies
 //! - `crates/doc/src/lib.rs` `place_local`
 //! - `crates/io/src/board_import.rs`
-//! - `crates/geom/src/view.rs` `board_view_screen`
+//! - `crates/geom/src/view.rs` `board_view_screen` and `HANDEDNESS_LAYOUT_*`
 //! - `crates/ui-egui/src/lib.rs` [`Camera::screen`] (y up, no mirror or quarter turns)
 //! - `crates/ui-egui/src/e2e/view_side.rs` keeps that mapping tied to the canvas camera.
 use gerber_parser::gerber_types::{Command, DCode, FunctionCode, Operation};
@@ -85,9 +85,9 @@ fn near(a: Point, b: Point) -> bool {
 fn layout_screen(world: Point) -> Point {
     pcbcraft_geom::view::board_view_screen(
         world,
-        Point::new(28.0, 12.0),
-        10.0,
-        Point::new(200.0, 150.0),
+        pcbcraft_geom::view::HANDEDNESS_LAYOUT_CENTER,
+        pcbcraft_geom::view::HANDEDNESS_LAYOUT_ZOOM,
+        pcbcraft_geom::view::HANDEDNESS_LAYOUT_RECT_CENTER,
     )
 }
 

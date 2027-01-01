@@ -18,8 +18,12 @@
 //!
 //! # Do not
 //! - Log a key or a request header, or follow a redirect to another host with the key.
-use pcbcraft_assistant::{Done, HttpRequest, HttpResponse, KeptIn, Key, ModelKeyStore, Transport};
+use pcbcraft_assistant::{
+    Done, HttpRequest, HttpResponse, KeptIn, Key, ModelKeyStore, Transport, USER_CANCELLED,
+};
 use pcbcraft_library::credentials::{CredentialError, KeyStore};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
@@ -122,7 +126,46 @@ impl Transport for BrowserTransport {
     }
 }
 
+/// Ends [`watch_cancel`] when the fetch finishes, whether or not Stop was pressed.
+struct CancelWatchStop(Arc<AtomicBool>);
+
+impl Drop for CancelWatchStop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn watch_cancel(
+    watch: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
+    controller: web_sys::AbortController,
+) {
+    wasm_bindgen_futures::spawn_local(async move {
+        loop {
+            if finished.load(Ordering::Relaxed) {
+                return;
+            }
+            if watch.load(Ordering::Relaxed) {
+                controller.abort();
+                return;
+            }
+            let promise = js_sys::Promise::new(&mut |resolve, _| {
+                let Some(window) = web_sys::window() else {
+                    return;
+                };
+                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 10);
+            });
+            if JsFuture::from(promise).await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
 async fn fetch(request: HttpRequest) -> Result<HttpResponse, String> {
+    if request.user_cancelled() {
+        return Err(USER_CANCELLED.into());
+    }
     let failed = |_: JsValue| "The request could not be sent from this page.".to_string();
     let window = web_sys::window().ok_or("The browser window is not available.")?;
     let headers = web_sys::Headers::new().map_err(failed)?;
@@ -146,19 +189,39 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, String> {
     if let Some(body) = &request.body {
         init.set_body(&js_sys::Uint8Array::from(body.as_slice()));
     }
+    let controller = web_sys::AbortController::new().map_err(failed)?;
+    let signal = controller.signal();
+    init.set_signal(Some(&signal));
+    let watch_finished = Arc::new(AtomicBool::new(false));
+    let _watch_stop = CancelWatchStop(watch_finished.clone());
+    if let Some(watch) = request.cancel.clone() {
+        watch_cancel(watch, watch_finished, controller);
+    }
+    let body_err = |_: JsValue| -> String {
+        if request.user_cancelled() || signal.aborted() {
+            USER_CANCELLED.into()
+        } else {
+            "The request could not be sent from this page.".into()
+        }
+    };
     let reply = JsFuture::from(window.fetch_with_str_and_init(&request.url, &init))
         .await
         .map_err(|_| {
-            if window.navigator().on_line() {
+            if request.user_cancelled() || signal.aborted() {
+                USER_CANCELLED.into()
+            } else if window.navigator().on_line() {
                 "The model server did not answer. It may refuse requests from web pages, or the address is wrong.".to_string()
             } else {
                 "The browser has no connection.".to_string()
             }
         })?;
-    let response: web_sys::Response = reply.dyn_into().map_err(failed)?;
+    let response: web_sys::Response = reply.dyn_into().map_err(body_err)?;
     let status = response.status();
-    let buffer = response.array_buffer().map_err(failed)?;
-    let buffer = JsFuture::from(buffer).await.map_err(failed)?;
+    let buffer = response.array_buffer().map_err(body_err)?;
+    let buffer = JsFuture::from(buffer).await.map_err(body_err)?;
+    if request.user_cancelled() {
+        return Err(USER_CANCELLED.into());
+    }
     let body = js_sys::Uint8Array::new(&buffer).to_vec();
     if body.len() > MAX_REPLY {
         return Err("The reply is larger than the limit.".into());

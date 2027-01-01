@@ -1,8 +1,8 @@
-//! Via inner-layer connectivity for unused pad removal (issue #2036, #3325).
+//! Via inner-layer connectivity for unused pad removal (issue #2036, #3325, #3372).
 use std::path::PathBuf;
 
 use pcbcraft_doc::fill::plated_item_connected_on_layer;
-use pcbcraft_doc::{CopperZone, Layer, Net, Project, Track, Via};
+use pcbcraft_doc::{CopperZone, Layer, Net, Project, Track, Via, ZoneConnect, ZonePour};
 use pcbcraft_geom::Point;
 
 fn fill_rs_source() -> Result<String, String> {
@@ -162,6 +162,178 @@ fn via_plated_connectivity_unchanged_after_cleanup() -> Result<(), String> {
     assert!(
         plated_item_connected_on_layer(&project, 1, position, diameter / 2.0, Layer::Front,),
         "same-net copper on the layer should still tie the via pad"
+    );
+    Ok(())
+}
+
+fn poured_zone_with_square_cutout() -> CopperZone {
+    CopperZone {
+        id: 3,
+        net: 1,
+        layer: Layer::Front,
+        outline: vec![
+            Point::new(0.0, 0.0),
+            Point::new(20.0, 0.0),
+            Point::new(20.0, 20.0),
+            Point::new(0.0, 20.0),
+            Point::new(0.0, 0.0),
+        ],
+        cutouts: vec![vec![
+            Point::new(8.0, 8.0),
+            Point::new(12.0, 8.0),
+            Point::new(12.0, 12.0),
+            Point::new(8.0, 12.0),
+            Point::new(8.0, 8.0),
+        ]],
+        filled: true,
+        kind: None,
+        pour: None,
+        preserved: Default::default(),
+    }
+}
+
+fn bulge_arc_track(project: &mut Project) {
+    project.board.tracks.push(Track {
+        id: 2,
+        net: 1,
+        start: Point::new(10.0, 0.0),
+        end: Point::new(14.0, 0.0),
+        width: 0.4,
+        layer: Layer::Front,
+        arc: Some(Point::new(12.0, 2.0)),
+        preserved: Default::default(),
+    });
+}
+
+#[test]
+fn disc_fully_inside_zone_cutout_is_not_connected() -> Result<(), String> {
+    let mut project = net_one();
+    project.board.zones.push(poured_zone_with_square_cutout());
+    let at = Point::new(10.0, 10.0);
+    let contact_radius = 0.5;
+    let cutout = &project.board.zones[0].cutouts[0];
+    assert!(
+        pcbcraft_geom::point_in_polygon(at, cutout),
+        "fixture: disc centre stays inside the cutout"
+    );
+    assert!(
+        !plated_item_connected_on_layer(&project, 1, at, contact_radius, Layer::Front,),
+        "copper wholly inside a cutout should not tie to the zone fill"
+    );
+    Ok(())
+}
+
+#[test]
+fn disc_crossing_cutout_edge_into_zone_copper_is_connected() -> Result<(), String> {
+    let mut project = net_one();
+    project.board.zones.push(poured_zone_with_square_cutout());
+    let at = Point::new(11.5, 10.0);
+    let contact_radius = 0.6;
+    assert!(
+        pcbcraft_geom::point_in_polygon(at, &project.board.zones[0].cutouts[0]),
+        "fixture: disc centre stays inside the cutout"
+    );
+    assert!(
+        at.x + contact_radius > 12.0,
+        "fixture: part of the disc must sit in poured zone copper"
+    );
+    assert!(
+        plated_item_connected_on_layer(&project, 1, at, contact_radius, Layer::Front,),
+        "zone copper crossing into the disc should count as connected"
+    );
+    Ok(())
+}
+
+#[test]
+fn disc_on_zone_with_via_connect_none_is_not_connected() -> Result<(), String> {
+    let mut project = net_one();
+    let mut zone = poured_zone_with_square_cutout();
+    zone.outline = vec![
+        Point::new(9.0, 9.0),
+        Point::new(11.0, 9.0),
+        Point::new(11.0, 11.0),
+        Point::new(9.0, 11.0),
+        Point::new(9.0, 9.0),
+    ];
+    zone.cutouts.clear();
+    zone.pour = Some(ZonePour {
+        via_connect: ZoneConnect::None,
+        ..ZonePour::default()
+    });
+    project.board.zones.push(zone);
+    let at = Point::new(10.0, 10.0);
+    let contact_radius = 0.8;
+    assert!(
+        !plated_item_connected_on_layer(&project, 1, at, contact_radius, Layer::Front,),
+        "zone copper with via connect none should not tie the plated via pad"
+    );
+    Ok(())
+}
+
+#[test]
+fn point_past_arc_endpoint_within_reach_is_connected() -> Result<(), String> {
+    let mut project = net_one();
+    bulge_arc_track(&mut project);
+    let track = &project.board.tracks[0];
+    let arc = track
+        .curve()
+        .ok_or_else(|| "fixture: bulge track must define an arc".to_string())?;
+    let contact_radius = 0.4;
+    let endpoint_reach = contact_radius + 0.01 + track.width / 2.0;
+    let at = Point::new(10.0, -0.5);
+    let probe_angle = (at.y - arc.center.y).atan2(at.x - arc.center.x);
+    let wrap = |a: f64| {
+        let mut a = a % (2.0 * std::f64::consts::PI);
+        if a < 0.0 {
+            a += 2.0 * std::f64::consts::PI;
+        }
+        a
+    };
+    let span = wrap(arc.start_angle + arc.sweep - arc.start_angle);
+    let on = wrap(probe_angle - arc.start_angle);
+    let on_arc = if arc.sweep >= 0.0 {
+        on <= span + 1e-9
+    } else {
+        on >= span - 1e-9
+    };
+    assert!(
+        !on_arc,
+        "fixture: probe angle sits outside the arc sweep, so endpoint reach must apply"
+    );
+    assert!(
+        at.distance(track.start) <= endpoint_reach,
+        "fixture: probe stays within straight endpoint reach"
+    );
+    assert!(
+        plated_item_connected_on_layer(&project, 1, at, contact_radius, Layer::Front,),
+        "copper within endpoint reach should tie the plated via pad on this layer"
+    );
+    Ok(())
+}
+
+#[test]
+fn point_on_arc_circle_beyond_endpoints_is_not_connected() -> Result<(), String> {
+    let mut project = net_one();
+    bulge_arc_track(&mut project);
+    let track = &project.board.tracks[0];
+    let arc = track
+        .curve()
+        .ok_or_else(|| "fixture: bulge track must define an arc".to_string())?;
+    let contact_radius = 0.4;
+    let endpoint_reach = contact_radius + 0.01 + track.width / 2.0;
+    let angle = arc.start_angle + arc.sweep * 0.5 + std::f64::consts::PI;
+    let at = Point::new(
+        arc.center.x + arc.radius * angle.cos(),
+        arc.center.y + arc.radius * angle.sin(),
+    );
+    assert!(
+        at.distance(arc.point_at(0.0)) > endpoint_reach
+            && at.distance(arc.point_at(1.0)) > endpoint_reach,
+        "fixture: probe sits on the circle but outside endpoint reach"
+    );
+    assert!(
+        !plated_item_connected_on_layer(&project, 1, at, contact_radius, Layer::Front,),
+        "copper on the circle beyond the arc span should not tie the via pad"
     );
     Ok(())
 }

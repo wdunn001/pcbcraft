@@ -25,7 +25,7 @@ use pcbcraft_io::{
     interface_profile_content_hash, interface_profile_from_toml, interface_profile_to_toml,
 };
 use pcbcraft_rules::profile_leg_matches_net;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1581,4 +1581,210 @@ fn parse_layer(name: &str) -> Result<pcbcraft_doc::Layer, String> {
         "B.Cu" => Ok(pcbcraft_doc::Layer::Back),
         other => Err(format!("unsupported layer {other}")),
     }
+}
+
+/// Fields an approval line leaves out because its label or the header line names them.
+const APPROVAL_LABEL_FIELDS: &[&str] = &["id", "name", "profile", "a", "b"];
+
+fn approval_net_name(p: &Project, id: Id) -> String {
+    p.nets
+        .iter()
+        .find(|n| n.id == id)
+        .map(|n| n.name.clone())
+        .unwrap_or_else(|| format!("net {id}"))
+}
+
+fn approval_profiles_in_use(p: &Project) -> String {
+    let board = &p.board;
+    let ids: BTreeSet<&str> = p
+        .net_classes
+        .iter()
+        .map(|c| &c.profile)
+        .chain(board.diff_pairs.iter().map(|d| &d.profile))
+        .chain(board.pair_rules.iter().map(|r| &r.profile))
+        .chain(board.rule_areas.iter().map(|a| &a.profile))
+        .filter_map(|profile| profile.as_deref())
+        .collect();
+    if ids.is_empty() {
+        "none".into()
+    } else {
+        ids.into_iter().collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// One stored field as approval text, with its unit and with nets by name.
+fn approval_value(p: &Project, key: &str, value: Option<&Value>) -> String {
+    let value = value.filter(|v| !v.is_null());
+    if key == "nets" {
+        let mut names: Vec<String> = value
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .map(|id| approval_net_name(p, id))
+            .collect();
+        if names.is_empty() {
+            return "none".into();
+        }
+        names.sort();
+        return names.join(", ");
+    }
+    // A false flag may be left out of the stored object.
+    if matches!(key, "fast" | "equal_vias") {
+        return value.and_then(Value::as_bool).unwrap_or(false).to_string();
+    }
+    let Some(value) = value else {
+        return "not set".into();
+    };
+    if key == "region" {
+        let side = |k: &str| value.get(k).and_then(Value::as_f64).unwrap_or_default();
+        return format!(
+            "{} x {} mm at {}, {}",
+            side("width"),
+            side("height"),
+            side("x"),
+            side("y")
+        );
+    }
+    if matches!(key, "net" | "net_p" | "net_n")
+        && let Some(id) = value.as_u64()
+    {
+        return approval_net_name(p, id);
+    }
+    if let Some(number) = value.as_f64() {
+        return match key {
+            "clearance" | "width" | "min_width" | "max_width" | "target_length"
+            | "length_tolerance" | "max_stub" | "gap" => format!("{number} mm"),
+            "target_impedance" => format!("{number} ohm"),
+            "skew_limit_ps" => format!("{number} ps"),
+            // Stored as a fraction; rounded so that 0.07 does not read 7.000000000000001%.
+            "impedance_tolerance" => format!("{}%", (number * 1e8).round() / 1e6),
+            _ => number.to_string(),
+        };
+    }
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_string)
+}
+
+fn approval_fields<T: Serialize>(object: Option<&T>) -> serde_json::Map<String, Value> {
+    match object.and_then(|o| serde_json::to_value(o).ok()) {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// One line for every field of `new` that reads differently in `old`, cleared fields included.
+fn approval_object_lines<T: Serialize>(
+    p: &Project,
+    label: &str,
+    old: Option<&T>,
+    new: &T,
+    out: &mut Vec<String>,
+) {
+    let old = approval_fields(old);
+    let new = approval_fields(Some(new));
+    let keys: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+    for key in keys {
+        if APPROVAL_LABEL_FIELDS.contains(&key.as_str()) {
+            continue;
+        }
+        let was = approval_value(p, key, old.get(key));
+        let now = approval_value(p, key, new.get(key));
+        if was != now {
+            out.push(format!("{label} {key}: {was} -> {now}"));
+        }
+    }
+}
+
+/// Lines for profile copies the apply writes into the project library.
+fn approval_profile_copy_lines(
+    before: &Project,
+    after: &Project,
+    config: &UserConfig,
+    out: &mut Vec<String>,
+) {
+    let limits = |doc: Option<&InterfaceProfileDocument>| {
+        doc.and_then(|d| d.bus.as_ref())
+            .and_then(|bus| bus.limits.clone())
+            .unwrap_or_default()
+    };
+    for entry in &after.library.interface_profiles {
+        let stored = before
+            .library
+            .interface_profiles
+            .iter()
+            .find(|e| e.id == entry.id);
+        if stored == Some(entry) {
+            continue;
+        }
+        let old = profile_toml_for_project(before, config, &entry.id)
+            .and_then(|text| interface_profile_from_toml(&text))
+            .ok();
+        let new = interface_profile_from_toml(&entry.toml).ok();
+        approval_object_lines(
+            after,
+            &format!("profile {} bus", entry.id),
+            Some(&limits(old.as_ref())),
+            &limits(new.as_ref()),
+            out,
+        );
+        let change = if stored.is_some() {
+            "saved -> updated"
+        } else {
+            "none -> saved"
+        };
+        out.push(format!("profile {} project copy: {change}", entry.id));
+    }
+}
+
+/// Plain lines comparing the design before and after `rules.profile_apply`.
+///
+/// # Rules
+/// - `after` is the result of applying the command to a copy of `before`, so the
+///   lines show what is written, requested limits included.
+/// - Objects are matched by id, net pair rules by their two nets.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+pub fn profile_apply_approval_lines(
+    before: &Project,
+    after: &Project,
+    config: &UserConfig,
+) -> Vec<String> {
+    let mut out = vec![format!(
+        "interface profile: {} -> {}",
+        approval_profiles_in_use(before),
+        approval_profiles_in_use(after)
+    )];
+    for class in &after.net_classes {
+        let old = before.net_classes.iter().find(|c| c.id == class.id);
+        let label = format!("class {}", class.name);
+        approval_object_lines(after, &label, old, class, &mut out);
+    }
+    for pair in &after.board.diff_pairs {
+        let old = before.board.diff_pairs.iter().find(|d| d.id == pair.id);
+        let label = format!("pair {}", pair.name);
+        approval_object_lines(after, &label, old, pair, &mut out);
+    }
+    for rule in &after.board.pair_rules {
+        let old = before
+            .board
+            .pair_rules
+            .iter()
+            .find(|r| (r.a, r.b) == (rule.a, rule.b));
+        let label = format!(
+            "nets {} / {}",
+            approval_net_name(after, rule.a),
+            approval_net_name(after, rule.b)
+        );
+        approval_object_lines(after, &label, old, rule, &mut out);
+    }
+    for area in &after.board.rule_areas {
+        let old = before.board.rule_areas.iter().find(|a| a.id == area.id);
+        let label = format!("area {}", area.name.as_deref().unwrap_or("(unnamed)"));
+        approval_object_lines(after, &label, old, area, &mut out);
+    }
+    approval_profile_copy_lines(before, after, config, &mut out);
+    out
 }

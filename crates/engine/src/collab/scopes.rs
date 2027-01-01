@@ -287,6 +287,7 @@ fn always_board(command: &str) -> bool {
                 | "component.add"
                 | "component.place_library"
                 | "part.place"
+                | "library.builtin.place"
                 | "net.create"
                 | "netlist.import"
                 | "netlist.import_session"

@@ -120,6 +120,39 @@ fn a_newcomer_opens_the_distributor_dialog_for_an_lcsc_part() -> Result<(), Stri
 }
 
 #[test]
+fn a_newcomer_opening_the_lcsc_product_page_replaces_an_earlier_service_pick() -> Result<(), String>
+{
+    let (ctx, mut app) = app_with_lcsc()?;
+    open_lcsc_placing_dialog(&ctx, &mut app)?;
+    let _tall = TallScope::enter();
+    for link in ["SnapMagic", "LCSC product page"] {
+        let at = leftmost_painted_text_center_in_dialog(&ctx, &mut app, link, "distributor-place")?
+            .ok_or_else(|| format!("the {link} link is in the placing dialog"))?;
+        tap_at(&ctx, &mut app, at)?;
+    }
+    let zip = pcbcraft_io::zip_entries(&[
+        ("ZIP_U.kicad_sym".into(), SYMBOL.as_bytes().to_vec()),
+        ("ZIP_FP.kicad_mod".into(), FOOTPRINT.as_bytes().to_vec()),
+    ])?;
+    assert!(
+        app.import_part_archive("hand.zip", &zip, None),
+        "{}",
+        app.message
+    );
+    let notice = app
+        .project
+        .library
+        .notices
+        .first()
+        .ok_or("import records a source notice")?;
+    assert!(
+        notice.contains("0402WGF5101TCE: downloaded by hand from LCSC"),
+        "the notice names the site opened last and the part: {notice}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_importing_while_placing_an_lcsc_part_does_not_name_lcsc_in_the_notice()
 -> Result<(), String> {
     let (ctx, mut app) = app_with_lcsc()?;

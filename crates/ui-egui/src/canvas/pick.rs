@@ -36,7 +36,7 @@ impl App {
                 && local.y <= hi.y + margin
         };
         let inside_box = |origin: Point, rotation: f64, points: &[Point]| {
-            let local = Point::new(pos.x - origin.x, pos.y - origin.y).rotate(rotation);
+            let local = Point::new(pos.x - origin.x, pos.y - origin.y).rotate(-rotation);
             inside_local(local, points)
         };
         let mut found: Vec<Id> = board
@@ -433,7 +433,18 @@ fn graphic_under(g: &pcbcraft_doc::Graphic, pos: Point, zoom: f32) -> bool {
             return false;
         };
         let width = g.width * 0.6 * g.text.chars().count().max(1) as f64;
-        return (at.x - 0.5..=at.x + width).contains(&pos.x) && (pos.y - at.y).abs() <= g.width;
+        // Undo the turn, then measure down from the anchor: the words hang below
+        // it on both canvases, but world y runs up on the board and down on a sheet.
+        let local = Point::new(pos.x - at.x, pos.y - at.y).rotate(-g.rotation);
+        let down = if g.layer == "board" {
+            -local.y
+        } else {
+            local.y
+        };
+        // A line of letters is painted a little taller than its text size.
+        let slack = g.width * 0.25;
+        return (-slack..=width + slack).contains(&local.x)
+            && (-slack..=g.width + slack).contains(&down);
     };
     if g.shape != "line" && g.shape != "arc" {
         outline.extend(outline.first().copied());

@@ -76,6 +76,7 @@ pub mod schlib;
 pub mod server_sources;
 mod sexpr;
 pub mod shared_parts;
+pub mod snapmagic;
 pub mod source_errors;
 pub mod source_hosts;
 pub mod source_log;
