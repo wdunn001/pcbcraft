@@ -8,7 +8,8 @@
 //! # Rules
 //! - Loopback only. Every request carries the token made for this launch.
 //! - The file is written after the listener runs and removed when [`LiveServer`] is dropped.
-//! - Tools in [`WINDOW_TOOLS`] change what the window shows, so the window answers them.
+//! - Tools in [`WINDOW_TOOLS`] change what the window shows, so the window answers them, as it
+//!   does `screenshot` with view `window`.
 //!
 //! # Dependencies
 //! - crates/mcp/src/gated_bridge.rs (`same_secret`, `strip_token`)
@@ -21,7 +22,7 @@ use crate::gated_bridge::{UNAUTHORIZED, same_secret, strip_token};
 use crate::{
     DocumentHub, SharedSession, ToolSet, error_result, forward, forward_within, handle_rpc,
 };
-use crate::{read_message, rpc_error, serve_with};
+use crate::{read_message, repeated_key_reply, rpc_error, serve_with};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -118,7 +119,7 @@ impl LiveServer {
     /// Open the channel for the design in `session` and write its connection file in `folder`.
     ///
     /// # Rules
-    /// - `window` receives the calls named in [`WINDOW_TOOLS`]; `wake` runs after a call reaches
+    /// - `window` receives the calls the window answers itself; `wake` runs after a call reaches
     ///   the window or edits the design, so the window can draw it.
     /// - Files left by a window that crashed are removed, off the calling thread.
     ///
@@ -228,7 +229,7 @@ fn answer_one(mut stream: &TcpStream, channel: &Channel) -> Result<(), String> {
         return Ok(());
     };
     let reply = match serde_json::from_str::<Value>(&line) {
-        Ok(request) => channel.handle(request),
+        Ok(request) => channel.handle(&line, request),
         Err(_) => Some(rpc_error(Value::Null, -32700, "parse error")),
     };
     if let Some(reply) = reply {
@@ -242,7 +243,8 @@ fn answer_one(mut stream: &TcpStream, channel: &Channel) -> Result<(), String> {
 }
 
 impl Channel {
-    fn handle(&self, request: Value) -> Option<Value> {
+    /// Answer `request`, which was parsed from `line`.
+    fn handle(&self, line: &str, request: Value) -> Option<Value> {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let (token, request) = strip_token(request);
         if !token.is_some_and(|t| same_secret(&t, &self.token)) {
@@ -252,14 +254,15 @@ impl Channel {
         if self.stop.load(Ordering::SeqCst) {
             return Some(rpc_error(id, -32603, "the window stopped accepting agents"));
         }
+        if let Some(refused) = repeated_key_reply(line, &request) {
+            return Some(refused);
+        }
         let call = request.get("method").and_then(Value::as_str) == Some("tools/call");
         let name = request.pointer("/params/name").and_then(Value::as_str);
+        let args = request.pointer("/params/arguments");
         let reply = match name {
-            Some(name) if call && WINDOW_TOOLS.contains(&name) => {
-                let args = request
-                    .pointer("/params/arguments")
-                    .cloned()
-                    .unwrap_or_else(|| json!({}));
+            Some(name) if call && for_window(name, args) => {
+                let args = args.cloned().unwrap_or_else(|| json!({}));
                 let result = self.ask_window(name, args);
                 Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
             }
@@ -299,6 +302,12 @@ impl Channel {
             error_result("the PCBCraft window took the call up but did not finish in time, so inspect the design before sending it again".into())
         })
     }
+}
+
+/// Whether the window answers this call itself: [`WINDOW_TOOLS`], and a picture of the window.
+fn for_window(name: &str, args: Option<&Value>) -> bool {
+    let view = args.and_then(|a| a.get("view")).and_then(Value::as_str);
+    WINDOW_TOOLS.contains(&name) || (name == "screenshot" && view == Some("window"))
 }
 
 /// Where a window listens and the token it wants.

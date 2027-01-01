@@ -12,6 +12,7 @@
 pub mod binary_library;
 pub mod cad;
 pub mod cad_cache;
+pub mod circuit;
 pub mod component_kind;
 pub mod compound;
 pub mod connector_config;
@@ -56,6 +57,7 @@ pub mod part_archive;
 pub mod part_draft;
 pub mod part_import;
 pub mod part_match;
+pub mod part_model;
 mod part_record_validation;
 pub mod part_search;
 pub mod part_services;
@@ -70,6 +72,7 @@ pub mod pin_pad_map;
 pub mod rate_limit;
 mod reader;
 pub mod schlib;
+pub mod server_sources;
 mod sexpr;
 pub mod shared_parts;
 pub mod source_errors;
@@ -118,8 +121,9 @@ pub mod vendor_fields;
 pub use builtin_part::{
     BuiltinPartListing, CitedHole, CitedPad, GeneratedBuiltinPart, LandBasis, LandPattern,
     LandStyle, PackagePin, PackageVariant, PartFile, builtin_ids, builtin_part_pin_pad_valid,
-    catalog_listings, generate_builtin_part, library_listings, listing_for, load_builtin,
-    parse_part_file, validate_part_file,
+    catalog_listings, generate_builtin_catalog_part, generate_builtin_from_listing,
+    generate_builtin_part, library_listings, listing_for, load_builtin, parse_part_file,
+    validate_part_file,
 };
 pub use connector_parametric::{
     ConnectorParametricSpec, PARAMETRIC_MODEL_PATH, body_fits_courtyard, housing_length_mm,
@@ -1096,7 +1100,7 @@ pub use led_tvs_generator::{
 pub use passive_generator::{GeneratedPassive, generate_passive};
 pub use polarized_capacitor_generator::{
     ELECTROLYTIC_PITCHES, GeneratedPolarCap, POLAR_CAP_PINOUTS, PolarCapKind, PolarCapPinout,
-    TANTALUM_CASES, generate_electrolytic, generate_tantalum,
+    TANTALUM_CASES, electrolytic_land_dims, generate_electrolytic, generate_tantalum,
 };
 pub use resistor_network_generator::{
     GeneratedResistorNetwork, NetworkPinoutChoice, NetworkRatings, generate_bussed_network,
@@ -1112,5 +1116,6 @@ pub use test_point_generator::{
 };
 pub use timing_generator::{
     CRYSTAL_PINOUTS, CrystalPinout, GeneratedTimingPart, OSCILLATOR_PINOUTS, OscillatorPinout,
-    TimingKind, TimingPackage, frequencies_for_decade, generate_timing_part, pad_role_lines,
+    TIMING_FREQUENCY_MAX_HZ, TIMING_FREQUENCY_MIN_HZ, TimingKind, TimingPackage,
+    frequencies_for_decade, generate_timing_part, pad_role_lines,
 };

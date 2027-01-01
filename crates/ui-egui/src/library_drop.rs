@@ -10,7 +10,7 @@
 //! - The typed licence note travels with the import as one undoable step.
 //!
 //! Dependencies: `crates/engine/src/authoring.rs`
-//! (`library.import_symbol_file`, `library.import_footprint_file`).
+//! (`library.import_symbol_file`, `library.import_footprint_file`, `library.import_part_model`).
 use super::*;
 use base64::Engine as _;
 use std::sync::{Arc, Mutex};
@@ -31,11 +31,20 @@ pub(crate) struct DropState {
 /// Endings of the binary library files, in lower case.
 const BINARY_SYMBOLS: &str = ".schlib";
 const BINARY_FOOTPRINTS: &str = ".pcblib";
+const PART_MODEL: &str = ".xml";
+
+/// Endings the library import chooser offers.
+pub(crate) const PART_EXTENSIONS: &[&str] = &["kicad_sym", "kicad_mod", "schlib", "pcblib", "xml"];
 
 /// True when the file name is a binary symbol or footprint library.
 pub(crate) fn is_binary_library_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(BINARY_SYMBOLS) || lower.ends_with(BINARY_FOOTPRINTS)
+}
+
+/// True for imports that list what the file left out: binary libraries and PartModel files.
+pub(crate) fn is_noted_library_file(name: &str) -> bool {
+    is_binary_library_file(name) || name.to_ascii_lowercase().ends_with(PART_MODEL)
 }
 
 /// The import command for a file name, or `None` when it is no library file.
@@ -45,6 +54,8 @@ fn import_command(name: &str) -> Option<&'static str> {
         Some("library.import_symbol_file")
     } else if lower.ends_with(".kicad_mod") || lower.ends_with(BINARY_FOOTPRINTS) {
         Some("library.import_footprint_file")
+    } else if lower.ends_with(PART_MODEL) {
+        Some("library.import_part_model")
     } else if lower.ends_with(".zip") && !lower.ends_with(".pcbcraft.zip") {
         Some("library.import_part_archive")
     } else {
@@ -52,7 +63,7 @@ fn import_command(name: &str) -> Option<&'static str> {
     }
 }
 
-/// True when the file name is a symbol file, a footprint file, or a part archive to add to the library.
+/// True when the file name is a symbol file, a footprint file, a PartModel file, or a part archive.
 pub(crate) fn is_library_file(name: &str) -> bool {
     import_command(name).is_some()
 }
@@ -198,6 +209,7 @@ impl App {
         // An open Import window takes dropped files itself.
         if ctx.current_pass_index() == 0
             && !self.import_window_open()
+            && !self.assistant_drop_here(ctx)
             && self.library_drop_active(ctx)
         {
             let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -252,7 +264,7 @@ impl App {
             return;
         }
         let bytes = match bytes {
-            Ok(bytes) if is_binary_library_file(name) => {
+            Ok(bytes) if is_noted_library_file(name) => {
                 self.import_binary_library(name, &bytes, Some(&note));
                 return;
             }

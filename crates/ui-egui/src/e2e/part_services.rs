@@ -1,6 +1,7 @@
-//! Story: a newcomer drops the archive downloaded from a part service on the Library tab.
+//! Stories for part services: drop a downloaded archive, and list download-by-hand services.
 use super::super::*;
 use super::support::*;
+use pcbcraft_library::sources::PartResult;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -70,5 +71,60 @@ fn a_newcomer_drops_a_part_download_and_gets_symbol_and_footprint() -> Result<()
             .any(|f| f.name == "ZIP_FP")
     );
     assert!(app.message.contains("no 3D model"), "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn ultra_librarian_listed_in_library_tab() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    app.part_search = "LM358".into();
+    let ctx = egui::Context::default();
+    assert!(
+        paints_text(&ctx, &mut app, "Ultra Librarian")?,
+        "the Library tab should list Ultra Librarian beside other part services"
+    );
+    Ok(())
+}
+
+fn sample_part(mpn: &str) -> PartResult {
+    PartResult {
+        source: "Mouser".into(),
+        mpn: mpn.into(),
+        manufacturer: "Sample Maker".into(),
+        description: "sample".into(),
+        kind: String::new(),
+        distributor: "Mouser".into(),
+        sku: "1-X".into(),
+        stock: 1,
+        price_breaks: vec![],
+        lifecycle: String::new(),
+        datasheet_url: String::new(),
+        product_url: String::new(),
+        retrieved_at: 0,
+        package: String::new(),
+    }
+}
+
+#[test]
+fn ultra_librarian_listed_in_distributor_placing_dialog() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    app.distributor_place_open(
+        &ctx,
+        sample_part("LM358"),
+        "board",
+        pcbcraft_geom::Point::new(20.0, 20.0),
+        None,
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Ultra Librarian")?,
+        "Place a distributor part should list Ultra Librarian for the MPN"
+    );
     Ok(())
 }

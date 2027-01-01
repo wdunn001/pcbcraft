@@ -17,8 +17,9 @@
 //! - Move a part after routing has started.
 use pcbcraft_geom::Point;
 
-/// Board size in millimetres.
+/// Board width in millimetres.
 pub const WIDTH: f64 = 72.0;
+/// Board height in millimetres.
 pub const HEIGHT: f64 = 60.0;
 
 /// Reference, x, y from the top edge, rotation.

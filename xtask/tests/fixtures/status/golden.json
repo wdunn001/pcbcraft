@@ -16,19 +16,40 @@
   "features": [
     {
       "area": "access",
-      "ci": null,
+      "ci": {
+        "conclusion": "success",
+        "created_at": "2026-10-29T15:35:47Z",
+        "head_sha": "1a867537766ad8f92b5cd8c3ccc37c2e3446d0bb",
+        "url": "https://github.com/wdunn001/pcbcraft/actions/runs/40903167215"
+      },
       "commands": [
         "keymap.show"
       ],
       "id": "access-keyboard-map",
-      "issues": [],
+      "issues": [
+        638
+      ],
       "listed_status": "available",
       "maturity": "alpha",
       "mcp_tools": [],
-      "merges": [],
+      "merges": [
+        {
+          "ci": {
+            "conclusion": "success",
+            "created_at": "2026-10-29T15:35:47Z",
+            "head_sha": "1a867537766ad8f92b5cd8c3ccc37c2e3446d0bb",
+            "url": "https://github.com/wdunn001/pcbcraft/actions/runs/40903167215"
+          },
+          "merge_sha": "42491f3a4593ff118984225229dcec8705927589",
+          "merged_at": "2026-10-29T15:13:19Z",
+          "pr": 67,
+          "title": "Span-aware pour obstacles and antipads (#800)",
+          "url": "https://github.com/wdunn001/pcbcraft/pull/67"
+        }
+      ],
       "missing_tests": [],
       "platforms": {
-        "browser": "tier-3",
+        "browser": "tier-2",
         "desktop": "tier-1"
       },
       "proof": "no-test",
@@ -288,7 +309,7 @@
       ],
       "missing_tests": [],
       "platforms": {
-        "browser": "tier-3",
+        "browser": "tier-2",
         "desktop": "tier-1"
       },
       "proof": "no-test",
@@ -331,7 +352,7 @@
       ],
       "missing_tests": [],
       "platforms": {
-        "browser": "tier-3",
+        "browser": "tier-2",
         "desktop": "tier-1"
       },
       "proof": "no-test",

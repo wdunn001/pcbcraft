@@ -267,3 +267,48 @@ fn a_part_made_here_is_written_the_way_it_is_read() -> Outcome {
     assert!(share(&made, &offline, SYMBOL.into(), FOOTPRINT.into(), &[]).is_err());
     Ok(())
 }
+
+#[test]
+fn only_a_plain_size_becomes_a_part_to_place() -> Outcome {
+    let mut record: Value = serde_json::from_str(RECORD).map_err(|e| e.to_string())?;
+    let position = |id: &str, class: &str, value: &str, pins: [&str; 2], quantity: u64| {
+        serde_json::json!({"id": id, "role": id, "quantity": quantity, "required": true,
+            "requirement": {"class": class}, "pins": pins, "value": value, "page": 21})
+    };
+    record["structure"]["positions"] = serde_json::json!([
+        position(
+            "shunt",
+            "resistor.shunt",
+            "full scale / current",
+            ["IN+", "IN-"],
+            1
+        ),
+        position("Bypass 1", "capacitor", "100 nF", ["VS", "GND"], 2),
+        position("range", "capacitor", "4.7 to 47 uF", ["VS", "GND"], 1),
+        position("pair", "resistor", "10", ["IN+", "IN-"], 2),
+        position("lost", "resistor", "10k", ["NOWHERE", "GND"], 1),
+        position("crystal", "crystal", "25 MHz", ["VS", "GND"], 1),
+    ]);
+    let read = |record: &Value| SharedPart::read(&record.to_string(), SYMBOL, FOOTPRINT);
+    let part = read(&record)?;
+    assert_eq!(part.positions.len(), 6, "the rest stays readable");
+    let circuit = part.made.part.circuit.ok_or("no circuit")?;
+    let ids: Vec<&str> = circuit.parts.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["shunt", "bypass_1", "bypass_1_2"]);
+    let typed = [("i_max", 10.0), ("p_max", 0.5), ("out_max", 3.0)]
+        .map(|(id, value)| (id.to_owned(), value))
+        .into();
+    let shunt = &circuit.sizes(&typed)?[0];
+    // 0.5 W at 10 A allows 5 milliohm; a gain of 20 would allow 15.
+    assert!((shunt.value - 0.005).abs() < 1e-9);
+    assert!(shunt.power.is_some_and(|p| (p - 0.5).abs() < 1e-9));
+    assert_eq!(circuit.layout.len(), 1, "the sense rule holds the shunt");
+    record["characteristics"] = Value::Null;
+    let part = read(&record)?;
+    let without_gain = part.made.part.circuit.ok_or("no circuit")?;
+    assert!(
+        without_gain.parts.iter().all(|p| p.id != "shunt"),
+        "no gain, no formula, no guess"
+    );
+    Ok(())
+}

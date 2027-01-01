@@ -92,9 +92,8 @@ pub(crate) fn name_combo(response: &Response, name: &str) {
 /// - English names come from the text catalog through `t!(...)`.
 ///
 /// # Dependencies
-/// - `crates/text/strings/en.json` holds the English screen reader names passed
-///   through the `t!` macro and [`Named::named`].
-/// - `crates/ui-egui/src/e2e/shell.rs` gate counts controls left without a name.
+/// - `crates/text/strings/en.json` for English screen reader names used with `t!`
+/// - `crates/ui-egui/src/e2e/shell.rs` gate counts controls left without a name
 ///
 /// # Do not
 /// - Pass a string literal; the scan test in this file fails when one appears.
@@ -177,7 +176,7 @@ pub(crate) fn paint_focus_ring(ctx: &Context, color: Color32) {
         );
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "shots"))]
 pub(crate) mod audit {
     use super::*;
     use egui::accesskit::Role;

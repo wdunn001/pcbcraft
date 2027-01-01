@@ -127,3 +127,80 @@ fn a_window_the_desktop_app_did_not_arm_opens_no_port() -> Result<(), String> {
     assert!(port.is_none());
     Ok(())
 }
+
+#[test]
+fn an_agent_sees_the_window_as_she_does() -> Result<(), String> {
+    let (config, home) = private_config("agent-picture")?;
+    let preferences = Preferences {
+        setup_wizard_seen: true,
+        let_agents_connect: true,
+        ..Preferences::default()
+    };
+    let session = session_with(&config);
+    let mut app = App::create(session, preferences, None, None).with_agent_access();
+    let ctx = egui::Context::default();
+    app.agent_access_tick(&ctx);
+    let ask = || vec![json!({"name":"screenshot","arguments":{"view":"window"}})];
+    // The desktop hands the frame back as an event; here the test is the desktop.
+    let working = agent(config.subfolder("control")?, ask());
+    let started = pcbcraft_clock::instant_now();
+    let mut events = vec![];
+    while !working.is_finished() && started.elapsed() < std::time::Duration::from_secs(60) {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events: std::mem::take(&mut events),
+                ..Default::default()
+            },
+            |ui| app.agent_access_tick(ui.ctx()),
+        );
+        out.textures_delta.clear();
+        for command in out.viewport_output.values().flat_map(|v| &v.commands) {
+            if let egui::ViewportCommand::Screenshot(user_data) = command {
+                events.push(egui::Event::Screenshot {
+                    viewport_id: egui::ViewportId::ROOT,
+                    user_data: user_data.clone(),
+                    image: std::sync::Arc::new(egui::ColorImage::filled(
+                        [2400, 1200],
+                        egui::Color32::RED,
+                    )),
+                });
+            }
+        }
+    }
+    let replies = working.join().map_err(|_| "the agent's thread failed")??;
+    let picture = &replies[0]["result"]["content"][0];
+    assert_eq!(
+        picture["mimeType"], "image/png",
+        "{}",
+        replies[0]["result"]["isError"]
+    );
+    // The size sits at a fixed place in a PNG, so its base64 text starts the same way each time.
+    let data = picture["data"].as_str().unwrap_or_default();
+    // 2000 by 1000: scaled down to the longest side allowed.
+    assert!(
+        data.starts_with("iVBORw0KGgoAAAANSUhEUgAAB9AAAAPo"),
+        "{:.40}",
+        data
+    );
+
+    // Minimised, it says so at once.
+    let started = pcbcraft_clock::instant_now();
+    let working = agent(config.subfolder("control")?, ask());
+    while !working.is_finished() && started.elapsed() < std::time::Duration::from_secs(60) {
+        let mut raw = egui::RawInput::default();
+        let info = egui::ViewportInfo {
+            minimized: Some(true),
+            ..Default::default()
+        };
+        raw.viewports.insert(egui::ViewportId::ROOT, info);
+        let mut out = ctx.run_ui(raw, |ui| app.agent_access_tick(ui.ctx()));
+        out.textures_delta.clear();
+    }
+    let replies = working.join().map_err(|_| "the agent's thread failed")??;
+    assert!(started.elapsed() < std::time::Duration::from_secs(6));
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(replies[0].to_string().contains("minimised"));
+    drop(app);
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}

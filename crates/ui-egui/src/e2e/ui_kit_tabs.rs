@@ -18,7 +18,7 @@
 
 #![cfg(test)]
 
-use crate::theme::Tokens;
+use crate::theme::{self, SHEET_TAB_HEIGHT, Tokens};
 use crate::ui_kit::gallery::{GalleryState, Page, tabs};
 use crate::ui_kit::segmented::{Segment, TRACK_HEIGHT, group_id, segmented};
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
@@ -75,8 +75,11 @@ fn filled_rects(out: &egui::FullOutput, fill: Color32) -> Vec<egui::Rect> {
         .collect()
 }
 
-/// A raised track with a copper segment inside it, matching `segmented::paint`.
-fn has_segmented_track_and_selection(out: &egui::FullOutput, t: &Tokens) -> bool {
+/// How many segmented demos the tabs gallery must paint with a visible selection.
+const SEGMENTED_GALLERY_DEMOS: usize = 3;
+
+/// Raised tracks that contain a copper segment, matching `segmented::paint`.
+fn segmented_gallery_demo_selection_count(out: &egui::FullOutput, t: &Tokens) -> usize {
     let segment_height = TRACK_HEIGHT - 4.0;
     let tracks: Vec<_> = filled_rects(out, t.raised)
         .into_iter()
@@ -86,11 +89,22 @@ fn has_segmented_track_and_selection(out: &egui::FullOutput, t: &Tokens) -> bool
         .into_iter()
         .filter(|r| rect_height_near(r.height(), segment_height))
         .collect();
-    tracks.iter().any(|track| {
-        segments
-            .iter()
-            .any(|segment| track.contains(segment.center()))
-    })
+    tracks
+        .iter()
+        .filter(|track| {
+            segments
+                .iter()
+                .any(|segment| track.contains(segment.center()))
+        })
+        .count()
+}
+
+/// Every demo on the tabs gallery page shows a track with a selected segment.
+fn all_segmented_gallery_demos_have_track_and_selection(
+    out: &egui::FullOutput,
+    t: &Tokens,
+) -> bool {
+    segmented_gallery_demo_selection_count(out, t) == SEGMENTED_GALLERY_DEMOS
 }
 
 fn caption_bottom(out: &egui::FullOutput, caption: &str) -> Option<f32> {
@@ -113,16 +127,86 @@ fn has_panel_header_title_below_caption(
     caption: &str,
     title: &str,
 ) -> bool {
-    let Some(bottom) = caption_bottom(out, caption) else {
-        return false;
-    };
+    panel_header_title_band(out, caption, title).is_some()
+}
+
+/// Center y and horizontal span of the panel header title under its gallery caption.
+fn panel_header_title_band(
+    out: &egui::FullOutput,
+    caption: &str,
+    title: &str,
+) -> Option<(f32, f32, f32)> {
+    let bottom = caption_bottom(out, caption)?;
     let min_title_y = bottom + 0.5;
-    out.shapes.iter().any(|s| {
-        let egui::Shape::Text(t) = &s.shape else {
-            return false;
+    let mut pick: Option<(f32, f32, f32, f32)> = None;
+    for clipped in &out.shapes {
+        let egui::Shape::Text(t) = &clipped.shape else {
+            continue;
         };
-        t.galley.text().contains(title) && t.pos.y >= min_title_y
-    })
+        if !t.galley.text().contains(title) || t.pos.y < min_title_y {
+            continue;
+        }
+        let size = t.galley.size();
+        let center = t.pos.y + size.y * 0.5;
+        let left = t.pos.x;
+        let right = t.pos.x + size.x;
+        if pick.is_none_or(|(y, _, _, _)| t.pos.y < y) {
+            pick = Some((t.pos.y, center, left, right));
+        }
+    }
+    pick.map(|(_, center, left, right)| (center, left, right))
+}
+
+fn walk_shapes(shape: &egui::Shape, f: &mut impl FnMut(&egui::Shape)) {
+    if let egui::Shape::Vec(inner) = shape {
+        inner.iter().for_each(|s| walk_shapes(s, f));
+    } else {
+        f(shape);
+    }
+}
+
+fn is_horizontal_segment(points: [egui::Pos2; 2]) -> bool {
+    (points[0].y - points[1].y).abs() <= 0.5
+}
+
+/// A 1 px `line` rule along the bottom of the 36 px strip, matching `panel_header.rs`.
+fn panel_header_bottom_rule_y(
+    out: &egui::FullOutput,
+    t: &Tokens,
+    title_center: f32,
+    title_left: f32,
+    title_right: f32,
+) -> Option<f32> {
+    let want_y = title_center + SHEET_TAB_HEIGHT * 0.5 - 0.5;
+    let mut best: Option<(f32, f32)> = None;
+    for clipped in &out.shapes {
+        walk_shapes(&clipped.shape, &mut |shape| {
+            let egui::Shape::LineSegment { stroke, points } = shape else {
+                return;
+            };
+            if stroke.color != t.line || stroke.width != theme::BORDER {
+                return;
+            }
+            if !is_horizontal_segment(*points) {
+                return;
+            }
+            let x_min = points[0].x.min(points[1].x);
+            let x_max = points[0].x.max(points[1].x);
+            if x_max - x_min < 80.0 {
+                return;
+            }
+            if x_max < title_left - 4.0 || x_min > title_right + 4.0 {
+                return;
+            }
+            let mid = (points[0].y + points[1].y) * 0.5;
+            let dist = (mid - want_y).abs();
+            if best.is_none_or(|(_, d)| dist < d) {
+                best = Some((mid, dist));
+            }
+        });
+    }
+    best.filter(|(_, dist)| *dist <= HEIGHT_EPS)
+        .map(|(mid, _)| mid)
 }
 
 /// How many active tabs wear the 2 px copper bar.
@@ -145,9 +229,11 @@ fn a_newcomer_sees_segmented_control_in_gallery() -> Result<(), String> {
             t.theme
         );
         assert!(
-            has_segmented_track_and_selection(&out, &t),
-            "theme {:?} missing a raised 28 px track with a copper segment inside it",
-            t.theme
+            all_segmented_gallery_demos_have_track_and_selection(&out, &t),
+            "theme {:?}: expected {} segmented demos each with a raised 28 px track and a copper segment, found {}",
+            t.theme,
+            SEGMENTED_GALLERY_DEMOS,
+            segmented_gallery_demo_selection_count(&out, &t)
         );
     }
     Ok(())
@@ -191,6 +277,31 @@ fn a_newcomer_sees_panel_header_in_gallery() -> Result<(), String> {
             has_panel_header_title_below_caption(&out, "Panel header (36)", "Layers"),
             "theme {:?} missing the panel header title below its caption (aside tabs also say Layers higher on the page)",
             t.theme
+        );
+        let Some((title_center, title_left, title_right)) =
+            panel_header_title_band(&out, "Panel header (36)", "Layers")
+        else {
+            return Err(format!(
+                "theme {:?} did not locate the panel header title band",
+                t.theme
+            ));
+        };
+        let Some(rule_y) =
+            panel_header_bottom_rule_y(&out, &t, title_center, title_left, title_right)
+        else {
+            return Err(format!(
+                "theme {:?} missing the 1 px line rule under the panel header",
+                t.theme
+            ));
+        };
+        let strip_top = title_center - SHEET_TAB_HEIGHT * 0.5;
+        let strip_bottom = rule_y + 0.5;
+        assert!(
+            rect_height_near(strip_bottom - strip_top, SHEET_TAB_HEIGHT),
+            "theme {:?} panel header strip should be {} px tall, measured {:?} px from title center to bottom rule",
+            t.theme,
+            SHEET_TAB_HEIGHT,
+            strip_bottom - strip_top
         );
     }
     Ok(())
@@ -293,6 +404,33 @@ fn a_newcomer_navigates_tabs_with_arrow_keys() -> Result<(), String> {
     assert_eq!(current, 1, "ArrowRight should select the second tab");
     frame(&ctx, key(Key::ArrowLeft), |ui| draw(ui, &mut current));
     assert_eq!(current, 0, "ArrowLeft should return to the first tab");
+    Ok(())
+}
+
+/// The gallery check fails when fewer than three segmented demos paint a selection.
+#[test]
+fn segmented_gallery_check_fails_when_a_demo_loses_its_selection() -> Result<(), String> {
+    let t = Tokens::for_dark(true);
+    let ctx = context(true);
+    let mut first = 0usize;
+    let mut second = 0usize;
+    let pair = [
+        Segment::text("One", "first option"),
+        Segment::text("Two", "second option"),
+    ];
+    let out = frame(&ctx, vec![], |ui| {
+        segmented(ui, "short-a", &mut first, &pair);
+        segmented(ui, "short-b", &mut second, &pair);
+    });
+    assert_eq!(
+        segmented_gallery_demo_selection_count(&out, &t),
+        2,
+        "two controls should count as two demos with selection"
+    );
+    assert!(
+        !all_segmented_gallery_demos_have_track_and_selection(&out, &t),
+        "the tabs gallery check must fail unless all three demos show a selection"
+    );
     Ok(())
 }
 

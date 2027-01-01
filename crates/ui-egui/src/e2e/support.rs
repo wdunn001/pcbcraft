@@ -51,6 +51,23 @@ pub(crate) fn use_recorded_library(app: &mut App, name: &str) -> Result<(), Stri
 /// gives up. A loaded runner can starve that thread for minutes, so the limit is three minutes.
 pub(crate) const WORKER_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
 
+fn worker_answer_limit() -> std::time::Duration {
+    WORKER_ANSWER_LIMIT_OVERRIDE.with(|o| o.get().unwrap_or(WORKER_ANSWER_LIMIT))
+}
+
+/// Runs `run` with a shorter library-worker wait so audit tests can time out without waiting minutes.
+pub(crate) fn with_worker_answer_limit<R>(
+    limit: std::time::Duration,
+    run: impl FnOnce() -> R,
+) -> R {
+    WORKER_ANSWER_LIMIT_OVERRIDE.with(|o| {
+        o.set(Some(limit));
+        let out = run();
+        o.set(None);
+        out
+    })
+}
+
 /// Draw frames until `done` holds or the answer limit passes. Returns whether
 /// `done` held.
 ///
@@ -80,7 +97,7 @@ pub(crate) fn waits_until(
         if done(app) {
             return true;
         }
-        if started.elapsed() > WORKER_ANSWER_LIMIT {
+        if started.elapsed() > worker_answer_limit() {
             return false;
         }
     }
@@ -422,6 +439,35 @@ pub(crate) fn scrolled_to_left(
     scrolled_to_at(ctx, app, needle, left_aside() / 2.0)
 }
 
+/// Where the gate calls `id` in the library left aside. Several generator cards
+/// share the same label, so the lowest match is the open card's button.
+fn control_center_in_library_dock(
+    ctx: &egui::Context,
+    app: &mut App,
+    id: &str,
+) -> Result<egui::Pos2, String> {
+    for _ in 0..3 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
+    let max_x = left_aside();
+    super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.rect.height() >= 1.0
+                && c.rect.center().x < max_x
+                && c.id.as_deref() == Some(id)
+        })
+        .max_by(|a, b| a.rect.center().y.total_cmp(&b.rect.center().y))
+        .map(|c| c.rect.center())
+        .ok_or_else(|| format!("{id} is not on screen in the library dock, or is switched off"))
+}
+
 /// Scroll the library dock until `button_id` can be tapped.
 ///
 /// Painted card titles can appear in the accessibility walk before the row
@@ -433,8 +479,8 @@ pub(crate) fn tap_id_in_left_dock(
     scroll_label: &str,
 ) -> Result<(), String> {
     let _tall = TallScope::enter();
-    if scroll_left_dock_until_on_screen(ctx, app, button_id)? {
-        return tap_id(ctx, app, button_id);
+    if let Some(pos) = scroll_left_dock_until_on_screen(ctx, app, button_id)? {
+        return tap_at(ctx, app, pos);
     }
     Err(format!("{scroll_label} never scrolled into view"))
 }
@@ -443,12 +489,12 @@ fn scroll_left_dock_until_on_screen(
     ctx: &egui::Context,
     app: &mut App,
     button_id: &str,
-) -> Result<bool, String> {
+) -> Result<Option<egui::Pos2>, String> {
     let x = left_aside() / 2.0;
     let lanes = [(x, 500.0), (x, 300.0), (x, 700.0), (x, 880.0)];
     for step in 0..300 {
-        if on_screen(ctx, app, button_id) {
-            return Ok(true);
+        if let Ok(pos) = control_center_in_library_dock(ctx, app, button_id) {
+            return Ok(Some(pos));
         }
         let (lane_x, lane_y) = lanes[step % lanes.len()];
         let direction = if step < 150 { -60.0 } else { 60.0 };
@@ -465,7 +511,7 @@ fn scroll_left_dock_until_on_screen(
             egui::Modifiers::NONE,
         );
     }
-    Ok(on_screen(ctx, app, button_id))
+    Ok(control_center_in_library_dock(ctx, app, button_id).ok())
 }
 
 /// Scroll one panel until `needle` matches a visible label exactly.
@@ -575,6 +621,9 @@ pub(crate) fn self_names(app: &App) -> Vec<String> {
         .collect()
 }
 thread_local! {
+    /// When set, [`waits_until`] and helpers that call it use this limit instead of [`WORKER_ANSWER_LIMIT`].
+    static WORKER_ANSWER_LIMIT_OVERRIDE: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
     /// When set, `frame` paints on a screen tall enough to show a whole page,
     /// so the tooltip walk can hover controls that sit below the usual fold.
     pub(crate) static TALL_SCREEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1001,6 +1050,125 @@ pub(crate) fn control_center_within(
         .ok_or_else(|| format!("{id} is not on screen, or is switched off"))
 }
 
+/// Find the button whose label reads exactly `label`, scrolling the page
+/// down and then up if needed, and click it like a person would.
+pub(crate) fn tap(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let lanes = [
+        egui::pos2(720.0, 750.0),
+        egui::pos2(720.0, 400.0),
+        egui::pos2(300.0, 500.0),
+        egui::pos2(150.0, 500.0),
+        egui::pos2(1180.0, 400.0),
+    ];
+    let find = |output: &egui::FullOutput| -> Option<egui::Pos2> {
+        let mut found = None;
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == label
+            {
+                let center = text.pos + text.galley.size() / 2.0;
+                if shape.clip_rect.contains(center) {
+                    found = Some(center);
+                }
+            }
+        }
+        found
+    };
+    let witness = |output: &egui::FullOutput| -> Vec<(i32, i32)> {
+        let mut marks: Vec<(i32, i32)> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.pos.x.round() as i32, text.pos.y.round() as i32))
+                }
+                _ => None,
+            })
+            .collect();
+        marks.sort_unstable();
+        marks.truncate(40);
+        marks
+    };
+    for lane in lanes {
+        for direction in [-60.0, 90.0] {
+            let mut stills = 0;
+            while stills < 2 {
+                let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+                if let Some(seen) = find(&output) {
+                    let pos = find(&frame(ctx, app, vec![], egui::Modifiers::NONE)).unwrap_or(seen);
+                    for pressed in [true, false] {
+                        frame(
+                            ctx,
+                            app,
+                            vec![
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                            egui::Modifiers::NONE,
+                        );
+                    }
+                    return Ok(());
+                }
+                let before = witness(&output);
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, direction),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let after = frame(
+                    ctx,
+                    app,
+                    vec![egui::Event::PointerMoved(lane), wheel],
+                    egui::Modifiers::NONE,
+                );
+                if witness(&after) == before {
+                    stills += 1;
+                } else {
+                    stills = 0;
+                }
+                frame(ctx, app, vec![], egui::Modifiers::NONE);
+            }
+        }
+    }
+    Err(format!("{label} never appeared on screen"))
+}
+
+/// Click a tool-strip icon registered under `id` on the last painted frame.
+pub(crate) fn tap_icon(ctx: &egui::Context, app: &mut App, id: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let pos = app
+        .icon_rects()
+        .get(id)
+        .map(|rect| rect.center())
+        .ok_or_else(|| format!("icon {id} was not published"))?;
+    for pressed in [true, false] {
+        frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+    }
+    Ok(())
+}
+
 /// Screen row below which nothing belongs to the tool bar.
 pub(crate) const TOOL_BAR_BOTTOM: f32 = 120.0;
 
@@ -1065,7 +1233,7 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
         // The schematic keeps these under the Add menu, opened by its button.
         tap_strip(ctx, app, "icon:tool-add")?;
         frame(ctx, app, vec![], egui::Modifiers::NONE);
-        return authoring::tests::tap(ctx, app, &label);
+        return tap(ctx, app, &label);
     }
     let in_draw_menu = matches!(
         id,
@@ -1079,11 +1247,11 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
     if in_draw_menu && app.tab == Tab::Schematic {
         tap_strip(ctx, app, "icon:tool-draw")?;
         frame(ctx, app, vec![], egui::Modifiers::NONE);
-        return authoring::tests::tap(ctx, app, &label);
+        return tap(ctx, app, &label);
     }
-    authoring::tests::tap(ctx, app, "More")?;
+    tap(ctx, app, "More")?;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(ctx, app, &label)
+    tap(ctx, app, &label)
 }
 
 /// Click a control in the Properties column on the right of the window,
@@ -1209,6 +1377,42 @@ pub(crate) fn paints_text_tall(
 ) -> Result<bool, String> {
     let _tall = TallScope::enter();
     paints_text(ctx, app, needle)
+}
+
+/// Like [`paints_text_tall`], but matching text must lie inside `dialog_id`.
+pub(crate) fn paints_text_in_dialog(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+    dialog_id: &str,
+) -> Result<bool, String> {
+    let _tall = TallScope::enter();
+    let mut saw_dialog = false;
+    for _ in 0..3 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let Some(area) = dialog_area_rect(ctx, dialog_id) else {
+            continue;
+        };
+        saw_dialog = true;
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        if output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let center = text.pos + text.galley.size() / 2.0;
+                text.galley.text().contains(needle)
+                    && shape.clip_rect.contains(center)
+                    && area.contains(center)
+            } else {
+                false
+            }
+        }) {
+            return Ok(true);
+        }
+    }
+    if saw_dialog {
+        Ok(false)
+    } else {
+        Err(format!("the {dialog_id} dialog is not open"))
+    }
 }
 
 /// Press choice `slot` of the segmented control `group` in a dialog.
@@ -1690,6 +1894,7 @@ pub(crate) fn tap_left(ctx: &egui::Context, app: &mut App, label: &str) -> Resul
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) use crate::e2e_session::{private_config, session_with};
 
 /// Draw frames until the collection browser has finished reading its folders
@@ -1833,6 +2038,9 @@ pub(crate) fn board_line_segment_count(
 }
 
 /// Filled circles on the Manufacture plot canvas in one colour (RGB within three steps).
+///
+/// Stories only: the plot viewer records its canvas rectangle in test builds alone.
+#[cfg(test)]
 pub(crate) fn plot_canvas_filled_circles(
     ctx: &egui::Context,
     app: &mut App,
@@ -1902,6 +2110,23 @@ pub(crate) fn canvas_marks_of(app: &App, output: &egui::FullOutput, rgb: [u8; 3]
         walk(&clipped.shape, board, rgb, &mut out);
     }
     out
+}
+
+/// Runs one engine command on the shared session without refreshing the app view.
+///
+/// Stories use this to mimic another client changing the design while the UI
+/// still holds an older revision.
+pub(crate) fn edit_session_without_refresh(
+    app: &App,
+    command: &str,
+    params: serde_json::Value,
+) -> Result<(), String> {
+    app.session
+        .lock()
+        .map_err(|_| "session is busy".to_owned())?
+        .execute(command, params, None)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Sorted entry names in the real settings folder when the environment names one.

@@ -2,7 +2,7 @@
 type: test
 area: layout
 issues: [1291]
-user_visible: false
-docs: n/a: test ties ui measurement to audit constants at fitted zoom
-summary: Ui test imports showcase audit label width constants at fitted zoom; placement nudges keep the label audit clean; PROG and I2C_SCL waypoints stay Manhattan at 45 degrees.
+user_visible: true
+docs: [xtask/data/src/showcase/layout.rs]
+summary: The showcase label check now allows for the real width of board labels, and a few showcase parts moved so that no labels overlap.
 ---

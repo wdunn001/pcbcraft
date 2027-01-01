@@ -664,18 +664,30 @@ fn editing_rows() -> [(String, String); 7] {
     ]
 }
 
+/// Text catalog key for the K row in [`keyboard_cursor_rows`].
+const KEYBOARD_CURSOR_TOGGLE_LABEL: &str = "shortcut.turn_the_keyboard_cursor_on_and_off";
+
 /// Board keyboard cursor keys that are not in the rebindable keymap.
-fn keyboard_cursor_rows() -> [(String, String); 2] {
-    [
-        (
+///
+/// The K and L rows follow the single-key shortcuts preference, same as
+/// `keyboard_cursor_key_step` in `keyboard_cursor.rs`.
+fn keyboard_cursor_rows(single_key_shortcuts: bool) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    if single_key_shortcuts {
+        rows.push((
+            "K".to_owned(),
+            pcbcraft_text::lookup(KEYBOARD_CURSOR_TOGGLE_LABEL, &[]),
+        ));
+        rows.push((
             "L".to_owned(),
             t!("shortcut.switch_the_route_layer_between"),
-        ),
-        (
-            t!("shortcut.keys.shift_arrows"),
-            t!("shortcut.move_the_keyboard_cursor_ten"),
-        ),
-    ]
+        ));
+    }
+    rows.push((
+        t!("shortcut.keys.shift_arrows"),
+        t!("shortcut.move_the_keyboard_cursor_ten"),
+    ));
+    rows
 }
 
 fn spec(action: KeyAction) -> Option<&'static ActionSpec> {
@@ -726,6 +738,73 @@ pub fn format_chord(chord: KeyChord) -> String {
     }
     parts.push(chord_key_name(chord.key, chord.shift));
     parts.join("+")
+}
+
+/// Same key set as `is_character_shortcut_key` in `lib.rs` (key handler skip rule).
+fn is_character_shortcut_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::A
+            | Key::B
+            | Key::C
+            | Key::D
+            | Key::E
+            | Key::F
+            | Key::G
+            | Key::H
+            | Key::I
+            | Key::J
+            | Key::K
+            | Key::L
+            | Key::M
+            | Key::N
+            | Key::O
+            | Key::P
+            | Key::Q
+            | Key::R
+            | Key::S
+            | Key::T
+            | Key::U
+            | Key::V
+            | Key::W
+            | Key::X
+            | Key::Y
+            | Key::Z
+            | Key::Num0
+            | Key::Num1
+            | Key::Num2
+            | Key::Num3
+            | Key::Num4
+            | Key::Num5
+            | Key::Num6
+            | Key::Num7
+            | Key::Num8
+            | Key::Num9
+            | Key::Slash
+            | Key::OpenBracket
+            | Key::CloseBracket
+            | Key::Period
+            | Key::Comma
+            | Key::Semicolon
+            | Key::Quote
+            | Key::Backtick
+            | Key::Minus
+            | Key::Plus
+            | Key::Equals
+            | Key::Backslash
+            | Key::IntlBackslash
+            | Key::Questionmark
+            | Key::Colon
+            | Key::Pipe
+            | Key::Exclamationmark
+            | Key::OpenCurlyBracket
+            | Key::CloseCurlyBracket
+    )
+}
+
+/// True when the key handler in `lib.rs` ignores this chord while single-key shortcuts are off.
+fn key_handler_skips_chord_when_single_keys_off(chord: KeyChord) -> bool {
+    !chord.ctrl && !chord.alt && is_character_shortcut_key(chord.key)
 }
 
 fn chord_key_name(key: Key, shift: bool) -> &'static str {
@@ -913,7 +992,7 @@ impl Keymap {
         None
     }
 
-    pub fn rows_for_help(&self) -> Vec<(String, String, String)> {
+    pub fn rows_for_help(&self, single_key_shortcuts: bool) -> Vec<(String, String, String)> {
         let mut rows = Vec::new();
         let mut covered = HashSet::new();
         for entry in SPECS {
@@ -924,6 +1003,9 @@ impl Keymap {
                 continue;
             };
             for chord in self.chords_for(entry.action) {
+                if !single_key_shortcuts && key_handler_skips_chord_when_single_keys_off(chord) {
+                    continue;
+                }
                 rows.push((
                     format_chord(chord),
                     spec.label.to_string(),
@@ -937,7 +1019,7 @@ impl Keymap {
         for (keys, action) in editing_rows() {
             rows.push((keys, action, t!("shortcut.context.canvas")));
         }
-        for (keys, action) in keyboard_cursor_rows() {
+        for (keys, action) in keyboard_cursor_rows(single_key_shortcuts) {
             rows.push((keys, action, t!("shortcut.context.pcb_tab")));
         }
         rows
@@ -1119,8 +1201,36 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_cursor_k_row_uses_text_catalog_keys() -> Result<(), String> {
+        let expected = pcbcraft_text::lookup(KEYBOARD_CURSOR_TOGGLE_LABEL, &[]);
+        let rows = Keymap::default_bindings().rows_for_help(true);
+        let (_key, action, context) = rows
+            .iter()
+            .find(|(k, _, _)| k == "K")
+            .ok_or("the shortcut list must mention K".to_owned())?;
+        assert_eq!(action, &expected);
+        assert_eq!(context, &t!("shortcut.context.pcb_tab"));
+        Ok(())
+    }
+
+    #[test]
+    fn help_shortcuts_reference_includes_keyboard_cursor_k() -> Result<(), String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/guide/en/reference/shortcuts.md");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let needle = format!("`{KEYBOARD_CURSOR_TOGGLE_LABEL}`");
+        if !text.contains(&needle) {
+            return Err(
+                "the shortcuts reference should list the K keyboard cursor catalog key".into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn help_rows_include_non_rebindable_gestures() {
-        let rows = Keymap::default_bindings().rows_for_help();
+        let rows = Keymap::default_bindings().rows_for_help(true);
         assert!(rows.iter().any(|(k, _, _)| k == "Middle-drag"));
         assert!(rows.iter().any(|(k, _, _)| k == "Scroll"));
         for key in [
@@ -1131,6 +1241,7 @@ mod tests {
             "Ctrl+click",
             "Drag on empty canvas",
             "U",
+            "K",
             "L",
             "Shift+arrows",
         ] {
@@ -1139,6 +1250,97 @@ mod tests {
                 "the shortcut list must mention {key}"
             );
         }
+    }
+
+    #[test]
+    fn help_omits_handler_skipped_bindings_when_single_key_shortcuts_off() {
+        let rows = Keymap::default_bindings().rows_for_help(false);
+        for key in ["W", "R", "M", "?", "A"] {
+            assert!(
+                !rows.iter().any(|(k, _, _)| k == key),
+                "Help must not list {key} when single-key shortcuts are off"
+            );
+        }
+    }
+
+    #[test]
+    fn help_lists_ctrl_chords_when_single_key_shortcuts_off() {
+        let rows = Keymap::default_bindings().rows_for_help(false);
+        for key in ["Ctrl+Z", "Ctrl+S", "Ctrl+K"] {
+            assert!(
+                rows.iter().any(|(k, _, _)| k == key),
+                "Help must still list {key} when single-key shortcuts are off"
+            );
+        }
+    }
+
+    #[test]
+    fn help_list_unchanged_when_single_key_shortcuts_on() {
+        let rows = Keymap::default_bindings().rows_for_help(true);
+        for key in ["W", "R", "M", "?", "Ctrl+Z"] {
+            assert!(
+                rows.iter().any(|(k, _, _)| k == key),
+                "Help must still list {key} when single-key shortcuts are on"
+            );
+        }
+    }
+
+    #[test]
+    fn help_filters_rebound_single_keys_when_single_key_shortcuts_off() -> Result<(), String> {
+        let mut map = Keymap::default_bindings();
+        let rebound = KeyChord {
+            key: Key::T,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        };
+        map.set_binding(KeyAction::Rotate, rebound)?;
+        let rows = map.rows_for_help(false);
+        assert!(
+            !rows.iter().any(|(k, _, _)| k == "T"),
+            "rebound single-key chords must be hidden when single-key shortcuts are off"
+        );
+        let rows_on = map.rows_for_help(true);
+        assert!(
+            rows_on.iter().any(|(k, _, _)| k == "T"),
+            "rebound single-key chords must show when single-key shortcuts are on"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rows_for_help_covers_both_single_key_shortcut_settings() {
+        let map = Keymap::default_bindings();
+        let on = map.rows_for_help(true);
+        let off = map.rows_for_help(false);
+        assert!(
+            on.len() > off.len(),
+            "single-key shortcuts on must list more rebindable rows than off"
+        );
+        assert!(
+            on.iter().any(|(k, _, _)| k == "W") && !off.iter().any(|(k, _, _)| k == "W"),
+            "W must differ between the two settings"
+        );
+    }
+
+    #[test]
+    fn help_hides_route_layer_l_when_single_key_shortcuts_off() {
+        let rows = Keymap::default_bindings().rows_for_help(false);
+        for key in ["K", "L"] {
+            assert!(
+                !rows.iter().any(|(k, _, _)| k == key),
+                "{key} must not appear when single-key shortcuts are off"
+            );
+        }
+    }
+
+    #[test]
+    fn help_shows_route_layer_l_when_single_key_shortcuts_on() {
+        let rows = Keymap::default_bindings().rows_for_help(true);
+        assert!(
+            rows.iter().any(|(k, _, _)| k == "L"),
+            "L must appear when single-key shortcuts are on"
+        );
     }
 
     #[test]

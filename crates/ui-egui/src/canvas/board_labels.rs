@@ -1996,7 +1996,7 @@ mod tests {
         }
         assert!(
             measured <= 4 * drafts.len(),
-            "a label at its natural anchor is measured twice, not more: {measured} for {} parts",
+            "each part is measured at most four times (two for reference, two for value): {measured} for {} parts",
             drafts.len()
         );
         assert!(

@@ -1,8 +1,8 @@
 //! World to screen mapping for the board layout view (y up, no mirror, no turn).
 //!
 //! # Rules
-//! - Matches `Camera::screen` in `crates/ui-egui/src/lib.rs` when `up` is set,
-//!   `mirror` is false and `turns` is zero.
+//! - `Camera::screen` in `crates/ui-egui/src/lib.rs` calls `board_view_screen`
+//!   when `up` is set, `mirror` is false and `turns` is zero.
 //!
 //! # Dependencies
 //! - crates/geom/src/lib.rs `Point`
