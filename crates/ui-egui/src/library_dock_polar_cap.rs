@@ -11,7 +11,8 @@
 //!
 //! # Dependencies
 //! - crates/library/src/polarized_capacitor_generator.rs
-//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/engine/src/authoring.rs
+//! - `part.place`
 //! - crates/ui-egui/src/library_dock_passive.rs (value chips and E series)
 //!
 //! # Do not
@@ -65,6 +66,17 @@ fn decades() -> std::ops::RangeInclusive<i32> {
     -9..=-3
 }
 
+fn query_has_cap_word(q: &str) -> bool {
+    q == "cap" || q.split_whitespace().any(|token| token == "cap")
+}
+
+fn polar_cap_keyword_matches(q: &str, keyword: &str) -> bool {
+    if keyword == "cap" {
+        return query_has_cap_word(q);
+    }
+    keyword.contains(q) || q.contains(keyword)
+}
+
 pub(crate) fn polar_cap_cards(query: &str) -> Vec<PolarCapKind> {
     let q = query.trim().to_lowercase();
     let mut out = Vec::new();
@@ -87,11 +99,7 @@ pub(crate) fn polar_cap_cards(query: &str) -> Vec<PolarCapKind> {
         ),
     ];
     for (kind, words) in cards {
-        if q.is_empty()
-            || words
-                .iter()
-                .any(|w| w.contains(q.as_str()) || q.contains(w))
-        {
+        if q.is_empty() || words.iter().any(|w| polar_cap_keyword_matches(&q, w)) {
             out.push(kind);
         }
     }
@@ -478,6 +486,34 @@ mod tests {
             assert!(found.contains(&PolarCapKind::Electrolytic), "query {query}");
             assert!(found.contains(&PolarCapKind::Tantalum), "query {query}");
         }
+    }
+
+    #[test]
+    fn escape_shows_neither_polar_cap_card() {
+        assert!(polar_cap_cards("escape").is_empty());
+    }
+
+    #[test]
+    fn capture_shows_neither_polar_cap_card() {
+        assert!(polar_cap_cards("capture").is_empty());
+    }
+
+    #[test]
+    fn ecap_shows_electrolytic_not_tantalum() {
+        let found = polar_cap_cards("ecap");
+        assert_eq!(
+            found,
+            vec![PolarCapKind::Electrolytic],
+            "ecap should match electrolytic only"
+        );
+    }
+
+    #[test]
+    fn ten_uf_cap_as_separate_word_shows_both_polar_cap_cards() {
+        let found = polar_cap_cards("10uF cap");
+        assert_eq!(found.len(), 2, "10uF cap");
+        assert!(found.contains(&PolarCapKind::Electrolytic));
+        assert!(found.contains(&PolarCapKind::Tantalum));
     }
 
     #[test]

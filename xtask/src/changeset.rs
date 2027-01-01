@@ -1205,6 +1205,54 @@ mod tests {
     const CUR_ISSUE_2024_SLUG: &str = "cur-issue-2024";
     const CUR_ISSUE_2024_SUMMARY: &str = "After upgrade, part search reaches a distributor with a stored key even when the online switch was off before.";
 
+    const CUR_ISSUE_2032_SLUG: &str = "cur-issue-2032";
+    const CUR_ISSUE_2032_SUMMARY: &str =
+        "The keyboard cursor cut-out story checks the cursor stays off until K is pressed.";
+
+    #[test]
+    fn change_note_summary_states_cursor_stays_off_until_k() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2032_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2032_SLUG, &text)
+            .map_err(|e| format!("parse issue 2032 changeset: {e}"))?;
+        if c.summary != CUR_ISSUE_2032_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2032_SUMMARY:?}, got {:?} (issue #3373)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["stays off", "until k"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 2032 summary must say the cursor stays off until K ({needle:?}, issue #3373)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_note_does_not_describe_side_pick_as_new() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2032_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2032_SLUG, &text)
+            .map_err(|e| format!("parse issue 2032 changeset: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["before arrow keys", "side pick before"] {
+            if lower.contains(needle) {
+                return Err(format!(
+                    "issue 2032 summary must not describe side pick before arrows as the change ({needle:?}, issue #3373)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn cur_issue_2024_changeset_notes_distributor_search_after_upgrade() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");

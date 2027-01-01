@@ -311,9 +311,13 @@ fn schematic_tool_strip_only_on_schematic_tab() -> Result<(), String> {
         !on_screen(&ctx, &mut app, "icon:tool-wire"),
         "Wire is not on the Layout strip"
     );
+    app.set_target(crate::draw_target::Target::Silk(
+        crate::draw_target::Side::Top,
+    ));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         on_screen(&ctx, &mut app, "icon:tool-box"),
-        "Box stays on the Layout strip for board art"
+        "Box is on the Layout strip for board art"
     );
     authoring::tests::tap(&ctx, &mut app, "Files")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);

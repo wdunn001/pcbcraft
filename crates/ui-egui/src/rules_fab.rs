@@ -269,8 +269,46 @@ fn decoupling_limit_after_commit(v: f64, stored_mm: Option<f64>) -> Result<Optio
     Ok(Some(v))
 }
 
-fn decoupling_limit_error_slot(class_id: pcbcraft_doc::Id) -> egui::Id {
-    egui::Id::new(("decoupling-limit-error", class_id))
+/// Temp slot for a refused decoupling limit sentence, scoped to one project view.
+fn decoupling_limit_error_slot(
+    project_path: &str,
+    revision: u64,
+    class_id: pcbcraft_doc::Id,
+) -> egui::Id {
+    egui::Id::new(("decoupling-limit-error", project_path, revision, class_id))
+}
+
+/// Temp slot for the revision the sentence was raised at. It is shared by every
+/// project view, so a sentence left in an older view's slot is not shown again.
+fn decoupling_limit_error_revision_slot(class_id: pcbcraft_doc::Id) -> egui::Id {
+    egui::Id::new(("decoupling-limit-error-rev", class_id))
+}
+
+/// What the decoupling limit field did this frame.
+enum DecouplingLimitCommit {
+    Written(f64),
+    Unchanged,
+    Refused(String),
+    Cancelled,
+}
+
+/// Keep or drop the range sentence under the field after one UI frame.
+fn decoupling_limit_range_message_state(
+    showing: Option<&str>,
+    message_revision: Option<u64>,
+    app_revision: u64,
+    commit: Option<DecouplingLimitCommit>,
+    use_default: bool,
+) -> (Option<String>, Option<u64>) {
+    match commit {
+        Some(DecouplingLimitCommit::Refused(why)) => (Some(why), Some(app_revision)),
+        Some(DecouplingLimitCommit::Written(_))
+        | Some(DecouplingLimitCommit::Unchanged)
+        | Some(DecouplingLimitCommit::Cancelled) => (None, None),
+        None if use_default => (None, None),
+        None if showing.is_some() && message_revision != Some(app_revision) => (None, None),
+        None => (showing.map(str::to_string), message_revision),
+    }
 }
 
 /// A millimetre field for the class decoupling limit. It always shows a
@@ -282,12 +320,11 @@ fn commit_decoupling_limit(
     tip: &str,
     shown_mm: f64,
     stored_mm: Option<f64>,
-) -> Option<Result<f64, String>> {
+) -> Option<DecouplingLimitCommit> {
     let key = ui.id().with(salt);
     let draft: Option<f64> = ui.data(|d| d.get_temp(key));
     let mut v = draft.unwrap_or(shown_mm);
     let kind = Kind::DecouplingDistance;
-    let (_, high) = kind.range();
     let unit = kind.unit();
     let field_w = ui.available_width().clamp(40.0, 160.0);
     let response = ui
@@ -295,28 +332,44 @@ fn commit_decoupling_limit(
             egui::vec2(field_w, ui.spacing().interact_size.y),
             egui::DragValue::new(&mut v)
                 .speed(0.01)
-                .range(0.0..=high)
                 .custom_formatter(move |n, _| format!("{n:.3}{unit}"))
                 .custom_parser(|s| s.trim().trim_end_matches("mm").trim().parse::<f64>().ok()),
         )
         .on_hover_text(tip);
     name_field(&response, name);
+    let editing_key = key.with("editing");
+    if response.gained_focus() {
+        ui.data_mut(|d| d.insert_temp(editing_key, true));
+    }
     if crate::number_entry::edit_cancelled(ui, &response) {
-        ui.data_mut(|d| d.remove_temp::<f64>(key));
-        return None;
+        ui.data_mut(|d| {
+            d.remove_temp::<f64>(key);
+            d.remove_temp::<bool>(editing_key);
+        });
+        return Some(DecouplingLimitCommit::Cancelled);
     }
     if response.changed() {
         ui.data_mut(|d| d.insert_temp(key, v));
     }
-    if (response.drag_stopped() || response.lost_focus())
-        && ui.data(|d| d.get_temp::<f64>(key)).is_some()
-    {
-        ui.data_mut(|d| d.remove_temp::<f64>(key));
-        return match decoupling_limit_after_commit(v, stored_mm) {
-            Ok(Some(committed)) => Some(Ok(committed)),
-            Ok(None) => None,
-            Err(why) => Some(Err(why)),
-        };
+    if response.drag_stopped() || response.lost_focus() {
+        let had_draft = ui.data(|d| d.get_temp::<f64>(key)).is_some();
+        let was_editing = ui
+            .data(|d| d.get_temp::<bool>(editing_key))
+            .unwrap_or(false);
+        if had_draft || (was_editing && response.lost_focus()) {
+            ui.data_mut(|d| {
+                d.remove_temp::<f64>(key);
+                d.remove_temp::<bool>(editing_key);
+            });
+            if !had_draft {
+                return Some(DecouplingLimitCommit::Unchanged);
+            }
+            return match decoupling_limit_after_commit(v, stored_mm) {
+                Ok(Some(committed)) => Some(DecouplingLimitCommit::Written(committed)),
+                Ok(None) => Some(DecouplingLimitCommit::Unchanged),
+                Err(why) => Some(DecouplingLimitCommit::Refused(why)),
+            };
+        }
     }
     None
 }
@@ -432,7 +485,8 @@ impl App {
     /// # Rules
     /// - Shows the project default when the class has no limit of its own.
     /// - Each edit runs `rules.decoupling_set` once, so one undo takes it back.
-    /// - A value outside 0.1 to 50 mm is refused; a plain sentence appears under the field.
+    /// - A value outside 0.1 to 50 mm is refused; a plain sentence appears under the field until
+    ///   it no longer applies (Use default, Escape, Undo, or retyping the stored limit).
     ///
     /// # Do not
     /// - Change `suggested_value` here; that stays a project-wide setting.
@@ -447,8 +501,10 @@ impl App {
         let label = pcbcraft_text::lookup("rules.fab.decoupling_limit", &[]);
         let tip = pcbcraft_text::lookup("rules.fab.decoupling_limit.tip", &[]);
         let muted = self.muted();
-        let error_slot = decoupling_limit_error_slot(class.id);
-        let mut refused = None;
+        let error_slot = decoupling_limit_error_slot(&self.path, self.revision, class.id);
+        let error_rev_slot = decoupling_limit_error_revision_slot(class.id);
+        let mut commit = None;
+        let mut use_default = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(&label);
             if let Some(outcome) = commit_decoupling_limit(
@@ -459,15 +515,14 @@ impl App {
                 shown_mm,
                 class_mm,
             ) {
-                match outcome {
-                    Ok(v) => {
-                        ui.ctx().data_mut(|d| d.remove_temp::<String>(error_slot));
-                        self.run(
-                            "rules.decoupling_set",
-                            json!({"class": class.id, "max_distance_mm": v}),
-                        );
-                    }
-                    Err(why) => refused = Some(why),
+                if let DecouplingLimitCommit::Written(v) = outcome {
+                    self.run(
+                        "rules.decoupling_set",
+                        json!({"class": class.id, "max_distance_mm": v}),
+                    );
+                    commit = Some(DecouplingLimitCommit::Written(v));
+                } else {
+                    commit = Some(outcome);
                 }
             }
             let origin = if class_mm.is_some() {
@@ -485,16 +540,35 @@ impl App {
                     .on_hover_text(t!("rules.fab.decoupling_limit.clear.tip"))
                     .clicked()
             {
+                use_default = true;
                 self.run(
                     "rules.decoupling_set",
                     json!({"class": class.id, "max_distance_mm": null}),
                 );
             }
         });
-        if let Some(why) = refused {
-            ui.ctx().data_mut(|d| d.insert_temp(error_slot, why));
-        }
-        if let Some(why) = ui.ctx().data(|d| d.get_temp::<String>(error_slot)) {
+        let ctx = ui.ctx();
+        let showing = ctx.data(|d| d.get_temp::<String>(error_slot));
+        let message_revision = ctx.data(|d| d.get_temp::<u64>(error_rev_slot));
+        let (next_msg, next_rev) = decoupling_limit_range_message_state(
+            showing.as_deref(),
+            message_revision,
+            self.revision,
+            commit,
+            use_default,
+        );
+        ctx.data_mut(|d| {
+            if let Some(why) = next_msg {
+                d.insert_temp(error_slot, why);
+                if let Some(rev) = next_rev {
+                    d.insert_temp(error_rev_slot, rev);
+                }
+            } else {
+                d.remove_temp::<String>(error_slot);
+                d.remove_temp::<u64>(error_rev_slot);
+            }
+        });
+        if let Some(why) = ctx.data(|d| d.get_temp::<String>(error_slot)) {
             let red = crate::theme::tokens(ui.ctx()).red;
             ui.label(crate::fonts::caption(why).color(red));
         }
@@ -645,6 +719,95 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_kit::testing::{context, frame, key};
+    use egui::{Event, Id, Key, Modifiers};
+
+    /// Sixty millimetres through the field path is refused, not clamped to 50.
+    #[test]
+    fn decoupling_limit_rejects_sixty_through_field_not_only_helper() -> Result<(), String> {
+        let english = std::sync::Arc::new(pcbcraft_text::Catalog::english());
+        pcbcraft_text::activate(&english);
+        let ctx = context(true);
+        let parent = Id::new("decoupling-commit-test");
+        let class_id = 7_u64;
+        let salt = (class_id, "decoupling_limit");
+        let mut draft_key = None;
+        {
+            let mut paint_capture = |ui: &mut egui::Ui| {
+                if draft_key.is_none() {
+                    draft_key = Some(ui.id().with(salt));
+                }
+                commit_decoupling_limit(
+                    ui,
+                    salt,
+                    "Decoupling distance limit",
+                    "tip",
+                    5.0,
+                    Some(5.0),
+                )
+            };
+            for _ in 0..2 {
+                frame(&ctx, vec![], |ui| {
+                    ui.push_id(parent, |ui| {
+                        let _ = paint_capture(ui);
+                    });
+                });
+            }
+            frame(&ctx, key(Key::Tab), |ui| {
+                ui.push_id(parent, |ui| {
+                    let _ = paint_capture(ui);
+                });
+            });
+            for _ in 0..2 {
+                frame(&ctx, vec![], |ui| {
+                    ui.push_id(parent, |ui| {
+                        let _ = paint_capture(ui);
+                    });
+                });
+            }
+        }
+        let temp_key = draft_key.ok_or("the decoupling field draft key was not captured")?;
+        let paint = |ui: &mut egui::Ui| {
+            commit_decoupling_limit(ui, salt, "Decoupling distance limit", "tip", 5.0, Some(5.0))
+        };
+        let select_all = |pressed: bool| Event::Key {
+            key: Key::A,
+            physical_key: Some(Key::A),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        frame(&ctx, vec![select_all(true), select_all(false)], |ui| {
+            ui.push_id(parent, |ui| {
+                let _ = paint(ui);
+            });
+        });
+        frame(&ctx, vec![Event::Text("60".into())], |ui| {
+            ui.push_id(parent, |ui| {
+                let _ = paint(ui);
+            });
+        });
+        let drafted = ctx.data(|d| d.get_temp::<f64>(temp_key));
+        assert_eq!(
+            drafted,
+            Some(60.0),
+            "the field draft must hold 60 mm, not a range-clamped 50"
+        );
+        let mut outcome = None;
+        frame(&ctx, key(Key::Enter), |ui| {
+            ui.push_id(parent, |ui| {
+                outcome = paint(ui);
+            });
+        });
+        let why = outcome
+            .and_then(|r| r.err())
+            .ok_or("typing 60 in the field must refuse, not commit 50 mm")?;
+        assert!(
+            why.contains("0.100") && why.contains("50.000"),
+            "the refusal names the allowed span: {why}"
+        );
+        Ok(())
+    }
 
     /// Values outside 0.1 to 50 mm are refused with a plain range sentence.
     #[test]
@@ -669,6 +832,76 @@ mod tests {
         assert_eq!(ok, Some(3.0));
         let same = decoupling_limit_after_commit(3.0, Some(3.0))?;
         assert!(same.is_none(), "retyping the same limit changes nothing");
+        Ok(())
+    }
+
+    fn stuck_range_sentence() -> String {
+        decoupling_limit_range_message(0.1, 50.0)
+    }
+
+    #[test]
+    fn retyping_the_stored_decoupling_limit_clears_the_range_message() {
+        let stuck = stuck_range_sentence();
+        let (msg, rev) = decoupling_limit_range_message_state(
+            Some(&stuck),
+            Some(3),
+            3,
+            Some(DecouplingLimitCommit::Unchanged),
+            false,
+        );
+        assert!(
+            msg.is_none(),
+            "retyping the stored limit drops the sentence"
+        );
+        assert!(rev.is_none());
+    }
+
+    #[test]
+    fn use_default_on_decoupling_limit_clears_the_range_message() {
+        let stuck = stuck_range_sentence();
+        let (msg, rev) = decoupling_limit_range_message_state(Some(&stuck), Some(3), 3, None, true);
+        assert!(msg.is_none(), "Use default drops the sentence");
+        assert!(rev.is_none());
+    }
+
+    #[test]
+    fn escape_on_decoupling_limit_clears_the_range_message() {
+        let stuck = stuck_range_sentence();
+        let (msg, _) = decoupling_limit_range_message_state(
+            Some(&stuck),
+            Some(3),
+            3,
+            Some(DecouplingLimitCommit::Cancelled),
+            false,
+        );
+        assert!(msg.is_none(), "Escape drops the sentence");
+    }
+
+    #[test]
+    fn undo_on_decoupling_limit_clears_the_range_message() {
+        let stuck = stuck_range_sentence();
+        let (msg, rev) =
+            decoupling_limit_range_message_state(Some(&stuck), Some(8), 7, None, false);
+        assert!(msg.is_none(), "Undo drops the sentence");
+        assert!(rev.is_none());
+    }
+
+    #[test]
+    fn value_outside_decoupling_limit_range_still_shows_the_message() -> Result<(), String> {
+        let english = std::sync::Arc::new(pcbcraft_text::Catalog::english());
+        pcbcraft_text::activate(&english);
+        let why = decoupling_limit_after_commit(0.05, Some(5.0))
+            .err()
+            .ok_or("a value outside the range should be refused")?;
+        let (msg, rev) = decoupling_limit_range_message_state(
+            None,
+            None,
+            4,
+            Some(DecouplingLimitCommit::Refused(why.clone())),
+            false,
+        );
+        assert_eq!(msg, Some(why), "the refusal stays visible");
+        assert_eq!(rev, Some(4));
         Ok(())
     }
 }

@@ -13,11 +13,13 @@
 //! # Dependencies
 //! - crates/library/src/footprint_generate.rs
 //! - crates/library/src/part_types.rs
+//! - crates/library/src/part_draft/record_height.rs
 mod accept;
 mod check;
 mod draft;
 mod land;
 mod read;
+mod record_height;
 mod sheet;
 mod symbol;
 #[cfg(test)]
@@ -31,5 +33,6 @@ pub use draft::{
 };
 pub use land::{GridSlot, draft_footprint, pad_slots, uses_maker_land};
 pub use read::{Question, ReplyError, Topic, pick_pages, question, take_reply};
+pub use record_height::{height_from_body_field, reconcile_part_record_height};
 pub use sheet::SheetText;
 pub use symbol::draft_symbol;

@@ -27,6 +27,7 @@ mod component_kind;
 mod constraint;
 mod drawing_frame;
 mod export_trade;
+mod eye_diagram;
 mod fab;
 mod interface_profile;
 mod layer_connection;
@@ -36,6 +37,7 @@ mod machine_profile;
 mod material;
 mod net_members;
 mod net_merge;
+mod part_record_height;
 mod power_port;
 mod schematic_connections;
 mod schematic_wiring;
@@ -62,6 +64,7 @@ mod assumption;
 mod package_def;
 mod panel;
 mod placement_machine;
+pub mod programming;
 pub mod regulator;
 mod sheet_instances;
 mod sourcing;
@@ -96,6 +99,9 @@ pub use drawing_frame::{
     sheet_page_numbers,
 };
 pub use export_trade::{ExportTradeSettings, MAX_HTS_PREFIX, MAX_TARIFF_ROWS, TariffExposureRow};
+pub use eye_diagram::{
+    EYE_DIAGRAM_MAX_BIT_RATE_HZ, EYE_DIAGRAM_MIN_BIT_RATE_HZ, EyeDiagramSettings,
+};
 pub use fab::{ClassPairRule, FAB_PRESET_NAMES, FabPreset, FabRules, fab_preset, fab_preset_list};
 pub use interface_profile::*;
 pub use layer_connection::{LayerConnection, LayerConnectionMethod};
@@ -126,6 +132,12 @@ pub use panel::{
     panel_layout, panel_layout_from_grid, panel_layout_with_settings,
 };
 pub use placement_machine::*;
+pub use programming::{
+    BootPinLine, LoadingInterfaceLine, LoadingPinLine, MAX_PROGRAMMING_RECOVERY_NOTE,
+    MAX_PROGRAMMING_RECOVERY_NOTES, ProgrammingDetail, ProgrammingRecoveryNote, boot_pin_lines,
+    is_programmable_kind, loading_connection_reachable, loading_interface_lines,
+    programming_detail,
+};
 pub use regulator::*;
 pub use sheet_instances::{
     MAX_INSTANCE_NAME, MAX_REFERENCE_OFFSET, MAX_SHEET_INSTANCES, SheetInstance, allocate_id,
@@ -1428,6 +1440,11 @@ pub struct Graphic {
     pub width: f64,
     /// Text content for the text shape, empty for every other shape.
     pub text: String,
+    /// Text rotation in degrees about the anchor for the text shape only. It
+    /// turns from +x toward +y, as `Point::rotate` does: anticlockwise on the
+    /// board view, clockwise on a schematic sheet, where y runs down.
+    #[serde(default)]
+    pub rotation: f64,
     /// Fabrication sublayer for a board graphic: `F.SilkS`, `B.SilkS`,
     /// `F.Mask` or `B.Mask`. Empty keeps the legacy behaviour (front
     /// artwork only, no mask meaning).
@@ -1521,6 +1538,78 @@ impl Graphic {
         }
         points.push(end);
         points
+    }
+
+    /// Short plain label for a tree row or picker, enough to tell shapes apart.
+    pub fn tree_label(&self) -> String {
+        if self.shape == "text" {
+            let word = if self.text.is_empty() {
+                "empty".into()
+            } else {
+                self.text.clone()
+            };
+            return format!("Text “{word}”");
+        }
+        match self.shape.as_str() {
+            "line" if self.points.len() >= 2 => {
+                let a = &self.points[0];
+                let b = &self.points[1];
+                format!("Line {} to {}", Self::tree_point(a), Self::tree_point(b))
+            }
+            "rect" if self.points.len() >= 2 => {
+                let a = &self.points[0];
+                let b = &self.points[1];
+                let (width, height) = ((b.x - a.x).abs(), (b.y - a.y).abs());
+                format!(
+                    "Box at {} · {:.2} × {:.2} mm",
+                    Self::tree_point(a),
+                    width,
+                    height
+                )
+            }
+            "circle" if !self.points.is_empty() => {
+                let c = &self.points[0];
+                format!(
+                    "Circle at {} · {:.2} mm across",
+                    Self::tree_point(c),
+                    self.width * 2.0
+                )
+            }
+            "arc" if self.points.len() >= 3 => {
+                format!(
+                    "Arc {} to {}",
+                    Self::tree_point(&self.points[0]),
+                    Self::tree_point(&self.points[2])
+                )
+            }
+            "polygon" if self.points.len() >= 3 => {
+                let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                );
+                for p in &self.points {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+                let anchor = &self.points[0];
+                format!(
+                    "Outline at {} · {:.2} × {:.2} mm",
+                    Self::tree_point(anchor),
+                    max_x - min_x,
+                    max_y - min_y
+                )
+            }
+            "polygon" => format!("Outline through {} points", self.points.len()),
+            other => other.to_owned(),
+        }
+    }
+
+    fn tree_point(p: &Point) -> String {
+        format!("{}, {}", p.x.round(), p.y.round())
     }
 }
 /// Centre and radius of the unique circle through three points, or none when the
@@ -1928,6 +2017,98 @@ pub fn mirrored_pad_for_bottom(
     }
     pad
 }
+/// Turn a bottom-mount footprint graphic from board-file form into the
+/// top-authored library form: swap `F.` and `B.` layer names and mirror
+/// local x. Applying it twice restores the board form.
+///
+/// # Rules
+/// - Packages stay authored on the top; `Footprint::board_side` picks the face.
+///
+/// # Do not
+/// - Call this for a part mounted on the top; import and export gate on side.
+pub fn top_authored_graphic_from_bottom_board(
+    graphic: pcbcraft_library::Graphic,
+) -> pcbcraft_library::Graphic {
+    use pcbcraft_library::Graphic as G;
+    let flip = |p: Point| Point::new(-p.x, p.y);
+    let swap_layer = |name: String| swap_board_side_layer(&name);
+    match graphic {
+        G::Line {
+            start,
+            end,
+            width,
+            layer,
+        } => G::Line {
+            start: flip(start),
+            end: flip(end),
+            width,
+            layer: swap_layer(layer),
+        },
+        G::Rectangle {
+            start,
+            end,
+            width,
+            fill,
+            layer,
+        } => G::Rectangle {
+            start: flip(start),
+            end: flip(end),
+            width,
+            fill,
+            layer: swap_layer(layer),
+        },
+        G::Circle {
+            center,
+            radius,
+            width,
+            fill,
+            layer,
+        } => G::Circle {
+            center: flip(center),
+            radius,
+            width,
+            fill,
+            layer: swap_layer(layer),
+        },
+        G::Arc {
+            start,
+            mid,
+            end,
+            width,
+            layer,
+        } => G::Arc {
+            start: flip(start),
+            mid: flip(mid),
+            end: flip(end),
+            width,
+            layer: swap_layer(layer),
+        },
+        G::Polyline {
+            points,
+            width,
+            fill,
+            layer,
+        } => G::Polyline {
+            points: points.iter().map(|p| flip(*p)).collect(),
+            width,
+            fill,
+            layer: swap_layer(layer),
+        },
+        G::Text {
+            position,
+            angle,
+            text,
+            size,
+            layer,
+        } => G::Text {
+            position: flip(position),
+            angle: -angle,
+            text,
+            size,
+            layer: swap_layer(layer),
+        },
+    }
+}
 /// Swap the `F.` and `B.` prefix of a board layer name; other names such as
 /// `*.Cu` pass through unchanged.
 pub fn swap_board_side_layer(name: &str) -> String {
@@ -2084,7 +2265,7 @@ pub struct Layer(u8);
 
 /// The design file format version this build writes. The migration chain in
 /// the io crate reads older ones up to this.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// Maximum copper layers the document model supports.
 pub const MAX_COPPER_LAYERS: u8 = 32;
@@ -3095,7 +3276,70 @@ impl Project {
             }
         }
     }
+
+    /// Rewrites bottom-mounted footprint artwork that still uses bottom-side
+    /// layer names from an older import into top-authored graphics.
+    ///
+    /// # Rules
+    /// - A no-op when every back footprint already stores only `F.` artwork layers.
+    ///
+    /// # Dependencies
+    /// - `crates/io/src/migrate.rs` `parse_project` calls this only when the file version is below 4.
+    ///
+    /// # Do not
+    /// - Touch graphics on parts mounted on the top.
+    pub fn migrate_bottom_footprint_board_graphics(&mut self) {
+        let backs: Vec<Id> = self
+            .board
+            .footprints
+            .iter()
+            .filter(|fp| fp.board_side() == Layer::Back)
+            .map(|fp| fp.component)
+            .collect();
+        for component_id in backs {
+            let Some(c) = self.components.iter_mut().find(|c| c.id == component_id) else {
+                continue;
+            };
+            let Some(lib) = c.library_footprint.as_mut() else {
+                continue;
+            };
+            let flip = |layer: &str| layer.starts_with("B.");
+            if !lib
+                .definition
+                .graphics
+                .iter()
+                .any(|g| footprint_graphic_layer(g).is_some_and(flip))
+            {
+                continue;
+            }
+            lib.definition.graphics = lib
+                .definition
+                .graphics
+                .iter()
+                .map(|g| {
+                    if footprint_graphic_layer(g).is_some_and(flip) {
+                        top_authored_graphic_from_bottom_board(g.clone())
+                    } else {
+                        g.clone()
+                    }
+                })
+                .collect();
+        }
+    }
 }
+
+fn footprint_graphic_layer(graphic: &pcbcraft_library::Graphic) -> Option<&str> {
+    use pcbcraft_library::Graphic as G;
+    match graphic {
+        G::Line { layer, .. }
+        | G::Rectangle { layer, .. }
+        | G::Circle { layer, .. }
+        | G::Arc { layer, .. }
+        | G::Polyline { layer, .. }
+        | G::Text { layer, .. } => Some(layer.as_str()),
+    }
+}
+
 /// A net tie: two touching round pads that bridge exactly two nets at one
 /// point, used to split a plane while keeping a single controlled crossing.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -4689,7 +4933,8 @@ pub fn valid_parameter_value(value: f64) -> bool {
 ///
 /// # Dependencies
 /// - crates/rules/src/decoupling.rs (reads the rule)
-/// - crates/engine/src/lib.rs for writes the rule via `rules.decoupling_set`
+/// - crates/engine/src/lib.rs
+/// - `rules.decoupling_set`
 ///
 /// # Do not
 /// - Store per-part overrides here; part rules belong on the component rule record.
@@ -4923,6 +5168,9 @@ pub struct Project {
     /// Assumed values and choices with their source, one record per object and field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<AssumptionRecord>,
+    /// How to recover each programmable part after a failed firmware update.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programming_recovery: Vec<ProgrammingRecoveryNote>,
     /// Virtual probes on nets or pins, read from the DC simulation, ordered by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub probes: Vec<Probe>,
@@ -4942,6 +5190,9 @@ pub struct Project {
     /// until the designer changes them.
     #[serde(default, skip_serializing_if = "DecouplingRule::is_default")]
     pub decoupling: DecouplingRule,
+    /// Differential pair and bit rate chosen for the Eye diagram page.
+    #[serde(default, skip_serializing_if = "EyeDiagramSettings::is_empty")]
+    pub eye_diagram: EyeDiagramSettings,
     /// Named numeric values commands may reference by name instead of
     /// retyping a number, keyed by name and carried with the saved design.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -5388,6 +5639,7 @@ impl Default for Project {
             panel: PanelSettings::default(),
             custom_checks: vec![],
             assumptions: vec![],
+            programming_recovery: vec![],
             probes: vec![],
             pin_matrix: BTreeMap::new(),
             files: vec![],
@@ -5398,6 +5650,7 @@ impl Default for Project {
             reference_images: vec![],
             meta: Default::default(),
             decoupling: DecouplingRule::default(),
+            eye_diagram: EyeDiagramSettings::default(),
             parameters: Default::default(),
             bindings: vec![],
             constraints: vec![],
@@ -6008,6 +6261,7 @@ impl Project {
     pub fn prune_object_refs(&mut self) {
         self.prune_probes();
         self.prune_assumptions();
+        self.prune_programming_recovery();
         self.prune_variant_component_refs();
         if self.object_groups.is_empty()
             && self.locked_objects.is_empty()
@@ -6885,7 +7139,10 @@ impl Project {
         self.compliance_settings.validate()?;
         self.validate_compliance_mutes()?;
         self.validate_assumptions()?;
+        self.validate_programming_recovery()?;
         self.validate_probes()?;
+        let pair_ids: Vec<Id> = self.board.diff_pairs.iter().map(|p| p.id).collect();
+        self.eye_diagram.validate(&pair_ids)?;
         if self
             .components
             .iter()
@@ -7774,6 +8031,12 @@ impl Project {
             if (g.shape == "text") == g.text.is_empty() {
                 return Err("only text graphics may carry text".into());
             }
+            if !g.rotation.is_finite() || g.rotation.abs() > 360_000.0 {
+                return Err("invalid graphic rotation".into());
+            }
+            if g.rotation.abs() > 1e-9 && g.shape != "text" {
+                return Err("only text graphics may carry rotation".into());
+            }
             if g.shape == "line" && g.points[0] == g.points[1] {
                 return Err("line graphic has no length".into());
             }
@@ -8611,6 +8874,33 @@ mod testpoint_ground_settings_tests {
             !text.contains("testpoint_ground_distance_mm"),
             "the default is not written to the saved file"
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod bottom_footprint_graphics_tests {
+    use super::*;
+    use pcbcraft_library::Graphic;
+
+    #[test]
+    fn bottom_board_graphic_conversion_is_its_own_inverse() -> Result<(), String> {
+        let board = Graphic::Line {
+            start: Point::new(2.0, 1.0),
+            end: Point::new(3.0, 1.0),
+            width: 0.12,
+            layer: "B.SilkS".into(),
+        };
+        let top = top_authored_graphic_from_bottom_board(board.clone());
+        let again = top_authored_graphic_from_bottom_board(top.clone());
+        assert_eq!(board, again);
+        match top {
+            Graphic::Line { layer, start, .. } => {
+                assert_eq!(layer, "F.SilkS");
+                assert!((start.x + 2.0).abs() < 1e-9);
+            }
+            _ => return Err("expected a line".into()),
+        }
         Ok(())
     }
 }

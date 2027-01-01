@@ -16,8 +16,10 @@
 //! - crates/ui-egui/src/finding_set.rs (`FindingSet`, `Row`, `Loudness`)
 //! - crates/ui-egui/src/bottom_sheet.rs (`show_finding`, `mute_area`)
 //! - crates/ui-egui/src/ui_kit/dialog.rs (the modal frame and Escape handling)
-//! - crates/engine/src/lib.rs for `rules.severity`
-//! - crates/engine/src/lib.rs for `rules.exclude`
+//! - crates/engine/src/lib.rs
+//! - `rules.severity`
+//! - crates/engine/src/lib.rs
+//! - `rules.exclude`
 //!
 //! # Do not
 //! - Hold strictness here; the project is the only copy.

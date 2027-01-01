@@ -24,6 +24,7 @@ mod ai_apps;
 mod analyze;
 mod arrange;
 mod art_layer_panel;
+mod artifact_output_preview;
 mod artifact_rows;
 mod aside;
 mod assistant;
@@ -59,6 +60,7 @@ mod files_home;
 mod finding_set;
 pub mod fonts;
 mod footprint_wizard;
+mod graphic_edit;
 mod help_reference;
 mod help_reference_calc;
 mod hover_affordance;
@@ -97,6 +99,7 @@ mod library_workspace;
 mod manufacture_coverage;
 mod manufacture_toolbar;
 mod mcu_pin_table;
+mod mcu_programming;
 mod minimap;
 mod mixed_line;
 mod model_transform;
@@ -163,6 +166,7 @@ mod targets;
 pub mod theme;
 mod tool_modifiers;
 mod toolbar;
+mod toolbar_context;
 mod tour;
 mod track_round_ui;
 mod track_runs;
@@ -1579,6 +1583,9 @@ pub struct App {
     via_tool: via_tool::ViaToolOptions,
     art_layer: Option<Id>,
     art_shape: DrawShape,
+    /// The armed tool and shape the tool bar last saw, so a new one can move
+    /// the drawing layer.
+    tool_seen: Option<(std::mem::Discriminant<Tool>, DrawShape)>,
     art_start: Option<Point>,
     sheet_shape_start: Option<Point>,
     sheet_shape_points: Vec<Point>,
@@ -1728,6 +1735,13 @@ pub struct App {
     port_pick_name: String,
     pcb: Camera,
     plot_viewer: plot_viewer::State,
+    /// Cache key for `artifact_output_preview` (`revision`, artifact id).
+    artifact_preview_key: Option<(u64, Id)>,
+    artifact_preview_layer: Option<pcbcraft_io::PlotLayer>,
+    artifact_preview_text: Option<String>,
+    artifact_preview_raster_svg: Option<String>,
+    /// Last `(revision, id)` passed to `plot_viewer::State::load_package` for artifact preview.
+    artifact_plot_viewer_key: Option<(u64, Id)>,
     drag: Option<(Id, Point)>,
     route_drag: route_drag::State,
     outline_ui: outline_arcs::OutlineUi,
@@ -2077,8 +2091,18 @@ fn object_detail_rows(project: &Project, id: Id) -> Vec<(String, String)> {
             ),
         ));
     } else if let Some(g) = project.graphics.iter().find(|g| g.id == id) {
-        rows.push((t!("schematic.object_detail_rows.shape"), g.shape.clone()));
+        rows.push((t!("schematic.object_detail_rows.shape"), g.tree_label()));
         rows.push((t!("schematic.object_detail_rows.layer"), g.layer.clone()));
+        if g.layer == "board" && !g.sublayer.is_empty() {
+            let side = match g.sublayer.as_str() {
+                "F.SilkS" => t!("tree.layer.top_silk"),
+                "B.SilkS" => t!("tree.layer.bottom_silk"),
+                "F.Mask" => t!("tree.layer.top_mask"),
+                "B.Mask" => t!("tree.layer.bottom_mask"),
+                other => other.into(),
+            };
+            rows.push((t!("props.side"), side));
+        }
         if !g.text.is_empty() {
             rows.push((t!("schematic.object_detail_rows.text"), g.text.clone()));
         }
@@ -2583,6 +2607,7 @@ impl App {
             via_tool: via_tool::ViaToolOptions::default(),
             art_layer: None,
             art_shape: DrawShape::Line,
+            tool_seen: None,
             art_start: None,
             sheet_shape_start: None,
             sheet_shape_points: Vec::new(),
@@ -2720,6 +2745,11 @@ impl App {
                 zoom: 11.0,
             },
             plot_viewer: plot_viewer::State::default(),
+            artifact_preview_key: None,
+            artifact_preview_layer: None,
+            artifact_preview_text: None,
+            artifact_preview_raster_svg: None,
+            artifact_plot_viewer_key: None,
             pcb: Camera {
                 mirror: false,
                 turns: 0,
@@ -2979,6 +3009,7 @@ impl App {
             }
             self.load_properties();
             self.load_panel_fields_from_project();
+            self.refresh_artifact_preview();
         }
         self.ensure_probe_reading();
     }
@@ -3204,7 +3235,10 @@ impl App {
     ///
     /// # Rules
     /// - Uses the same stale revision guard as `run`.
+    /// - On success, clears a prior canvas refusal like `run`.
     /// - One command names that command on success; more than one uses `batch`.
+    /// - Selects the last `component.add` result, calls `attach_pending_source`,
+    ///   then `refresh` and `adopt_active_layer`, matching `run` for new parts.
     ///
     /// # Dependencies
     /// - crates/engine/src/lib.rs (`Session::batch`)
@@ -3482,6 +3516,7 @@ impl App {
         self.subject_seen = (self.selected, self.tree.selected_key.clone());
         self.subject = sel;
         self.load_properties();
+        self.refresh_artifact_preview();
         if !self.si_focus_guard {
             self.si_focus = None;
         }
@@ -4145,10 +4180,10 @@ impl App {
         }
     }
 
-    /// Rotates the selected component unit or board footprint by 90 degrees.
+    /// Rotates the selected component unit, board footprint or graphic by 90 degrees.
     ///
     /// # Do not
-    /// - Rotate geometry without `component.rotate` or `footprint.rotate`.
+    /// - Rotate geometry without `component.rotate`, `footprint.rotate` or `graphic.rotate`.
     fn rotate(&mut self) {
         if let Some(id) = self.selected {
             if let Some(c) = self.project.component(id) {
@@ -4161,6 +4196,8 @@ impl App {
                     "footprint.rotate",
                     json!({"id":id,"degrees":f.rotation+90.0}),
                 );
+            } else {
+                self.rotate_graphic(id);
             }
         }
     }
@@ -6053,15 +6090,22 @@ impl App {
             );
         }
     }
+    /// Widest readable column of text and forms on a full-page panel.
+    const PAGE_COLUMN_MAX: f32 = 720.0;
     /// Room for a full-page panel to breathe: wide side margins and one
     /// readable column, so nothing sits flush against the window edge.
     fn margined<T>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> T) -> T {
+        Self::page_margins(ui, |ui| {
+            ui.set_max_width(ui.available_width().min(Self::PAGE_COLUMN_MAX));
+            add(ui)
+        })
+    }
+    /// The side margins of a full-page panel without the readable column cap,
+    /// for pages that hold a drawing as wide as the window allows.
+    fn page_margins<T>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> T) -> T {
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(28, 20))
-            .show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(720.0));
-                add(ui)
-            })
+            .show(ui, add)
             .inner
     }
 
@@ -8138,6 +8182,7 @@ impl App {
                                     );
                                 }
                             }
+                            self.tool_search_rows(ui, &query);
                             for (row, spec) in matches.iter().enumerate() {
                                 let row_text = t!(
                                     "board.footer.id_description",
@@ -9768,6 +9813,9 @@ mod tests {
     /// - A test session has no folder. Tests must not write the real config, cache or data folders.
     /// - A child process runs the stories of the `covered` name filters with empty sentinel folders.
     /// - The library stories have a child of their own, so neither child has to run them all.
+    /// - A filter matches any part of a test name. The frame budget measurement of
+    ///   `settings_freeze` stays out: it runs the full board checks for every project setting,
+    ///   uses a session without a folder, and runs on its own in the unit job.
     /// - A source scan fails when a new file names those folders.
     ///
     /// # Do not
@@ -9856,7 +9904,8 @@ mod tests {
             &[
                 "e2e::board3d",
                 "e2e::files_home",
-                "e2e::settings",
+                "e2e::settings::",
+                "e2e::settings_freeze::a_",
                 "e2e::datasheet",
                 "e2e::online",
                 "e2e::tours_progress",
@@ -10341,6 +10390,67 @@ mod tests {
     #[test]
     fn pending_source_survives_run_together_with_bottom_layer_active() -> Result<(), String> {
         pending_source_survives_run_together(true)
+    }
+
+    #[test]
+    fn a_successful_batch_command_selects_the_added_part_on_the_active_layer() -> Result<(), String>
+    {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.tab = Tab::Pcb;
+        app.route_layer = pcbcraft_doc::Layer::Back;
+        let ids_before: Vec<u64> = app.project.components.iter().map(|c| c.id).collect();
+        let ok = app.run_together(&[pcbcraft_engine::Command {
+            command: "component.add".into(),
+            params: json!({"kind":"resistor","position":{"x":12.0,"y":12.0}}),
+        }]);
+        assert!(ok, "the batch should commit: {}", app.message);
+        assert!(
+            app.project
+                .components
+                .iter()
+                .any(|c| !ids_before.contains(&c.id)),
+            "automatic sync should add a part through the batch"
+        );
+        let id = app
+            .selected
+            .ok_or("the batch should select the last added part")?;
+        assert!(
+            ids_before.iter().all(|&old| old != id),
+            "selection should be one of the newly added parts, not {:?}",
+            app.selected
+        );
+        let fp = app
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == id)
+            .ok_or("automatic sync should place a footprint for the part")?;
+        assert_eq!(
+            fp.board_side(),
+            pcbcraft_doc::Layer::Back,
+            "the new footprint should follow the active bottom layer"
+        );
+        let component = app
+            .project
+            .component(id)
+            .ok_or("selection should be a component on the board")?;
+        let expected = component
+            .unit_placement(app.selected_unit)
+            .map(|p| p.0)
+            .unwrap_or(component.position);
+        assert_eq!(
+            app.x, expected.x,
+            "inspector X should follow the selected component after the flip"
+        );
+        assert_eq!(
+            app.y, expected.y,
+            "inspector Y should follow the selected component after the flip"
+        );
+        Ok(())
     }
 
     #[test]

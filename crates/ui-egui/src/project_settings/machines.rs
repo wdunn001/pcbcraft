@@ -8,9 +8,12 @@
 //! # Dependencies
 //! - crates/doc/src/machine_profile.rs (`MachineProfile`)
 //! - crates/ui-egui/src/library_workspace/machines.rs (the library list)
-//! - crates/engine/src/lib.rs for `machine.install`
-//! - crates/engine/src/lib.rs for `machine.set`
-//! - crates/engine/src/lib.rs for `machine.remove`
+//! - crates/engine/src/lib.rs
+//! - `machine.install`
+//! - crates/engine/src/lib.rs
+//! - `machine.set`
+//! - crates/engine/src/lib.rs
+//! - `machine.remove`
 //!
 //! # Do not
 //! - Invent machines; the list is whatever the machine library holds.

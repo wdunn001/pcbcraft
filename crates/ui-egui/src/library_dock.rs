@@ -170,6 +170,8 @@ pub(crate) struct Dock {
     reveal: u8,
     /// Symbol and footprint file import: the dialog and the files dropped on the window.
     pub(crate) drop: crate::library_drop::DropState,
+    /// Latest part service link click, anywhere in the window; used for the next archive import.
+    pub(crate) part_service_pick: Option<crate::part_service_ui::PartServicePick>,
     /// Folders to read instead of the user's installed ones (tests).
     pub(crate) roots: Option<Vec<std::path::PathBuf>>,
     sent: String,
@@ -199,6 +201,8 @@ pub(crate) struct Dock {
     /// Last successful `library.import_online` parameters per open-library sku.
     pub(crate) online_import_params: BTreeMap<String, Value>,
     pub(super) online_update: crate::library_online_update::OnlineUpdateState,
+    /// Long source line for one part record card (stories only; empty in release).
+    pub(crate) part_record_card_source_for_test: BTreeMap<Id, String>,
 }
 
 /// What the cards draw.
@@ -290,6 +294,7 @@ impl Default for Dock {
             test_point: Default::default(),
             reveal: 0,
             drop: Default::default(),
+            part_service_pick: None,
             roots: None,
             sent: String::new(),
             wanted: String::new(),
@@ -311,6 +316,7 @@ impl Default for Dock {
             import_conflict: None,
             online_import_params: BTreeMap::new(),
             online_update: Default::default(),
+            part_record_card_source_for_test: BTreeMap::new(),
         }
     }
 }
@@ -344,15 +350,41 @@ pub(crate) enum Card {
 }
 
 impl Card {
-    /// A stable name for favourites and caches.
+    /// A stable name for favourites and caches. Distributor rows use the seller number so
+    /// packaging variations with the same maker part number stay distinct.
     pub(crate) fn key(&self) -> String {
         match self {
             Card::BuiltIn(kind, _) => format!("built-in/{kind}"),
             Card::Project(d) => format!("project/{}", d.name),
             Card::Record(id) => format!("part-record/{id}"),
             Card::Installed(i) => format!("installed/{}/{}", i.path, i.name),
-            Card::Online(p, _) => format!("online/{}/{}", p.source, p.mpn),
+            Card::Online(p, _) => {
+                if p.sku.is_empty() {
+                    format!("online/{}/{}", p.source, p.mpn)
+                } else {
+                    format!("online/{}/{}", p.source, p.sku)
+                }
+            }
         }
+    }
+
+    /// Preference key from before distributor rows used the seller number in `key()`.
+    pub(crate) fn legacy_favourite_key(&self) -> Option<String> {
+        match self {
+            Card::Online(p, _) if !p.sku.is_empty() => {
+                Some(format!("online/{}/{}", p.source, p.mpn))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether this card is starred, including keys saved before SKU-based identity.
+    pub(crate) fn is_favourited(&self, favourites: &[String]) -> bool {
+        if favourites.contains(&self.key()) {
+            return true;
+        }
+        self.legacy_favourite_key()
+            .is_some_and(|legacy| legacy != self.key() && favourites.contains(&legacy))
     }
 
     pub(crate) fn name(&self) -> String {
@@ -422,6 +454,13 @@ impl Entry {
             Entry::BridgeGenerator => "generator/bridge".into(),
             Entry::TestPoint(OpenTestPoint::RoundSmd) => "generator/test_point_smd".into(),
             Entry::TestPoint(OpenTestPoint::RoundThru) => "generator/test_point_thru".into(),
+        }
+    }
+
+    fn is_favourited(&self, favourites: &[String]) -> bool {
+        match self {
+            Entry::Part(card) => card.is_favourited(favourites),
+            _ => favourites.contains(&self.key()),
         }
     }
 
@@ -646,7 +685,10 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                 let part = parts.iter().find(|p| p.id == *id);
                 let source_ref = id.to_string();
                 let mpn = part.map(|p| p.mpn.as_str()).unwrap_or("");
-                let description = part.map(|p| p.category.as_str()).unwrap_or("");
+                // The rank reads the description and never the maker, so the maker goes in here.
+                let description = part
+                    .map(|p| format!("{} {}", p.category, p.manufacturer))
+                    .unwrap_or_default();
                 let package = part.map(|p| p.footprint.as_str()).unwrap_or("");
                 found_for(
                     &CardFacts {
@@ -655,9 +697,9 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                         source_ref: &source_ref,
                         mpn,
                         // A named maker would merge the shop's card into this one, and a
-                        // record's card cannot place the part. The rank never reads the maker.
+                        // record's card cannot place the part.
                         manufacturer: "",
-                        description,
+                        description: description.trim(),
                         package,
                     },
                     None,
@@ -1183,7 +1225,13 @@ impl App {
             self.dock_empty_state(ui, &text);
         }
         // Under the cards, so the links never push a result out of the dock.
-        crate::part_service_ui::links(ui, self.part_search.trim(), self.muted());
+        crate::part_service_ui::links(
+            ui,
+            self.part_search.trim(),
+            self.muted(),
+            &mut self.dock.part_service_pick,
+            None,
+        );
         self.dock_library_notices(ui);
     }
 
@@ -1375,7 +1423,7 @@ impl App {
         }
         let favourites = self.preferences.library_favourites.clone();
         if self.dock.favourites_only {
-            cards.retain(|c| favourites.contains(&c.key()));
+            cards.retain(|c| c.is_favourited(&favourites));
         }
         let total = cards.len();
         let footprints = cards.iter().filter(|c| c.has_footprint()).count();
@@ -2156,10 +2204,16 @@ impl App {
                     .copied()
                     .collect::<Vec<_>>()
                     .join(" \u{b7} ");
+                let source = self
+                    .dock
+                    .part_record_card_source_for_test
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| t!("part.record.card.source"));
                 CardFacts {
                     name: part.mpn.clone(),
                     what: part.manufacturer.clone(),
-                    source: t!("part.record.card.source"),
+                    source,
                     meta,
                     licence: None,
                     outside: false,
@@ -2241,7 +2295,7 @@ impl App {
                 } else if p.distributor.is_empty() && p.price_breaks.is_empty() {
                     p.sku.clone()
                 } else {
-                    sources::stock_line(p)
+                    sources::distributor_row_line(p)
                 };
                 if let (Some(_), Some((_, Some(fp)))) = (alone, def) {
                     meta = format!(
@@ -2665,7 +2719,7 @@ impl App {
             _ => Color32::from_rgb(230, 180, 60),
         };
         let key = card.key();
-        let starred = self.preferences.library_favourites.contains(&key);
+        let starred = card.is_favourited(&self.preferences.library_favourites);
         let width = ui.available_width();
         // The id comes from the part, not from its place in the list: a line that comes or goes
         // above the cards while a search runs would otherwise close this card's open menu.
@@ -3211,6 +3265,18 @@ impl App {
         let title_height = title.size().y;
         painter.galley(egui::pos2(text_left, y), title, Color32::WHITE);
         y += title_height + 2.0;
+        let caption_font = crate::fonts::Role::Caption.font();
+        let record_verification = badge_tip.is_some() && !imported && !outside;
+        // Decided before any line under the title is laid out, because a pill on a line of its
+        // own leaves the manufacturer and the source one row each on the fixed height card.
+        let record_pill_wraps = record_verification
+            && badge.is_some_and(|(label, ink)| {
+                let pill = painter.layout_no_wrap(label.to_owned(), caption_font.clone(), ink);
+                let full =
+                    painter.layout(source.to_owned(), caption_font.clone(), accent, text_width);
+                let beside = text_left + full.size().x + 6.0;
+                beside + pill.size().x + 8.0 >= rect.right() - 6.0
+            });
         if !what.is_empty() {
             let mut job = egui::text::LayoutJob::simple(
                 what.to_owned(),
@@ -3219,7 +3285,8 @@ impl App {
                 text_width,
             );
             // The Imported badge may need a line of its own, so its card keeps one for it.
-            job.wrap.max_rows = if imported { 1 } else { 2 };
+            // A part record card does the same once its verification pill has to wrap.
+            job.wrap.max_rows = if imported || record_pill_wraps { 1 } else { 2 };
             job.wrap.break_anywhere = false;
             job.wrap.overflow_character = Some('\u{2026}');
             let galley = painter.layout_job(job);
@@ -3227,12 +3294,14 @@ impl App {
             painter.galley(egui::pos2(text_left, y), galley, Color32::WHITE);
             y += h + 2.0;
         }
-        let source_galley = painter.layout(
-            source.to_owned(),
-            crate::fonts::Role::Caption.font(),
-            accent,
-            text_width,
-        );
+        let mut source_job =
+            egui::text::LayoutJob::simple(source.to_owned(), caption_font, accent, text_width);
+        if record_pill_wraps {
+            source_job.wrap.max_rows = 1;
+            source_job.wrap.break_anywhere = false;
+            source_job.wrap.overflow_character = Some('\u{2026}');
+        }
+        let source_galley = painter.layout_job(source_job);
         let mut line_height = source_galley.size().y;
         let source_width = source_galley.size().x;
         painter.galley(egui::pos2(text_left, y), source_galley, Color32::WHITE);
@@ -3255,15 +3324,16 @@ impl App {
         if let Some((label, ink, stroke)) = pill_text {
             let badge = painter.layout_no_wrap(label, crate::fonts::Role::Caption.font(), ink);
             let beside = text_left + source_width + 6.0;
-            let fits = beside + badge.size().x + 8.0 < rect.right() - 6.0;
+            let fits = !record_pill_wraps && beside + badge.size().x + 8.0 < rect.right() - 6.0;
             let left = if fits { beside } else { text_left };
             // An open library card names its source and licence, which fills the line at the
             // default dock width. The Imported badge then goes under it instead of vanishing.
-            if !fits && imported {
+            // A part record verification pill uses the same wrap when the source line is full.
+            if !fits && (imported || record_verification) {
                 y += line_height + 2.0;
                 line_height = badge.size().y + 1.0;
             }
-            if fits || imported {
+            if fits || imported || record_verification {
                 let pill = Rect::from_min_size(
                     egui::pos2(left, y - 1.0),
                     badge.size() + egui::vec2(8.0, 2.0),
@@ -3275,7 +3345,7 @@ impl App {
                     egui::StrokeKind::Inside,
                 );
                 painter.galley(pill.min + egui::vec2(4.0, 1.0), badge, Color32::WHITE);
-                if badge_tip.is_some() && !imported && !outside {
+                if record_verification {
                     record_badge_pill = Some(pill);
                 }
             }
@@ -3338,6 +3408,19 @@ impl App {
             all.remove(at);
         } else {
             all.push(key);
+        }
+    }
+
+    fn dock_toggle_favourite_card(&mut self, card: &Card) {
+        let all = &mut self.preferences.library_favourites;
+        if card.is_favourited(all) {
+            let key = card.key();
+            all.retain(|k| k != &key);
+            if let Some(legacy) = card.legacy_favourite_key() {
+                all.retain(|k| k != &legacy);
+            }
+        } else {
+            all.push(card.key());
         }
     }
 
@@ -3418,7 +3501,7 @@ impl App {
                 Card::Online(part, _) => self.dock_fetch_online_import(ctx, part),
                 _ => {}
             },
-            CardAction::Favourite => self.dock_toggle_favourite(card.key()),
+            CardAction::Favourite => self.dock_toggle_favourite_card(card),
             CardAction::Datasheet(url) => {
                 self.open_datasheet(ctx, url);
             }
@@ -3984,6 +4067,14 @@ impl App {
         self.dock.online.len() >= 8 || self.frames >= 900
     }
 
+    /// Test hook: paint a long source line on one part record card.
+    #[cfg(test)]
+    pub(crate) fn set_part_record_card_source_for_test(&mut self, id: Id, source: String) {
+        self.dock
+            .part_record_card_source_for_test
+            .insert(id, source);
+    }
+
     /// Test hook: place an online part the way a card pick does.
     #[cfg(test)]
     pub(crate) fn place_online_for_test(
@@ -4216,6 +4307,108 @@ pub(crate) fn footprint_image(
 }
 
 #[cfg(test)]
+mod footprint_preview_corner {
+    use super::footprint_image;
+    use egui::Color32;
+    use pcbcraft_geom::Point;
+    use pcbcraft_library::{FootprintDefinition, read_footprint};
+
+    type CopperBlob = (Point, usize);
+    type TwoCopperBlobs = (CopperBlob, CopperBlob);
+
+    const SKEWED: &str = "(footprint \"Skewed\" (layer \"F.Cu\") \
+        (pad \"1\" smd rect (at -2 -1) (size 1 1) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")) \
+        (pad \"2\" smd rect (at 2 1) (size 2 2) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")))";
+
+    fn near_color(got: Color32, want: Color32) -> bool {
+        let [r1, g1, b1, _] = got.to_srgba_unmultiplied();
+        let [r2, g2, b2, _] = want.to_srgba_unmultiplied();
+        r1.abs_diff(r2) <= 2 && g1.abs_diff(g2) <= 2 && b1.abs_diff(b2) <= 2
+    }
+
+    fn copper_blob_centroids(
+        image: &egui::ColorImage,
+        copper: Color32,
+    ) -> Result<TwoCopperBlobs, String> {
+        let w = image.width();
+        let mid = w / 2;
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for row in 0..image.height() {
+            for col in 0..w {
+                if near_color(image[(col, row)], copper) {
+                    let p = Point::new(col as f64, row as f64);
+                    if col < mid {
+                        left.push(p);
+                    } else {
+                        right.push(p);
+                    }
+                }
+            }
+        }
+        if left.len() < 4 || right.len() < 4 {
+            return Err(format!(
+                "expected two copper pads in the preview, saw {} and {} pixels",
+                left.len(),
+                right.len()
+            ));
+        }
+        let (mut pad_one, mut pad_two) = (
+            (centroid(&left), left.len()),
+            (centroid(&right), right.len()),
+        );
+        if pad_one.0.x > pad_two.0.x {
+            std::mem::swap(&mut pad_one, &mut pad_two);
+        }
+        Ok((pad_one, pad_two))
+    }
+
+    fn centroid(pts: &[Point]) -> Point {
+        let n = pts.len() as f64;
+        let (sx, sy) = pts.iter().fold((0.0, 0.0), |(x, y), p| (x + p.x, y + p.y));
+        Point::new(sx / n, sy / n)
+    }
+
+    fn pad_centres(def: &FootprintDefinition) -> Result<(Point, Point), String> {
+        let one = def
+            .pads
+            .iter()
+            .find(|p| p.number == "1")
+            .map(|p| p.position)
+            .ok_or("pad 1 missing")?;
+        let two = def
+            .pads
+            .iter()
+            .find(|p| p.number == "2")
+            .map(|p| p.position)
+            .ok_or("pad 2 missing")?;
+        Ok((one, two))
+    }
+
+    #[test]
+    fn footprint_preview_image_puts_pad_one_top_left() -> Result<(), String> {
+        let def = read_footprint(SKEWED).map_err(|e| e.to_string())?;
+        let (one, two) = pad_centres(&def)?;
+        assert!(
+            one.x < two.x && one.y < two.y,
+            "datasheet space should put pad 1 top left: {one:?} vs {two:?}"
+        );
+        let image = footprint_image(&def, Color32::WHITE, Color32::GRAY, Color32::BLACK);
+        let ((one_px, one_px_count), (two_px, two_px_count)) =
+            copper_blob_centroids(&image, Color32::WHITE)?;
+        assert!(
+            one_px.x < two_px.x && one_px.y < two_px.y,
+            "pad 1 should paint north west of pad 2 in the preview image: {one_px:?} vs {two_px:?}"
+        );
+        assert!(
+            one_px_count * 2 < two_px_count,
+            "pad 2 is twice the size of pad 1 in the footprint file: {one_px_count} vs {two_px_count} pixels"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod part_record_filter_tests {
     use super::part_record_matches_search;
     use pcbcraft_library::{
@@ -4396,6 +4589,17 @@ mod ranked_record_tests {
         ];
         let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
         let ordered = ranked("microcontroller", cards, &parts);
+        assert_eq!(record_id(&ordered[0]), Some(2));
+    }
+
+    #[test]
+    fn typed_search_ranks_part_records_by_maker() {
+        let parts = vec![
+            stub_part(1, "PART-A", "WidgetCo", "resistor"),
+            stub_part(2, "PART-B", "Acme Semiconductors", "microcontroller"),
+        ];
+        let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
+        let ordered = ranked("acme", cards, &parts);
         assert_eq!(record_id(&ordered[0]), Some(2));
     }
 

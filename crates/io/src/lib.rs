@@ -1422,6 +1422,14 @@ pub(crate) fn pdf_draw(page: &mut impl DrawPage, p: &Project, view: &str) -> Res
                 .and_then(|c| c.library_footprint.as_ref())
             {
                 for g in &library.definition.graphics {
+                    let layer = match g {
+                        pcbcraft_library::Graphic::Line { layer, .. }
+                        | pcbcraft_library::Graphic::Rectangle { layer, .. }
+                        | pcbcraft_library::Graphic::Circle { layer, .. }
+                        | pcbcraft_library::Graphic::Arc { layer, .. }
+                        | pcbcraft_library::Graphic::Polyline { layer, .. }
+                        | pcbcraft_library::Graphic::Text { layer, .. } => layer.as_str(),
+                    };
                     let mut g = g.clone();
                     if let pcbcraft_library::Graphic::Text { text, .. } = &mut g
                         && let Some(c) = p.component(f.component)
@@ -1432,7 +1440,16 @@ pub(crate) fn pdf_draw(page: &mut impl DrawPage, p: &Project, view: &str) -> Res
                             .replace("%R", &c.reference)
                             .replace("%V", &c.value);
                     }
-                    pdf_graphic(page, &g, |local| f.place(local))?;
+                    let mirror_local = f.board_side() == pcbcraft_doc::Layer::Back
+                        && (layer.starts_with('F') || layer.starts_with('B'));
+                    pdf_graphic(page, &g, |local| {
+                        let local = if mirror_local {
+                            Point::new(-local.x, local.y)
+                        } else {
+                            local
+                        };
+                        f.place(local)
+                    })?;
                 }
             }
             for pad in &f.pads {
@@ -2208,7 +2225,6 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
                     v.position,
                     v.diameter / 2.0,
                     layer,
-                    pcbcraft_doc::fill::PlatedConnectKind::Via,
                 )
             {
                 continue;
@@ -3505,7 +3521,12 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
                 }
             }
             for graphic in &library.definition.graphics {
-                s.push_str(&kicad_graphic(graphic, f.rotation)?);
+                let written = if f.board_side() == pcbcraft_doc::Layer::Back {
+                    pcbcraft_doc::top_authored_graphic_from_bottom_board(graphic.clone())
+                } else {
+                    graphic.clone()
+                };
+                s.push_str(&kicad_graphic(&written, f.rotation)?);
             }
         } else {
             s.push_str(" (fp_rect (start -3.4 -1.4) (end 3.4 1.4) (stroke (width 0.12) (type solid)) (fill none) (layer \"F.SilkS\"))\n");
@@ -4716,7 +4737,6 @@ fn gerber_files_core(
                     v.position,
                     v.diameter / 2.0,
                     layer,
-                    pcbcraft_doc::fill::PlatedConnectKind::Via,
                 )
             {
                 continue;
@@ -7577,7 +7597,7 @@ pub fn dxf_board(p: &Project) -> Result<String, String> {
         } else if g.shape == "text"
             && let Some(anchor) = g.points.first()
         {
-            w.text(layer, anchor.x, anchor.y, g.width, 0.0, &g.text)?;
+            w.text(layer, anchor.x, anchor.y, g.width, g.rotation, &g.text)?;
         }
     }
     for t in &p.board.texts {
@@ -11551,6 +11571,56 @@ mod tests {
         Ok(())
     }
 
+    /// Exports a board whose third copper layer has `name`, a spelling of the
+    /// reserved outline folder, and checks that copper and outline stay apart.
+    fn check_reserved_name_exports_apart_from_outline(name: &str) -> Result<(), String> {
+        let mut project = four_layer_sig_gnd_fixture()?;
+        for rec in &mut project.board.layer_records {
+            if rec.name == "In2.Cu" {
+                rec.name = name.into();
+                break;
+            }
+        }
+        project.board.tracks.push(pcbcraft_doc::Track {
+            id: 101,
+            net: 1,
+            start: Point::new(0.0, 0.0),
+            end: Point::new(10.0, 0.0),
+            width: 0.35,
+            layer: pcbcraft_doc::Layer::from_index(2)?,
+            arc: None,
+            preserved: Default::default(),
+        });
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let read = |path: &str| -> Result<String, String> {
+            String::from_utf8(stored_zip_entry(&package, &format!("{prefix}/{path}"))?)
+                .map_err(|_| format!("{path} is not UTF-8"))
+        };
+        let matrix = read("matrix/matrix")?;
+        assert!(
+            matrix.contains(".Layer misc_l3 SG 3 ") && matrix.contains(".Layer MISC GML 5 "),
+            "the copper layer named {name} needs its own row beside the outline row: {matrix}"
+        );
+        assert!(
+            read("features/misc_l3")?.contains(".Line 0.350000"),
+            "the track on the layer named {name} is written in its own copper file"
+        );
+        let outline = read("features/misc")?;
+        assert!(
+            outline.contains("board outline and cutouts") && !outline.contains(".Line 0.350000"),
+            "the outline file holds no copper from the layer named {name}"
+        );
+        Ok(())
+    }
+
     fn four_layer_sig_gnd_fixture() -> Result<Project, String> {
         let mut project = Project::default();
         project.board.layer_records = vec![
@@ -11683,6 +11753,11 @@ mod tests {
     }
 
     #[test]
+    fn copper_layer_named_misc_exports_apart_from_the_outline() -> Result<(), String> {
+        check_reserved_name_exports_apart_from_outline("misc")
+    }
+
+    #[test]
     fn three_copper_layers_with_slash_in_layer_name_odb_export_single_features_tree()
     -> Result<(), String> {
         let mut project = Project::default();
@@ -11746,6 +11821,11 @@ mod tests {
             "matrix row must use the same key as the features file"
         );
         Ok(())
+    }
+
+    #[test]
+    fn copper_layer_named_misc_in_uppercase_exports_apart_from_the_outline() -> Result<(), String> {
+        check_reserved_name_exports_apart_from_outline("MISC")
     }
 
     #[test]
@@ -16806,6 +16886,7 @@ mod tests {
             ],
             width: 0.2,
             text: String::new(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: Default::default(),
         });
@@ -16816,6 +16897,7 @@ mod tests {
             points: vec![Point::new(0.0, 0.0), Point::new(1.0, 1.0)],
             width: 0.2,
             text: String::new(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: Default::default(),
         });
@@ -16944,6 +17026,7 @@ mod tests {
             points: vec![Point::new(1.0, 2.0), Point::new(9.0, 2.0)],
             width: 0.2,
             text: String::new(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: Default::default(),
         });
@@ -18329,6 +18412,7 @@ mod tests {
             points: vec![Point::new(50.0, 50.0)],
             width: 2.5,
             text: "A".into(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: Default::default(),
         });
@@ -18367,6 +18451,7 @@ mod tests {
             points: vec![Point::new(10.0, 10.0), Point::new(20.0, 15.0)],
             width: 0.2,
             text: String::new(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: Default::default(),
         });
@@ -18377,6 +18462,7 @@ mod tests {
             points: vec![Point::new(12.0, 12.0)],
             width: 1.5,
             text: "REV B".into(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: Default::default(),
         });
@@ -18387,6 +18473,7 @@ mod tests {
             points: vec![Point::new(30.0, 20.0)],
             width: 4.0,
             text: String::new(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: Default::default(),
         });

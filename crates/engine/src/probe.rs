@@ -477,8 +477,8 @@ mod tests {
             .ok_or_else(missing)
     }
 
-    /// A 10 V source across two 1 k resistors; the middle net MID sits at 5 V.
-    fn divider() -> Result<Session, Error> {
+    /// The divider test circuit with nets, parts and netlist only; no `sim.model` or `sim.value`.
+    fn divider_without_sim_fields() -> Result<Session, Error> {
         let mut s = Session::default();
         for name in ["GND", "VCC", "MID"] {
             s.execute("net.create", json!({"name": name}), None)?;
@@ -500,6 +500,21 @@ mod tests {
             ]}),
             None,
         )?;
+        Ok(s)
+    }
+
+    fn sim_field(s: &Session, reference: &str, key: &str) -> Result<Option<String>, Error> {
+        let id = part(s, reference)?;
+        Ok(s.project
+            .component(id)
+            .ok_or_else(missing)?
+            .field(key)
+            .map(str::to_string))
+    }
+
+    /// A 10 V source across two 1 k resistors; the middle net MID sits at 5 V.
+    fn divider() -> Result<Session, Error> {
+        let mut s = divider_without_sim_fields()?;
         for (reference, model) in [("V1", "V"), ("R1", "R"), ("R2", "R")] {
             s.execute(
                 "component.field",
@@ -695,28 +710,22 @@ mod tests {
     }
 
     #[test]
-    fn reading_with_no_sim_model_parts_names_that_in_the_reason() -> Result<(), Error> {
-        let mut s = Session::default();
+    fn shared_helper_builds_divider_without_sim_fields() -> Result<(), Error> {
+        let s = divider_without_sim_fields()?;
         for name in ["GND", "VCC", "MID"] {
-            s.execute("net.create", json!({"name": name}), None)?;
+            net(&s, name)?;
         }
-        for (reference, value, x) in [("V1", "", 0.0), ("R1", "1k", 5.0), ("R2", "1k", 10.0)] {
-            let mut params =
-                json!({"kind":"resistor","reference":reference,"position":{"x":x,"y":0.0}});
-            if !value.is_empty() {
-                params["value"] = json!(value);
-            }
-            s.execute("component.add", params, None)?;
+        for reference in ["V1", "R1", "R2"] {
+            part(&s, reference)?;
+            assert_eq!(sim_field(&s, reference, "sim.model")?, None);
+            assert_eq!(sim_field(&s, reference, "sim.value")?, None);
         }
-        s.execute(
-            "netlist.import",
-            json!({"nets":[
-                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"R2","pin":"2"}]},
-                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"R1","pin":"1"}]},
-                {"name":"MID","pins":[{"reference":"R1","pin":"2"},{"reference":"R2","pin":"1"}]},
-            ]}),
-            None,
-        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn reading_with_no_sim_model_parts_names_that_in_the_reason() -> Result<(), Error> {
+        let mut s = divider_without_sim_fields()?;
         let mid = net(&s, "MID")?;
         s.execute("probe.add", json!({"net": mid}), None)?;
         let out = s.execute("probe.read", json!({}), None)?;

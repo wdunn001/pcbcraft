@@ -1,8 +1,9 @@
 //! Stories for project-library part records: verification badge and Verify now.
 use super::super::*;
 use super::support::{
-    frame, leftmost_painted_text_center_filtered, paints_text, paints_while_hovering, scrolled_to,
-    show_tooltips_immediately,
+    frame, leftmost_painted_text_center_filtered, library_card_shows_text,
+    library_card_text_rect_starting_with, painted_text_at_on_library_card, paints_text,
+    paints_while_hovering, scrolled_to, show_tooltips_immediately,
 };
 use super::workbench::{centre_of, settled};
 use pcbcraft_library::{
@@ -16,6 +17,7 @@ pub(super) fn seed_soic8_part_record(
     shared: &SharedSession,
     mpn: &str,
     remove_pad_eight: bool,
+    manufacturer: &str,
 ) -> Result<Id, String> {
     let p = LandPatternParams {
         name: "SOIC8".into(),
@@ -61,7 +63,7 @@ pub(super) fn seed_soic8_part_record(
         1,
         symbol.clone(),
         footprint.clone(),
-        "TestMfg",
+        manufacturer,
         mpn,
         "https://example.com/r.pdf",
         vec![],
@@ -103,7 +105,7 @@ pub(super) fn seed_soic8_part_record(
 #[test]
 fn a_newcomer_sees_why_a_part_is_not_verified() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-BAD", true)?;
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-BAD", true, "TestMfg")?;
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Library);
@@ -167,10 +169,151 @@ fn a_newcomer_sees_why_a_part_is_not_verified() -> Result<(), String> {
     Err("Verify now should name the pin missing its pad".into())
 }
 
+fn set_library_aside_width(ctx: &egui::Context, width: f32) {
+    let saved = egui::containers::panel::PanelState {
+        outer_rect: Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0)),
+    };
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::new("left-aside-library"), saved));
+}
+
+/// Manufacturer long enough to wrap on a narrow library card text band.
+fn long_part_record_manufacturer() -> &'static str {
+    "Acme Semiconductor International with a long trading name"
+}
+
+/// Source line long enough to use the full text band beside the thumbnail at 320px aside.
+fn long_part_record_source_line() -> String {
+    format!(
+        "{} · {}",
+        t!("part.record.card.source"),
+        "Stored in this design file with a deliberately long licence note so the accent source line fills the card before the verification pill"
+    )
+}
+
+#[test]
+fn a_part_record_card_with_a_long_source_line_still_shows_its_verified_or_unverified_pill()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-LONG-SRC", true, "TestMfg")?;
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.set_part_record_card_source_for_test(part_id, long_part_record_source_line());
+    app.refresh();
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    set_library_aside_width(&ctx, 320.0);
+    settled(&ctx, &mut app);
+    assert!(
+        library_card_shows_text(&ctx, &mut app, "TEST-SOIC8-LONG-SRC", "Unverified"),
+        "the verification pill stays visible on its card when the source line leaves no room beside it"
+    );
+    Ok(())
+}
+
+#[test]
+fn hovering_the_wrapped_verification_pill_shows_the_matching_tooltip() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-WRAP-TIP", true, "TestMfg")?;
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.set_part_record_card_source_for_test(part_id, long_part_record_source_line());
+    app.refresh();
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    set_library_aside_width(&ctx, 320.0);
+    settled(&ctx, &mut app);
+    assert!(
+        library_card_shows_text(&ctx, &mut app, "TEST-SOIC8-WRAP-TIP", "Unverified"),
+        "the wrapped pill should paint inside its part record card"
+    );
+    let tip = t!("part.record.unverified.tip");
+    let pill_at = leftmost_painted_text_center_filtered(&ctx, &mut app, "Unverified", |c| {
+        c.x > 120.0 && c.x < 720.0
+    })?
+    .ok_or("the wrapped verification pill should paint on the library card")?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, pill_at, &tip)?,
+        "hovering the wrapped pill shows the verification tooltip"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_verification_pill_does_not_overlap_other_card_text_or_buttons_at_default_dock_width()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let part_id = seed_soic8_part_record(
+        &shared,
+        "TEST-SOIC8-LAYOUT",
+        true,
+        long_part_record_manufacturer(),
+    )?;
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.set_part_record_card_source_for_test(part_id, long_part_record_source_line());
+    app.refresh();
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    set_library_aside_width(&ctx, 320.0);
+    settled(&ctx, &mut app);
+    const CARD: &str = "TEST-SOIC8-LAYOUT";
+    assert!(
+        library_card_shows_text(&ctx, &mut app, CARD, "Unverified"),
+        "the wrapped pill should stay inside the card clip"
+    );
+    let source_line =
+        library_card_text_rect_starting_with(&ctx, &mut app, CARD, &t!("part.record.card.source"))
+            .ok_or("the card should paint the part record source line")?;
+    let pill_at = leftmost_painted_text_center_filtered(&ctx, &mut app, "Unverified", |c| {
+        c.x > 120.0 && c.x < 720.0
+    })?
+    .ok_or("the wrapped verification pill should paint")?;
+    assert!(
+        pill_at.y >= source_line.bottom() + 2.0,
+        "the pill should sit on its own row under the source line, not on top of it"
+    );
+    let used = painted_text_at_on_library_card(&ctx, &mut app, CARD, "Used 0")?
+        .ok_or("the used count should paint on the same card")?;
+    assert!(
+        used.y >= pill_at.y + 4.0,
+        "meta and used count should stay below the wrapped pill"
+    );
+    assert!(
+        library_card_shows_text(&ctx, &mut app, CARD, "Used 0"),
+        "the used count should be whole on the card, not cut off at its bottom edge"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_with_a_narrow_library_sees_the_pill_and_the_used_count_on_one_card()
+-> Result<(), String> {
+    const CARD: &str = "TEST-R8";
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    seed_soic8_part_record(&shared, CARD, true, long_part_record_manufacturer())?;
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    set_library_aside_width(&ctx, 240.0);
+    settled(&ctx, &mut app);
+    assert!(
+        library_card_shows_text(&ctx, &mut app, CARD, "Unverified"),
+        "the narrowest library still shows whether the part is verified"
+    );
+    assert!(
+        library_card_shows_text(&ctx, &mut app, CARD, "Used 0"),
+        "a long manufacturer name does not push the used count off the narrow card"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_test_covers_a_source_line_too_long_for_the_pill_to_fit_beside_it() -> Result<(), String> {
+    a_part_record_card_with_a_long_source_line_still_shows_its_verified_or_unverified_pill()
+}
+
 #[test]
 fn a_newcomer_hovers_the_verification_pill_without_the_pick_tooltip() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let _part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-PILL", true)?;
+    let _part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-PILL", true, "TestMfg")?;
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Library);

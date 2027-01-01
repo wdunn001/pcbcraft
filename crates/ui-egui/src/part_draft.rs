@@ -13,6 +13,8 @@
 //! - crates/library/src/part_draft/mod.rs
 //! - crates/ui-egui/src/distributor_place.rs (opens this window and places the result)
 //! - crates/datasheet/src/document.rs
+//! - crates/assistant/src/question.rs (ask, Question)
+//! - crates/assistant/src/provider.rs (ModelProvider)
 mod circuit_tab;
 
 use super::*;
@@ -26,6 +28,7 @@ use crate::ui_kit::dialog::{self, Dialog, Outcome};
 use crate::ui_kit::select::select;
 use crate::ui_kit::tab_bar::TabItem;
 use egui::{Color32, Rect, Sense, TextureHandle, TextureOptions};
+use pcbcraft_assistant::Question;
 use pcbcraft_assistant::{ModelProvider, PromptPart};
 use pcbcraft_datasheet::Document;
 use pcbcraft_library::part_draft::{
@@ -84,6 +87,7 @@ struct Asked {
     topic: Topic,
     pages: Vec<u32>,
     answer: Receiver<Result<String, String>>,
+    stop: Question,
 }
 
 /// The window while it is open.
@@ -135,8 +139,11 @@ impl State {
     pub(crate) fn load(&mut self, text: &str) {
         let entries: Vec<Value> = serde_json::from_str(text).unwrap_or_default();
         for entry in entries {
-            match serde_json::from_value(entry.clone()) {
-                Ok(saved) => self.saved.push(saved),
+            match serde_json::from_value::<Saved>(entry.clone()) {
+                Ok(mut saved) => {
+                    saved.made.reconcile_record_height();
+                    self.saved.push(saved);
+                }
                 Err(_) => self.unread.push(entry),
             }
         }
@@ -481,6 +488,7 @@ impl Open {
     ///
     /// # Rules
     /// - Only page text and page pictures of the open datasheet go out, never the design.
+    /// - While the question is in flight, Stop can cancel it through [`Question::cancel`].
     fn ask_model(
         &mut self,
         ctx: &egui::Context,
@@ -512,13 +520,8 @@ impl Open {
         }
         let (tx, answer) = channel();
         self.draft.reader = provider.label();
-        self.asked = Some(Asked {
-            topic,
-            pages: question.pages,
-            answer,
-        });
         let ctx = ctx.clone();
-        pcbcraft_assistant::ask(
+        let stop = pcbcraft_assistant::ask(
             provider,
             &question.system,
             &parts,
@@ -527,6 +530,19 @@ impl Open {
                 ctx.request_repaint();
             }),
         );
+        self.asked = Some(Asked {
+            topic,
+            pages: question.pages,
+            answer,
+            stop,
+        });
+    }
+
+    /// Press Stop on the read row; same as the person clicking it.
+    pub(crate) fn press_stop_read(&mut self) {
+        if let Some(asked) = self.asked.take() {
+            asked.stop.cancel();
+        }
     }
 
     /// Put an answer that has arrived into the values; the topic to ask about next, if any.
@@ -587,7 +603,7 @@ impl Open {
                 .clicked();
             });
             if stop {
-                self.asked = None;
+                self.press_stop_read();
             }
             return false;
         }
@@ -1380,5 +1396,259 @@ impl Open {
     /// The datasheet page on screen, counted from 1.
     pub(crate) fn shown_page(&self) -> Option<usize> {
         self.sheet.as_ref().map(|s| s.page + 1)
+    }
+}
+
+#[cfg(test)]
+mod record_height_load_tests {
+    use super::Saved;
+    use super::State;
+    use pcbcraft_library::part_draft::{DraftedPart, PartDraft};
+    use pcbcraft_library::{FootprintDefinition, PackageFamily, PackageKey, Part};
+    use pcbcraft_library::{FootprintSource, MpnSource, SymbolDefinition, Verification};
+
+    type Outcome = Result<(), String>;
+
+    fn sample_part(height_mm: f64) -> Part {
+        Part {
+            id: 1,
+            manufacturer: "M".into(),
+            mpn: "P".into(),
+            base_mpn: String::new(),
+            orderables: Vec::new(),
+            family: None,
+            category: String::new(),
+            lifecycle: String::new(),
+            msl: None,
+            datasheet: None,
+            symbol: "S".into(),
+            footprint: "F".into(),
+            package_key: PackageKey {
+                family: PackageFamily::Sot,
+                pin_count: 5,
+                pitch_mm: 0.95,
+                body_length_mm: 2.9,
+                body_width_mm: 1.6,
+                lead_span_mm: 1.6,
+                exposed_pad_mm: 0.0,
+                height_mm,
+                courtyard_half_x: None,
+                courtyard_half_y: None,
+            },
+            footprint_source: FootprintSource::Generated,
+            model3d: None,
+            pins: vec![],
+            limits: Default::default(),
+            requirements: vec![],
+            layout_notes: vec![],
+            circuit: None,
+            verification: Verification::default(),
+            mpn_source: MpnSource::Distributor,
+            attribution: vec![],
+            import_warnings: vec![],
+        }
+    }
+
+    fn saved_with_heights(record_h: f64, body_h: f64) -> Saved {
+        Saved {
+            draft: PartDraft::default(),
+            made: DraftedPart {
+                symbol: SymbolDefinition {
+                    name: String::new(),
+                    reference: String::new(),
+                    value: String::new(),
+                    description: String::new(),
+                    keywords: String::new(),
+                    footprint: String::new(),
+                    set: String::new(),
+                    pins: vec![],
+                    graphics: vec![],
+                    extends: None,
+                    raw_source: String::new(),
+                    unsupported: vec![],
+                    retained: vec![],
+                },
+                footprint: FootprintDefinition::default(),
+                part: sample_part(record_h),
+                body: serde_json::json!({
+                    "family": "sot",
+                    "height_mm": body_h,
+                    "size_mm": [1.6, 2.9],
+                })
+                .to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn stored_drafted_part_height_is_reconciled_when_storage_loads() -> Outcome {
+        let saved = saved_with_heights(1.0, 1.45);
+        let text = serde_json::to_string(&vec![saved]).map_err(|e| e.to_string())?;
+        let mut state = State::default();
+        state.load(&text);
+        let height = state
+            .saved
+            .first()
+            .ok_or("expected one saved part")?
+            .made
+            .part
+            .package_key
+            .height_mm;
+        assert_eq!(height, 1.45);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod read_stop_tests {
+    use super::*;
+    use pcbcraft_assistant::{ChatRequest, Done, MemProvider, ModelProvider, Protocol};
+    use pcbcraft_library::part_draft::Topic;
+    use pcbcraft_library::sources::PartResult;
+    use serde_json::Value;
+    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
+
+    fn sample_part() -> PartResult {
+        PartResult {
+            source: "test".into(),
+            mpn: "T".into(),
+            manufacturer: "M".into(),
+            description: String::new(),
+            kind: String::new(),
+            distributor: String::new(),
+            sku: String::new(),
+            stock: 0,
+            price_breaks: Vec::new(),
+            lifecycle: String::new(),
+            datasheet_url: String::new(),
+            product_url: String::new(),
+            retrieved_at: 0,
+            package: String::new(),
+        }
+    }
+
+    fn ready_open() -> Result<Open, String> {
+        let mut open = Open::new(&sample_part());
+        let pages = vec!["Pin Functions\n1 IN+".to_string()];
+        let bytes = pcbcraft_datasheet::fixtures::text_pages(&pages);
+        open.take_sheet("t.pdf", bytes);
+        if open.sheet.is_none() {
+            return Err(format!("the test sheet did not open: {}", open.note));
+        }
+        // The window reads page text a little per frame, so read until every page is in.
+        let ctx = egui::Context::default();
+        while !open.text_ready() {
+            open.read_text(&ctx);
+        }
+        Ok(open)
+    }
+
+    /// A pin table of one row, as a model would send it.
+    fn one_pin(name: &str) -> Value {
+        MemProvider::text_reply(&format!(
+            r#"{{"package": "SOT-23-5", "pins": [{{"number": "1", "name": "{name}", "kind": "output", "unit": 1, "page": 1}}]}}"#
+        ))
+    }
+
+    /// Keeps the request and its callback until the test answers it.
+    #[derive(Default)]
+    struct HeldProvider(Mutex<Option<(ChatRequest, Done<Value>)>>);
+
+    impl HeldProvider {
+        fn take(&self) -> Result<(ChatRequest, Done<Value>), String> {
+            let held = self.0.lock().map_err(|e| e.to_string())?.take();
+            held.ok_or_else(|| "no question reached the provider".into())
+        }
+    }
+
+    /// Contract: crates/assistant/src/provider.rs
+    impl ModelProvider for HeldProvider {
+        fn kind(&self) -> pcbcraft_assistant::ProviderKind {
+            pcbcraft_assistant::ProviderKind::Cloud
+        }
+        fn wire(&self) -> pcbcraft_assistant::Protocol {
+            Protocol::OpenAi
+        }
+        fn label(&self) -> String {
+            "held".into()
+        }
+        fn send(&self, request: ChatRequest, done: Done<Value>) {
+            if let Ok(mut slot) = self.0.lock() {
+                *slot = Some((request, done));
+            }
+        }
+    }
+
+    #[test]
+    fn pressing_stop_leaves_draft_values_unchanged() -> Result<(), String> {
+        let mut open = ready_open()?;
+        let ctx = egui::Context::default();
+        let provider = HeldProvider::default();
+        open.ask_model(&ctx, Topic::Pins, &provider, false);
+        assert!(open.asked.is_some());
+        let before = open.draft.clone();
+        open.press_stop_read();
+        let (_, done) = provider.take()?;
+        done(Ok(one_pin("LATE")));
+        assert!(open.take_answer().is_none());
+        assert_eq!(open.draft, before);
+        Ok(())
+    }
+
+    #[test]
+    fn pressing_stop_sends_no_follow_on_question() -> Result<(), String> {
+        let mut open = ready_open()?;
+        let provider = MemProvider::new(
+            Protocol::OpenAi,
+            vec![
+                Ok(one_pin("OUT")),
+                Ok(MemProvider::text_reply("{}")),
+                Ok(MemProvider::text_reply("{}")),
+            ],
+        );
+        let ctx = egui::Context::default();
+        open.may_send = true;
+        open.ask_model(&ctx, Topic::Pins, &provider, false);
+        open.press_stop_read();
+        assert!(open.take_answer().is_none());
+        assert_eq!(provider.requests(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn new_read_after_stop_works_and_late_stopped_reply_does_not_apply() -> Result<(), String> {
+        let mut open = ready_open()?;
+        let ctx = egui::Context::default();
+        let stopped = HeldProvider::default();
+        open.ask_model(&ctx, Topic::Pins, &stopped, false);
+        open.press_stop_read();
+        assert!(open.draft.pins.is_empty());
+        let provider = MemProvider::new(Protocol::OpenAi, vec![Ok(one_pin("OUT"))]);
+        open.ask_model(&ctx, Topic::Pins, &provider, false);
+        let (_, done) = stopped.take()?;
+        done(Ok(one_pin("LATE")));
+        assert!(open.take_answer().is_some());
+        assert_eq!(provider.requests(), 1);
+        let names: Vec<&str> = open.draft.pins.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["OUT"]);
+        Ok(())
+    }
+
+    #[test]
+    fn pressing_stop_read_must_cancel_the_in_flight_question() -> Result<(), String> {
+        let mut open = ready_open()?;
+        let ctx = egui::Context::default();
+        let provider = HeldProvider::default();
+        open.ask_model(&ctx, Topic::Pins, &provider, false);
+        let (request, _done) = provider.take()?;
+        let flag = request.cancel.ok_or("the question has no cancel flag")?;
+        assert!(!flag.load(Ordering::Relaxed));
+        open.press_stop_read();
+        assert!(
+            flag.load(Ordering::Relaxed),
+            "Stop did not cancel the question"
+        );
+        Ok(())
     }
 }

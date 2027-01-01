@@ -41,13 +41,21 @@ const SUFFIXES: [&str; 8] = [
     ".tip", ".zero", ".one", ".two", ".few", ".many", ".other", ".aria",
 ];
 
-/// Keys English defines that `locale` lacks.
-pub fn missing_keys(english: &[(String, String)], locale: &[(String, String)]) -> Vec<String> {
+/// Keys English defines that `locale` lacks. Pass `tag` for the locale file name.
+/// A suffix such as `.one` is optional only when English also defines `{base}.other`
+/// and the locale does not use that CLDR category.
+pub fn missing_keys_for_tag(
+    tag: &str,
+    english: &[(String, String)],
+    locale: &[(String, String)],
+) -> Vec<String> {
     let have: BTreeSet<&str> = locale.iter().map(|(k, _)| k.as_str()).collect();
     english
         .iter()
         .map(|(k, _)| k.as_str())
-        .filter(|k| !have.contains(k))
+        .filter(|k| {
+            !have.contains(k) && !pcbcraft_text::locale_may_omit_plural_key(tag, k, english)
+        })
         .map(str::to_owned)
         .collect()
 }
@@ -339,7 +347,10 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
         let text = std::fs::read_to_string(strings.join(format!("{tag}.txt")))
             .map_err(|e| e.to_string())?;
         let locale = parse(&text).0;
-        untranslated.push_str(&missing_report(tag, &missing_keys(&english, &locale)));
+        untranslated.push_str(&missing_report(
+            tag,
+            &missing_keys_for_tag(tag, &english, &locale),
+        ));
         for key in placeholder_mismatches(&english, &locale) {
             problems.push(format!("{tag}: `{key}` has different placeholders than en"));
         }
@@ -423,7 +434,28 @@ mod tests {
     fn a_missing_key_is_found() {
         let en = entries("a = A\nb = B\nc = C");
         let de = entries("a = x\nc = z");
-        assert_eq!(missing_keys(&en, &de), vec!["b".to_owned()]);
+        assert_eq!(missing_keys_for_tag("en", &en, &de), vec!["b".to_owned()]);
+    }
+
+    #[test]
+    fn japanese_may_omit_the_one_plural_form() {
+        let en = entries("n.one = one {n}\nn.other = {n} items\nplain = text\n");
+        let ja = entries("n.other = {n} 個\nplain = 文\n");
+        assert_eq!(missing_keys_for_tag("ja", &en, &ja), Vec::<String>::new());
+        assert_eq!(
+            missing_keys_for_tag("en", &en, &ja),
+            vec!["n.one".to_owned()]
+        );
+    }
+
+    #[test]
+    fn dotted_one_stays_required_without_an_other_form() {
+        let en = entries("assistant.run.one = one\nassistant.run.many = many\n");
+        let de = entries("assistant.run.one = eins\n");
+        assert_eq!(
+            missing_keys_for_tag("de", &en, &de),
+            vec!["assistant.run.many".to_owned()]
+        );
     }
 
     #[test]
