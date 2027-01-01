@@ -133,7 +133,7 @@ button, Add distributor key, which opens that page.
 ## Searching distributors
 
 With a key stored and its switch on, the part search in the dock also asks that distributor after you pause typing. Its cards are listed first
-and name it as their source, with the distributor's part number, stock and the first price break.
+and name it as their source, with the distributor's part number, the package when known, stock and the first price break.
 Every part in an answer has its own card, and keeps it after the part is placed, so the same card
 places it again. A Digi-Key product sold under several part numbers, for example in different
 packaging, has one card for each, and the placed part keeps the number on the card you picked. A
@@ -158,7 +158,7 @@ the rest.
   Each can be changed, and a symbol or footprint from the project, from the installed libraries, from
   the app, from the open library, from an imported file or from typed package dimensions can be used
   instead. A part with nothing matched opens the same dialog with nothing chosen. On the Library tab a
-  single click opens the part's page instead, and a double click goes to the Schematic tab and opens the
+  click or a double click opens the part's page instead, and Place in schematic on that page opens the
   dialog.
 - A pin order is never chosen for you. Diodes, LEDs, polarised capacitors and transistors wait for one,
   and every part other than a resistor, unpolarised capacitor or inductor waits for the tick that the

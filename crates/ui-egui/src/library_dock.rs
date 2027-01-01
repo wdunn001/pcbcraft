@@ -42,49 +42,6 @@ const MAX_TAGS: usize = 12;
 /// Installed results kept per request (the engine caps a page at 100).
 const PAGE: usize = 100;
 
-/// Stable key for one online row in favourites and open-part tabs.
-fn online_card_key(part: &PartResult) -> String {
-    if part.sku.is_empty() {
-        format!("online/{}/{}", part.source, part.mpn)
-    } else {
-        format!("online/{}/{}/{}", part.source, part.mpn, part.sku)
-    }
-}
-
-/// Favourite key from before one product could list several distributor SKUs.
-fn online_card_key_legacy(part: &PartResult) -> String {
-    format!("online/{}/{}", part.source, part.mpn)
-}
-
-/// True when a saved favourite still matches this online row.
-fn online_card_favourite_hit(favourites: &[String], part: &PartResult) -> bool {
-    let current = online_card_key(part);
-    if favourites.contains(&current) {
-        return true;
-    }
-    let legacy = online_card_key_legacy(part);
-    current != legacy && favourites.contains(&legacy)
-}
-
-/// Star or unstar one online row, clearing a legacy key when the row is unstared.
-fn online_favourite_toggle(favourites: &mut Vec<String>, part: &PartResult) {
-    let key = online_card_key(part);
-    let legacy = online_card_key_legacy(part);
-    if online_card_favourite_hit(favourites, part) {
-        favourites.retain(|k| k != &key && k != &legacy);
-    } else {
-        favourites.push(key);
-    }
-}
-
-/// True when a saved favourite still matches this card.
-fn card_favourite_hit(favourites: &[String], card: &Card) -> bool {
-    match card {
-        Card::Online(p, _) => online_card_favourite_hit(favourites, p),
-        _ => favourites.contains(&card.key()),
-    }
-}
-
 /// Kind toggles: the name kept in state, its label and tip catalog keys, and
 /// the listing categories it stands for.
 const KINDS: [(&str, &str, &str, &[&str]); 4] = [
@@ -387,15 +344,41 @@ pub(crate) enum Card {
 }
 
 impl Card {
-    /// A stable name for favourites and caches.
+    /// A stable name for favourites and caches. Distributor rows use the seller number so
+    /// packaging variations with the same maker part number stay distinct.
     pub(crate) fn key(&self) -> String {
         match self {
             Card::BuiltIn(kind, _) => format!("built-in/{kind}"),
             Card::Project(d) => format!("project/{}", d.name),
             Card::Record(id) => format!("part-record/{id}"),
             Card::Installed(i) => format!("installed/{}/{}", i.path, i.name),
-            Card::Online(p, _) => online_card_key(p),
+            Card::Online(p, _) => {
+                if p.sku.is_empty() {
+                    format!("online/{}/{}", p.source, p.mpn)
+                } else {
+                    format!("online/{}/{}", p.source, p.sku)
+                }
+            }
         }
+    }
+
+    /// Preference key from before distributor rows used the seller number in `key()`.
+    pub(crate) fn legacy_favourite_key(&self) -> Option<String> {
+        match self {
+            Card::Online(p, _) if !p.sku.is_empty() => {
+                Some(format!("online/{}/{}", p.source, p.mpn))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether this card is starred, including keys saved before SKU-based identity.
+    pub(crate) fn is_favourited(&self, favourites: &[String]) -> bool {
+        if favourites.contains(&self.key()) {
+            return true;
+        }
+        self.legacy_favourite_key()
+            .is_some_and(|legacy| legacy != self.key() && favourites.contains(&legacy))
     }
 
     pub(crate) fn name(&self) -> String {
@@ -465,6 +448,13 @@ impl Entry {
             Entry::BridgeGenerator => "generator/bridge".into(),
             Entry::TestPoint(OpenTestPoint::RoundSmd) => "generator/test_point_smd".into(),
             Entry::TestPoint(OpenTestPoint::RoundThru) => "generator/test_point_thru".into(),
+        }
+    }
+
+    fn is_favourited(&self, favourites: &[String]) -> bool {
+        match self {
+            Entry::Part(card) => card.is_favourited(favourites),
+            _ => favourites.contains(&self.key()),
         }
     }
 
@@ -1226,7 +1216,7 @@ impl App {
             self.dock_empty_state(ui, &text);
         }
         // Under the cards, so the links never push a result out of the dock.
-        crate::part_service_ui::links(ui, self.part_search.trim(), self.muted());
+        crate::part_service_ui::links(ui, self.part_search.trim(), self.muted(), None);
         self.dock_library_notices(ui);
     }
 
@@ -1418,10 +1408,7 @@ impl App {
         }
         let favourites = self.preferences.library_favourites.clone();
         if self.dock.favourites_only {
-            cards.retain(|c| match c {
-                Entry::Part(card) => card_favourite_hit(&favourites, card),
-                _ => favourites.contains(&c.key()),
-            });
+            cards.retain(|c| c.is_favourited(&favourites));
         }
         let total = cards.len();
         let footprints = cards.iter().filter(|c| c.has_footprint()).count();
@@ -2287,12 +2274,7 @@ impl App {
                 } else if p.distributor.is_empty() && p.price_breaks.is_empty() {
                     p.sku.clone()
                 } else {
-                    let stock = sources::stock_line(p);
-                    if p.sku.is_empty() {
-                        stock
-                    } else {
-                        format!("{} · {}", p.sku, stock)
-                    }
+                    sources::distributor_row_line(p)
                 };
                 if let (Some(_), Some((_, Some(fp)))) = (alone, def) {
                     meta = format!(
@@ -2716,7 +2698,7 @@ impl App {
             _ => Color32::from_rgb(230, 180, 60),
         };
         let key = card.key();
-        let starred = card_favourite_hit(&self.preferences.library_favourites, card);
+        let starred = card.is_favourited(&self.preferences.library_favourites);
         let width = ui.available_width();
         // The id comes from the part, not from its place in the list: a line that comes or goes
         // above the cards while a search runs would otherwise close this card's open menu.
@@ -3204,13 +3186,7 @@ impl App {
         }
         let picks_online = self.tab != Tab::Library && matches!(card, Card::Online(..));
         if action.is_none() && response.double_clicked() && self.tab == Tab::Library {
-            // A distributor part has no drawing to read here, so a double click places it. Every
-            // other part, one from the open library included, opens on this tab.
-            if matches!(card, Card::Online(..)) && !online_importable {
-                action = Some(CardAction::Place("schematic"));
-            } else {
-                self.library_open_part(ui.ctx(), card);
-            }
+            self.library_open_part(ui.ctx(), card);
         } else if action.is_none() && response.clicked() && picks_online {
             self.dock_pick_online_once(ui, id, card);
         } else if action.is_none() && response.double_clicked() {
@@ -3399,19 +3375,17 @@ impl App {
         }
     }
 
-    /// Star or unstar one card, including legacy online keys saved before SKUs on rows.
-    fn dock_toggle_favourite(&mut self, card: &Card) {
+    /// Star or unstar one card; unstarring also drops a key saved before rows used the seller number.
+    fn dock_toggle_favourite_card(&mut self, card: &Card) {
         let all = &mut self.preferences.library_favourites;
-        match card {
-            Card::Online(part, _) => online_favourite_toggle(all, part),
-            _ => {
-                let key = card.key();
-                if let Some(at) = all.iter().position(|k| *k == key) {
-                    all.remove(at);
-                } else {
-                    all.push(key);
-                }
+        if card.is_favourited(all) {
+            let key = card.key();
+            all.retain(|k| k != &key);
+            if let Some(legacy) = card.legacy_favourite_key() {
+                all.retain(|k| k != &legacy);
             }
+        } else {
+            all.push(card.key());
         }
     }
 
@@ -3492,7 +3466,7 @@ impl App {
                 Card::Online(part, _) => self.dock_fetch_online_import(ctx, part),
                 _ => {}
             },
-            CardAction::Favourite => self.dock_toggle_favourite(card),
+            CardAction::Favourite => self.dock_toggle_favourite_card(card),
             CardAction::Datasheet(url) => {
                 self.open_datasheet(ctx, url);
             }
@@ -4309,10 +4283,12 @@ pub(crate) fn footprint_image(
 #[cfg(test)]
 mod online_card_key_tests {
     use super::*;
-    use pcbcraft_library::sources::PartResult;
 
-    fn part(sku: &str) -> PartResult {
-        PartResult {
+    /// The key a star was saved under before rows used the seller number.
+    const LEGACY: &str = "online/Digi-Key/NE555P";
+
+    fn card(sku: &str) -> Card {
+        let part = PartResult {
             source: "Digi-Key".into(),
             mpn: "NE555P".into(),
             manufacturer: "TI".into(),
@@ -4327,34 +4303,29 @@ mod online_card_key_tests {
             product_url: String::new(),
             retrieved_at: 0,
             package: String::new(),
-        }
+        };
+        Card::Online(Box::new(part), String::new())
     }
 
     #[test]
     fn variation_rows_do_not_share_one_card_key() {
-        let a = online_card_key(&part("296-NE555P-ND"));
-        let b = online_card_key(&part("296-NE555PE3-ND"));
-        assert_ne!(a, b);
+        assert_ne!(card("296-NE555P-ND").key(), card("296-NE555PE3-ND").key());
     }
 
     #[test]
     fn a_legacy_favourite_still_matches_any_variation_of_that_mpn() {
-        let favourites = vec![online_card_key_legacy(&part(""))];
-        assert!(online_card_favourite_hit(
-            &favourites,
-            &part("296-NE555P-ND")
-        ));
-        assert!(online_card_favourite_hit(
-            &favourites,
-            &part("296-NE555PE3-ND")
-        ));
+        let favourites = vec![LEGACY.to_owned()];
+        assert!(card("296-NE555P-ND").is_favourited(&favourites));
+        assert!(card("296-NE555PE3-ND").is_favourited(&favourites));
     }
 
     #[test]
     fn unstarring_clears_a_legacy_favourite_key_for_that_mpn() {
-        let mut favourites = vec![online_card_key_legacy(&part("296-NE555P-ND"))];
-        online_favourite_toggle(&mut favourites, &part("296-NE555P-ND"));
-        assert!(favourites.is_empty());
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.preferences.library_favourites = vec![LEGACY.to_owned()];
+        app.dock_toggle_favourite_card(&card("296-NE555P-ND"));
+        assert!(app.preferences.library_favourites.is_empty());
     }
 }
 

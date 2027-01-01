@@ -39,6 +39,7 @@ pub mod http_client;
 pub mod ipc7351;
 pub mod jlcpcb;
 pub mod lcsc;
+pub mod lcsc_drawings;
 pub mod listing;
 pub mod listing_adapters;
 pub mod listing_compare;

@@ -1029,10 +1029,10 @@ fn a_newcomer_reads_plain_tool_names_and_closes_and_reopens_a_view() -> Result<(
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     authoring::tests::tap(&ctx, &mut app, "Layout")?;
-    for word in ["Select", "Move", "Route", "Line", "Box", "Circle", "More"] {
+    for word in ["Select", "Move", "Route", "Via", "Zone", "More"] {
         assert!(paints_text(&ctx, &mut app, word)?, "the strip says {word}");
     }
-    // What does not fit the row waits in the More menu, under its plain name.
+    // The tools of other work wait in the More menu, under their plain names.
     authoring::tests::tap(&ctx, &mut app, "More")?;
     for word in ["Outline", "Text"] {
         assert!(paints_text(&ctx, &mut app, word)?, "More lists {word}");

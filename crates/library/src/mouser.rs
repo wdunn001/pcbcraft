@@ -358,6 +358,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_kept_error_with_null_resource_key_reads_as_empty() -> Result<(), String> {
+        let body = r#"{
+            "Errors": [{"ResourceKey": null}],
+            "SearchResults": null
+        }"#;
+        let parsed: SearchResponse =
+            serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
+        assert_eq!(parsed.Errors.len(), 1);
+        assert!(parsed.Errors[0].ResourceKey.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn null_elements_in_errors_are_skipped() -> Result<(), serde_json::Error> {
         let body = r#"{
             "Errors": [

@@ -5,6 +5,7 @@ use super::super::*;
 use super::board::right_click;
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
+use crate::library_workspace::Active;
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
 use pcbcraft_library::distributor_place::PartShape;
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
@@ -487,8 +488,8 @@ fn a_newcomer_places_a_distributor_part_from_its_row_menu() -> Result<(), String
 }
 
 #[test]
-fn a_newcomer_double_clicks_a_distributor_row_on_the_library_tab_to_place_it() -> Result<(), String>
-{
+fn a_newcomer_double_clicks_a_distributor_row_on_the_library_tab_and_places_it_from_its_page()
+-> Result<(), String> {
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
     app.change_tab(Tab::Library);
@@ -512,21 +513,29 @@ fn a_newcomer_double_clicks_a_distributor_row_on_the_library_tab_to_place_it() -
         "one click on the Library tab does not place a part: {}",
         app.message
     );
-    for _ in 0..2 {
-        frame(&ctx, &mut app, vec![button(card, true)], none);
-        frame(&ctx, &mut app, vec![button(card, false)], none);
-    }
-    frame(&ctx, &mut app, vec![], none);
+    double_click_at(&ctx, &mut app, card)?;
     assert!(
-        app.distributor_place.draft.is_some(),
-        "a double click opens the place dialog at the view center: {}",
+        app.tab == Tab::Library && app.distributor_place.draft.is_none(),
+        "a double click stays on the Library tab and opens no place dialog: {}",
+        app.message
+    );
+    assert!(
+        matches!(app.libws.active, Active::Part(i)
+            if app.libws.parts.get(i).is_some_and(|p| p.card.name() == "SAMPLE-R10K")),
+        "a double click shows the page of the part: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Place in schematic")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "Place SAMPLE-R10K")?,
+        "the button on the page opens the place dialog: {}",
         app.message
     );
     confirm_distributor_resistor(&ctx, &mut app)?;
     assert_eq!(
         app.project.components.len(),
         before + 1,
-        "a double click places one part: {}",
+        "the page places one part: {}",
         app.message
     );
     placed_at(&app, center)

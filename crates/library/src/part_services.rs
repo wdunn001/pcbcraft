@@ -11,6 +11,7 @@
 //!
 //! # Dependencies
 //! - crates/library/src/sources.rs
+//! - crates/library/src/lcsc_drawings.rs (LCSC catalogue drawings)
 //!
 //! # Do not
 //! - Add a fetch of any address in this table.

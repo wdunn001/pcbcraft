@@ -20,7 +20,8 @@ impl App {
     /// - Reads the via's own setting; a class default is shown by the type line only.
     ///
     /// # Dependencies
-    /// - crates/engine/src/backdrill.rs `via.set_backdrill`.
+    /// - crates/engine/src/backdrill.rs
+    /// - `via.set_backdrill`
     /// - crates/doc/src/backdrill.rs (`BackDrill`, `Project::backdrill_stub`).
     ///
     /// # Do not

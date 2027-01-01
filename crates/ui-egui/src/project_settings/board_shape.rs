@@ -14,7 +14,8 @@
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`Board`, `Point`)
 //! - crates/doc/src/outline.rs (`outline_extent`, `flatten_outline`)
-//! - crates/engine/src/outline.rs for `board.set_shape`
+//! - crates/engine/src/outline.rs
+//! - `board.set_shape`
 //! - crates/io/src/formats.rs (`svg_drawing`, `dxf_drawing` import formats)
 //! - crates/ui-egui/src/ui_kit/card.rs
 //! - crates/ui-egui/src/ui_kit/form_row.rs

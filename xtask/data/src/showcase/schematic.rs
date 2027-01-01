@@ -9,10 +9,14 @@
 //! # Dependencies
 //! - xtask/data/src/showcase/design.rs (pin to net assignments)
 //! - xtask/data/src/showcase/mod.rs (`Gen`, `outward`)
-//! - crates/engine/src/lib.rs for `wire.draw`
-//! - crates/engine/src/lib.rs for `wire.connect`
-//! - crates/engine/src/lib.rs for `label.place`
-//! - crates/engine/src/lib.rs for `schematic.place_port`
+//! - crates/engine/src/lib.rs
+//! - `wire.draw`
+//! - crates/engine/src/lib.rs
+//! - `wire.connect`
+//! - crates/engine/src/lib.rs
+//! - `label.place`
+//! - crates/engine/src/lib.rs
+//! - `schematic.place_port`
 //!
 //! # Do not
 //! - Change a net: this file only draws what the netlist already says.

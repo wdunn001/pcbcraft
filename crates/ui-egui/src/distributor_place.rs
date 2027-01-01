@@ -1158,7 +1158,12 @@ impl App {
             make_footprint(ui, &mut draft.wizard);
         }
         self.distributor_place_open_rows(ui, draft);
-        crate::part_service_ui::links(ui, &draft.part.mpn, muted);
+        let catalogue = pcbcraft_library::lcsc_drawings::catalogue_page_for_row(
+            &draft.part.source,
+            &draft.part.sku,
+            &draft.part.product_url,
+        );
+        crate::part_service_ui::links(ui, &draft.part.mpn, muted, catalogue.as_deref());
         let mut find = false;
         ui.horizontal(|ui| {
             let field = ui

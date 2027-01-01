@@ -90,7 +90,7 @@ fn digikey_search_parses_a_recorded_response() -> Result<(), SourceError> {
 }
 
 #[test]
-fn a_newcomer_gets_the_sku_shown_in_the_row() -> Result<(), SourceError> {
+fn each_variation_from_search_gets_its_own_digi_key_number() -> Result<(), SourceError> {
     let http = Arc::new(RecordedHttp::new(vec![
         (
             token_req(),

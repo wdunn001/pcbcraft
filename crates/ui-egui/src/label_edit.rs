@@ -204,7 +204,8 @@ impl App {
     /// - Junctions and bus labels get no section.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs for `label.set`
+    /// - crates/engine/src/lib.rs
+    /// - `label.set`
     ///
     /// # Do not
     /// - Run a command while typing; only on commit.

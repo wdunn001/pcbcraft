@@ -230,8 +230,42 @@ fn repeat_pin_plural_note_ignores_numbers_not_rows() -> Result<(), Boxed> {
     let part = read_part_model(&xml)?;
     let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
     assert!(note.contains("repeats pin numbers"));
+    assert!(note.contains('1'));
+    assert!(note.contains('2'));
     assert!(note.contains("later uses of those numbers are ignored"));
     assert!(!note.contains("row is dropped"));
+    Ok(())
+}
+
+fn minimal_terminal_map_array(maps: &str) -> String {
+    format!(
+        r#"<PartModel>
+      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
+      <TerminalMap-Array>{maps}</TerminalMap-Array>
+    </PartModel>"#
+    )
+}
+
+#[test]
+fn repeated_pin_number_in_terminal_map_array_adds_the_same_note() -> Result<(), Boxed> {
+    let xml = minimal_terminal_map_array(
+        r#"<TerminalMap><Map><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></Map></TerminalMap>
+        <TerminalMap><Map><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></Map></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains('1'));
+    assert!(note.contains("later uses of that number are ignored"));
+    assert!(!note.contains("row is dropped"));
+    let pins: Vec<&str> = part
+        .symbols
+        .first()
+        .ok_or("no symbol")?
+        .pins
+        .iter()
+        .map(|p| p.number.as_str())
+        .collect();
+    assert_eq!(pins, ["1"]);
     Ok(())
 }
 

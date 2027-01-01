@@ -11,7 +11,8 @@
 //!
 //! # Dependencies
 //! - crates/library/src/polarized_capacitor_generator.rs
-//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/engine/src/authoring.rs
+//! - `part.place`
 //! - crates/ui-egui/src/library_dock_passive.rs (value chips and E series)
 //!
 //! # Do not

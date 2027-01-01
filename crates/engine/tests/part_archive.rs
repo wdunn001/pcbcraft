@@ -67,6 +67,22 @@ fn one_import_brings_symbol_footprint_and_model_and_one_undo_takes_them_back() -
 }
 
 #[test]
+fn lcsc_service_sets_the_hand_download_notice() -> Result<(), Error> {
+    let mut s = Session::default();
+    let _out = s.execute(
+        "library.import_part_archive",
+        json!({"data":archive(STEP)?,"service":"lcsc","part_number":"0402WGF5101TCE"}),
+        None,
+    )?;
+    assert!(
+        s.project.library.notices[0].starts_with("0402WGF5101TCE: downloaded by hand from LCSC."),
+        "{:?}",
+        s.project.library.notices
+    );
+    Ok(())
+}
+
+#[test]
 fn a_model_that_does_not_read_leaves_the_drawings_in() -> Result<(), Error> {
     let mut s = Session::default();
     let out = s.execute(

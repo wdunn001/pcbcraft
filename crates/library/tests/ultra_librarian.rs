@@ -7,9 +7,14 @@ const PART_SERVICES_HEADING: &str = "## Part services";
 const ULTRA_LIBRARIAN_ROW_PREFIX: &str = "| Ultra Librarian |";
 
 fn part_services_section(text: &str) -> Result<&str, String> {
-    text.split(PART_SERVICES_HEADING)
+    let after = text
+        .split(PART_SERVICES_HEADING)
         .nth(1)
-        .ok_or_else(|| "part services section missing from library-tab.md".to_string())
+        .ok_or_else(|| "part services section missing from library-tab.md".to_string())?;
+    match after.find("\n##") {
+        Some(pos) => Ok(after[..pos].trim_end()),
+        None => Ok(after.trim_end()),
+    }
 }
 
 fn ultra_librarian_row(text: &str) -> Result<&str, String> {
@@ -47,6 +52,35 @@ fn assert_ultra_librarian_terms_link_and_interface(row: &str) -> Result<(), Stri
                 .to_string(),
         );
     }
+    Ok(())
+}
+
+#[test]
+fn part_services_section_stops_at_next_heading() -> Result<(), String> {
+    let text = "\
+## Part services
+| A | b |
+## Next
+| C | d |
+";
+    let section = part_services_section(text)?;
+    assert!(section.contains("| A | b |"));
+    assert!(!section.contains("## Next"));
+    assert!(!section.contains("| C | d |"));
+    Ok(())
+}
+
+#[test]
+fn ultra_librarian_row_in_later_section_does_not_satisfy_part_services_lookup() -> Result<(), String>
+{
+    let text = "\
+## Part services
+| Other | x | unrelated |
+
+## Later section
+| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) shows the end user agreement; downloads need an account. No public interface is documented. \
+";
+    assert!(ultra_librarian_row(text).is_err());
     Ok(())
 }
 

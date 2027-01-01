@@ -539,8 +539,11 @@ impl App {
     /// Delete saved answers that are past their source's window.
     fn distributors_expire(&self) {
         let now = pcbcraft_clock::unix_secs();
+        let Some((http, store)) = self.distributors.access.as_ref() else {
+            return;
+        };
         if let Ok(cache) = self.distributors.cache.lock() {
-            for source in &self.distributors.sources {
+            for source in configured_sources(store.as_ref(), http, store) {
                 // A folder that cannot be cleaned only keeps old files; the search still dates them.
                 let _ = cache.purge_expired(source.as_ref(), now);
             }

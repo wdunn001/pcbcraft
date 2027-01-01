@@ -277,6 +277,189 @@ fn a_newcomer_reads_which_side_a_placement_file_is_for() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn a_newcomer_sees_a_stale_output_and_regenerates_it() -> Result<(), String> {
+    pcbcraft_io::with_fixed_clock(1_800_000_000, stale_outputs_story)?;
+    Ok(())
+}
+
+fn stale_outputs_story() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let (copper, _) = add_plots(&mut app)?;
+    tap_id(&ctx, &mut app, "tab:Manufacture")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Regenerate Top copper plot")?;
+    assert!(
+        app.fabrication_export_confirm.open,
+        "Regenerate asks about the open nets before it writes a file: {}",
+        app.message
+    );
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Regenerate Bottom placement")?;
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !paints_text(&ctx, &mut app, "Out of date")?,
+        "both outputs must be current before the edit: {}",
+        app.message
+    );
+    let net = app
+        .project
+        .nets
+        .first()
+        .map(|n| n.id)
+        .ok_or("the practice design should have a net")?;
+    app.run(
+        "track.add",
+        json!({"net": net, "start": [3.0, 3.0], "end": [9.0, 3.0], "width": 0.3, "layer": "F.Cu"}),
+    );
+    app.refresh();
+    app.select_subject(Selection::Artifact(format!("copper_plot:{copper}")));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        scrolled_to(&ctx, &mut app, "Out of date")?,
+        "an edit on the plotted layer keeps the copper output out of date: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Regenerate Top copper plot")?;
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
+    assert!(
+        scrolled_to(&ctx, &mut app, "Up to date")?,
+        "regenerate clears the out of date mark on the copper output: {}",
+        app.message
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "Out of date")?,
+        "no output may stay out of date after the copper plot is regenerated: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_adds_a_mask_plot_makes_every_file_and_removes_it() -> Result<(), String> {
+    pcbcraft_io::with_fixed_clock(1_800_000_000, add_and_remove_story)?;
+    Ok(())
+}
+
+fn add_and_remove_story() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    add_plots(&mut app)?;
+    tap_id(&ctx, &mut app, "tab:Manufacture")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    choose_combo_option(&ctx, &mut app, "combobox:Kind", "Solder mask plot")?;
+    tap_id(&ctx, &mut app, "button:Add output")?;
+    assert!(
+        app.project.artifacts.iter().any(|a| a.kind == "mask_plot"),
+        "Add output adds a file of the picked kind: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Regenerate all")?;
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.sheet.output_run.is_none()),
+        "the run ends once every file is written: {}",
+        app.message
+    );
+    assert!(
+        app.project
+            .artifacts
+            .iter()
+            .all(|a| a.generated_hash.is_some()),
+        "Regenerate all makes every file in the list: {}",
+        app.message
+    );
+    let folder = std::path::PathBuf::from(&app.make_dir);
+    std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+    tap_id(&ctx, &mut app, "button:Export Solder mask plot")?;
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
+    assert!(
+        std::fs::read_dir(&folder).is_ok_and(|mut files| files.next().is_some()),
+        "Export writes the file into the make folder: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Remove Solder mask plot")?;
+    assert!(
+        !app.project.artifacts.iter().any(|a| a.kind == "mask_plot"),
+        "Remove takes the output out of the design: {}",
+        app.message
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+fn add_bom(app: &mut App) -> Result<Id, String> {
+    app.run(
+        "artifact.add",
+        json!({"name": "Bill of materials", "kind": "bom", "path": "bom.csv"}),
+    );
+    app.refresh();
+    app.project
+        .artifacts
+        .iter()
+        .find(|a| a.kind == "bom")
+        .map(|a| a.id)
+        .ok_or_else(|| "the bill of materials record should exist".to_owned())
+}
+
+#[test]
+fn a_newcomer_previews_the_copper_before_sending_it() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let (_copper, _) = add_plots(&mut app)?;
+    let bom = add_bom(&mut app)?;
+    // The practice board has pads only; give the plot a track to draw as a line.
+    let net = app
+        .project
+        .nets
+        .first()
+        .map(|n| n.id)
+        .ok_or("the practice design should have a net")?;
+    app.run(
+        "track.add",
+        json!({"net": net, "start": [3.0, 3.0], "end": [9.0, 3.0], "width": 0.3, "layer": "F.Cu"}),
+    );
+    app.refresh();
+    tap_id(&ctx, &mut app, "tab:Manufacture")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Output Top copper plot")?;
+    app.change_tab(Tab::Pcb);
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let marks = canvas_marks_of(
+        &app,
+        &output,
+        crate::artifact_output_preview::PLOT_PREVIEW_RGB,
+    );
+    assert!(
+        !marks.is_empty(),
+        "the layout canvas should show the copper plot preview overlay"
+    );
+    tap_id(&ctx, &mut app, "tab:Manufacture")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Output Bill of materials")?;
+    app.select_subject(Selection::Artifact(format!("bom:{bom}")));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Output preview")?,
+        "the text pane titles the preview: {}",
+        app.message
+    );
+    // The practice design's connector: J1, value "5V input".
+    let line = app
+        .artifact_preview_text
+        .as_deref()
+        .and_then(|csv| {
+            csv.lines()
+                .find(|l| l.contains("J1") && l.contains("5V input"))
+        })
+        .map(str::to_owned)
+        .ok_or("the bill of materials should have a line for connector J1")?;
+    assert!(
+        scrolled_to(&ctx, &mut app, &line)?,
+        "the preview shows the connector's line of the bill of materials: {line}"
+    );
+    Ok(())
+}
+
 /// The Properties card of a plot file says what the file would draw.
 #[test]
 fn a_newcomer_sees_what_a_copper_plot_contains() -> Result<(), String> {

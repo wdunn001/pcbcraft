@@ -416,7 +416,7 @@ fn part_from_product(p: ProductJson, retrieved_at: u64) -> Option<PartResult> {
     parts_from_product(p, retrieved_at).into_iter().next()
 }
 
-/// Expand each product to rows but keep at least one row per product within the cap.
+/// Spread product rows across the search cap so each product keeps at least one row.
 fn flatten_search_within_cap(
     products: Vec<ProductJson>,
     retrieved_at: u64,
