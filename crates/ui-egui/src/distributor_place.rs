@@ -1155,10 +1155,15 @@ impl App {
             &t!("library.place.footprint.tip"),
         );
         if draft.footprint == FootPick::Make {
-            make_footprint(ui, &mut draft.wizard);
+            make_footprint(ui, &mut draft.wizard, self.project.unit.as_str());
         }
         self.distributor_place_open_rows(ui, draft);
-        crate::part_service_ui::links(ui, &draft.part.mpn, muted);
+        let catalogue = pcbcraft_library::lcsc_drawings::catalogue_page_for_row(
+            &draft.part.source,
+            &draft.part.sku,
+            &draft.part.product_url,
+        );
+        crate::part_service_ui::links(ui, &draft.part.mpn, muted, catalogue.as_deref());
         let mut find = false;
         ui.horizontal(|ui| {
             let field = ui
@@ -1402,7 +1407,7 @@ fn choose<T: Clone + PartialEq>(
 }
 
 /// The numbers a footprint is made from, and why they do not work yet.
-fn make_footprint(ui: &mut egui::Ui, w: &mut Wizard) {
+fn make_footprint(ui: &mut egui::Ui, w: &mut Wizard, project_unit: &str) {
     let families: Vec<(&str, String)> = FAMILIES
         .iter()
         .map(|(id, label)| (*id, (*label).to_owned()))
@@ -1418,12 +1423,10 @@ fn make_footprint(ui: &mut egui::Ui, w: &mut Wizard) {
     ui.horizontal_wrapped(|ui| {
         let number = |ui: &mut egui::Ui, label: String, value: &mut f64| {
             ui.label(&label);
-            ui.add(
-                egui::DragValue::new(value)
-                    .speed(0.05)
-                    .range(0.0..=200.0)
-                    .suffix(" mm"),
-            )
+            crate::number_entry::length_mm_drag(ui, value, project_unit, 3, |d| {
+                d.speed(pcbcraft_text::length_mm_to_project(0.05, project_unit))
+                    .range(pcbcraft_text::length_mm_range(0.0, 200.0, project_unit))
+            })
             .named(&label)
             .on_hover_text(t!("library.place.number.tip"));
         };

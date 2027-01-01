@@ -7,9 +7,12 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`PIN_ELECTRICAL_TYPES`, `default_pin_matrix_level`, `Project::pin_matrix_level`, `pin_matrix_key`)
-//! - crates/engine/src/lib.rs for `erc.matrix_set`
-//! - crates/engine/src/lib.rs for `erc.matrix_reset`
-//! - crates/engine/src/lib.rs for `rules.severity`
+//! - crates/engine/src/lib.rs
+//! - `erc.matrix_set`
+//! - crates/engine/src/lib.rs
+//! - `erc.matrix_reset`
+//! - crates/engine/src/lib.rs
+//! - `rules.severity`
 //!
 //! # Do not
 //! - Compute findings here; `crates/rules/src/lib.rs` owns that.

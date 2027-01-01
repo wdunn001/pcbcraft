@@ -2348,10 +2348,14 @@ pub(crate) fn show(ui: &mut Ui, env: &Env, view: &mut TreeView) -> Vec<Action> {
 /// - Nets, stackup layers, machine layers and schematic pages other than Main.
 ///
 /// # Dependencies
-/// - `crates/engine/src/lib.rs` for `net.rename`
-/// - `crates/engine/src/lib.rs` for `board.stackup_rename_layer`
-/// - `crates/engine/src/lib.rs` for `board.layer_rename`
-/// - `crates/engine/src/lib.rs` for `schematic.rename_sheet`
+/// - crates/engine/src/lib.rs
+/// - `net.rename`
+/// - crates/engine/src/lib.rs
+/// - `board.stackup_rename_layer`
+/// - crates/engine/src/lib.rs
+/// - `board.layer_rename`
+/// - crates/engine/src/lib.rs
+/// - `schematic.rename_sheet`
 ///
 /// # Do not
 /// - Add a kind here before it has a typed rename command.
@@ -4696,7 +4700,8 @@ impl crate::App {
     /// with `board.set_layer_record` when the field is left.
     ///
     /// # Dependencies
-    /// - `crates/engine/src/lib.rs` `board.set_layer_record` stores the change.
+    /// - crates/engine/src/lib.rs
+    /// - `board.set_layer_record`
     pub(crate) fn stack_properties(&mut self, ui: &mut Ui, seg: &str) {
         let records = &self.project.board.layer_records;
         let copper: Vec<&pcbcraft_doc::LayerRecord> =

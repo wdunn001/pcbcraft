@@ -252,7 +252,8 @@ pub(crate) fn repo_file_extension(ext: &str) -> bool {
 /// True when `token` is a listed engine command id (`track.add`), not a repo path.
 fn command_name_token(token: &str, command_ids: &BTreeSet<String>) -> bool {
     let t = token.trim().trim_matches('`');
-    if !t.contains('.') || t.contains('/') {
+    let t = t.trim_end_matches(['.', '!', '?', ':', ';', ',']);
+    if !t.contains('.') || t.contains('/') || t.starts_with('.') {
         return false;
     }
     if !t
@@ -371,6 +372,7 @@ fn parenthetical_path_tokens(item: &str, command_ids: &BTreeSet<String>) -> Vec<
 fn list_item_word_token(word: &str) -> String {
     word.trim_matches('`')
         .trim_matches(|c: char| c == '(' || c == ')' || c == ',')
+        .trim_end_matches(['.', '!', '?', ':', ';'])
         .split('#')
         .next()
         .unwrap_or("")
@@ -387,6 +389,23 @@ fn slash_path_tokens(item: &str, command_ids: &BTreeSet<String>) -> Vec<String> 
         }
     }
     out
+}
+
+/// The first token of a list item, then every other path on it, so a path after a command id is found.
+fn dependency_list_path_tokens(item: &str, command_ids: &BTreeSet<String>) -> Vec<String> {
+    let primary = item_path(item);
+    let mut seen = BTreeSet::from([normalized_path_token(&primary)]);
+    let mut paths = vec![primary];
+    for token in slash_path_tokens(item, command_ids)
+        .into_iter()
+        .chain(parenthetical_path_tokens(item, command_ids))
+    {
+        let path = normalized_path_token(&token);
+        if seen.insert(path.clone()) {
+            paths.push(path);
+        }
+    }
+    paths
 }
 
 /// True when the item names more than one path on one line.
@@ -454,14 +473,16 @@ fn check_paths(
                                 "{file}:{line}: use one path per line; split the list item"
                             ));
                         } else {
-                            push_path_existence_error(
-                                &mut errors,
-                                file,
-                                line,
-                                &item_path(&item),
-                                exists,
-                                command_ids,
-                            );
+                            for path in dependency_list_path_tokens(&item, command_ids) {
+                                push_path_existence_error(
+                                    &mut errors,
+                                    file,
+                                    line,
+                                    &path,
+                                    exists,
+                                    command_ids,
+                                );
+                            }
                         }
                     }
                 }
@@ -1577,6 +1598,18 @@ mod tests {
     }
 
     #[test]
+    fn prose_ending_in_a_period_after_one_path_is_accepted() {
+        let text = fx("|//! # Dependencies\n|//! - crates/io/src/lib.rs for the file writes.\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/io/src/lib.rs"]),
+            &ids(),
+        );
+        assert!(bad.is_empty());
+    }
+
+    #[test]
     fn a_missing_second_path_on_one_line_is_not_skipped() {
         let text = fx("|//! # Dependencies\n|//! - crates/a/src/one.rs, crates/a/src/gone.rs\n");
         let bad = check_paths(
@@ -1638,6 +1671,17 @@ mod tests {
     }
 
     #[test]
+    fn comma_form_fails_when_crates_gone_rs_missing() {
+        let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add`, `crates/gone.rs`\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad[0].contains("one path per line") || bad[0].contains("crates/gone.rs"),
+            "expected path or split message: {bad:?}"
+        );
+    }
+
+    #[test]
     fn missing_build_sh_on_dependency_line_is_reported() {
         let text = fx("|//! # Dependencies\n|//! - build.sh\n");
         let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
@@ -1645,6 +1689,55 @@ mod tests {
         assert!(
             bad.iter()
                 .all(|m| m.contains("build.sh") && m.contains("does not exist"))
+        );
+    }
+
+    #[test]
+    fn in_form_fails_when_crates_gone_rs_missing() {
+        let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add` in crates/gone.rs\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad[0].contains("one path per line") || bad[0].contains("crates/gone.rs"),
+            "expected path or split message: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn an_existing_path_after_a_command_name_is_accepted() {
+        for item in [
+            "`track.add`, `crates/a.rs`",
+            "`track.add` in crates/a.rs.",
+            "`track.add` (`crates/a.rs`)",
+        ] {
+            let text = fx(&format!("|//! # Dependencies\n|//! - {item}\n"));
+            let blocks = parse_blocks(&text);
+            let ok = check_paths("f.rs", &blocks, &exists_in(&["crates/a.rs"]), &ids());
+            assert!(ok.is_empty(), "{item}: {ok:?}");
+            let bad = check_paths("f.rs", &blocks, &exists_in(&[]), &ids());
+            assert_eq!(bad, ["f.rs:2: path does not exist: crates/a.rs"], "{item}");
+        }
+    }
+
+    #[test]
+    fn command_names_only_line_still_passes() {
+        let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add`, `zone.place`\n");
+        assert!(check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids()).is_empty());
+    }
+
+    #[test]
+    fn existing_file_with_command_names_in_parens_still_passes() {
+        let text = fx(
+            "|//!\n|//! # Dependencies\n|//! - crates/engine/src/lib.rs commands (`track.add`, `zone.place`)\n",
+        );
+        assert!(
+            check_paths(
+                "f.rs",
+                &parse_blocks(&text),
+                &exists_in(&["crates/engine/src/lib.rs"]),
+                &ids(),
+            )
+            .is_empty()
         );
     }
 
@@ -2225,6 +2318,20 @@ mod tests {
         } else {
             Err(bad.join("\n"))
         }
+    }
+
+    #[test]
+    fn missing_submit_sheet_text_doc_block_returns_exactly_one_error() {
+        let body = "|//! Sheet text placement.\n|pub(crate) fn place_sheet_text() {}\n";
+        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &fx(body));
+        assert_eq!(bad.len(), 1);
+    }
+
+    #[test]
+    fn missing_submit_sheet_text_doc_block_error_says_not_found() {
+        let body = "|//! Sheet text placement.\n|pub(crate) fn place_sheet_text() {}\n";
+        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &fx(body));
+        assert!(bad[0].contains("submit_sheet_text doc block not found"));
     }
 
     #[test]

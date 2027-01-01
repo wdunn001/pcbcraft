@@ -21,12 +21,29 @@ use pcbcraft_library::zip_read::MAX_ARCHIVE_BYTES;
 ///
 /// # Rules
 /// - Nothing is drawn for a search shorter than two characters.
-pub(crate) fn links(ui: &mut egui::Ui, part_number: &str, muted: egui::Color32) {
+/// - `catalogue_page` is an LCSC product detail address when the row came from that catalogue.
+pub(crate) fn links(
+    ui: &mut egui::Ui,
+    part_number: &str,
+    muted: egui::Color32,
+    catalogue_page: Option<&str>,
+) {
     if part_number.chars().count() < 2 {
         return;
     }
     ui.add_space(4.0);
     ui.add(egui::Label::new(crate::fonts::caption(t!("library.services.how")).color(muted)).wrap());
+    if let Some(url) =
+        catalogue_page.filter(|u| u.starts_with("https://www.lcsc.com/product-detail/"))
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::Hyperlink::from_label_and_url(t!("library.services.lcsc_page"), url)
+                    .open_in_new_tab(true),
+            )
+            .on_hover_text(t!("library.services.lcsc_page.tip", part = part_number));
+        });
+    }
     ui.horizontal_wrapped(|ui| {
         for service in &PART_SERVICES {
             let Some(url) = service.search_url(part_number) else {
