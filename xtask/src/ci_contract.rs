@@ -302,8 +302,48 @@ fn toolchain_components_array_text(toolchain: &str) -> Option<String> {
     None
 }
 
+/// The `[` … `]` slice of a components array, stopping at the matching `]`.
+///
+/// Trailing inline-table `}` after the array is ignored (issue 3082).
+fn balanced_components_array(text: &str) -> Option<&str> {
+    let start = text.find('[')?;
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escape = false;
+    for (offset, ch) in text[start..].char_indices() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if in_string {
+            if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    let end = start + offset + ch.len_utf8();
+                    return Some(&text[start..end]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn components_array_lists_clippy(array_text: &str) -> bool {
-    for line in array_text.lines() {
+    let Some(literal) = balanced_components_array(array_text) else {
+        return false;
+    };
+    for line in literal.lines() {
         let active = active_line(line);
         for part in active.split(',') {
             let token = part
@@ -455,6 +495,29 @@ mod tests {
     fn accepts_single_quoted_components_including_clippy() {
         let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = ['clippy']\n";
         assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn parses_clippy_when_inline_table_brace_follows_the_array() {
+        assert!(components_array_lists_clippy("[\"clippy\"] }"));
+    }
+
+    #[test]
+    fn inline_toolchain_with_only_clippy_is_accepted() {
+        let text = "toolchain = { components = [\"clippy\"] }\n";
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn inline_toolchain_with_clippy_as_last_of_several_components_is_accepted() {
+        let text = "toolchain = { channel = \"1.99.1\", components = [\"rustfmt\", \"clippy\"] }\n";
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn inline_toolchain_without_clippy_in_components_is_refused() {
+        let text = "toolchain = { components = [\"rustfmt\"] }\n";
+        assert!(!toolchain_text_lists_clippy(text));
     }
 
     #[test]

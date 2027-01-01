@@ -57,7 +57,7 @@ fn screenshot_audit_uses_only_the_five_sizes() -> Result<(), String> {
         if let Some(entry) = analyze_entry(name) {
             app.analyze.entry = entry;
         }
-        listed_walk_controls(&ctx, &mut app, name);
+        listed_walk_controls(&ctx, &mut app, name)?;
         let _tall = TallScope::enter();
         let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         // The canvas of this frame: the tall screen grows it, and the drawing with it.

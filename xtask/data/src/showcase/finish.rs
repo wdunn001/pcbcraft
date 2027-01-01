@@ -41,7 +41,7 @@ pub fn fittings(g: &mut Gen) -> Res<()> {
     Ok(())
 }
 
-/// Net classes, the USB pair and the rule area.
+/// Net classes, the USB pair, the rules beside them and the rule area.
 pub fn rules(g: &mut Gen) -> Res<()> {
     let id = |g: &Gen, n: &str| g.nets[n];
     let power: Vec<u64> = ["VBUS_RAW", "VBUS", "VBAT"]
@@ -69,9 +69,9 @@ pub fn rules(g: &mut Gen) -> Res<()> {
     let usb_class = r["id"].as_u64().ok_or("class id")?;
     g.cmd(
         "netclass.set",
-        json!({"class": usb_class, "pair_width": 0.2, "pair_gap": 0.3}),
+        json!({"class": usb_class, "pair_width": 0.2, "pair_gap": 0.3, "impedance_target": 90.0, "impedance_tolerance_pct": 10.0, "reference_layers": ["In1.Cu"]}),
     )?;
-    g.cmd("board.set_diffpair", json!({"name": "USB", "net_p": usb[0], "net_n": usb[1], "gap": 0.3, "length_tolerance": 3.0}))?;
+    g.cmd("board.set_diffpair", json!({"name": "USB", "net_p": usb[0], "net_n": usb[1], "gap": 0.3, "length_tolerance": 3.0, "target_impedance": 90.0, "impedance_tolerance": 0.1}))?;
     let length = |g: &Gen, net: u64| -> f64 {
         g.s.project
             .board
@@ -85,6 +85,15 @@ pub fn rules(g: &mut Gen) -> Res<()> {
     g.cmd(
         "netclass.length_rules",
         json!({"class": usb_class, "target_length": target, "length_tolerance": 3.0}),
+    )?;
+    // Supply copper keeps further from the data pair than the board default.
+    g.cmd(
+        "rules.class_pair_set",
+        json!({"class_a": power_class, "class_b": usb_class, "clearance": 0.2}),
+    )?;
+    g.cmd(
+        "checks.custom_add",
+        json!({"name": "No track is thinner than 0.2 mm", "measure": "track width below", "limit": 0.2, "severity": "error"}),
     )?;
     g.cmd("rules.area_add", json!({"name": "Under the cover", "clearance": 0.15, "x": 61.9, "y": up(48.6), "width": 8.7, "height": 45.2, "max_height": 3.5}))?;
     Ok(())
@@ -121,8 +130,18 @@ fn stranded(g: &Gen, net: &str) -> Vec<(&'static str, &'static str)> {
 pub fn planes(g: &mut Gen) -> Res<()> {
     let rest: Vec<(&str, &str)> = board::net_pads("3V3")
         .into_iter()
-        .filter(|p| *p != ("U7", "1"))
+        // U4 pins 6 and 7 sit beside pin 8 on the same rail: one track joins the
+        // three, which leaves no narrow slots between stubs and pads.
+        .filter(|p| !matches!(*p, ("U7", "1") | ("U4", "6" | "7")))
         .collect();
+    let rail = board::net_id(g, "3V3")?;
+    for (from, to) in [("6", "7"), ("7", "8")] {
+        let (a, b) = (pad_at(g, "U4", from)?, pad_at(g, "U4", to)?);
+        g.cmd(
+            "track.add",
+            json!({"net": rail, "start": pt(a.x, a.y), "end": pt(b.x, b.y), "width": board::SIGNAL, "layer": "F.Cu"}),
+        )?;
+    }
     let mut failed = board::plane_vias(g, "3V3", Some(&rest), true)?;
     failed.extend(board::plane_vias(g, "3V3S", None, true)?);
     for f in &failed {
@@ -494,6 +513,20 @@ pub fn cap_vias_in_pads(g: &mut Gen) -> Res<()> {
             json!({"id": id, "covering": "filled_capped"}),
         )?;
     }
+    Ok(())
+}
+
+/// What a four layer order asks the fabricator to hold, the assembly panel and
+/// the placement machine.
+pub fn manufacture(g: &mut Gen) -> Res<()> {
+    g.cmd(
+        "board.fab_limits.set",
+        json!({"min_track": 0.127, "min_space": 0.127, "min_drill": 0.2, "min_npth": 0.5, "min_ring_via": 0.1, "min_ring_pth": 0.13}),
+    )?;
+    g.cmd(
+        "panel.set",
+        json!({"enabled": true, "columns": 2, "rows": 2, "rail": 5.0, "separation": "tab", "tab_channel": 2.0}),
+    )?;
     Ok(())
 }
 

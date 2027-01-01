@@ -81,6 +81,33 @@ fn a_newcomer_finds_anything_through_one_tree() -> Result<(), String> {
     Ok(())
 }
 
+/// Visible Layout tree row keys for the current view state.
+fn layout_tree_row_keys(app: &App) -> Vec<String> {
+    let hidden: Vec<String> = vec![];
+    let rel = crate::selection::relations(&app.project, &app.subject);
+    let mut view = app.tree.clone();
+    let stale = view.stale_ids(&app.project, app.revision);
+    let env = layers_tree::Env {
+        project: &app.project,
+        tab: layers_tree::TreeTab::Layout,
+        colours: app.colours(),
+        hidden: &hidden,
+        focus: None,
+        selected: app.selected,
+        subject: Some(&app.subject),
+        relations: Some(&rel),
+        target: app.current_target(),
+        revision: app.revision,
+        parts_selected: 0,
+        show_empty: false,
+        stale: Some(&stale),
+    };
+    layers_tree::rows(&env, &mut view)
+        .iter()
+        .map(|r| r.key.clone())
+        .collect()
+}
+
 /// Reach a tree row with the keyboard cursor and settle focus.
 fn focus_tree_row(ctx: &egui::Context, app: &mut App, key: &str) {
     app.tree.focus_row(key);
@@ -147,18 +174,26 @@ fn a_newcomer_walks_the_whole_tree_with_the_keyboard_alone() -> Result<(), Strin
         "Home jumps to the first row: {}",
         app.message
     );
+    let rows = layout_tree_row_keys(&app);
+    let last = rows.last().ok_or("the layout tree has rows")?;
     key(&ctx, &mut app, egui::Key::End);
-    assert!(
-        app.tree.cursor.is_some(),
-        "End leaves a row focused: {}",
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some(last.as_str()),
+        "End jumps to the last row: {}",
         app.message
     );
     key(&ctx, &mut app, egui::Key::Home);
-    for _ in 0..5 {
+    let rows = layout_tree_row_keys(&app);
+    for step in 1..=5 {
         key(&ctx, &mut app, egui::Key::ArrowDown);
-        assert!(
-            app.tree.cursor.is_some(),
-            "arrow down never drops focus: {}",
+        let want = rows
+            .get(step)
+            .ok_or_else(|| format!("only {} rows to walk down", rows.len()))?;
+        assert_eq!(
+            app.tree.cursor.as_deref(),
+            Some(want.as_str()),
+            "arrow down visits row {step}: {}",
             app.message
         );
     }
@@ -193,16 +228,24 @@ fn a_newcomer_walks_the_whole_tree_with_the_keyboard_alone() -> Result<(), Strin
         app.message
     );
     press_on(&ctx, &mut app, "components", egui::Key::ArrowRight);
+    assert!(
+        app.tree.expanded.contains("components"),
+        "Right on a collapsed group opens it: {}",
+        app.message
+    );
     assert_eq!(
         app.tree.cursor.as_deref(),
         Some("components"),
         "Right on a collapsed group stays on the row: {}",
         app.message
     );
-    key(&ctx, &mut app, egui::Key::End);
-    assert!(
-        app.tree.cursor.is_some(),
-        "End still leaves a row focused after expand and collapse: {}",
+    let rows = layout_tree_row_keys(&app);
+    let last = rows.last().ok_or("the layout tree has rows")?;
+    press_on(&ctx, &mut app, "components", egui::Key::End);
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some(last.as_str()),
+        "End still jumps to the last row after expand and collapse: {}",
         app.message
     );
     Ok(())
@@ -364,6 +407,38 @@ fn layer_shortcuts_ignore_the_matching_text_event() -> Result<(), String> {
     assert_eq!(
         app.tree.cursor, before,
         "Space must not feed the type-ahead buffer: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_cycles_tree_rows_when_the_same_letter_is_typed_again() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    focus_tree_row(&ctx, &mut app, "side:top/copper");
+    type_tree(&ctx, &mut app, "s");
+    let first = app.tree.cursor.clone();
+    assert!(
+        first
+            .as_deref()
+            .is_some_and(|k| k.ends_with("/mask") || k.ends_with("/silk")),
+        "s must jump to a sublayer row that starts with s: {:?}, {}",
+        first,
+        app.message
+    );
+    type_tree(&ctx, &mut app, "s");
+    let second = app.tree.cursor.clone();
+    assert_ne!(
+        first, second,
+        "typing s again must cycle to another row: {:?}, {}",
+        second, app.message
+    );
+    assert!(
+        second
+            .as_deref()
+            .is_some_and(|k| k.ends_with("/mask") || k.ends_with("/silk")),
+        "the second match must still be a sublayer starting with s: {:?}, {}",
+        second,
         app.message
     );
     Ok(())
@@ -1877,6 +1952,80 @@ fn a_newcomer_deletes_a_drawn_layer_from_the_tree_and_undoes_it() -> Result<(), 
             .iter()
             .any(|l| l.name == "Snap"),
         "undo restores the layer"
+    );
+    Ok(())
+}
+
+/// Role, nesting level, selection and expansion for one Layers tree row in AccessKit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LayersTreeAccessKit {
+    role: egui::accesskit::Role,
+    level: Option<usize>,
+    selected: Option<bool>,
+    expanded: Option<bool>,
+}
+
+fn layers_tree_accesskit(
+    output: &egui::FullOutput,
+    tree_row_key: &str,
+) -> Result<LayersTreeAccessKit, String> {
+    let update = output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .ok_or("the Layers tree should publish an accessibility tree")?;
+    let target = egui::Id::new(("layers-tree-row", tree_row_key)).accesskit_id();
+    let node = update
+        .nodes
+        .iter()
+        .find(|(id, _)| id == &target)
+        .map(|(_, node)| node)
+        .ok_or_else(|| format!("no Layers tree row {tree_row_key:?} in the accessibility tree"))?;
+    Ok(LayersTreeAccessKit {
+        role: node.role(),
+        level: node.level(),
+        selected: node.is_selected(),
+        expanded: node.is_expanded(),
+    })
+}
+
+#[test]
+fn a_newcomer_hears_layer_group_and_row_in_the_accessibility_tree() -> Result<(), String> {
+    use egui::accesskit::Role;
+    let (ctx, mut app) = pcb_app();
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let group = layers_tree_accesskit(&out, "side:top")?;
+    assert_eq!(
+        group,
+        LayersTreeAccessKit {
+            role: Role::TreeItem,
+            level: Some(1),
+            selected: Some(false),
+            expanded: Some(true),
+        },
+        "the top layer group should read as an expanded tree item at level 1: {}",
+        app.message
+    );
+    let row = layers_tree_accesskit(&out, "side:top/mask")?;
+    assert_eq!(
+        row,
+        LayersTreeAccessKit {
+            role: Role::TreeItem,
+            level: Some(2),
+            selected: Some(false),
+            expanded: None,
+        },
+        "a sublayer row should read as a tree item with no expansion state: {}",
+        app.message
+    );
+    press_on(&ctx, &mut app, "side:top/mask", egui::Key::Enter);
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let row = layers_tree_accesskit(&out, "side:top/mask")?;
+    assert_eq!(
+        row.selected,
+        Some(true),
+        "the activated sublayer row should read as selected: {}",
+        app.message
     );
     Ok(())
 }

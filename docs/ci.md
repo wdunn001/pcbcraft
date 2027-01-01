@@ -305,8 +305,11 @@ lines. The tracker is `wdunn001/pcbcraft`.
   runs `cargo xtask status-data --refresh` before the site build.
 - The Site job on a pull request runs `cargo xtask status-data --check` against a file
   built from the recorded fixture, so the pull request does not need the network.
-  `--check` validates `site/src/data/status.schema.json`, the `features.yaml` joins, missing
-  linked issues, maturity and `claim: available` rules, and warns on built issues no feature lists.
+  `--check` validates `site/src/data/status.schema.json`, the `features.yaml` joins, empty
+  issue lists, missing linked issues, maturity and `claim: available` rules, and warns on
+  built issues no feature lists. Output built from the recorded fixture sets
+  `source.recorded_fixture`, so a missing snapshot issue warns there and still errors on a
+  live refresh.
 - Each refresh writes a job summary: counted requests, `x-ratelimit-remaining`, warning
   count, and the stale flag.
 - Merge evidence comes from `git log --first-parent` of the checkout. Issue numbers
@@ -335,9 +338,12 @@ lines. The tracker is `wdunn001/pcbcraft`.
 ## Seeing UI changes
 
 The nightly job runs `cargo xtask screenshots` under Xvfb and uploads the captures as the
-`screenshots` artifact. Locally, `cargo xtask screenshots --out target/screenshots` needs a
-display and captures every view in `VIEWS` in `xtask/src/lib.rs` (`--sheet PAGE` opens the
-schematic views at that page).
+`screenshots` artifact. Locally, `cargo xtask screenshots --out target/screenshots` builds the
+app with the `shots` feature and renders every entry of `docs/shots/catalog.toml` outside the
+`guide` group. It needs a Vulkan driver but no display. It writes the PNG files and
+`shots.json` to the output folder and updates `docs/shots/hashes.toml`. With `--window` it
+captures the three views in `WINDOW_SMOKE` in `xtask/src/lib.rs` from a real window, which
+needs a display (`--sheet PAGE` opens the schematic view at that page).
 
 Site product images use a different path. After `npm ci` in `site/`, run
 `site/scripts/reshoot.sh` from anywhere. It renders every shot in `site/shots.json`

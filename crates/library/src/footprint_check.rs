@@ -311,8 +311,10 @@ fn check_pin1_quadrant(def: &FootprintDefinition, findings: &mut Vec<FootprintFi
 /// - Uses the first pad per decimal number, drops unplated pads and pads
 ///   near the centroid (typical exposed thermal pads).
 /// - Fires only when every step in number order turns clockwise and the
-///   steps add to one full turn within [`PIN_ORDER_FULL_TURN_EPS`], so zigzag
-///   headers, ball grids, short rows and one lead row plus a tab are skipped.
+///   steps add to one full turn within [`PIN_ORDER_FULL_TURN_EPS`]. Zigzag
+///   headers, ball grids and short rows are skipped. A lead row plus tab is
+///   skipped only when the tab pad number lies strictly between the lowest and highest pin number;
+///   see `is_lead_row_plus_tab` (highest-number tabs are checked like any other layout).
 ///
 /// # Dependencies
 /// - crates/library/src/lib.rs `FootprintDefinition`, `FootprintPad`

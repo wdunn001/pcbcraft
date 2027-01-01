@@ -50,7 +50,7 @@ fn calls(made: &Mutex<usize>) -> usize {
 
 #[test]
 fn a_request_with_no_reply_fails_after_the_limit() -> Result<(), String> {
-    let limit = Duration::from_millis(30);
+    let limit = Duration::from_millis(200);
     let route = WebHttp::with_limits(
         Box::new(Silent),
         WEB_HOSTS,

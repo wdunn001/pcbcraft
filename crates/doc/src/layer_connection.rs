@@ -97,6 +97,17 @@ impl LayerConnection {
         self.rivet_flare_mm = laser.rivet_flare_mm;
     }
 
+    /// Copies rivet settings onto a laser section for a library machine file.
+    pub fn write_laser_section(&self, laser: &mut LaserSection) {
+        if self.method != LayerConnectionMethod::Rivet && self.rivet.is_empty() {
+            return;
+        }
+        laser.rivet = self.rivet.clone();
+        laser.via_rivet = self.via_rivet.clone();
+        laser.rivet_clearance_mm = self.rivet_clearance_mm;
+        laser.rivet_flare_mm = self.rivet_flare_mm;
+    }
+
     /// Returns whether rivet rows and picks are consistent.
     pub fn validate(&self) -> Result<(), String> {
         if self.rivet.len() > MAX_PROFILE_ROWS {

@@ -61,6 +61,7 @@ pub mod publication;
 pub mod recents;
 pub mod recovery;
 pub mod registry;
+mod repeated_keys;
 mod route;
 mod route_auto;
 pub mod scope;
@@ -91,12 +92,14 @@ pub use collab::{
     apply_room_command, command_lock_scope, encode_peer_snapshot, replay_ops_after,
     resync_strategy, shareable_room_command, update_collab_seq_in_room,
 };
+pub use cutout::cutout_shape;
 pub use dry_run::{ChangeSummary, DryRun};
 pub use finding_set::FabricationFindingCounts;
 pub use legalize::{MAX_PASSES, Plan, plan_moves};
 use pcbcraft_doc::*;
 use pcbcraft_geom::{Point, positive, segment_distance};
 pub use pin_map::{PinDetail, PinDetailRow, PinRowState, pin_map_detail, pin_row_state};
+pub use repeated_keys::{check_call_keys, command_params_from_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
@@ -203,8 +206,14 @@ fn schema(properties: Value, required: &[&str]) -> Value {
 fn id_schema() -> Value {
     json!({"type":"integer","minimum":1})
 }
+fn pad_ref_schema() -> Value {
+    schema(
+        json!({"footprint":id_schema(),"pad":{"type":"string"},"near":{"description":"when several pads share the number, take the one nearest this board point; the default is the one nearest the other end","type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}}),
+        &["footprint", "pad"],
+    )
+}
 fn endpoint_schema() -> Value {
-    json!({"description":"A pad (footprint and pad number) or a point on the board in millimetres; a route between two points also needs net","oneOf":[schema(json!({"footprint":id_schema(),"pad":{"type":"string"},"near":{"description":"when several pads share the number, take the one nearest this board point; the default is the one nearest the other end","type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}}),&["footprint","pad"]),point_schema()]})
+    json!({"description":"A pad (footprint and pad number) or a point on the board in millimetres; a route between two points also needs net","oneOf":[pad_ref_schema(),point_schema()]})
 }
 fn point_schema() -> Value {
     schema(
@@ -1480,13 +1489,13 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "board.hole_set_hardware",
-            "Record screw head, washer or standoff diameters on a mounting hole in millimetres",
+            "Record screw head, washer or standoff diameters on a mounting hole in millimetres; keys left out stay unchanged and null clears a diameter",
             schema(
                 json!({
                     "id": id_schema(),
-                    "screw_head_diameter": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
-                    "washer_diameter": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
-                    "standoff_diameter": {"type": "number", "exclusiveMinimum": 0, "maximum": 100}
+                    "screw_head_diameter": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100},
+                    "washer_diameter": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100},
+                    "standoff_diameter": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100}
                 }),
                 &["id"],
             ),
@@ -2046,7 +2055,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "track.route_pair",
             "Route both nets of a declared differential pair between two pad pairs on the chosen copper layer with coupled geometry at the pair gap; corners are cut at 45 degrees by default, mode orthogonal keeps right angles",
             schema(
-                json!({"from_p":schema(json!({"footprint":id_schema(),"pad":{"type":"string"}}),&["footprint","pad"]),"from_n":schema(json!({"footprint":id_schema(),"pad":{"type":"string"}}),&["footprint","pad"]),"to_p":schema(json!({"footprint":id_schema(),"pad":{"type":"string"}}),&["footprint","pad"]),"to_n":schema(json!({"footprint":id_schema(),"pad":{"type":"string"}}),&["footprint","pad"]),"width":{"type":"number","exclusiveMinimum":0},"layer":{"type":"string","enum":["F.Cu","B.Cu"]},"mode":{"type":"string","enum":["octilinear","orthogonal"]}}),
+                json!({"from_p":pad_ref_schema(),"from_n":pad_ref_schema(),"to_p":pad_ref_schema(),"to_n":pad_ref_schema(),"width":{"type":"number","exclusiveMinimum":0},"layer":{"type":"string","enum":["F.Cu","B.Cu"]},"mode":{"type":"string","enum":["octilinear","orthogonal"]}}),
                 &["from_p", "from_n", "to_p", "to_n"],
             ),
         ),
@@ -2657,7 +2666,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "rules.profile_add",
             "Add one interface rule profile to the project library from TOML text",
             schema(
-                json!({"toml":{"type":"string","minLength":1,"maxLength":1048576}}),
+                json!({"toml":{"type":"string","minLength":1,"maxLength":262144}}),
                 &["toml"],
             ),
         ),
@@ -4204,6 +4213,49 @@ fn machine_profile_from_json(v: &Value) -> Result<pcbcraft_doc::MachineProfile, 
         ));
     }
     parse(v)
+}
+
+/// True when the payload tries to set or change rivet sizes on a laser profile.
+///
+/// Empty or absent rivet fields are ignored so callers can still clear legacy copies
+/// and the laser panel can resend an unchanged stored profile.
+fn laser_section_refuses_incoming_rivet_change(
+    incoming: &pcbcraft_doc::LaserSection,
+    stored: &pcbcraft_doc::LaserSection,
+) -> bool {
+    if !incoming.rivet.is_empty() && incoming.rivet != stored.rivet {
+        return true;
+    }
+    if incoming.via_rivet.is_some() && incoming.via_rivet != stored.via_rivet {
+        return true;
+    }
+    if incoming.rivet_clearance_mm.is_some()
+        && incoming.rivet_clearance_mm != stored.rivet_clearance_mm
+    {
+        return true;
+    }
+    incoming.rivet_flare_mm.is_some() && incoming.rivet_flare_mm != stored.rivet_flare_mm
+}
+
+/// Refuse new or changed rivet fields on `machine.set`.
+///
+/// # Rules
+/// - Rivet sizes and layer connection settings live on the board, not on a machine profile.
+/// - Callers use `board.layer_connection.set` to change them.
+/// - Omitted rivet fields still clear legacy copies on save, as on main.
+///
+/// # Dependencies
+/// - crates/doc/src/layer_connection.rs
+fn prepare_laser_rivet_fields_on_set(
+    profile: &pcbcraft_doc::MachineProfile,
+    stored: &pcbcraft_doc::MachineProfile,
+) -> Result<(), Error> {
+    if laser_section_refuses_incoming_rivet_change(&profile.laser, &stored.laser) {
+        return Err(Error::Invalid(
+            "rivet sizes belong on the board design rules; use board.layer_connection.set".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Insert or replace a profile by id inside the project copy a command works on.
@@ -6970,10 +7022,11 @@ struct HoleSizeParams {
     id: Id,
     diameter: f64,
 }
-/// Parameters of `board.hole_set_hardware`: set mounting hardware diameters on one hole.
+/// Parameters of `board.hole_set_hardware`: set or clear mounting hardware diameters on one hole.
 ///
 /// # Rules
 /// - Hole must exist; each diameter is 0.001 to 100 mm when set; at least one field is sent.
+/// - Absent fields leave that diameter unchanged; null clears it.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -6981,12 +7034,12 @@ struct HoleSizeParams {
 #[serde(deny_unknown_fields)]
 struct HoleHardwareParams {
     id: Id,
-    #[serde(default)]
-    screw_head_diameter: Option<f64>,
-    #[serde(default)]
-    washer_diameter: Option<f64>,
-    #[serde(default)]
-    standoff_diameter: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    screw_head_diameter: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "present")]
+    washer_diameter: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "present")]
+    standoff_diameter: Option<Option<f64>>,
 }
 /// Parameters of `hole.slot`: place a slotted unplated hole from two centres.
 ///
@@ -10498,6 +10551,7 @@ struct Route {
 ///
 /// # Rules
 /// - Pads must stay on their net on each side; the two nets must differ and be a registered pair.
+/// - Each `PadRef` may carry `near` when several pads share a number.
 /// - Octilinear or orthogonal coupling only; clearance checks run before tracks are kept.
 ///
 /// # Dependencies
@@ -15262,9 +15316,7 @@ fn run_command_part_4(
             } else {
                 None
             };
-            if a.max_length.is_some() {
-                net.max_length = a.max_length;
-            }
+            net.max_length = a.max_length;
             Ok(json!({
                 "id":a.id,
                 "target":net.target_length,
@@ -20242,8 +20294,8 @@ fn run_command_part_12(
                 .iter_mut()
                 .find(|h| h.id == a.id)
                 .ok_or_else(missing)?;
-            let check = |v: Option<f64>, name: &str| -> Result<(), Error> {
-                if let Some(d) = v
+            let check = |v: Option<Option<f64>>, name: &str| -> Result<(), Error> {
+                if let Some(Some(d)) = v
                     && !(0.001..=100.0).contains(&d)
                 {
                     return Err(Error::Invalid(format!(
@@ -20255,14 +20307,14 @@ fn run_command_part_12(
             check(a.screw_head_diameter, "screw head diameter")?;
             check(a.washer_diameter, "washer diameter")?;
             check(a.standoff_diameter, "standoff diameter")?;
-            if let Some(d) = a.screw_head_diameter {
-                hole.screw_head_diameter = Some(d);
+            if let Some(v) = a.screw_head_diameter {
+                hole.screw_head_diameter = v;
             }
-            if let Some(d) = a.washer_diameter {
-                hole.washer_diameter = Some(d);
+            if let Some(v) = a.washer_diameter {
+                hole.washer_diameter = v;
             }
-            if let Some(d) = a.standoff_diameter {
-                hole.standoff_diameter = Some(d);
+            if let Some(v) = a.standoff_diameter {
+                hole.standoff_diameter = v;
             }
             Ok(json!({"id": a.id}))
         }
@@ -23799,16 +23851,17 @@ fn run_command_part_19(
         "machine.set" => {
             let a: MachineSetParams = parse(params)?;
             let profile = machine_profile_from_json(&a.profile)?;
-            if !p
+            let stored = p
                 .machine_profiles
                 .iter()
-                .any(|existing| existing.id == profile.id)
-            {
-                return Err(Error::Invalid(format!(
-                    "no machine profile named {} in the design",
-                    profile.id
-                )));
-            }
+                .find(|existing| existing.id == profile.id)
+                .ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "no machine profile named {} in the design",
+                        profile.id
+                    ))
+                })?;
+            prepare_laser_rivet_fields_on_set(&profile, stored)?;
             let replaced = upsert_machine_profile(&mut p.machine_profiles, profile)?;
             Ok(json!({"replaced": replaced}))
         }
@@ -36102,6 +36155,63 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn net_max_length_ceiling_can_be_cleared() -> Result<(), Error> {
+        let mut s = Session::default();
+        let sig = s.execute("net.create", json!({"name":"SIG"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "track.add",
+            json!({"net":sig,"start":{"x":10.0,"y":10.0},"end":{"x":25.0,"y":10.0},"width":0.3}),
+            None,
+        )?;
+        fn over_net_ceiling(s: &Session, net: u64) -> usize {
+            s.checks()["drc"].as_array().map_or(0, |a| {
+                a.iter()
+                    .filter(|f| f["code"] == "track_length" && f["objects"][0] == net)
+                    .count()
+            })
+        }
+        s.execute("net.set_length", json!({"id":sig,"max_length":12.0}), None)?;
+        assert!(
+            s.project
+                .nets
+                .iter()
+                .any(|n| n.id == sig && n.max_length == Some(12.0)),
+            "the ceiling is stored on the net"
+        );
+        assert_eq!(
+            over_net_ceiling(&s, sig),
+            1,
+            "15 mm routed length exceeds a 12 mm ceiling"
+        );
+        s.execute("net.set_length", json!({"id":sig}), None)?;
+        assert!(
+            s.project
+                .nets
+                .iter()
+                .any(|n| n.id == sig && n.max_length.is_none()),
+            "omitting max_length clears the ceiling"
+        );
+        assert_eq!(
+            over_net_ceiling(&s, sig),
+            0,
+            "no ceiling means no per-net length finding"
+        );
+        s.execute("net.set_length", json!({"id":sig,"max_length":10.0}), None)?;
+        assert_eq!(over_net_ceiling(&s, sig), 1);
+        s.execute("net.set_length", json!({"id":sig,"max_length":null}), None)?;
+        assert!(
+            s.project
+                .nets
+                .iter()
+                .any(|n| n.id == sig && n.max_length.is_none()),
+            "null max_length clears the ceiling"
+        );
+        assert_eq!(over_net_ceiling(&s, sig), 0);
+        Ok(())
+    }
+    #[test]
     fn net_class_length_targets_flag_member_nets_outside_the_window() -> Result<(), Error> {
         let mut s = Session::default();
         let power = s.execute("net.create", json!({"name":"PWR"}), None)?["result"]["id"]
@@ -42247,6 +42357,31 @@ mod tests {
         Ok(fp)
     }
 
+    fn pair_pitch_footprint_with_repeated_pad_one(
+        name: &str,
+        pitch: f64,
+        extra_pad_local: Point,
+    ) -> Result<pcbcraft_library::FootprintDefinition, Error> {
+        let template = library::footprint(std::path::Path::new(&library_fixture(
+            "R_0805_2012Metric.kicad_mod",
+        )))
+        .map_err(Error::Invalid)?;
+        let pad = template.pads.first().ok_or_else(missing)?.clone();
+        let mut fp = template;
+        fp.name = name.into();
+        let mut one = pad.clone();
+        one.number = "1".into();
+        one.position = Point::new(0.0, -pitch / 2.0);
+        let mut one_repeat = pad.clone();
+        one_repeat.number = "1".into();
+        one_repeat.position = extra_pad_local;
+        let mut two = pad.clone();
+        two.number = "2".into();
+        two.position = Point::new(0.0, pitch / 2.0);
+        fp.pads = vec![one, one_repeat, two];
+        Ok(fp)
+    }
+
     fn drc_codes(s: &mut Session) -> Result<Vec<String>, Error> {
         Ok(s.checks()["drc"]
             .as_array()
@@ -42256,16 +42391,15 @@ mod tests {
             .collect())
     }
 
-    fn setup_parallel_pair_connectors(
+    fn setup_parallel_pair_connectors_with_footprint(
         s: &mut Session,
         gap: f64,
-        width: f64,
+        definition: pcbcraft_library::FootprintDefinition,
     ) -> Result<(Id, Id, Id, Id), Error> {
         disable_auto_sync(s);
-        let pitch = gap + width;
         s.execute(
             "library.footprint.upsert",
-            json!({"definition": pair_pitch_footprint("PairConn", pitch)?}),
+            json!({"definition": definition}),
             None,
         )?;
         let j1 = s.execute(
@@ -42343,6 +42477,81 @@ mod tests {
             .ok_or_else(missing)?
             .id;
         Ok((fp_j1, fp_j2, net_p, net_n))
+    }
+
+    fn setup_parallel_pair_connectors(
+        s: &mut Session,
+        gap: f64,
+        width: f64,
+    ) -> Result<(Id, Id, Id, Id), Error> {
+        let pitch = gap + width;
+        setup_parallel_pair_connectors_with_footprint(
+            s,
+            gap,
+            pair_pitch_footprint("PairConn", pitch)?,
+        )
+    }
+
+    fn pad_one_points(s: &Session, footprint: Id) -> Result<Vec<Point>, Error> {
+        let f = s.project.footprint(footprint).ok_or_else(missing)?;
+        Ok(f.pads_numbered("1")
+            .map(|pad| f.pad_world_position(pad))
+            .collect())
+    }
+
+    #[test]
+    fn pair_route_ends_on_pointed_at_pad_when_pad_number_is_repeated() -> Result<(), Error> {
+        let gap = 0.3;
+        let width = 0.2;
+        let pitch = gap + width;
+        let mut s = Session::default();
+        let (fp_j1, fp_j2, net_p, net_n) = setup_parallel_pair_connectors_with_footprint(
+            &mut s,
+            gap,
+            pair_pitch_footprint_with_repeated_pad_one("PairConn", pitch, Point::new(0.0, -12.0))?,
+        )?;
+        let mut on_j1 = pad_one_points(&s, fp_j1)?;
+        assert_eq!(on_j1.len(), 2, "two pads share number 1");
+        let to_p = s
+            .project
+            .footprint(fp_j2)
+            .ok_or_else(missing)?
+            .pad_position("1")
+            .ok_or_else(missing)?;
+        on_j1.sort_by(|a, b| a.distance(to_p).total_cmp(&b.distance(to_p)));
+        let (default_pad, pointed_at) = (on_j1[0], on_j1[1]);
+        assert!(
+            pointed_at.distance(default_pad) > 1.0,
+            "the duplicate pad is far enough apart to tell apart"
+        );
+        s.execute(
+            "track.route_pair",
+            json!({
+                "from_p":{"footprint":fp_j1,"pad":"1","near":pointed_at},
+                "from_n":{"footprint":fp_j1,"pad":"2"},
+                "to_p":{"footprint":fp_j2,"pad":"1","near":to_p},
+                "to_n":{"footprint":fp_j2,"pad":"2"},
+                "width":width,
+            }),
+            None,
+        )?;
+        let ends: Vec<Point> = s
+            .project
+            .board
+            .tracks
+            .iter()
+            .filter(|t| t.net == net_p || t.net == net_n)
+            .flat_map(|t| [t.start, t.end])
+            .collect();
+        assert!(
+            ends.iter().any(|p| p.distance(pointed_at) < 1e-6),
+            "the positive leg starts on the pad that was named: {ends:?}"
+        );
+        assert!(
+            ends.iter().all(|p| p.distance(default_pad) >= 1e-6),
+            "the route did not fall back to the nearer duplicate: {ends:?}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -42536,6 +42745,33 @@ mod tests {
         assert_ne!(s.project.board.tracks, tracks_before);
         s.undo()?;
         assert_eq!(s.project.board.tracks, tracks_before);
+        Ok(())
+    }
+
+    #[test]
+    fn hole_set_hardware_null_clears_a_diameter_without_undo() -> Result<(), Error> {
+        let mut s = Session::default();
+        let id = s.execute(
+            "board.hole_place",
+            json!({"position":{"x":30.0,"y":20.0},"diameter":3.2}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "board.hole_set_hardware",
+            json!({"id": id, "screw_head_diameter": 8.0, "washer_diameter": 12.0}),
+            None,
+        )?;
+        assert_eq!(s.project.board.holes[0].screw_head_diameter, Some(8.0));
+        assert_eq!(s.project.board.holes[0].washer_diameter, Some(12.0));
+        s.execute(
+            "board.hole_set_hardware",
+            json!({"id": id, "screw_head_diameter": null}),
+            None,
+        )?;
+        assert!(s.project.board.holes[0].screw_head_diameter.is_none());
+        assert_eq!(s.project.board.holes[0].washer_diameter, Some(12.0));
         Ok(())
     }
 
@@ -45141,6 +45377,30 @@ mod tests {
                 .map_err(|e| Error::Invalid(e.to_string()))?;
             assert!(!text.is_empty(), "{name} should not be empty");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn bring_up_preview_lists_no_probe_gaps_until_minimums_are_set() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.project.nets.push(pcbcraft_doc::Net {
+            id: 2,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        s.execute(
+            "track.add",
+            json!({"net":2,"start":[1.0,1.0],"end":[5.0,1.0],"width":0.3,"layer":"F.Cu"}),
+            None,
+        )?;
+        let out = s.execute("bring_up.preview", json!({}), None)?;
+        let findings = out["result"]["findings"]
+            .as_array()
+            .ok_or_else(|| Error::Invalid("expected findings".into()))?;
+        assert!(
+            findings.is_empty(),
+            "bring-up preview matches DRC: {findings:?}"
+        );
         Ok(())
     }
 
@@ -48553,12 +48813,11 @@ mod tests {
             )
             .is_err()
         );
-        s.execute(
-            "library.symbol.clear_extends",
-            json!({"name": "LM358"}),
-            None,
-        )?;
-        assert_eq!(symbol(&s, "LM358")?.extends, None);
+        assert_eq!(
+            symbol(&s, "LM358")?.extends.as_deref(),
+            Some("LM2904"),
+            "inheritance link is set before the refused clear"
+        );
         assert!(
             s.execute(
                 "library.symbol.clear_extends",
@@ -48568,6 +48827,17 @@ mod tests {
             .is_err(),
             "extends on clear_extends is refused"
         );
+        assert_eq!(
+            symbol(&s, "LM358")?.extends.as_deref(),
+            Some("LM2904"),
+            "refused clear_extends leaves the inheritance link in place"
+        );
+        s.execute(
+            "library.symbol.clear_extends",
+            json!({"name": "LM358"}),
+            None,
+        )?;
+        assert_eq!(symbol(&s, "LM358")?.extends, None);
         assert!(
             s.execute(
                 "library.symbol.clear_extends",
@@ -50154,6 +50424,131 @@ mod tests {
         )?;
         let via = s.project.board.vias.last().ok_or_else(missing)?;
         assert_eq!((via.diameter, via.drill), (1.8, 0.95));
+        Ok(())
+    }
+
+    #[test]
+    fn machine_set_refuses_rivet_fields_on_a_laser_profile() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        let before = s.project.machine_profiles.clone();
+        let mut profile = before
+            .iter()
+            .find(|p| p.id == "commarker-b6-mopa")
+            .cloned()
+            .ok_or_else(|| Error::Invalid("preset was not added".into()))?;
+        profile.laser.rivet.push(pcbcraft_doc::ViaRivet {
+            name: "M0.9x2.5".into(),
+            barrel_mm: 0.9,
+            length_mm: 2.5,
+            head_mm: None,
+            pad_mm: Some(1.8),
+        });
+        let value = serde_json::to_value(&profile).map_err(|e| Error::Invalid(e.to_string()))?;
+        let err = s
+            .execute("machine.set", json!({"profile": value}), None)
+            .err()
+            .ok_or_else(|| Error::Invalid("machine.set should refuse laser rivet fields".into()))?;
+        match err {
+            Error::Invalid(m) => {
+                if !m.contains("board.layer_connection.set") {
+                    return Err(Error::Invalid(format!(
+                        "expected board.layer_connection.set in refusal, got: {m}"
+                    )));
+                }
+            }
+            other => {
+                return Err(Error::Invalid(format!(
+                    "expected Invalid error, got: {:?}",
+                    other
+                )));
+            }
+        }
+        assert_eq!(
+            s.project.machine_profiles, before,
+            "a refused set leaves machine_profiles unchanged"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn machine_set_keeps_unchanged_laser_rivet_fields_when_editing_wattage() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        let id = "commarker-b6-mopa";
+        let idx = s
+            .project
+            .machine_profiles
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("preset was not added".into()))?;
+        s.project.machine_profiles[idx].laser.via_rivet = Some("M0.9x2.5".into());
+        let rivet = pcbcraft_doc::ViaRivet {
+            name: "M0.9x2.5".into(),
+            barrel_mm: 0.9,
+            length_mm: 2.5,
+            head_mm: None,
+            pad_mm: Some(1.8),
+        };
+        s.project.machine_profiles[idx]
+            .laser
+            .rivet
+            .push(rivet.clone());
+        let mut profile = s.project.machine_profiles[idx].clone();
+        profile.laser.source_watts = Some(33.0);
+        let value = serde_json::to_value(&profile).map_err(|e| Error::Invalid(e.to_string()))?;
+        s.execute("machine.set", json!({"profile": value}), None)?;
+        let stored = s
+            .project
+            .machine_profiles
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("preset missing after set".into()))?;
+        assert_eq!(stored.laser.source_watts, Some(33.0));
+        assert_eq!(stored.laser.via_rivet.as_deref(), Some("M0.9x2.5"));
+        assert_eq!(stored.laser.rivet, vec![rivet]);
+        Ok(())
+    }
+
+    #[test]
+    fn machine_set_without_rivet_fields_clears_legacy_laser_rivets() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        let id = "commarker-b6-mopa";
+        let idx = s
+            .project
+            .machine_profiles
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("preset was not added".into()))?;
+        s.project.machine_profiles[idx].laser.via_rivet = Some("M0.9x2.5".into());
+        s.project.machine_profiles[idx]
+            .laser
+            .rivet
+            .push(pcbcraft_doc::ViaRivet {
+                name: "M0.9x2.5".into(),
+                barrel_mm: 0.9,
+                length_mm: 2.5,
+                head_mm: None,
+                pad_mm: Some(1.8),
+            });
+        let mut profile = s.project.machine_profiles[idx].clone();
+        profile.laser.source_watts = Some(33.0);
+        profile.laser.via_rivet = None;
+        profile.laser.rivet.clear();
+        profile.laser.rivet_clearance_mm = None;
+        profile.laser.rivet_flare_mm = None;
+        let value = serde_json::to_value(&profile).map_err(|e| Error::Invalid(e.to_string()))?;
+        s.execute("machine.set", json!({"profile": value}), None)?;
+        let stored = s
+            .project
+            .machine_profiles
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("preset missing after set".into()))?;
+        assert_eq!(stored.laser.source_watts, Some(33.0));
+        assert!(stored.laser.via_rivet.is_none());
+        assert!(stored.laser.rivet.is_empty());
         Ok(())
     }
 

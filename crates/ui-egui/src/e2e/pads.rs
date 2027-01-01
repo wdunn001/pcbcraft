@@ -462,3 +462,92 @@ fn a_newcomer_draws_a_notched_pad() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_reads_what_a_numbered_pad_maps_to() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    assert!(app.open_showcase(), "the showcase opens");
+    app.change_tab(Tab::Pcb);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let mcu = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "U3")
+        .map(|c| c.id)
+        .ok_or("no MCU")?;
+    let f = app
+        .project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.component == mcu)
+        .ok_or("MCU not on the board")?
+        .clone();
+    let pad = f
+        .pads
+        .iter()
+        .find(|p| p.number == "27")
+        .ok_or("no pad 27")?;
+    app.needs_fit = false;
+    app.pcb.center = f.position;
+    app.pcb.zoom = 46.0;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.needs_fit = false;
+    app.pcb.center = f.position;
+    app.pcb.zoom = 46.0;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let at = app.pcb.screen(f.pad_world_position(pad), app.canvas_rect);
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(at)],
+        egui::Modifiers::NONE,
+    );
+    for words in ["U3 pin 27", "Name: UART_TX", "Net: "] {
+        assert!(
+            paints_text(&ctx, &mut app, words)?,
+            "resting on pad 27 should say {words}"
+        );
+    }
+    tap_at(&ctx, &mut app, at)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let picked = |app: &App, number: &str| {
+        app.pin_focus
+            .as_ref()
+            .is_some_and(|p| p.component == mcu && p.number == number)
+    };
+    assert!(picked(&app, "27"), "clicking the pad picks its pin");
+    let tall = TallScope::enter();
+    for words in ["Two-way", "Power in"] {
+        assert!(
+            paints_text(&ctx, &mut app, words)?,
+            "Properties should list {words} for the part"
+        );
+    }
+    drop(tall);
+    // The last row of the table, pin 33.
+    tap_properties(&ctx, &mut app, "button:Pin #")?;
+    assert!(picked(&app, "33"), "a pin table row picks its pad");
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        picked(&app, "33") && app.pin_lit(mcu, "33"),
+        "the pin stays lit on the schematic"
+    );
+    let page = app
+        .project
+        .component(mcu)
+        .map(|c| c.sheet)
+        .ok_or("no MCU")?;
+    app.show_page(page);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.pin_lit(mcu, "33"),
+        "the pin is still lit after turning to its page"
+    );
+    Ok(())
+}

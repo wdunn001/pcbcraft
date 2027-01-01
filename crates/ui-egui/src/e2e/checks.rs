@@ -601,6 +601,63 @@ fn a_newcomer_sees_why_a_decoupling_limit_below_0_1_mm_was_refused() -> Result<(
     Ok(())
 }
 
+/// A newcomer presses Use default on a net class decoupling limit and the
+/// class no longer overrides the project distance.
+#[test]
+fn a_newcomer_clears_a_class_decoupling_limit_with_use_default() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let class_id = {
+        let mut s = shared.lock().map_err(|e| e.to_string())?;
+        let class = s
+            .execute(
+                "netclass.add",
+                json!({"name":"Supply","clearance":0.2,"width":0.3}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let class_id = class["result"]["id"]
+            .as_u64()
+            .ok_or("netclass.add returned no id")?;
+        s.execute(
+            "rules.decoupling_set",
+            json!({"class": class_id, "max_distance_mm": 5.0}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        class_id
+    };
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    assert!(
+        app.project.decoupling.class_max_mm.contains_key(&class_id),
+        "the session should start with a class decoupling limit"
+    );
+    let ctx = egui::Context::default();
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    authoring::tests::tap(&ctx, &mut app, "Net classes")?;
+    authoring::tests::tap(&ctx, &mut app, "Supply")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Use default")?,
+        "a class limit should offer Use default: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Use default")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.refresh();
+    assert!(
+        !app.project.decoupling.class_max_mm.contains_key(&class_id),
+        "Use default should remove the class limit: {}",
+        app.message
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "project 2.000 mm")?,
+        "the field should follow the project default after clear: {}",
+        app.message
+    );
+    Ok(())
+}
+
 /// A newcomer turns the practice resistor into a chip that draws power, gives
 /// it a bypass capacitor, then deletes the capacitor and reads the new finding
 /// on the Checks sheet. The finding names the pin and the value to add.

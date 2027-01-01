@@ -6,6 +6,9 @@ use super::audit;
 use super::modifiers::screen_of;
 use super::support::*;
 
+/// Position checks after a library drop via screen pixels and `f32` world math.
+const LIBRARY_DROP_POS_TOL_MM: f64 = 1e-3;
+
 /// A new app on the sample design with the Library tab showing.
 fn library_open() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -297,7 +300,8 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), S
         .ok_or("the new part should be last")?;
     let at = canvas::snap(app.schematic.world(drop, app.canvas_rect));
     assert!(
-        (placed.position.x - at.x).abs() < 1e-6 && (placed.position.y - at.y).abs() < 1e-6,
+        (placed.position.x - at.x).abs() < LIBRARY_DROP_POS_TOL_MM
+            && (placed.position.y - at.y).abs() < LIBRARY_DROP_POS_TOL_MM,
         "the symbol lands where the pointer let go: {:?} vs {:?}",
         placed.position,
         at
@@ -332,6 +336,14 @@ fn a_newcomer_drops_a_library_part_where_the_shift_constrained_ghost_was() -> Re
     };
     let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop, shift)?;
     let ghost_at = dock_drag_ghost_world(&app, &mid)?;
+    let plain_at = canvas::snap(app.schematic.world(drop, app.canvas_rect));
+    assert!(
+        (ghost_at.x - plain_at.x).abs() > LIBRARY_DROP_POS_TOL_MM
+            || (ghost_at.y - plain_at.y).abs() > LIBRARY_DROP_POS_TOL_MM,
+        "with Shift held the ghost should sit off the plain snap at the pointer: {:?} vs {:?}",
+        ghost_at,
+        plain_at
+    );
     let primary = egui::PointerButton::Primary;
     frame(
         &ctx,
@@ -349,8 +361,8 @@ fn a_newcomer_drops_a_library_part_where_the_shift_constrained_ghost_was() -> Re
         .get(before)
         .ok_or("the drag should add one part")?;
     assert!(
-        (placed.position.x - ghost_at.x).abs() < 1e-3
-            && (placed.position.y - ghost_at.y).abs() < 1e-3,
+        (placed.position.x - ghost_at.x).abs() < LIBRARY_DROP_POS_TOL_MM
+            && (placed.position.y - ghost_at.y).abs() < LIBRARY_DROP_POS_TOL_MM,
         "with Shift held the part lands where the ghost was painted: {:?} vs {:?}",
         placed.position,
         ghost_at

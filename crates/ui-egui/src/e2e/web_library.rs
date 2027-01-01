@@ -6,6 +6,7 @@ use super::super::*;
 use super::support::*;
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
 use pcbcraft_library::http_client::{HttpRequest, response};
+use pcbcraft_library::server_sources::ServerKind;
 use pcbcraft_library::web_http::{HttpDispatch, WEB_HOSTS, WebHttp};
 use pcbcraft_library::web_transport::{Dispatch, WebTransport};
 use std::sync::atomic::AtomicBool;
@@ -147,6 +148,10 @@ impl Web {
             include_str!("../../../library/tests/fixtures/sources/digikey_token.json")
         } else if request.url.ends_with("/search/keyword") {
             include_str!("../../../library/tests/fixtures/sources/digikey_search.json")
+        } else if request.url.ends_with("/v1/categories.json") {
+            include_str!("../../../library/tests/fixtures/parts_library/categories.json")
+        } else if request.url.contains("/v1/parts/category/") {
+            include_str!("../../../library/tests/fixtures/parts_library/category_1.json")
         } else if request.url.contains("/api/part/?") {
             include_str!("../../../library/tests/fixtures/sources/inventree_search.json")
         } else if request.url.starts_with("https://parts.example/") {
@@ -457,6 +462,36 @@ fn a_newcomer_on_the_web_searches_their_own_partdb_server() -> Result<(), String
     assert!(
         paints_text_tall(&web.ctx, &mut web.app, "cross-origin requests")?,
         "the card says what the server must allow"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_on_the_web_searches_their_parts_database_server() -> Result<(), String> {
+    let mut web = web(stored(&[
+        (
+            ServerKind::PartsLibrary.address_key(),
+            "https://parts.example/v1",
+        ),
+        (ServerKind::PartsLibrary.token_key(), "fake-token"),
+    ])?);
+    web.type_search("esp32")?;
+    assert!(
+        web.shows("Parts database answer from")?,
+        "the dock names the source: {} {:?}",
+        web.app.distributors_state(),
+        web.sent
+    );
+    assert!(
+        web.shows("ESP32-C3-MINI-1")?,
+        "the search lists the fixture part"
+    );
+    assert!(
+        web.sent
+            .iter()
+            .all(|url| url.starts_with("https://parts.example/v1/")),
+        "{:?}",
+        web.sent
     );
     Ok(())
 }

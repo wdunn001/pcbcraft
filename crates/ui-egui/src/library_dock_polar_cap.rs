@@ -7,6 +7,7 @@
 //! # Rules
 //! - Ratings are only what the person enters; invalid input is refused in plain text.
 //! - Pinout names are fixed choices; the pin map shows pin to pad before Place.
+//! - Electrolytic cards show the land body size the generator will use before Place.
 //!
 //! # Dependencies
 //! - crates/library/src/polarized_capacitor_generator.rs
@@ -23,7 +24,7 @@ use pcbcraft_library::passive_series::{ESeries, PassiveKind};
 use pcbcraft_library::polarized_capacitor_generator::offered_pinouts;
 use pcbcraft_library::{
     ELECTROLYTIC_PITCHES, GeneratedPolarCap, POLAR_CAP_PINOUTS, PolarCapKind, PolarCapPinout,
-    TANTALUM_CASES, generate_electrolytic, generate_tantalum,
+    TANTALUM_CASES, electrolytic_land_dims, generate_electrolytic, generate_tantalum,
 };
 use serde_json::json;
 
@@ -102,6 +103,15 @@ fn pinout_label(pinout: &PolarCapPinout) -> String {
         t!("library.dock.polar_cap.pinout.positive_pad_1")
     } else {
         t!("library.dock.polar_cap.pinout.positive_pad_2")
+    }
+}
+
+fn format_electrolytic_body_mm(mm: f64) -> String {
+    let rounded = (mm * 10.0).round() / 10.0;
+    if (rounded.fract()).abs() < 1e-6 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
     }
 }
 
@@ -321,6 +331,22 @@ impl App {
                     )
                     .truncate(),
                 );
+                if kind == PolarCapKind::Electrolytic
+                    && let Ok((_, body_l, body_w)) = electrolytic_land_dims(
+                        self.dock.polar_cap.value,
+                        self.dock.polar_cap.voltage,
+                        self.dock.polar_cap.pitch,
+                    )
+                {
+                    let length = format_electrolytic_body_mm(body_l);
+                    let width = format_electrolytic_body_mm(body_w);
+                    ui.label(fonts::caption(t!(
+                        "library.dock.polar_cap.body_size",
+                        length = length,
+                        width = width
+                    )))
+                    .on_hover_text(t!("library.dock.polar_cap.body_size.tip"));
+                }
             }
             Err(said) => {
                 ui.label(fonts::caption(said.clone()).color(crate::theme::tokens(ui.ctx()).red));
@@ -346,12 +372,12 @@ impl App {
         if button::primary_button(ui, None, &label, &tip, Size::Normal, ready).clicked()
             && let Ok(part) = made
         {
-            self.dock_polar_cap_place(kind, part, target);
+            self.dock_polar_cap_place(part, target);
         }
         ui.add_space(6.0);
     }
 
-    fn dock_polar_cap_place(&mut self, kind: PolarCapKind, part: GeneratedPolarCap, target: &str) {
+    fn dock_polar_cap_place(&mut self, part: GeneratedPolarCap, target: &str) {
         let at = crate::canvas::snap(if target == "board" {
             self.pcb.center
         } else {
@@ -376,7 +402,11 @@ impl App {
         );
         self.run("part.place", params);
         self.dock_after_place(target);
-        let _ = kind;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dock_polar_cap_place_for_test(&mut self, part: GeneratedPolarCap, target: &str) {
+        self.dock_polar_cap_place(part, target);
     }
 }
 
@@ -448,5 +478,26 @@ mod tests {
             assert!(found.contains(&PolarCapKind::Electrolytic), "query {query}");
             assert!(found.contains(&PolarCapKind::Tantalum), "query {query}");
         }
+    }
+
+    #[test]
+    fn schematic_place_adds_one_component_for_a_generated_electrolytic() -> Result<(), String> {
+        use crate::Preferences;
+        use pcbcraft_engine::Session;
+        use pcbcraft_mcp::shared;
+
+        let shared = shared(Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        assert!(app.tool_call("sample_design", json!({})));
+        let part = generate_electrolytic(10e-6, "16 V", "P2.5", "positive_pad_1")?;
+        let before = app.project.components.len();
+        app.dock_polar_cap_place_for_test(part, "schematic");
+        assert_eq!(
+            app.project.components.len(),
+            before + 1,
+            "part.place should add one schematic component"
+        );
+        Ok(())
     }
 }

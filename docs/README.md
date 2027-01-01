@@ -6,6 +6,7 @@
 | [capabilities.md](capabilities.md) | What the app does today |
 | [architecture.md](architecture.md) | Crate layers and mutation rules |
 | [platform-providers.md](platform-providers.md) | File, HTTP, secret, dialog and clock provider traits |
+| [design/topological-routing.md](design/topological-routing.md) | Design (not built): topological routing as a second routing method, phases and acceptance |
 | [plugins.md](plugins.md) | Data-only plugin manifests, registry, and export templates |
 | [mcp.md](mcp.md) | MCP client config |
 | [assistant-backends.md](assistant-backends.md) | Assistant wire formats checked against each API, with gaps |

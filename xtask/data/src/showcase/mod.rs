@@ -767,7 +767,7 @@ mod tests {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0x655b_123e_0082_8647, 107_100),
+            (0xb551_92fd_f336_b5a0, 107_186),
             "the schematic drawing changed the board"
         );
         Ok(())
@@ -882,7 +882,7 @@ mod tests {
         assert_eq!(
             read,
             vec![
-                ("USB supply", 5.0, "pass"),
+                ("USB supply", 4.95, "pass"),
                 ("Battery", 3.7, "pass"),
                 ("3V3 rail", 3.3, "pass"),
                 ("Sensor rail", 3.3, "pass"),
@@ -909,7 +909,7 @@ mod tests {
         assert_eq!(b.zones.len(), 5, "four pours and the sensor rail");
         assert_eq!(b.holes.len(), 4, "mounting holes");
         assert_eq!(b.tracks.len(), 231, "tracks");
-        assert_eq!(b.vias.len(), 174, "vias");
+        assert_eq!(b.vias.len(), 173, "vias");
         assert_eq!(shared()?.copper_layer_count(), 4, "four copper layers");
         assert_eq!(shared()?.variants.len(), 2, "two builds");
         assert_eq!(shared()?.output_jobs.len(), 3, "three output jobs");

@@ -778,6 +778,7 @@ impl App {
     /// # Rules
     /// - Cache lives in egui memory under the machine id.
     /// - A new revision or a change to the derived tool params clears the row.
+    /// - On refusal, the error string is the engine sentence unchanged for the UI to map.
     ///
     /// # Dependencies
     /// - crates/engine/src/lib.rs (`cam.isolation_paths`)
@@ -785,8 +786,12 @@ impl App {
         &self,
         ctx: &egui::Context,
         machine: &MachineProfile,
-    ) -> Option<Value> {
-        let tool = machine.mill.tool.first()?;
+    ) -> Result<Value, String> {
+        let tool = machine
+            .mill
+            .tool
+            .first()
+            .ok_or_else(|| t!("manufacture.cnc_preview.failed"))?;
         let params = Self::cnc_isolation_params(machine, tool);
         let cache_id = cnc_isolation_cache_id(&machine.id);
         if let Some(hit) = ctx.data(|d| d.get_temp::<CncIsolationPreviewCache>(cache_id))
@@ -799,15 +804,18 @@ impl App {
                 &params,
             )
         {
-            return Some(hit.result);
+            return Ok(hit.result);
         }
         let out = self
             .session
             .lock()
-            .ok()?
+            .map_err(|_| t!("dialogs.run.session_unavailable"))?
             .execute("cam.isolation_paths", params.clone(), Some(self.revision))
-            .ok()?;
-        let result = out.pointer("/result").cloned()?;
+            .map_err(|e| e.to_string())?;
+        let result = out
+            .pointer("/result")
+            .cloned()
+            .ok_or_else(|| t!("manufacture.cnc_preview.failed"))?;
         ctx.data_mut(|d| {
             d.insert_temp(
                 cache_id,
@@ -819,7 +827,7 @@ impl App {
                 },
             );
         });
-        Some(result)
+        Ok(result)
     }
 
     fn paint_cnc_paths(&self, ui: &mut egui::Ui, paths: &[Value], accent: egui::Color32) {
@@ -900,6 +908,9 @@ impl App {
     }
 
     /// Isolation toolpath preview and gap warnings for a milling machine.
+    ///
+    /// # Rules
+    /// - When `cam.isolation_paths` refuses, the caption is the engine sentence, not only the generic failed line.
     pub(crate) fn cnc_mill_preview(&mut self, ui: &mut egui::Ui, machine: &MachineProfile) {
         if machine.mill.tool.is_empty() {
             ui.label(
@@ -913,12 +924,13 @@ impl App {
             &t!("manufacture.cnc_preview"),
             &t!("manufacture.cnc_preview.tip"),
             |ui| {
-                let Some(result) = self.cnc_isolation_preview(ui.ctx(), machine) else {
-                    ui.label(
-                        crate::fonts::caption(t!("manufacture.cnc_preview.failed"))
-                            .color(self.muted()),
-                    );
-                    return;
+                let result = match self.cnc_isolation_preview(ui.ctx(), machine) {
+                    Err(reason) => {
+                        let caption = super::refusal_text(&reason);
+                        ui.label(crate::fonts::caption(caption).color(self.muted()));
+                        return;
+                    }
+                    Ok(value) => value,
                 };
                 if let Some(sec) = result.get("estimate_s").and_then(Value::as_f64) {
                     form_row(
@@ -991,6 +1003,171 @@ fn bounds(min: f64, max: f64) -> String {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+    use pcbcraft_doc::{Component, Footprint, Layer, Net, Pad, Pin, Track};
+    use pcbcraft_geom::Point;
+
+    fn project_where_two_nets_are_closer_than_the_mill_tool() -> Project {
+        let mut p = Project::default();
+        p.board.width = 20.0;
+        p.board.height = 20.0;
+        p.nets.push(Net {
+            id: 101,
+            name: "A".into(),
+            ..Net::default()
+        });
+        p.nets.push(Net {
+            id: 102,
+            name: "B".into(),
+            ..Net::default()
+        });
+        p.components.push(Component {
+            sourcing: Default::default(),
+            id: 201,
+            reference: "U1".into(),
+            value: "A".into(),
+            kind: "connector".into(),
+            position: Point::new(5.0, 10.0),
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(101),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: vec![],
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            compliance: Default::default(),
+            sheet: 0,
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+        });
+        p.components.push(Component {
+            sourcing: Default::default(),
+            id: 202,
+            reference: "U2".into(),
+            value: "B".into(),
+            kind: "connector".into(),
+            position: Point::new(6.05, 10.0),
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(102),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: vec![],
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            compliance: Default::default(),
+            sheet: 0,
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+        });
+        let fp1 = Footprint {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: 10,
+            component: 201,
+            position: Point::new(5.0, 10.0),
+            rotation: 0.0,
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 2.0,
+                net: Some(101),
+                castellated: None,
+                geometry: None,
+            }],
+            locked: None,
+            side: None,
+        };
+        let fp2 = Footprint {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: 11,
+            component: 202,
+            position: Point::new(6.05, 10.0),
+            rotation: 0.0,
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 2.0,
+                net: Some(102),
+                castellated: None,
+                geometry: None,
+            }],
+            locked: None,
+            side: None,
+        };
+        p.board.footprints.push(fp1);
+        p.board.footprints.push(fp2);
+        p.board.tracks.push(Track {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: 20,
+            net: 101,
+            start: Point::new(6.0, 10.0),
+            end: Point::new(6.02, 10.0),
+            width: 0.4,
+            layer: Layer::Front,
+            arc: None,
+        });
+        p
+    }
+
+    #[test]
+    fn failed_cnc_isolation_preview_returns_the_engine_reason() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        {
+            let mut s = shared.lock().map_err(|e| e.to_string())?;
+            s.replace(project_where_two_nets_are_closer_than_the_mill_tool())
+                .map_err(|e| e.to_string())?;
+            s.revision = 1;
+        }
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.run(
+            "machine.install",
+            json!({"id": "snapmaker-2-a350t-200w-cnc"}),
+        );
+        app.refresh();
+        let machine = app
+            .project
+            .machine_profiles
+            .iter()
+            .find(|m| m.kind == "cnc_mill")
+            .cloned()
+            .ok_or("expected an installed mill")?;
+        let ctx = egui::Context::default();
+        let reason = app
+            .cnc_isolation_preview(&ctx, &machine)
+            .err()
+            .ok_or("isolation preview should refuse")?;
+        assert!(
+            reason.contains("nets") && reason.contains("less than the"),
+            "engine reason: {reason}"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod cnc_isolation_cache_tests {
     use super::*;
     use pcbcraft_doc::MachineProfile;
@@ -1046,9 +1223,7 @@ mod cnc_isolation_cache_tests {
     -> Result<(), String> {
         let ctx = egui::Context::default();
         let (mut app, machine, shared) = app_with_mill()?;
-        let first = app
-            .cnc_isolation_preview(&ctx, &machine)
-            .ok_or("the first preview must return paths")?;
+        let first = app.cnc_isolation_preview(&ctx, &machine)?;
         assert!(
             first
                 .get("paths")
@@ -1066,9 +1241,7 @@ mod cnc_isolation_cache_tests {
                 None,
             )
             .map_err(|e| e.to_string())?;
-        let second = app
-            .cnc_isolation_preview(&ctx, &machine)
-            .ok_or("a cache hit must still return paths while the UI revision is stale")?;
+        let second = app.cnc_isolation_preview(&ctx, &machine)?;
         assert_eq!(
             second, first,
             "without the cache the stale revision guard would return None"
@@ -1076,9 +1249,7 @@ mod cnc_isolation_cache_tests {
         let mut wider_machine = machine.clone();
         wider_machine.mill.tool[0].diameter_mm += 0.05;
         app.refresh();
-        let third = app
-            .cnc_isolation_preview(&ctx, &wider_machine)
-            .ok_or("a wider tool must still preview")?;
+        let third = app.cnc_isolation_preview(&ctx, &wider_machine)?;
         assert_ne!(
             third, first,
             "a change to the mill tool must recompute the preview"

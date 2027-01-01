@@ -24,6 +24,8 @@ const MAX_PAGES: usize = 10;
 const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// Longest text kept from one field of an answer.
 const MAX_FIELD_CHARS: usize = 120;
+/// Most `{` starts tried when hunting a JSON object in one reply.
+const MAX_JSON_OBJECT_ATTEMPTS: usize = 64;
 
 /// What one question is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,10 +357,15 @@ fn balanced_object_end(reply: &str, start: usize) -> Option<usize> {
 /// Parse the first JSON object in `text`, trying each `{` that starts a balanced span.
 fn json_object_in(text: &str) -> Option<Value> {
     let mut from = 0;
-    while let Some(rel) = text[from..].find('{') {
+    let mut attempts = 0;
+    while attempts < MAX_JSON_OBJECT_ATTEMPTS {
+        let Some(rel) = text[from..].find('{') else {
+            break;
+        };
         let start = from + rel;
+        attempts += 1;
         let Some(value) = parse_object_at(text, start) else {
-            from = start + 1;
+            from = start.saturating_add(1);
             continue;
         };
         return Some(value);
@@ -420,14 +427,19 @@ fn object_matches_topic(value: &Value, topic: Topic) -> bool {
 /// The first JSON object in `text` that matches `topic`, if any.
 fn json_object_matching_topic(text: &str, topic: Topic) -> Option<Value> {
     let mut from = 0;
-    while let Some(rel) = text[from..].find('{') {
+    let mut attempts = 0;
+    while attempts < MAX_JSON_OBJECT_ATTEMPTS {
+        let Some(rel) = text[from..].find('{') else {
+            break;
+        };
         let start = from + rel;
+        attempts += 1;
         if let Some(value) = parse_object_at(text, start)
             && object_matches_topic(&value, topic)
         {
             return Some(value);
         }
-        from = start + 1;
+        from = start.saturating_add(1);
     }
     None
 }

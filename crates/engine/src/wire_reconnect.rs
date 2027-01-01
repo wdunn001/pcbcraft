@@ -11,6 +11,8 @@
 //!   and a junction label is placed.
 //! - If the target has a different net, the dragged wire's net is merged into
 //!   the target's net.
+//! - A pin that sat on the moved vertex but no longer has a schematic tie on
+//!   that net is released so the net list matches the canvas.
 //! - One command is one undo step; a refused edit leaves the project untouched.
 //!
 //! # Dependencies
@@ -147,6 +149,7 @@ fn reconnect_to_pin(
             ));
         }
     }
+    let was = wire.points[at];
     let resolved = pin_net
         .or(wire_net)
         .ok_or_else(|| Error::Invalid("neither the wire nor the pin has a net".into()))?;
@@ -164,7 +167,101 @@ fn reconnect_to_pin(
         .find(|w| w.id == wire_id)
         .ok_or_else(|| Error::Invalid("wire not found".into()))?;
     wire.points[at] = pin_pos;
+    release_pins_left_at_vertex(p, resolved, was);
     Ok(json!({"id": wire_id}))
+}
+
+/// Pins that sat on `was` but no longer have a schematic tie on `net` lose that net.
+fn release_pins_left_at_vertex(p: &mut Project, net: Id, was: Point) {
+    let Some(candidates) = pins_on_net_at(p, net, was) else {
+        return;
+    };
+    for pin in candidates {
+        if pin_still_wired(p, net, &pin) {
+            continue;
+        }
+        clear_pin_assignment(p, &pin);
+    }
+}
+
+fn pins_on_net_at(p: &Project, net: Id, at: Point) -> Option<Vec<PinRef>> {
+    let mut out = vec![];
+    for c in &p.components {
+        for pin in c.pins.iter().filter(|pin| pin.net == Some(net)) {
+            let Some(pos) = c.pin_position(&pin.number) else {
+                continue;
+            };
+            if pos.distance(at) <= WIRE_ENDPOINT_SNAP {
+                out.push(PinRef {
+                    component: c.id,
+                    pin: pin.number.clone(),
+                    unit: None,
+                });
+            }
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+fn pin_still_wired(p: &Project, net: Id, pin: &PinRef) -> bool {
+    let Some(pos) = p.pin_position(pin) else {
+        return false;
+    };
+    if pin_has_own_schematic_tie(p, net, pin, pos) {
+        return true;
+    }
+    pins_on_net_at(p, net, pos).is_some_and(|at| {
+        at.iter()
+            .any(|other| other != pin && pin_has_own_schematic_tie(p, net, other, pos))
+    })
+}
+
+/// Whether this pin still meets the net on the sheet without counting co-located pins.
+fn pin_has_own_schematic_tie(p: &Project, net: Id, pin: &PinRef, pos: Point) -> bool {
+    if p.wires
+        .iter()
+        .any(|w| w.net == net && (&w.from == pin || &w.to == pin))
+    {
+        return true;
+    }
+    if p.drawn_wires
+        .iter()
+        .any(|w| w.net == Some(net) && drawn_wire_has_endpoint_at(w, pos))
+    {
+        return true;
+    }
+    p.labels.iter().any(|label| {
+        label.net == net
+            && matches!(
+                label.kind.as_str(),
+                "label" | "global" | "hierarchical" | "power" | "junction"
+            )
+            && label.position.distance(pos) <= WIRE_ENDPOINT_SNAP
+    })
+}
+
+fn drawn_wire_has_endpoint_at(wire: &DrawnWire, pos: Point) -> bool {
+    wire.points
+        .iter()
+        .any(|pt| pt.distance(pos) <= WIRE_ENDPOINT_SNAP)
+}
+
+fn clear_pin_assignment(p: &mut Project, pin: &PinRef) {
+    for c in p.components.iter_mut().filter(|c| c.id == pin.component) {
+        for pobj in c.pins.iter_mut().filter(|p| p.number == pin.pin) {
+            pobj.net = None;
+        }
+    }
+    for f in p
+        .board
+        .footprints
+        .iter_mut()
+        .filter(|f| f.component == pin.component)
+    {
+        for pad in f.pads.iter_mut().filter(|pad| pad.number == pin.pin) {
+            pad.net = None;
+        }
+    }
 }
 
 fn reconnect_to_wire(
@@ -192,6 +289,12 @@ fn reconnect_to_wire(
             dist
         )));
     }
+    let wire = p
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire_id)
+        .ok_or_else(|| Error::Invalid("wire not found".into()))?;
+    let was = wire.points[at];
     let resolved = target_net
         .or(wire_net)
         .ok_or_else(|| Error::Invalid("neither wire has a net".into()))?;
@@ -256,6 +359,7 @@ fn reconnect_to_wire(
         text: String::new(),
         style: String::new(),
     });
+    release_pins_left_at_vertex(p, resolved, was);
     Ok(json!({"id": wire_id, "junction": label}))
 }
 
@@ -379,6 +483,157 @@ mod tests {
             })
             .ok_or_else(|| Error::Invalid("no pin".into()))?;
         assert!(pin.net.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn reconnecting_a_wire_end_away_from_a_pin_releases_that_pin_from_the_net() -> Result<(), Error>
+    {
+        let mut s = Session::default();
+        build(&mut s)?;
+        let u1 = s.project.components[0].id;
+        let u2 = s.project.components[1].id;
+        let wire_id = draw_between(&mut s, u1, u2)?;
+        let u2_pin1 = s
+            .project
+            .pin(&PinRef {
+                component: u2,
+                pin: "1".to_string(),
+                unit: None,
+            })
+            .ok_or_else(|| Error::Invalid("no pin".into()))?;
+        let net = u2_pin1
+            .net
+            .ok_or_else(|| Error::Invalid("pin should be on a net".into()))?;
+        s.execute(
+            "wire.reconnect_end",
+            json!({"id":wire_id,"end":"end","pin":{"component":u2,"pin":"2"}}),
+            None,
+        )?;
+        let u2_pin1 = s
+            .project
+            .pin(&PinRef {
+                component: u2,
+                pin: "1".to_string(),
+                unit: None,
+            })
+            .ok_or_else(|| Error::Invalid("no pin".into()))?;
+        assert_eq!(
+            u2_pin1.net, None,
+            "the pin the wire left should no longer be on the net"
+        );
+        let u2_pin2 = s
+            .project
+            .pin(&PinRef {
+                component: u2,
+                pin: "2".to_string(),
+                unit: None,
+            })
+            .ok_or_else(|| Error::Invalid("no pin".into()))?;
+        assert_eq!(u2_pin2.net, Some(net));
+        let u1_pin1 = s
+            .project
+            .pin(&PinRef {
+                component: u1,
+                pin: "1".to_string(),
+                unit: None,
+            })
+            .ok_or_else(|| Error::Invalid("no pin".into()))?;
+        assert_eq!(u1_pin1.net, Some(net));
+        Ok(())
+    }
+
+    #[test]
+    fn reconnecting_a_wire_end_away_keeps_the_pin_when_a_label_still_ties_it() -> Result<(), Error>
+    {
+        let mut s = Session::default();
+        build(&mut s)?;
+        let u1 = s.project.components[0].id;
+        let u2 = s.project.components[1].id;
+        let wire_id = draw_between(&mut s, u1, u2)?;
+        let u2_pin1_ref = PinRef {
+            component: u2,
+            pin: "1".to_string(),
+            unit: None,
+        };
+        let net = s
+            .project
+            .pin(&u2_pin1_ref)
+            .ok_or_else(|| Error::Invalid("no pin".into()))?
+            .net
+            .ok_or_else(|| Error::Invalid("pin should be on a net".into()))?;
+        let at_pin = s
+            .project
+            .pin_position(&u2_pin1_ref)
+            .ok_or_else(|| Error::Invalid("pin has no position".into()))?;
+        s.execute(
+            "label.place",
+            json!({"kind":"label","net":net,"position":{"x":at_pin.x,"y":at_pin.y}}),
+            None,
+        )?;
+        s.execute(
+            "wire.reconnect_end",
+            json!({"id":wire_id,"end":"end","pin":{"component":u2,"pin":"2"}}),
+            None,
+        )?;
+        let u2_pin1 = s
+            .project
+            .pin(&u2_pin1_ref)
+            .ok_or_else(|| Error::Invalid("no pin".into()))?;
+        assert_eq!(
+            u2_pin1.net,
+            Some(net),
+            "a label on the pin still shows it on the net after the wire end moves away"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reconnecting_a_wire_end_away_is_refused_when_a_junction_sits_on_that_vertex()
+    -> Result<(), Error> {
+        let mut s = Session::default();
+        build(&mut s)?;
+        let u1 = s.project.components[0].id;
+        let u2 = s.project.components[1].id;
+        let wire_id = draw_between(&mut s, u1, u2)?;
+        let u2_pin1_ref = PinRef {
+            component: u2,
+            pin: "1".to_string(),
+            unit: None,
+        };
+        let net = s
+            .project
+            .pin(&u2_pin1_ref)
+            .ok_or_else(|| Error::Invalid("no pin".into()))?
+            .net
+            .ok_or_else(|| Error::Invalid("pin should be on a net".into()))?;
+        let at_pin = s
+            .project
+            .pin_position(&u2_pin1_ref)
+            .ok_or_else(|| Error::Invalid("pin has no position".into()))?;
+        s.execute(
+            "label.place",
+            json!({"kind":"junction","net":net,"position":{"x":at_pin.x,"y":at_pin.y}}),
+            None,
+        )?;
+        let result = s.execute(
+            "wire.reconnect_end",
+            json!({"id":wire_id,"end":"end","pin":{"component":u2,"pin":"2"}}),
+            None,
+        );
+        assert!(
+            result.is_err(),
+            "a junction on the end vertex must be moved before the wire end can leave"
+        );
+        let u2_pin1 = s
+            .project
+            .pin(&u2_pin1_ref)
+            .ok_or_else(|| Error::Invalid("no pin".into()))?;
+        assert_eq!(
+            u2_pin1.net,
+            Some(net),
+            "the refused reconnect must not change the pin net"
+        );
         Ok(())
     }
 

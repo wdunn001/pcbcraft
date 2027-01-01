@@ -191,6 +191,7 @@ fn is_changeset_path(path: &str) -> bool {
 fn is_doc_path(path: &str) -> bool {
     path.starts_with("docs/")
         || path.starts_with("site/src/content/docs/")
+        || path == "site/src/data/features.yaml"
         || path == "README.md"
         || path == "CHANGELOG.md"
         || path.starts_with(".cursor/rules/")
@@ -282,6 +283,9 @@ pub fn check(
 /// # Do not
 /// - List a folder here without a reason; a missing change file hides a change from the changelog.
 fn is_product_path(path: &str) -> bool {
+    if path == "site/src/data/features.yaml" {
+        return true;
+    }
     let product =
         path.starts_with("crates/") || path.starts_with("apps/") || path.starts_with("site/");
     product && !is_doc_path(path) && !path.ends_with(".md")
@@ -613,6 +617,17 @@ mod tests {
             .is_ok()
         );
         assert!(require(&files(&[".github/workflows/ci.yml"]), &none).is_ok());
+        assert!(
+            require(&files(&["site/src/data/features.yaml"]), &none).is_err(),
+            "the public features list still needs a change file"
+        );
+        assert!(
+            require(
+                &files(&["site/src/data/features.yaml", ".changes/x.md"]),
+                &none
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -711,6 +726,35 @@ mod tests {
     fn listed_docs_must_change() {
         let r = reader(GOOD);
         assert!(check(&files(&[".changes/a.md", "README.md"]), &[], &r).is_err());
+    }
+
+    #[test]
+    fn a_change_file_that_lists_the_features_page_follows_the_stated_rule() -> Result<(), String> {
+        const SLUG: &str = "cur-issue-1375";
+        assert!(
+            is_doc_path("site/src/data/features.yaml"),
+            "the public features list counts as documentation"
+        );
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let set = parse(SLUG, &text).map_err(|e| format!("parse changeset: {e}"))?;
+        assert!(
+            set.docs.iter().any(|p| p == "site/src/data/features.yaml"),
+            "the features page is listed under docs"
+        );
+        let paths = files(&[
+            &format!(".changes/{SLUG}.md"),
+            "site/src/data/features.yaml",
+        ]);
+        check(&paths, &[], &|p| {
+            if p == format!(".changes/{SLUG}.md") {
+                Some(text.clone())
+            } else {
+                Some(String::new())
+            }
+        })
     }
 
     #[test]
@@ -853,6 +897,60 @@ mod tests {
             &path.display().to_string(),
             "issue #1603",
         )
+    }
+
+    const LAYER_CHANGE_NOTE_SLUG: &str = "cur-issue-2182";
+    const LAYER_CHANGE_NOTE_SUMMARY: &str = "The English layer change title is still Layer change; other languages can show a translated title from the check.layer_change catalog entry.";
+
+    #[test]
+    fn the_summary_says_the_english_title_is_unchanged() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, LAYER_CHANGE_NOTE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(LAYER_CHANGE_NOTE_SLUG, &text)
+            .map_err(|e| format!("parse layer change note: {e}"))?;
+        if c.summary != LAYER_CHANGE_NOTE_SUMMARY {
+            return Err(format!(
+                "expected summary {LAYER_CHANGE_NOTE_SUMMARY:?}, got {:?} (issue #2866)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["english", "still", "layer change"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "layer change note summary must mention English unchanged ({needle:?}, issue #2866)"
+                ));
+            }
+        }
+        if c.summary.contains("fallback") {
+            return Err(
+                "layer change note must not imply fallback vs catalog changed English (issue #2866)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_summary_says_the_title_can_be_shown_translated_in_other_languages() -> Result<(), String>
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, LAYER_CHANGE_NOTE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(LAYER_CHANGE_NOTE_SLUG, &text)
+            .map_err(|e| format!("parse layer change note: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["other languages", "translated", "check.layer_change"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "layer change note summary must say locales can translate ({needle:?}, issue #2866)"
+                ));
+            }
+        }
+        Ok(())
     }
 
     const ISSUE_1330_TOOLTIP_DOC_SLUG: &str = "cur-issue-1330";

@@ -865,3 +865,21 @@ fn a_newcomer_sees_the_usb_eye_against_its_mask() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_sees_a_failing_eye_when_the_channel_is_too_lossy() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    press(&ctx, &mut app, "Eye diagram")?;
+    type_into(&ctx, &mut app, "spinbutton:Bit rate", "10000")?;
+    type_into(&ctx, &mut app, "spinbutton:Channel length", "2000")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "Status Fail:")?,
+        "a long lossy channel should show a failing mask verdict, not only Pass: {}",
+        painted(&ctx, &mut app)
+    );
+    Ok(())
+}
