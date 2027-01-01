@@ -5,6 +5,9 @@
 //! - One comment per node maps its number to the net name.
 //! - A waveform is written as `PWL`, `PULSE` or `SIN`; a step at `at` is a
 //!   four-point `PWL` whose second time is strictly after the first in text.
+//! - A zero rise, fall or width in a `PULSE` is written as [`PULSE_ZERO_EDGE_S`]. A zero
+//!   period is written as the next `f64` above the transient stop so the pulse does not
+//!   repeat, and is refused without a transient card.
 //! - The transient card is `.tran step stop`, before `.END`. Lines end with LF.
 //! - The golden file is crates/io/tests/fixtures/sim/rc_step.cir.
 //!
@@ -15,10 +18,38 @@
 //!
 //! # Do not
 //! - Do not run an external program.
-use pcbcraft_sim::{Element, Netlist, Pulse, Sine, SourceWave};
+use pcbcraft_sim::{Element, Netlist, PULSE_ZERO_EDGE_S, Pulse, Sine, SourceWave};
 
 /// Seconds after a step time where the next level starts in written `PWL`.
 const STEP_EDGE_S: f64 = 1e-12;
+
+/// A pulse time many engines treat as "use the default" when it is zero on the card.
+fn pulse_edge_seconds(time: f64) -> f64 {
+    if time == 0.0 { PULSE_ZERO_EDGE_S } else { time }
+}
+
+/// The period written for a single pulse so the run length does not start a second cycle.
+fn pulse_period_seconds(period: f64, tran_stop: Option<f64>) -> Result<f64, String> {
+    if period != 0.0 {
+        return Ok(period);
+    }
+    let stop =
+        tran_stop.ok_or("a pulse with zero period needs a .tran stop time in the same netlist")?;
+    Ok(stop.next_up())
+}
+
+/// Pulse timings as written on a `PULSE(...)` card.
+fn pulse_for_spice(p: &Pulse, tran_stop: Option<f64>) -> Result<Pulse, String> {
+    Ok(Pulse {
+        v1: p.v1,
+        v2: p.v2,
+        delay: p.delay,
+        rise: pulse_edge_seconds(p.rise),
+        fall: pulse_edge_seconds(p.fall),
+        width: pulse_edge_seconds(p.width),
+        period: pulse_period_seconds(p.period, tran_stop)?,
+    })
+}
 
 /// Second time in a step `PWL`, always strictly later than `at` once formatted.
 ///
@@ -109,46 +140,49 @@ pub fn spice_number(value: f64) -> String {
 }
 
 /// Writes a source waveform as a trailing SPICE value or function.
-fn write_wave(wave: &SourceWave) -> String {
+fn write_wave(wave: &SourceWave, tran_stop: Option<f64>) -> Result<String, String> {
     match wave {
-        SourceWave::Dc(level) => spice_number(*level),
-        SourceWave::Step { before, after, at } => format!(
+        SourceWave::Dc(level) => Ok(spice_number(*level)),
+        SourceWave::Step { before, after, at } => Ok(format!(
             "PWL({} {} {} {})",
             spice_number(*at),
             spice_number(*before),
             spice_number(step_pwl_second_time(*at)),
             spice_number(*after),
-        ),
-        SourceWave::Pulse(Pulse {
-            v1,
-            v2,
-            delay,
-            rise,
-            fall,
-            width,
-            period,
-        }) => format!(
-            "PULSE({} {} {} {} {} {} {})",
-            spice_number(*v1),
-            spice_number(*v2),
-            spice_number(*delay),
-            spice_number(*rise),
-            spice_number(*fall),
-            spice_number(*width),
-            spice_number(*period),
-        ),
+        )),
+        SourceWave::Pulse(p) => {
+            let Pulse {
+                v1,
+                v2,
+                delay,
+                rise,
+                fall,
+                width,
+                period,
+            } = pulse_for_spice(p, tran_stop)?;
+            Ok(format!(
+                "PULSE({} {} {} {} {} {} {})",
+                spice_number(v1),
+                spice_number(v2),
+                spice_number(delay),
+                spice_number(rise),
+                spice_number(fall),
+                spice_number(width),
+                spice_number(period),
+            ))
+        }
         SourceWave::Sine(Sine {
             offset,
             amplitude,
             hertz,
             delay,
-        }) => format!(
+        }) => Ok(format!(
             "SIN({} {} {} {})",
             spice_number(*offset),
             spice_number(*amplitude),
             spice_number(*hertz),
             spice_number(*delay),
-        ),
+        )),
         SourceWave::Pwl(pwl) => {
             let mut out = String::from("PWL(");
             for (i, (t, v)) in pwl.points().iter().enumerate() {
@@ -160,7 +194,7 @@ fn write_wave(wave: &SourceWave) -> String {
                 out.push_str(&spice_number(*v));
             }
             out.push(')');
-            out
+            Ok(out)
         }
     }
 }
@@ -185,6 +219,7 @@ pub fn write_spice_netlist(
             node_names.len()
         ));
     }
+    let tran_stop = tran.map(|card| card.stop);
     let title = spice_comment_fragment(title);
     let mut out = format!(
         "* SPICE netlist for {title}\n\
@@ -208,10 +243,10 @@ pub fn write_spice_netlist(
                 volts,
             } => {
                 let spice_name = spice_element_name(name);
-                let tail = net
-                    .wave(name)
-                    .map(write_wave)
-                    .unwrap_or_else(|| spice_number(*volts));
+                let tail = match net.wave(name) {
+                    Some(wave) => write_wave(wave, tran_stop)?,
+                    None => spice_number(*volts),
+                };
                 format!("{spice_name} {plus} {minus} {tail}\n")
             }
             Element::CurrentSource {
@@ -221,10 +256,10 @@ pub fn write_spice_netlist(
                 amps,
             } => {
                 let spice_name = spice_element_name(name);
-                let tail = net
-                    .wave(name)
-                    .map(write_wave)
-                    .unwrap_or_else(|| spice_number(*amps));
+                let tail = match net.wave(name) {
+                    Some(wave) => write_wave(wave, tran_stop)?,
+                    None => spice_number(*amps),
+                };
                 format!("{spice_name} {from} {to} {tail}\n")
             }
             Element::Capacitor { name, a, b, farads } => {

@@ -169,6 +169,33 @@ fn a_newcomer_sees_why_a_part_is_not_verified() -> Result<(), String> {
     Err("Verify now should name the pin missing its pad".into())
 }
 
+/// How many times `needle` is painted as one visible text shape this frame.
+fn painted_count(ctx: &egui::Context, app: &mut App, needle: &str) -> usize {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    output
+        .shapes
+        .iter()
+        .filter(|s| {
+            let egui::Shape::Text(t) = &s.shape else {
+                return false;
+            };
+            if t.galley.text() != needle {
+                return false;
+            }
+            let center = t.pos + t.galley.size() / 2.0;
+            s.clip_rect.contains(center)
+        })
+        .count()
+}
+
+/// How many named controls match `id` this frame.
+fn control_count(ctx: &egui::Context, app: &App, id: &str) -> usize {
+    super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| c.id.as_deref() == Some(id))
+        .count()
+}
+
 fn set_library_aside_width(ctx: &egui::Context, width: f32) {
     let saved = egui::containers::panel::PanelState {
         outer_rect: Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0)),
@@ -188,6 +215,157 @@ fn long_part_record_source_line() -> String {
         t!("part.record.card.source"),
         "Stored in this design file with a deliberately long licence note so the accent source line fills the card before the verification pill"
     )
+}
+
+#[test]
+fn a_newcomer_sees_maker_and_part_number_once_when_linked() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8", false, "TestMfg")?;
+    app.refresh();
+    let resistor = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference.starts_with('R'))
+        .map(|c| c.id)
+        .ok_or("the practice design carries a resistor")?;
+    assert!(
+        app.tool_call(
+            "part.attach",
+            json!({"component": resistor, "part": part_id}),
+        ),
+        "linking should succeed: {}",
+        app.message
+    );
+    app.change_tab(Tab::Pcb);
+    app.select(Some(
+        app.project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == resistor)
+            .ok_or("the resistor has a footprint")?
+            .id,
+    ));
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    assert!(
+        scrolled_to(&ctx, &mut app, "TestMfg")?,
+        "maker from the part record should show in Properties: {}",
+        app.message
+    );
+    assert_eq!(
+        painted_count(&ctx, &mut app, "TestMfg"),
+        1,
+        "manufacturer from the record should paint once: {}",
+        app.message
+    );
+    assert!(
+        scrolled_to(&ctx, &mut app, "TEST-SOIC8")?,
+        "part number from the part record should show in Properties: {}",
+        app.message
+    );
+    assert_eq!(
+        painted_count(&ctx, &mut app, "TEST-SOIC8"),
+        1,
+        "part number from the record should paint once: {}",
+        app.message
+    );
+    assert_eq!(
+        control_count(&ctx, &app, "textinput:Manufacturer"),
+        0,
+        "Sourcing should not repeat the maker field when linked"
+    );
+    assert_eq!(
+        control_count(&ctx, &app, "textinput:Manufacturer part number"),
+        0,
+        "Sourcing should not repeat the part number field when linked"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_maker_and_part_number_once_on_a_linked_project_library_card()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8", false, "TestMfg")?;
+    app.refresh();
+    let at = app.schematic.center;
+    app.run(
+        "part.place",
+        json!({
+            "target": "schematic",
+            "position": {"x": at.x, "y": at.y},
+            "name": "U8"
+        }),
+    );
+    app.refresh();
+    let component = app
+        .project
+        .components
+        .iter()
+        .find(|c| {
+            c.library_symbol
+                .as_ref()
+                .is_some_and(|s| s.definition.name == "U8")
+        })
+        .map(|c| c.id)
+        .ok_or("U8 should be on the schematic")?;
+    assert!(
+        app.tool_call(
+            "part.attach",
+            json!({"component": component, "part": part_id}),
+        ),
+        "linking should succeed: {}",
+        app.message
+    );
+    app.tool_call(
+        "component.set_sourcing",
+        json!({"id": component, "manufacturer": "CompMfg", "mpn": "COMP-1"}),
+    );
+    app.refresh();
+    let sym = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == "U8")
+        .cloned()
+        .ok_or("the project library carries U8")?;
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    app.library_open_part(&ctx, &library_dock::Card::Project(Box::new(sym)));
+    settled(&ctx, &mut app);
+    assert_eq!(
+        painted_count(&ctx, &mut app, "CompMfg"),
+        1,
+        "component maker should paint once in the Library Sourcing aside: {}",
+        app.message
+    );
+    assert_eq!(
+        painted_count(&ctx, &mut app, "COMP-1"),
+        1,
+        "component part number should paint once in the Library Sourcing aside: {}",
+        app.message
+    );
+    assert_eq!(
+        control_count(&ctx, &app, "textinput:Manufacturer"),
+        1,
+        "Sourcing should keep the maker field on a project library card"
+    );
+    assert_eq!(
+        control_count(&ctx, &app, "textinput:Manufacturer part number"),
+        1,
+        "Sourcing should keep the part number field on a project library card"
+    );
+    Ok(())
 }
 
 #[test]

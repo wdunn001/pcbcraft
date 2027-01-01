@@ -67,7 +67,7 @@ mod tests {
         for _ in 0..12 {
             harness.step();
         }
-        harness.render().map_err(|e| e.to_string())
+        super::super::render_wait::harness_render(&mut harness)
     }
 
     fn render_swatch_page(dark: bool) -> Result<RgbaImage, String> {

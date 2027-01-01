@@ -2051,7 +2051,7 @@ impl App {
                 self.dock_toggle_favourite(key);
             }
         }
-        if !over_star && response.clicked() {
+        if response.clicked() && !(over_star && response.clicked_by(egui::PointerButton::Primary)) {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
                 Entry::Series(row) => self.dock_series_toggle(&row.id),
@@ -4630,9 +4630,7 @@ mod ranked_record_tests {
         assert_eq!(ordered.len(), 2, "both cards stay in the list");
         assert_eq!(record_id(&ordered[0]), Some(1), "the record comes first");
         assert!(
-            ordered
-                .iter()
-                .any(|e| matches!(e, Entry::Part(Card::Online(..)))),
+            matches!(ordered[1], Entry::Part(Card::Online(..))),
             "the distributor's card can still be picked to place the part again"
         );
     }
