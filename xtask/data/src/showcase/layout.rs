@@ -9,8 +9,7 @@
 //! # Dependencies
 //! - xtask/data/src/showcase/design.rs
 //! - crates/ui-egui/src/canvas/board_labels.rs moves or hides labels at run time; widths use
-//!   `estimated_label_width_px` with `REFERENCE_LABEL_PX_PER_CHAR` and `VALUE_LABEL_PX_PER_CHAR`,
-//!   compared to measured text at `FITTED_BOARD_PX_PER_MM` in `showcase_label_audit_text_width_covers_measured_labels`
+//!   `estimated_label_width_mm` with `REFERENCE_LABEL_MM` and `VALUE_LABEL_MM`, compared to measured text at `FITTED_BOARD_PX_PER_MM` in `showcase_label_audit_text_width_covers_measured_labels`
 //! - crates/ui-egui/src/canvas/text_style.rs (`TextRole::BoardReference` and `BoardValue` heights)
 //!
 //! # Do not
@@ -96,37 +95,39 @@ fn overlap(a: Rect, b: Rect) -> bool {
 /// Canvas pixels per millimetre when the showcase board is fitted to a 729 px wide view.
 pub const FITTED_BOARD_PX_PER_MM: f64 = 729.0 / WIDTH;
 
-/// Clearance on each side of a painted board label in pixels (`board_labels::LABEL_CLEARANCE_PAD_PX`).
-const LABEL_CLEARANCE_PAD_PX: f64 = 1.0;
+/// Font size of a board reference in millimetres, as `TextRole::BoardReference` sets it.
+pub const REFERENCE_LABEL_MM: f64 = 1.6;
 
-/// Width in pixels allowed for an ordinary character of a board reference at the fitted showcase zoom.
-pub const REFERENCE_LABEL_PX_PER_CHAR: f64 = 10.5;
+/// Font size of a board value in millimetres, as `TextRole::BoardValue` sets it.
+pub const VALUE_LABEL_MM: f64 = 1.3;
 
-/// Width in pixels allowed for an ordinary character of a board value at the fitted showcase zoom.
-pub const VALUE_LABEL_PX_PER_CHAR: f64 = 8.25;
-
-/// Width of `c` as a share of an ordinary character: board labels use a proportional face.
-fn char_width_share(c: char) -> f64 {
+/// Upper bound for the advance of `c` as a share of the font size: board labels use a
+/// proportional face whose digits are 0.6 wide.
+fn char_width_em(c: char) -> f64 {
     match c {
-        'M' | 'W' | 'm' | 'w' => 1.5,
-        ' ' | '.' | 'i' | 'l' | 'r' | 't' => 0.65,
-        _ => 1.0,
+        'W' => 0.95,
+        'M' | 'm' | 'w' => 0.9,
+        'G' | 'H' | 'N' | 'O' | 'Q' => 0.75,
+        'E' | 'F' | 'L' | 'T' => 0.6,
+        'A'..='Z' => 0.7,
+        '-' => 0.45,
+        '.' | 'i' | 'l' | 'r' | 't' => 0.4,
+        ' ' => 0.3,
+        _ => 0.6,
     }
 }
 
-/// Width in pixels of `text` at the fitted zoom using the audit's per-character estimate.
-pub fn estimated_label_width_px(text: &str, px_per_char: f64) -> f64 {
-    text.chars().map(char_width_share).sum::<f64>() * px_per_char + 2.0 * LABEL_CLEARANCE_PAD_PX
+/// Width in millimetres allowed for the painted `text` of a board label with font size `font_mm`.
+///
+/// It covers the text alone. The spacing the canvas keeps around a label while it picks a slot
+/// is not painted and is not part of it.
+pub fn estimated_label_width_mm(text: &str, font_mm: f64) -> f64 {
+    text.chars().map(char_width_em).sum::<f64>() * font_mm
 }
 
 /// Pixels per millimetre of the canvas when the whole board is fitted.
 fn scale() -> f64 {
     FITTED_BOARD_PX_PER_MM
-}
-
-/// Width in millimetres of `text` using the showcase audit's per-character estimate at `zoom`.
-pub fn estimated_label_width_mm(text: &str, px_per_char: f64, zoom: f64) -> f64 {
-    estimated_label_width_px(text, px_per_char) / zoom
 }
 
 /// Label and body rectangles of every footprint, as the canvas draws them.
@@ -157,8 +158,8 @@ pub fn audit(project: &pcbcraft_doc::Project) -> Vec<String> {
         let body = (f.position.x + x0, top + y0, f.position.x + x1, top + y1);
         bodies.push((c.reference.clone(), body));
         let cx = f.position.x + (x0 + x1) / 2.0;
-        let rw = estimated_label_width_mm(&c.reference, REFERENCE_LABEL_PX_PER_CHAR, s);
-        let vw = estimated_label_width_mm(&c.value, VALUE_LABEL_PX_PER_CHAR, s);
+        let rw = estimated_label_width_mm(&c.reference, REFERENCE_LABEL_MM);
+        let vw = estimated_label_width_mm(&c.value, VALUE_LABEL_MM);
         labels.push((
             format!("{} label", c.reference),
             (

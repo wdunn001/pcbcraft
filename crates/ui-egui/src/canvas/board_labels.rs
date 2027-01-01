@@ -2050,25 +2050,50 @@ mod tests {
         ("J1", TextRole::BoardReference),
         ("U3", TextRole::BoardReference),
         ("SW1", TextRole::BoardReference),
+        ("C10", TextRole::BoardReference),
+        ("D1", TextRole::BoardReference),
+        ("F1", TextRole::BoardReference),
+        ("R14", TextRole::BoardReference),
+        ("TP2", TextRole::BoardReference),
+        ("Y1", TextRole::BoardReference),
         ("USB-C", TextRole::BoardValue),
         ("Charger", TextRole::BoardValue),
         ("16 MHz", TextRole::BoardValue),
         ("Climate", TextRole::BoardValue),
         ("100nF", TextRole::BoardValue),
+        ("10uF", TextRole::BoardValue),
+        ("4.7uF", TextRole::BoardValue),
+        ("18pF", TextRole::BoardValue),
+        ("0.5A", TextRole::BoardValue),
+        ("10k", TextRole::BoardValue),
+        ("Amber", TextRole::BoardValue),
+        ("Green", TextRole::BoardValue),
+        ("Red", TextRole::BoardValue),
+        ("LDO 3V3", TextRole::BoardValue),
+        ("VBAT", TextRole::BoardValue),
+        ("TVS", TextRole::BoardValue),
+        ("MCU", TextRole::BoardValue),
+        ("Battery", TextRole::BoardValue),
+        ("Debug", TextRole::BoardValue),
+        ("Flash", TextRole::BoardValue),
+        ("Light", TextRole::BoardValue),
+        ("Reset", TextRole::BoardValue),
+        ("Switch", TextRole::BoardValue),
+        ("User 1", TextRole::BoardValue),
     ];
 
     #[test]
     fn showcase_label_audit_text_width_covers_measured_labels() -> Result<(), String> {
         use xtask_data::layout::{
-            self, FITTED_BOARD_PX_PER_MM, REFERENCE_LABEL_PX_PER_CHAR, VALUE_LABEL_PX_PER_CHAR,
+            self, FITTED_BOARD_PX_PER_MM, REFERENCE_LABEL_MM, VALUE_LABEL_MM,
         };
 
         let ctx = test_fonts();
         let zoom = FITTED_BOARD_PX_PER_MM as f32;
         for (text, role) in SHOWCASE_AUDIT_TEXT {
-            let px_per_char = match role {
-                TextRole::BoardReference => REFERENCE_LABEL_PX_PER_CHAR,
-                TextRole::BoardValue => VALUE_LABEL_PX_PER_CHAR,
+            let font_mm = match role {
+                TextRole::BoardReference => REFERENCE_LABEL_MM,
+                TextRole::BoardValue => VALUE_LABEL_MM,
                 _ => {
                     return Err(format!(
                         "showcase audit text sample uses a board label role only, not {role:?}"
@@ -2079,8 +2104,11 @@ mod tests {
                 at: Pos2::ZERO,
                 align: Align2::CENTER_CENTER,
             };
-            let measured_px = label_rect(&ctx, text, slot, *role, zoom).width();
-            let audit_px = layout::estimated_label_width_px(text, px_per_char);
+            // The audit sizes the painted text; the clearance around it is only kept while placing.
+            let measured_px = label_rect(&ctx, text, slot, *role, zoom)
+                .shrink(LABEL_CLEARANCE_PAD_PX)
+                .width();
+            let audit_px = layout::estimated_label_width_mm(text, font_mm) * FITTED_BOARD_PX_PER_MM;
             assert!(
                 f64::from(measured_px) <= audit_px + f64::EPSILON,
                 "{text} at fitted zoom measures {measured_px} px wide; audit allows {audit_px} px (update xtask/data/src/showcase/layout.rs)"
