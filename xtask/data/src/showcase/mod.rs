@@ -511,6 +511,7 @@ pub fn build(g: &mut Gen) -> Res<()> {
         g.cmd("pins.set_all_no_connect", json!({"component": id}))?;
     }
     let made = schematic::draw(g, &sheet_ids)?;
+    schematic::drop_stale_pin_labels(g)?;
     schematic::check_pages(g, &sheet_ids, &made)?;
     let wiring = pcbcraft_doc::schematic_wiring_breaks(&g.s.project);
     if !wiring.is_empty() {
@@ -522,7 +523,7 @@ pub fn build(g: &mut Gen) -> Res<()> {
     // Loading a file adopts free-form MPN and manufacturer fields into the typed record and
     // records one output per output job entry, so the generated project already holds both and
     // a save, load and save round trip is stable.
-    pcbcraft_io::migrate_loaded_project(&mut g.s.project)?;
+    pcbcraft_io::migrate_loaded_project(&mut g.s.project, None)?;
     Ok(())
 }
 

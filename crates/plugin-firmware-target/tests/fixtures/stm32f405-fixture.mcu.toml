@@ -79,6 +79,11 @@ name = "PA13"
 functions = ["SWDIO", "GPIO"]
 debug = true
 
+[[pins]]
+name = "PA14"
+functions = ["SWCLK", "GPIO"]
+debug = true
+
 [[instances]]
 kind = "spi"
 id = "SPI1"
@@ -93,3 +98,13 @@ signals = ["SPI2_SCK", "SPI2_MISO", "SPI2_MOSI", "SPI2_NSS"]
 kind = "usart"
 id = "USART1"
 signals = ["USART1_TX", "USART1_RX"]
+
+[[loading]]
+id = "swd"
+label = "debug wire"
+pins = ["PA13", "PA14"]
+
+[[loading]]
+id = "serial"
+label = "serial boot"
+pins = ["PA9", "PA10"]

@@ -15,7 +15,7 @@
 //! # Do not
 //! - Run an external program; the SPICE file is the hand-off.
 
-use crate::spice_netlist::spice_comment_fragment;
+use crate::spice_netlist::{check_spice_element_names, spice_comment_fragment, spice_element_name};
 use pcbcraft_doc::{Component, Id, Project};
 use pcbcraft_sim::{Element, Netlist, check, parse_inductor_value, parse_value};
 use std::collections::BTreeMap;
@@ -379,6 +379,7 @@ fn spice_value(v: f64) -> String {
 ///
 /// # Rules
 /// - The project name and net names in comments have control characters replaced before write.
+/// - Element names use [`spice_element_name`] so a reference cannot start a new line.
 pub fn spice_netlist(p: &Project) -> Result<String, String> {
     let built = build_schematic_netlist(p)?;
     check(&built.net)?;
@@ -394,9 +395,11 @@ pub fn spice_netlist(p: &Project) -> Result<String, String> {
         let net_name = spice_comment_fragment(&node.name);
         out.push_str(&format!("* net {net_name} is SPICE node {}\n", node.index));
     }
+    check_spice_element_names(&built.net)?;
     for element in built.net.elements() {
         let line = match element {
             Element::Resistor { name, a, b, ohms } => {
+                let name = spice_element_name(name);
                 format!("{name} {a} {b} {}\n", spice_value(*ohms))
             }
             Element::VoltageSource {
@@ -404,14 +407,21 @@ pub fn spice_netlist(p: &Project) -> Result<String, String> {
                 plus,
                 minus,
                 volts,
-            } => format!("{name} {plus} {minus} {}\n", spice_value(*volts)),
+            } => {
+                let name = spice_element_name(name);
+                format!("{name} {plus} {minus} {}\n", spice_value(*volts))
+            }
             Element::CurrentSource {
                 name,
                 from,
                 to,
                 amps,
-            } => format!("{name} {from} {to} {}\n", spice_value(*amps)),
+            } => {
+                let name = spice_element_name(name);
+                format!("{name} {from} {to} {}\n", spice_value(*amps))
+            }
             Element::Capacitor { name, a, b, farads } => {
+                let name = spice_element_name(name);
                 format!("{name} {a} {b} {}\n", spice_value(*farads))
             }
             Element::Inductor {
@@ -419,7 +429,10 @@ pub fn spice_netlist(p: &Project) -> Result<String, String> {
                 a,
                 b,
                 henries,
-            } => format!("{name} {a} {b} {}\n", spice_value(*henries)),
+            } => {
+                let name = spice_element_name(name);
+                format!("{name} {a} {b} {}\n", spice_value(*henries))
+            }
         };
         out.push_str(&line);
     }
@@ -1400,6 +1413,117 @@ mod tests {
             return Err(format!(
                 "wanted L1 and inductance in the zero-L spice refusal, got: {err}"
             ));
+        }
+        Ok(())
+    }
+
+    fn resistor_divider_project() -> Project {
+        let mut p = Project {
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "GND".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "MID".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 3,
+                    name: "VIN".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        let two_pin_resistor =
+            |id: u64, reference: &str, value: &str, net_a: u64, net_b: u64| Component {
+                id,
+                reference: reference.into(),
+                value: value.into(),
+                kind: "resistor".into(),
+                position: pcbcraft_geom::Point::default(),
+                rotation: 0.0,
+                pins: vec![
+                    Pin {
+                        number: "1".into(),
+                        name: "1".into(),
+                        offset: pcbcraft_geom::Point::default(),
+                        net: Some(net_a),
+                        electrical_type: "passive".into(),
+                        direction: None,
+                        unit: 1,
+                        appearances: Default::default(),
+                    },
+                    Pin {
+                        number: "2".into(),
+                        name: "2".into(),
+                        offset: pcbcraft_geom::Point::default(),
+                        net: Some(net_b),
+                        electrical_type: "passive".into(),
+                        direction: None,
+                        unit: 1,
+                        appearances: Default::default(),
+                    },
+                ],
+                units: vec![],
+                library_symbol: None,
+                library_footprint: None,
+                fields: vec![ComponentField {
+                    key: "sim.model".into(),
+                    value: "R".into(),
+                }],
+                sheet: 0,
+                compliance: Default::default(),
+                include_in_bom: true,
+                include_in_placement: true,
+                instance: Default::default(),
+                part: None,
+                prototype: Default::default(),
+                sourcing: Default::default(),
+            };
+        p.components.push(two_pin_resistor(10, "R1", "1k", 3, 2));
+        p.components.push(two_pin_resistor(11, "R2", "1k", 2, 1));
+        p
+    }
+
+    fn assert_export_element_lines_are_whole(text: &str) -> Result<(), String> {
+        for line in text.lines() {
+            if line.starts_with('*') || line == ".END" {
+                continue;
+            }
+            if line.split_whitespace().count() < 4 {
+                return Err(format!(
+                    "element line looks split, perhaps from a reference line break: {line:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reference_with_control_character_does_not_inject_a_line_in_spice_netlist_output()
+    -> Result<(), String> {
+        let mut p = resistor_divider_project();
+        p.components[0].reference = "R\x0a1".into();
+        let text = spice_netlist(&p)?;
+        assert_export_element_lines_are_whole(&text)?;
+        if !text.contains("R_u000a_1 ") {
+            return Err(text);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ordinary_reference_output_is_unchanged_for_spice_netlist() -> Result<(), String> {
+        let text = spice_netlist(&resistor_divider_project())?;
+        if !text.contains("R1 ") || !text.contains("R2 ") || text.contains("_u") {
+            return Err(text);
+        }
+        if !text.contains("R1 2 1 1.000000e3\n") || !text.contains("R2 1 0 1.000000e3\n") {
+            return Err(text);
         }
         Ok(())
     }

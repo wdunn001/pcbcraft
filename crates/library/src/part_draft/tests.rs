@@ -678,6 +678,13 @@ fn the_question_holds_the_right_pages_and_closes_their_tags() -> Outcome {
 }
 
 #[test]
+fn a_pin_table_on_the_last_page_asks_for_no_page_after_it() {
+    let pages = ["Typical curves".to_owned(), "Pin Functions".to_owned()];
+    let picked = pick_pages(Topic::Pins, &PartDraft::default(), &pages);
+    assert_eq!(picked, [2]);
+}
+
+#[test]
 fn the_3d_body_has_the_datasheet_sizes() -> Outcome {
     let body = |json: &str| -> Result<serde_json::Value, String> {
         let draft = read(json)?;

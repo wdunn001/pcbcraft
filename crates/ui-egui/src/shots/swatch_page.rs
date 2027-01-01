@@ -59,7 +59,7 @@ mod tests {
         for _ in 0..12 {
             harness.step();
         }
-        harness.render().map_err(|e| e.to_string())
+        super::super::render_wait::harness_render(&mut harness)
     }
 
     fn count_exact_rgb(image: &RgbaImage, color: egui::Color32) -> usize {

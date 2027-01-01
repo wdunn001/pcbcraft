@@ -19,6 +19,8 @@ use super::*;
 use pcbcraft_doc::Id;
 use pcbcraft_rules::is_signal_integrity;
 
+#[path = "decoupling_table.rs"]
+mod decoupling_table;
 #[path = "plot/mod.rs"]
 mod plot;
 #[path = "simulation_tab.rs"]
@@ -83,6 +85,30 @@ pub(crate) struct OutputRun {
     done: usize,
     ids: Vec<Id>,
     cancelled: bool,
+    /// Set when a second start is refused; shown on the Output tab until the run ends.
+    refusal: Option<String>,
+}
+
+impl OutputRun {
+    pub(crate) fn total(&self) -> usize {
+        self.total
+    }
+
+    pub(crate) fn done(&self) -> usize {
+        self.done
+    }
+
+    pub(crate) fn ids(&self) -> &[Id] {
+        &self.ids
+    }
+
+    pub(crate) fn directory(&self) -> &str {
+        &self.directory
+    }
+
+    pub(crate) fn refusal(&self) -> Option<&str> {
+        self.refusal.as_deref()
+    }
 }
 
 /// State of the bottom sheet.
@@ -134,8 +160,19 @@ impl App {
     ///
     /// # Rules
     /// - Opens the bottom sheet on Output. `tick_sheet_output_run` does the work.
+    /// - Refuses when a batch is still writing, stores the notice on that run, and opens Output.
     pub(crate) fn begin_sheet_output_run(&mut self, ids: Vec<Id>, directory: String) {
         if ids.is_empty() {
+            return;
+        }
+        if matches!(
+            self.sheet.output_run.as_ref(),
+            Some(run) if !run.cancelled && run.done() < run.total()
+        ) {
+            if let Some(run) = self.sheet.output_run.as_mut() {
+                run.refusal = Some(t!("sheet.output_already_running"));
+            }
+            self.open_sheet(SheetTab::Output);
             return;
         }
         let total = ids.len();
@@ -145,6 +182,7 @@ impl App {
             done: 0,
             ids,
             cancelled: false,
+            refusal: None,
         });
         self.open_sheet(SheetTab::Output);
     }
@@ -177,7 +215,7 @@ impl App {
         }
         if matches!(
             self.sheet.output_run.as_ref(),
-            Some(run) if run.done >= run.total
+            Some(run) if run.done() >= run.total()
         ) {
             self.sheet.output_run = None;
             return;
@@ -185,10 +223,10 @@ impl App {
         let Some(run) = self.sheet.output_run.as_ref() else {
             return;
         };
-        let index = run.done;
-        let id = run.ids[index];
-        let directory = run.directory.clone();
-        let total = run.total;
+        let index = run.done();
+        let id = run.ids()[index];
+        let directory = run.directory().to_owned();
+        let total = run.total();
         let revision = self.revision;
         // The command reports the record id, which `run` takes for a picked object.
         let kept = (self.selected, self.selected_unit);
@@ -209,7 +247,7 @@ impl App {
             ctx.request_repaint();
             return;
         }
-        let directory = run.directory.clone();
+        let directory = run.directory().to_owned();
         self.sheet.output_run = None;
         self.sheet.output_lines.push(SheetOutputLine {
             at_secs: crate::wall_clock::unix_secs_now(),
@@ -489,6 +527,7 @@ impl App {
     fn sheet_findings(&mut self, ui: &mut egui::Ui, findings: &FindingSet) {
         let filter = self.sheet.filter;
         self.checks_view(ui);
+        self.sheet_decoupling_table(ui);
         // In the body: the header row has no room for it on a narrow window.
         ui.horizontal_wrapped(|ui| self.sheet_group_select(ui, 140.0));
         self.si_group_kinds_line(ui);
@@ -868,10 +907,10 @@ impl App {
         use crate::ui_kit::button::{Size, ghost_button, secondary_button};
         let tokens = theme::tokens(ui.ctx());
         if let Some(run) = &self.sheet.output_run {
-            let progress = if run.total == 0 {
+            let progress = if run.total() == 0 {
                 0.0
             } else {
-                (run.done as f32 / run.total as f32).clamp(0.0, 1.0)
+                (run.done() as f32 / run.total() as f32).clamp(0.0, 1.0)
             };
             ui.label(crate::fonts::strong(t!("sheet.output_generating")));
             ui.add(
@@ -881,9 +920,12 @@ impl App {
             );
             ui.label(t!(
                 "sheet.output_progress",
-                done = run.done,
-                total = run.total
+                done = run.done(),
+                total = run.total()
             ));
+            if let Some(notice) = run.refusal() {
+                ui.label(egui::RichText::new(notice).color(self.muted()));
+            }
             let cancel = t!("sheet.output_cancel");
             let cancel_tip = t!("sheet.output_cancel.tip");
             if ghost_button(ui, None, &cancel, &cancel_tip, Size::Normal, true).clicked()
@@ -992,6 +1034,19 @@ fn console_lines(item: &pcbcraft_assistant::Item, detail: bool) -> Vec<String> {
     }
 }
 
+/// Runs a file-manager open command and reports whether the folder should count as opened.
+///
+/// On Windows the shell often exits with a failure code after the folder opens, so only
+/// a successful `spawn` counts. Other hosts wait for a clean process exit.
+#[cfg(not(target_arch = "wasm32"))]
+fn folder_open_launch_succeeded(mut command: std::process::Command, windows: bool) -> bool {
+    if windows {
+        command.spawn().is_ok()
+    } else {
+        command.status().map(|s| s.success()).unwrap_or(false)
+    }
+}
+
 fn open_folder_in_file_manager(directory: &str) -> Result<(), String> {
     let path = std::path::Path::new(directory);
     if !path.is_dir() {
@@ -1003,31 +1058,73 @@ fn open_folder_in_file_manager(directory: &str) -> Result<(), String> {
         Err(t!("sheet.open_folder.browser"))
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
-    let ok = std::process::Command::new("xdg-open")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let ok = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        folder_open_launch_succeeded(command, false)
+    };
     #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-    let ok = std::process::Command::new("open")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let ok = {
+        let mut command = std::process::Command::new("open");
+        command.arg(path);
+        folder_open_launch_succeeded(command, false)
+    };
+    #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+    let ok = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(path);
+        folder_open_launch_succeeded(command, true)
+    };
     #[cfg(all(
         not(target_arch = "wasm32"),
-        not(target_os = "linux"),
-        not(target_os = "macos")
+        not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
     ))]
-    let ok = std::process::Command::new("explorer")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let ok = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(path);
+        folder_open_launch_succeeded(command, false)
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if ok {
         Ok(())
     } else {
         Err(t!("sheet.open_folder.unavailable"))
+    }
+}
+
+#[cfg(test)]
+mod open_folder_tests {
+    use super::folder_open_launch_succeeded;
+    use std::process::Command;
+
+    const MISSING_PROGRAM: &str = "pcbcraft-folder-open-missing-test-binary";
+
+    #[test]
+    fn a_missing_file_manager_binary_never_counts_as_opened() -> Result<(), String> {
+        let command = Command::new(MISSING_PROGRAM);
+        assert!(
+            !folder_open_launch_succeeded(command, true),
+            "Windows mode should report failure when the program does not exist"
+        );
+        let command = Command::new(MISSING_PROGRAM);
+        assert!(
+            !folder_open_launch_succeeded(command, false),
+            "Non-Windows mode should report failure when the program does not exist"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn windows_mode_treats_a_launched_nonzero_exit_as_opened() -> Result<(), String> {
+        assert!(
+            folder_open_launch_succeeded(Command::new("false"), true),
+            "Windows mode should count a successful spawn as opened even when the child exits with an error"
+        );
+        assert!(
+            !folder_open_launch_succeeded(Command::new("false"), false),
+            "Non-Windows mode should require a clean exit from the file manager"
+        );
+        Ok(())
     }
 }

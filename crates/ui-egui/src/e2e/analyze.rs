@@ -905,6 +905,234 @@ fn a_newcomer_reaches_the_last_analyze_toolbar_button_at_three_twenty_points() -
     Ok(())
 }
 
+fn eye_board_with_usb_pair() -> Result<App, String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.run("project.set_auto_sync", json!({"auto_sync": false}));
+    app.run(
+        "component.add",
+        json!({"kind":"resistor","reference":"R1","value":"1 k","position":{"x":10.0,"y":20.0}}),
+    );
+    app.run(
+        "component.add",
+        json!({"kind":"resistor","reference":"R2","value":"1 k","position":{"x":50.0,"y":20.0}}),
+    );
+    for pin in ["1", "2"] {
+        app.run(
+            "wire.connect",
+            json!({"from":{"component":1,"pin":pin},"to":{"component":2,"pin":pin}}),
+        );
+    }
+    let nets: Vec<pcbcraft_doc::Id> = app
+        .project
+        .components
+        .first()
+        .ok_or("the first part exists")?
+        .pins
+        .iter()
+        .filter_map(|p| p.net)
+        .collect();
+    let net_p = *nets.first().ok_or("pin 1 has a net")?;
+    let net_n = *nets.get(1).ok_or("pin 2 has a net")?;
+    app.run(
+        "board.set_diffpair",
+        json!({"name":"USB","net_p":net_p,"net_n":net_n,"gap":0.3}),
+    );
+    app.run("board.sync", json!({}));
+    let len = 30.0;
+    let width = 0.35;
+    for (net, y) in [(net_p, 20.15), (net_n, 19.85)] {
+        app.run(
+            "track.add",
+            json!({
+                "net": net,
+                "start": {"x": 10.0, "y": y},
+                "end": {"x": 10.0 + len, "y": y},
+                "width": width,
+            }),
+        );
+    }
+    app.refresh();
+    Ok(app)
+}
+
+#[test]
+fn a_newcomer_eye_diagram_starts_from_the_usb_differential_pair() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "From differential pair USB")?,
+        "the eye page should name the USB pair: {}",
+        painted(&ctx, &mut app)
+    );
+    assert!(
+        app.project.eye_diagram.diff_pair_id.is_none(),
+        "opening the page should not write pair settings to the project"
+    );
+    assert!(
+        app.project.eye_diagram.bit_rate_hz.is_none(),
+        "opening the page should not write the bit rate to the project"
+    );
+    assert!(
+        (app.analyze.eye.channel_length_mm - 30.0).abs() < 2.0,
+        "channel length should come from the routed pair, not the 80 mm default"
+    );
+    Ok(())
+}
+
+fn session_revision_and_undo(app: &App) -> Result<(u64, bool), String> {
+    let s = app
+        .session
+        .lock()
+        .map_err(|_| "session is busy".to_owned())?;
+    Ok((s.revision, s.can_undo()))
+}
+
+#[test]
+fn opening_the_eye_diagram_page_does_not_change_revision_or_undo() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    let (revision, undoable) = session_revision_and_undo(&app)?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..6 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let (after_revision, after_undoable) = session_revision_and_undo(&app)?;
+    assert_eq!(
+        after_revision, revision,
+        "opening the eye page should not bump revision"
+    );
+    assert_eq!(
+        after_undoable, undoable,
+        "opening the eye page should not add an undo step"
+    );
+    let tracks_before = app.project.board.tracks.len();
+    undo(&mut app)?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.project.board.tracks.len() < tracks_before,
+        "undo should still work while the eye page is open"
+    );
+    Ok(())
+}
+
+fn eye_estimate_height_mbps(
+    prbs_order: u8,
+    bit_rate_mbps: f64,
+    channel_length_mm: f64,
+    trace_width_mm: f64,
+    dielectric_mm: f64,
+) -> Result<f64, String> {
+    use pcbcraft_rules::{eye_estimate, eye_input_from_controls};
+    let input = eye_input_from_controls(
+        prbs_order,
+        bit_rate_mbps * 1.0e6,
+        channel_length_mm,
+        trace_width_mm,
+        dielectric_mm,
+    );
+    eye_estimate(&input)
+        .map(|out| out.eye_height_v)
+        .map_err(|e| e.to_string())
+}
+
+#[test]
+fn undo_after_an_eye_bit_rate_change_matches_the_restored_rate() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    const EYE_PRBS_ORDERS: [u8; 4] = [7, 15, 23, 31];
+    let prbs_order = EYE_PRBS_ORDERS[app.analyze.eye.prbs_index.min(EYE_PRBS_ORDERS.len() - 1)];
+    let at_open = app
+        .analyze
+        .eye
+        .last
+        .as_ref()
+        .map(|o| o.eye_height_v)
+        .ok_or("the eye page should show an estimate before the rate changes")?;
+    type_into(&ctx, &mut app, "spinbutton:Bit rate", "3200")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let at_high_rate = app
+        .analyze
+        .eye
+        .last
+        .as_ref()
+        .map(|o| o.eye_height_v)
+        .ok_or("the eye page should show an estimate at the higher rate")?;
+    assert!(
+        (at_high_rate - at_open).abs() > 1e-4,
+        "3200 Mb/s and the default rate should produce different eye openings on the USB channel"
+    );
+    undo(&mut app)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let restored_height = app
+        .analyze
+        .eye
+        .last
+        .as_ref()
+        .map(|o| o.eye_height_v)
+        .ok_or("undo should leave an estimate on screen")?;
+    let expected = eye_estimate_height_mbps(
+        prbs_order,
+        app.analyze.eye.bit_rate_mbps,
+        app.analyze.eye.channel_length_mm,
+        app.analyze.eye.trace_width_mm,
+        app.analyze.eye.dielectric_mm,
+    )?;
+    assert!(
+        (restored_height - expected).abs() < 1e-4,
+        "after undo the plot should match the restored bit rate, not the previous high-rate estimate"
+    );
+    assert!(
+        (restored_height - at_high_rate).abs() > 1e-4,
+        "after undo the plot should not still show the high-rate estimate"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_typed_eye_channel_length_survives_a_bit_rate_change() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let typed_length = 55.0;
+    type_into(&ctx, &mut app, "spinbutton:Channel length", "55")?;
+    type_into(&ctx, &mut app, "spinbutton:Bit rate", "3200")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        (app.analyze.eye.channel_length_mm - typed_length).abs() < 0.05,
+        "changing bit rate should not reset a typed channel length"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_reads_the_whole_right_panel_on_the_reflections_and_rf_pages() -> Result<(), String> {
     let _tall = TallScope::enter();

@@ -163,16 +163,40 @@ fn a_newcomer_reads_preview_and_source_in_the_inventree_place_dialog() -> Result
     assert_eq!(draft.part.source, SOURCE_NAME, "the draft names the server");
     assert_eq!(
         draft.part.sku, SERVER_PART_NUMBER,
-        "the draft holds the server part number for the facts line"
+        "the draft holds the server part number"
+    );
+    assert!(
+        paints_text_in_dialog(&ctx, &mut app, PART_DESCRIPTION, PLACE_DIALOG)?,
+        "the dialog shows the description from the server"
     );
     assert!(
         paints_text_in_dialog(&ctx, &mut app, "InvenTree number 3", PLACE_DIALOG)?,
-        "the dialog facts line shows the server name and part number"
+        "the dialog shows the server name and part number"
     );
     assert!(
         paints_text_in_dialog(&ctx, &mut app, "Import a file", PLACE_DIALOG)?,
-        "when the server names no drawing, the manual import path is shown in the dialog"
+        "the dialog offers a file import"
     );
+    Ok(())
+}
+
+#[test]
+fn story_assertion_messages_match_what_they_check() -> Result<(), String> {
+    let source = include_str!("inventree.rs");
+    // The leading line break keeps the search from finding this literal instead of the story.
+    let marker = "\nfn a_newcomer_reads_preview_and_source_in_the_inventree_place_dialog";
+    let start = source
+        .find(marker)
+        .ok_or_else(|| format!("missing {}", marker.trim_start()))?;
+    let story = source[start..]
+        .split("\n#[test]")
+        .next()
+        .ok_or("story body")?;
+    if story.contains("names no drawing") {
+        return Err(
+            "the InvenTree place dialog story must not claim file import depends on server drawing state in an assertion message".into(),
+        );
+    }
     Ok(())
 }
 

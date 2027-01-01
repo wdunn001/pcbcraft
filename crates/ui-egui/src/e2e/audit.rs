@@ -5,10 +5,9 @@
 //!
 //! - `PCBCRAFT_E2E_TOUCH_LOG`: every `a_newcomer_*` story appends the id of
 //!   each control it presses or types into (see [`record_touches`]).
-//! - `PCBCRAFT_E2E_WALK_LOG`: [`e2e_audit_walk`] paints every page of the
-//!   app, lists each control it sees (`P` lines) and each enabled control that
-//!   shows no tooltip when hovered (`T` lines), and each control without a
-//!   usable name (`N` lines).
+//! - `PCBCRAFT_E2E_WALK_LOG`: the [`e2e_audit_walk_*`] tests paint each shard of
+//!   pages, list controls (`P` lines), missing tooltips (`T` lines) and unnamed
+//!   widgets (`N` lines). Each shard appends to the same log.
 //!
 //! `cargo xtask e2e` compares the two logs. A control id is the widget kind
 //! plus its label with digits folded to `#`, or `icon:<id>` for tool-strip
@@ -259,7 +258,47 @@ fn shows_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool 
     shown
 }
 
+/// Most controls answer when the pointer comes straight from the control before, which
+/// takes half the frames. Only one that does not answer is hovered again from a clean page,
+/// so a control is reported without a tooltip on the same evidence as ever.
 fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    shows_tooltip_straight_away(ctx, app, control)
+        || shows_tooltip_from_a_clean_page(ctx, app, control)
+}
+
+/// The control in the last frame with both the widget id and the name of `control`.
+/// Widget ids can shift while the pointer is on a canvas, so the id alone is not enough.
+fn same_control(ctx: &egui::Context, app: &App, control: &Control) -> Option<Control> {
+    controls(ctx, app)
+        .into_iter()
+        .find(|c| c.widget == control.widget && c.id == control.id)
+}
+
+/// Whether the last frame painted a tooltip that belongs to `widget`.
+fn tooltip_is_open(ctx: &egui::Context, widget: egui::Id) -> bool {
+    ctx.viewport(|v| v.this_pass.tooltips.widget_tooltips.contains_key(&widget))
+}
+
+/// Hover `control` without taking the pointer off the page first. `true` is proof of its
+/// tooltip; `false` only means the control must be hovered again from a clean page.
+fn shows_tooltip_straight_away(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    let Some(before) = same_control(ctx, app, control) else {
+        return false;
+    };
+    let pos = before.rect.center();
+    for _ in 0..2 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos)],
+            egui::Modifiers::NONE,
+        );
+    }
+    tooltip_is_open(ctx, control.widget)
+        && same_control(ctx, app, control).is_some_and(|after| after.rect.contains(pos))
+}
+
+fn shows_tooltip_from_a_clean_page(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     // Clear the previous control's tooltip first: it can sit over this control.
     for _ in 0..2 {
         frame(
@@ -284,12 +323,7 @@ fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Co
             egui::Modifiers::NONE,
         );
     }
-    ctx.viewport(|v| {
-        v.this_pass
-            .tooltips
-            .widget_tooltips
-            .contains_key(&control.widget)
-    })
+    tooltip_is_open(ctx, control.widget)
 }
 
 /// The Analyze entry a walk page name stands for, so each of the ten pages is listed.
@@ -312,35 +346,86 @@ pub(crate) fn analyze_entry(name: &str) -> Option<analyze::Entry> {
     })
 }
 
-fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
-    vec![
-        ("files", None, Some(Tab::Files)),
-        ("schematic", None, Some(Tab::Schematic)),
-        ("pcb", None, Some(Tab::Pcb)),
-        ("3d", None, Some(Tab::Board3d)),
-        ("checks", None, Some(Tab::Pcb)),
-        ("settings", None, Some(Tab::Settings)),
-        ("analyze-scope", None, Some(Tab::Analyze)),
-        ("analyze-checks", None, Some(Tab::Analyze)),
-        ("analyze-net-classes", None, Some(Tab::Analyze)),
-        ("analyze-pdn", None, Some(Tab::Analyze)),
-        ("analyze-reflections", None, Some(Tab::Analyze)),
-        ("analyze-rf", None, Some(Tab::Analyze)),
-        ("analyze-antenna", None, Some(Tab::Analyze)),
-        ("analyze-firmware", None, Some(Tab::Analyze)),
-        ("analyze-hitl", None, Some(Tab::Analyze)),
-        ("analyze-ide-link", None, Some(Tab::Analyze)),
-        ("analyze-pending", None, Some(Tab::Analyze)),
-        ("analyze-rules", None, Some(Tab::Analyze)),
-        ("library-sources", Some("libraries"), None),
-        ("library-collections", Some("project-library"), None),
-        ("library-editor", Some("symbol-editor"), None),
-        ("preferences-appearance", None, Some(Tab::Pcb)),
-        ("preferences-language", None, Some(Tab::Pcb)),
-        ("preferences-libraries", None, Some(Tab::Pcb)),
-        ("preferences-keys", None, Some(Tab::Pcb)),
-        ("preferences-assistant", None, Some(Tab::Pcb)),
-    ]
+/// Which pages each walk shard paints on hosted runners. The Layout tab and the same tab
+/// with the Findings sheet open are in different shards, so neither hovers both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WalkShard {
+    Tabs,
+    Pcb,
+    Board,
+    Checks,
+    AnalyzeScope,
+    AnalyzeRest,
+    Library,
+    Preferences,
+}
+
+impl WalkShard {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Tabs,
+        Self::Pcb,
+        Self::Board,
+        Self::Checks,
+        Self::AnalyzeScope,
+        Self::AnalyzeRest,
+        Self::Library,
+        Self::Preferences,
+    ];
+
+    /// Pages in this shard; the budget test uses the counts.
+    pub(crate) fn page_count(self) -> usize {
+        self.pages().len()
+    }
+
+    fn pages(self) -> &'static [(&'static str, Option<&'static str>, Option<Tab>)] {
+        match self {
+            Self::Tabs => &[
+                ("files", None, Some(Tab::Files)),
+                ("schematic", None, Some(Tab::Schematic)),
+            ],
+            Self::Pcb => &[("pcb", None, Some(Tab::Pcb))],
+            Self::Board => &[
+                ("3d", None, Some(Tab::Board3d)),
+                ("settings", None, Some(Tab::Settings)),
+            ],
+            Self::Checks => &[("checks", None, Some(Tab::Pcb))],
+            Self::AnalyzeScope => &[
+                ("analyze-scope", None, Some(Tab::Analyze)),
+                ("analyze-checks", None, Some(Tab::Analyze)),
+                ("analyze-net-classes", None, Some(Tab::Analyze)),
+                ("analyze-pdn", None, Some(Tab::Analyze)),
+                ("analyze-reflections", None, Some(Tab::Analyze)),
+                ("analyze-rf", None, Some(Tab::Analyze)),
+            ],
+            Self::AnalyzeRest => &[
+                ("analyze-antenna", None, Some(Tab::Analyze)),
+                ("analyze-firmware", None, Some(Tab::Analyze)),
+                ("analyze-hitl", None, Some(Tab::Analyze)),
+                ("analyze-ide-link", None, Some(Tab::Analyze)),
+                ("analyze-pending", None, Some(Tab::Analyze)),
+                ("analyze-rules", None, Some(Tab::Analyze)),
+            ],
+            Self::Library => &[
+                ("library-sources", Some("libraries"), None),
+                ("library-collections", Some("project-library"), None),
+                ("library-editor", Some("symbol-editor"), None),
+            ],
+            Self::Preferences => &[
+                ("preferences-appearance", None, Some(Tab::Pcb)),
+                ("preferences-language", None, Some(Tab::Pcb)),
+                ("preferences-libraries", None, Some(Tab::Pcb)),
+                ("preferences-keys", None, Some(Tab::Pcb)),
+                ("preferences-assistant", None, Some(Tab::Pcb)),
+            ],
+        }
+    }
+}
+
+pub(crate) fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
+    WalkShard::ALL
+        .iter()
+        .flat_map(|shard| shard.pages().iter().copied())
+        .collect()
 }
 
 pub(crate) fn walk_ctx() -> egui::Context {
@@ -443,16 +528,16 @@ pub(crate) fn listed_walk_controls(
     Ok(listed)
 }
 
-/// Paint each page, record its controls and check each for a tooltip.
-fn walk(path: &Path) -> Result<(), String> {
+/// Paint each page of `shard`, record its controls and check each for a tooltip.
+fn walk_shard(path: &Path, shard: WalkShard) -> Result<(), String> {
     let ctx = walk_ctx();
-    let pages = walk_page_specs();
+    let pages = shard.pages();
     let mut painted: BTreeMap<String, &str> = BTreeMap::new();
     let mut no_tip: BTreeMap<String, String> = BTreeMap::new();
     let mut unnamed: BTreeMap<String, usize> = BTreeMap::new();
     for (name, arg, tab) in pages {
-        let mut app = sample_app(arg);
-        if let Some(tab) = tab {
+        let mut app = sample_app(*arg);
+        if let Some(tab) = *tab {
             app.tab = tab;
         }
         if let Some(entry) = analyze_entry(name) {
@@ -480,12 +565,12 @@ fn walk(path: &Path) -> Result<(), String> {
                 *unnamed.entry(key).or_default() += 1;
                 continue;
             };
-            painted.entry(id.clone()).or_insert(name);
+            painted.entry(id.clone()).or_insert(*name);
             if !checked.insert(id.clone()) || no_tip.contains_key(&id) {
                 continue;
             }
             if !shows_tooltip(&ctx, &mut app, &control) {
-                no_tip.insert(id, name.to_owned());
+                no_tip.insert(id, (*name).to_owned());
             }
         }
     }
@@ -620,13 +705,59 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
     }
 }
 
-/// Part of `cargo xtask e2e`: does nothing unless the walk log is requested.
-#[test]
-fn e2e_audit_walk() -> Result<(), String> {
+fn e2e_audit_walk_shard(shard: WalkShard) -> Result<(), String> {
     if let Some(path) = std::env::var_os("PCBCRAFT_E2E_WALK_LOG") {
-        walk(Path::new(&path))?;
+        walk_shard(Path::new(&path), shard)?;
     }
     Ok(())
+}
+
+/// Part of `cargo xtask e2e`: Files and Schematic. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_tabs() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Tabs)
+}
+
+/// Part of `cargo xtask e2e`: Layout canvas. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_pcb() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Pcb)
+}
+
+/// Part of `cargo xtask e2e`: 3D and Settings. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_board() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Board)
+}
+
+/// Part of `cargo xtask e2e`: Manufacture findings. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_checks() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Checks)
+}
+
+/// Part of `cargo xtask e2e`: first Analyze entry pages. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_analyze_scope() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::AnalyzeScope)
+}
+
+/// Part of `cargo xtask e2e`: remaining Analyze entry pages. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_analyze_rest() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::AnalyzeRest)
+}
+
+/// Part of `cargo xtask e2e`: Library dock pages. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_library() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Library)
+}
+
+/// Part of `cargo xtask e2e`: Preferences sheets. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_preferences() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Preferences)
 }
 
 fn expect_audit_library_page_load_failure(
@@ -683,6 +814,51 @@ fn audit_walk_stops_when_library_read_wait_times_out_on_library_collections() ->
             listed_walk_controls(&ctx, &mut app, "library-collections"),
         )
     })
+}
+
+#[test]
+fn the_quick_tooltip_check_never_passes_a_control_the_full_check_fails() -> Result<(), String> {
+    let ctx = walk_ctx();
+    let mut app = sample_app(None);
+    app.tab = Tab::Files;
+    let listed = listed_walk_controls(&ctx, &mut app, "files")?;
+    TALL_SCREEN.with(|tall| tall.set(true));
+    let mut quick_hits = 0;
+    let mut problems = Vec::new();
+    for control in listed
+        .iter()
+        .filter(|c| c.enabled && c.id.is_some())
+        .take(8)
+    {
+        let quick = shows_tooltip_straight_away(&ctx, &mut app, control);
+        let full = shows_tooltip_from_a_clean_page(&ctx, &mut app, control);
+        if quick {
+            quick_hits += 1;
+            if !full {
+                problems.push(format!(
+                    "{:?} passed only the quick tooltip check",
+                    control.id
+                ));
+            }
+        }
+        let other = Control {
+            id: Some("button:Not on this page".to_owned()),
+            ..control.clone()
+        };
+        if shows_tooltip_straight_away(&ctx, &mut app, &other) {
+            problems.push(format!(
+                "the tooltip of {:?} was credited to a control with another name",
+                control.id
+            ));
+        }
+    }
+    TALL_SCREEN.with(|tall| tall.set(false));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(
+        quick_hits > 0,
+        "the quick check should find at least one tooltip on the Files page"
+    );
+    Ok(())
 }
 
 #[test]

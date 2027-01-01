@@ -973,7 +973,7 @@ impl App {
                     .component
                     .and_then(|id| self.project.component(id).cloned())
                 {
-                    Some(component) => self.sourcing_section(ui, &component),
+                    Some(component) => self.sourcing_section(ui, &component, false),
                     None => {
                         ui.label(
                             fonts::text(fonts::Role::Body, t!("libws.props.read_only"))

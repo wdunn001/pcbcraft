@@ -1604,6 +1604,13 @@ impl ImportCtx {
                 &format!("{dropped} on {}", definition.name),
             );
         }
+        if bottom {
+            definition.graphics = definition
+                .graphics
+                .iter()
+                .map(|g| pcbcraft_doc::top_authored_graphic_from_bottom_board(g.clone()))
+                .collect();
+        }
         // Pad geometry on the board is the node pad; the definition is the
         // top-authored mirror image for a bottom part.
         let placed: Vec<FootprintPad> = definition.pads.clone();

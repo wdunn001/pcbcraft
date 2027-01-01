@@ -3,12 +3,14 @@
 //! # Rules
 //! - Checks are pure over file text; `check` is the only place that reads the repo root.
 //! - Each #1121 choice is matched only inside section 10, with phrases long enough to avoid false passes.
+//! - The section 8 update and the `Still open in #1121` guard use the full file.
 //!
 //! # Dependencies
 //! - docs/adr-0001-simulation.md
 //!
 //! # Do not
 //! - Call the network from CI; match on fixed substrings from the decision record.
+//! - Match choice substrings outside section 10; earlier sections mention the same names.
 use std::path::Path;
 
 const ADR: &str = "docs/adr-0001-simulation.md";
@@ -28,6 +30,7 @@ fn read(root: &Path, rel: &str) -> Result<String, String> {
     std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))
 }
 
+/// Text after `heading`, up to the next `##` heading or the end of the file.
 fn section_body<'a>(text: &'a str, heading: &str) -> Option<&'a str> {
     let start = text.find(heading)?;
     let after = &text[start + heading.len()..];
@@ -373,6 +376,43 @@ mod tests {
             Ok(())
         } else {
             Err(format!("expected choice 6 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn choices_only_outside_section_10_fail() -> Result<(), String> {
+        let choices = sample_section_ten_pins();
+        let misplaced =
+            format!("## 8. Licence\n{choices}\nno longer holds\n\n## 10. The engine\nTBD.\n");
+        let errs = check_text(&misplaced);
+        for number in 1..=6 {
+            let label = format!("choice {number}");
+            if !errs.iter().any(|e| e.contains(&label)) {
+                return Err(format!(
+                    "expected {label} error for misplaced text, got {errs:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn section_10_stops_at_the_next_heading() -> Result<(), String> {
+        let decision =
+            "Decided in #1121: the app takes the `dune-core` engine, with pause and resume added\n";
+        let without_decision = adr_with_scope_sections(
+            "Superseded by section 10 (#1121) for transient and AC.",
+            "Superseded by section 10. Level 2 covers transient and AC after #1121.",
+        )
+        .replace(decision, "");
+        let sample = format!("{without_decision}\n## 11. Later\n{decision}");
+        let errs = check_text(&sample);
+        if errs.len() == 1 && errs.iter().any(|e| e.contains("choice 1")) {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected only a choice 1 error when the decision moved to section 11, got {errs:?}"
+            ))
         }
     }
 

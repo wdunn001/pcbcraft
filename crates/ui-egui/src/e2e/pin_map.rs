@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// A board with an MCU and a firmware design file, like the sample but with
 /// pins already assigned to functions.
-fn firmware_project() -> Project {
+pub(crate) fn firmware_project() -> Project {
     let design_text = include_str!("../../../library/tests/fixtures/firmware-design.toml");
     let mcu_text = include_str!("../../../library/tests/fixtures/stm32f405-fixture.mcu.toml");
     let mut project = Project::default();
@@ -68,6 +68,48 @@ fn firmware_project() -> Project {
         id: 10,
         name: "+5V".into(),
         ..Net::default()
+    });
+    project.components.push(Component {
+        id: 2,
+        reference: "R1".into(),
+        value: "10k".into(),
+        kind: "resistor".into(),
+        position: Point { x: 80.0, y: 0.0 },
+        rotation: 0.0,
+        pins: vec![
+            Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point { x: -4.0, y: 0.0 },
+                net: None,
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+            Pin {
+                number: "2".into(),
+                name: "2".into(),
+                offset: Point { x: 4.0, y: 0.0 },
+                net: None,
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+        ],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![],
+        sheet: 0,
+        compliance: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+        instance: Default::default(),
+        part: None,
+        prototype: Default::default(),
+        sourcing: Default::default(),
     });
     project
 }

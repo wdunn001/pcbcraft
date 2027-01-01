@@ -143,6 +143,23 @@ fn a_model_that_does_not_read_leaves_the_drawings_in() -> Result<(), Error> {
 }
 
 #[test]
+fn component_search_engine_download_keeps_its_source_notice() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute(
+        "library.import_part_archive",
+        json!({"data":archive(STEP)?,"service":"component-search-engine","part_number":"ESP32-WROOM-32E"}),
+        None,
+    )?;
+    assert!(
+        s.project.library.notices[0]
+            .starts_with("ESP32-WROOM-32E: downloaded by hand from Component Search Engine."),
+        "{:?}",
+        s.project.library.notices
+    );
+    Ok(())
+}
+
+#[test]
 fn ultra_librarian_import_keeps_a_source_notice() -> Result<(), Error> {
     let mut s = Session::default();
     s.execute(

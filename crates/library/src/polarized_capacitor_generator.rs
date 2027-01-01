@@ -4,6 +4,7 @@
 //! - Electrolytic parts use radial two lead land patterns; tantalum uses molded chip lands.
 //! - Pinouts are chosen by name; symbol pin numbers match the footprint pads you pick.
 //! - Voltage rating text is stored as entered; capacitance value is stored as farads internally.
+//! - Symbol value labels round nF and uF to two decimal places and omit trailing zeros.
 //! - Radial electrolytic body size follows value and voltage, then lead pitch; implausible mixes fail.
 //! - Parts use generic names and keywords, not manufacturer part numbers.
 //!
@@ -400,7 +401,7 @@ fn format_microfarads_label(uf: f64) -> String {
     if (uf.fract()).abs() < 1e-6 {
         format!("{uf:.0} uF")
     } else {
-        format!("{uf:.2} uF")
+        format!("{} uF", (uf * 100.0).round() / 100.0)
     }
 }
 
@@ -681,6 +682,30 @@ mod tests {
         let part = generate_tantalum(4.7e-9, "10 V", "A", POLAR_CAP_PINOUTS[0].id)?;
         assert_eq!(part.symbol.value, "4.7 nF");
         Ok(())
+    }
+
+    #[test]
+    fn a_fractional_microfarad_value_shows_on_the_symbol_without_trailing_zero()
+    -> Result<(), String> {
+        let part = generate_electrolytic(4.7e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
+        assert_eq!(part.symbol.value, "4.7 uF");
+        assert_eq!(value_label_farads(4.7e-6), "4.7 uF");
+        Ok(())
+    }
+
+    #[test]
+    fn a_whole_microfarad_value_shows_on_the_symbol_without_decimals() -> Result<(), String> {
+        let part = generate_electrolytic(10e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
+        assert_eq!(part.symbol.value, "10 uF");
+        assert_eq!(value_label_farads(10e-6), "10 uF");
+        Ok(())
+    }
+
+    #[test]
+    fn a_finer_microfarad_value_keeps_up_to_two_decimals_like_nanofarads() {
+        assert_eq!(value_label_farads(2.25e-6), "2.25 uF");
+        assert_eq!(value_label_farads(1.234e-6), "1.23 uF");
+        assert_eq!(value_label_farads(1.236e-6), "1.24 uF");
     }
 
     #[test]

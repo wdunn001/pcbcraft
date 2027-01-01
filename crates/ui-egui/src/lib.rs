@@ -60,6 +60,7 @@ mod files_home;
 mod finding_set;
 pub mod fonts;
 mod footprint_wizard;
+mod graphic_edit;
 mod help_reference;
 mod help_reference_calc;
 mod hover_affordance;
@@ -98,6 +99,7 @@ mod library_workspace;
 mod manufacture_coverage;
 mod manufacture_toolbar;
 mod mcu_pin_table;
+mod mcu_programming;
 mod minimap;
 mod mixed_line;
 mod model_transform;
@@ -2089,8 +2091,18 @@ fn object_detail_rows(project: &Project, id: Id) -> Vec<(String, String)> {
             ),
         ));
     } else if let Some(g) = project.graphics.iter().find(|g| g.id == id) {
-        rows.push((t!("schematic.object_detail_rows.shape"), g.shape.clone()));
+        rows.push((t!("schematic.object_detail_rows.shape"), g.tree_label()));
         rows.push((t!("schematic.object_detail_rows.layer"), g.layer.clone()));
+        if g.layer == "board" && !g.sublayer.is_empty() {
+            let side = match g.sublayer.as_str() {
+                "F.SilkS" => t!("tree.layer.top_silk"),
+                "B.SilkS" => t!("tree.layer.bottom_silk"),
+                "F.Mask" => t!("tree.layer.top_mask"),
+                "B.Mask" => t!("tree.layer.bottom_mask"),
+                other => other.into(),
+            };
+            rows.push((t!("props.side"), side));
+        }
         if !g.text.is_empty() {
             rows.push((t!("schematic.object_detail_rows.text"), g.text.clone()));
         }
@@ -2163,10 +2175,10 @@ impl App {
                         .show(ui, |ui| {
                             ui.label(crate::fonts::strong(what));
                             ui.label(
-                                crate::fonts::caption(format!(
-                                    "saved {} · revision {}",
-                                    Self::ago(entry.saved_at),
-                                    entry.revision
+                                crate::fonts::caption(t!(
+                                    "shell.recovery.saved_revision",
+                                    when = Self::ago(entry.saved_at),
+                                    revision = entry.revision
                                 ))
                                 .color(muted),
                             );
@@ -3273,7 +3285,14 @@ impl App {
                     self.selected = Some(id);
                 }
                 self.refresh();
-                self.adopt_active_layer(&known);
+                // Merge the flips before the source is attached: attaching adds
+                // its own undo step, which would otherwise be merged instead.
+                let flip_steps = self.adopt_active_layer(&known);
+                if flip_steps > 0
+                    && let Ok(mut session) = self.session.lock()
+                {
+                    session.squash_last_undo(1 + flip_steps);
+                }
                 if let Some(id) = last_component {
                     self.attach_pending_source(id);
                 }
@@ -4168,10 +4187,10 @@ impl App {
         }
     }
 
-    /// Rotates the selected component unit or board footprint by 90 degrees.
+    /// Rotates the selected component unit, board footprint or graphic by 90 degrees.
     ///
     /// # Do not
-    /// - Rotate geometry without `component.rotate` or `footprint.rotate`.
+    /// - Rotate geometry without `component.rotate`, `footprint.rotate` or `graphic.rotate`.
     fn rotate(&mut self) {
         if let Some(id) = self.selected {
             if let Some(c) = self.project.component(id) {
@@ -4184,6 +4203,8 @@ impl App {
                     "footprint.rotate",
                     json!({"id":id,"degrees":f.rotation+90.0}),
                 );
+            } else {
+                self.rotate_graphic(id);
             }
         }
     }
@@ -9802,120 +9823,11 @@ mod tests {
         Ok(())
     }
 
-    /// Keeps window file writes inside the session folder.
-    ///
-    /// # Rules
-    /// - A test session has no folder. Tests must not write the real config, cache or data folders.
-    /// - A child process runs the stories of the `covered` name filters with empty sentinel folders.
-    /// - The library stories have a child of their own, so neither child has to run them all.
-    /// - A source scan fails when a new file names those folders.
-    ///
-    /// # Do not
-    /// - Add a story that writes on disk without listing its module in one of the two tests below.
-    fn stories_leave_the_real_folders_untouched(
-        part: &str,
-        covered: &[&str],
-    ) -> Result<(), String> {
-        const INNER: &str = "PCBCRAFT_CONFIG_PROOF_INNER";
-        if std::env::var_os(INNER).is_some() {
-            return Ok(());
-        }
-        fn files_below(folder: &std::path::Path, found: &mut Vec<String>) {
-            let Ok(entries) = std::fs::read_dir(folder) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    files_below(&path, found);
-                } else {
-                    found.push(path.display().to_string());
-                }
-            }
-        }
-        let root =
-            std::env::temp_dir().join(format!("pcbcraft-sentinel-{}-{part}", std::process::id()));
-        let sentinel = |name: &str| -> Result<std::path::PathBuf, String> {
-            let folder = root.join(name);
-            std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-            Ok(folder)
-        };
-        let (home, config, appdata, cache) = (
-            sentinel("home")?,
-            sentinel("config")?,
-            sentinel("appdata")?,
-            sentinel("cache")?,
-        );
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let run = std::process::Command::new(exe)
-            .args(["--test-threads=8"])
-            .args(covered)
-            .args(["--skip", "the_real_configuration_folder_untouched"])
-            .env(INNER, "1")
-            .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", &config)
-            .env("APPDATA", &appdata)
-            .env("XDG_CACHE_HOME", &cache)
-            .env("LOCALAPPDATA", &cache)
-            .output()
-            .map_err(|e| e.to_string())?;
-        let mut found = Vec::new();
-        for folder in [&home, &config, &appdata, &cache] {
-            files_below(folder, &mut found);
-        }
-        let _ = std::fs::remove_dir_all(&root);
-        let log = String::from_utf8_lossy(&run.stdout);
-        let tail: Vec<&str> = log.lines().rev().take(40).collect();
-        assert!(
-            found.is_empty(),
-            "the suite wrote into the real configuration folders: {found:?}"
-        );
-        let ran = log
-            .lines()
-            .find_map(|l| {
-                l.strip_prefix("running ")?
-                    .split(' ')
-                    .next()?
-                    .parse::<u32>()
-                    .ok()
-            })
-            .unwrap_or(0);
-        assert!(ran >= 20, "the sentinel run ran only {ran} stories");
-        assert!(
-            run.status.success(),
-            "the suite failed in the sentinel run:\n{}",
-            tail.into_iter().rev().collect::<Vec<_>>().join("\n")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn the_ui_suite_leaves_the_real_configuration_folder_untouched() -> Result<(), String> {
-        stories_leave_the_real_folders_untouched(
-            "suite",
-            &[
-                "e2e::board3d",
-                "e2e::files_home",
-                "e2e::settings",
-                "e2e::datasheet",
-                "e2e::online",
-                "e2e::tours_progress",
-            ],
-        )
-    }
-
-    #[test]
-    fn the_library_stories_leave_the_real_configuration_folder_untouched() -> Result<(), String> {
-        stories_leave_the_real_folders_untouched(
-            "library",
-            &["e2e::library::", "e2e::library_dock"],
-        )
-    }
-
     /// The folders of the real user are named in two places only: the open-library
     /// source cache, which runs only for a session that carries a settings folder,
-    /// and the library workspace's cache path. A new file that names them must be
-    /// added here after checking that a test session cannot reach it.
+    /// and the library workspace's cache path. Sentinel story reruns live in
+    /// `e2e/config_proof.rs`. A new file that names those folders must be added
+    /// here after checking that a test session cannot reach it.
     #[test]
     fn real_folders_are_named_only_where_a_session_has_a_folder() {
         let tokens = [

@@ -190,6 +190,7 @@ fn a_slow_server_hits_the_request_timeout() -> Result<(), String> {
         body: Some(b"{}".to_vec()),
         timeout_s: 1,
         stream_out: None,
+        cancel: None,
     };
     let t = pcbcraft_clock::instant_now();
     let err = plain_request(&req).err().ok_or("expected a timeout")?;

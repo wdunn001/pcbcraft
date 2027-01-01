@@ -198,6 +198,30 @@ fn a_short_file_with_a_huge_point_count_is_refused() -> Result<(), String> {
 }
 
 #[test]
+fn crlf_binary_whose_payload_contains_lf_binary_marker_yields_expected_values() -> Result<(), String>
+{
+    let bytes = load("op_point_binary_crlf_payload_lf_marker.raw")?;
+    assert_plot_matches(&bytes, "Operating Point", false)?;
+    let plot = read_spice_raw(&bytes)?;
+    if plot.point_count() != 1 {
+        return Err("the fixture should hold one point".to_string());
+    }
+    let v1 = real(plot.column("v(1)").ok_or("v(1)")?[0])?;
+    let v2 = real(plot.column("v(2)").ok_or("v(2)")?[0])?;
+    let i1 = real(plot.column("i(v1)").ok_or("i(v1)")?[0])?;
+    if (v1 - 5.0).abs() > 1e-12 {
+        return Err(format!("v(1) is {v1}"));
+    }
+    if (v2 - 10.0 / 3.0).abs() > 1e-12 {
+        return Err(format!("v(2) is {v2}"));
+    }
+    if (i1 - 5.0 / 3000.0).abs() > 1e-15 {
+        return Err(format!("i(v1) is {i1}"));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_crlf_binary_header_reads_back() -> Result<(), String> {
     let bytes = load("op_point_binary.raw")?;
     let marker = b"\nBinary:\n";
