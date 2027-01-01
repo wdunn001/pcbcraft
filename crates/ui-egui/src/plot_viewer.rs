@@ -31,12 +31,12 @@ const APERTURE_LIST_MAX: f32 = 200.0;
 const APERTURE_LIST_MIN: f32 = 130.0;
 /// Minimum plot canvas height when a package is loaded.
 const CANVAS_MIN_HEIGHT: f32 = 180.0;
+/// Load row, optional metadata hint, measure row and spacing above the canvas in the scroll viewport.
+const LOADED_CANVAS_CHROME_ABOVE: f32 = 140.0;
 /// Maximum plot canvas height in the stacked layout so apertures stay reachable.
 const CANVAS_STACK_MAX_HEIGHT: f32 = 280.0;
 /// Below this panel width the layer list, canvas and aperture list stack vertically.
 const LOADED_STACK_BELOW: f32 = 520.0;
-/// Maximum canvas width in the side-by-side loaded layout.
-const CANVAS_MAX_WIDTH: f32 = 560.0;
 
 /// Returns the stable egui id for the loaded-package area, as wide as the panel content.
 fn plot_panel_id() -> egui::Id {
@@ -68,6 +68,20 @@ fn aperture_column_reserve_x(ui: &egui::Ui) -> f32 {
 /// Width for the path field from the space left on the load row.
 fn path_field_desired_width(available: f32) -> f32 {
     available.clamp(80.0, PATH_FIELD_MAX)
+}
+
+/// Width for the plot canvas on a side-by-side row after reserving the aperture column.
+fn side_by_side_canvas_width(row_left: f32, aperture_reserve: f32) -> f32 {
+    (row_left - aperture_reserve).max(SIDE_LIST_MAX)
+}
+
+/// Height for the side-by-side plot canvas from the manufacture centre scroll viewport.
+///
+/// # Rules
+/// - Uses [`egui::Ui::clip_rect`] height minus [`LOADED_CANVAS_CHROME_ABOVE`], not the page cursor.
+/// - At least [`CANVAS_MIN_HEIGHT`]; does not grow when the page scrolls.
+fn loaded_canvas_height(ui: &egui::Ui) -> f32 {
+    (ui.clip_rect().height() - LOADED_CANVAS_CHROME_ABOVE).max(CANVAS_MIN_HEIGHT)
 }
 
 /// Canvas height in the stacked layout from space left after the layer list.
@@ -193,6 +207,19 @@ impl State {
         !self.hidden_layers.iter().any(|h| h == id)
     }
 
+    /// Replace the loaded package, as after a successful folder load.
+    pub(crate) fn load_package(&mut self, pkg: PlotPackage) {
+        self.hidden_layers.clear();
+        self.measure_pts.clear();
+        self.needs_fit = true;
+        self.hint_banner = pkg.hints.first().map(|h| h.message.clone()).or_else(|| {
+            pkg.layers
+                .iter()
+                .find_map(|l| l.hints.first().map(|h| h.message.clone()))
+        });
+        self.package = Some(pkg);
+    }
+
     /// Count of loaded layers that `layer_visible` still shows. Tests only.
     #[cfg(test)]
     pub fn visible_layer_count(&self) -> usize {
@@ -223,6 +250,12 @@ impl State {
     #[cfg(test)]
     pub(crate) fn measure_active(&self) -> bool {
         self.measure_mode
+    }
+
+    /// Plot canvas zoom after the last `ui` pass; end-to-end tests only.
+    #[cfg(test)]
+    pub(crate) fn test_camera_zoom(&self) -> f32 {
+        self.camera.zoom
     }
 }
 
@@ -312,18 +345,9 @@ pub fn ui(
             let path = std::path::Path::new(state.folder_path.trim());
             match load_plot_path(path) {
                 Ok(pkg) => {
-                    state.hidden_layers.clear();
-                    state.measure_pts.clear();
-                    state.needs_fit = true;
-                    state.hint_banner =
-                        pkg.hints.first().map(|h| h.message.clone()).or_else(|| {
-                            pkg.layers
-                                .iter()
-                                .find_map(|l| l.hints.first().map(|h| h.message.clone()))
-                        });
                     let count = pkg.layers.len() as u64;
                     *message = loaded_layers_message(catalog, count, state.folder_path.trim());
-                    state.package = Some(pkg);
+                    state.load_package(pkg);
                 }
                 Err(e) => {
                     state.package = None;
@@ -416,7 +440,7 @@ pub fn ui(
         let panel_rect = Rect::from_min_max(panel_min, block.response.rect.max);
         ui.interact(panel_rect, plot_panel_id(), egui::Sense::hover());
     } else {
-        let canvas_h = ui.available_height().max(CANVAS_MIN_HEIGHT);
+        let canvas_h = loaded_canvas_height(ui);
         let panel_rect = Rect::from_min_size(
             ui.available_rect_before_wrap().min,
             egui::vec2(panel_w, canvas_h),
@@ -428,8 +452,7 @@ pub fn ui(
             // In a wrapping row `available_width` is the width of a whole new row, not what is
             // left beside the layers column.
             let row_left = ui.available_size_before_wrap().x;
-            let canvas_w =
-                (row_left - aperture_column_reserve_x(ui)).clamp(SIDE_LIST_MAX, CANVAS_MAX_WIDTH);
+            let canvas_w = side_by_side_canvas_width(row_left, aperture_column_reserve_x(ui));
             canvas_block(ui, state, &package, &theme, canvas_w, canvas_h);
             ui.separator();
             apertures_column(ui, state, &package, catalog, theme.muted);
@@ -563,6 +586,7 @@ fn canvas_block(
 /// # Rules
 /// - Reads `state` camera, hidden layers and measure points; writes pan, zoom and measure.
 /// - Fit uses `layer_bounds` once, then clears `needs_fit`.
+/// - Hover zoom clears vertical `smooth_scroll_delta` so an outer scroll area does not move.
 ///
 /// # Dependencies
 /// - crates/io/src/plot_read.rs
@@ -606,6 +630,9 @@ fn paint_canvas(
         if scroll != 0.0 {
             let factor = (1.0 + scroll * 0.002).clamp(0.2, 5.0);
             state.camera.zoom = (state.camera.zoom * factor).clamp(0.5, 120.0);
+            ui.ctx().input_mut(|i| {
+                i.smooth_scroll_delta.y = 0.0;
+            });
         }
     }
 
@@ -682,8 +709,19 @@ fn paint_canvas(
 #[cfg(test)]
 mod tests {
     use super::{
-        CANVAS_MIN_HEIGHT, CANVAS_STACK_MAX_HEIGHT, path_field_desired_width, stacked_canvas_height,
+        APERTURE_LIST_MIN, CANVAS_MIN_HEIGHT, CANVAS_STACK_MAX_HEIGHT, path_field_desired_width,
+        side_by_side_canvas_width, stacked_canvas_height,
     };
+
+    #[test]
+    fn side_by_side_canvas_width_grows_past_the_old_five_hundred_sixty_cap() {
+        let reserve = APERTURE_LIST_MIN + 40.0;
+        let wide_row = 1000.0;
+        assert!(
+            side_by_side_canvas_width(wide_row, reserve) > 560.0,
+            "a wide row should let the canvas use the space after the side columns"
+        );
+    }
 
     #[test]
     fn the_path_field_width_stays_capped_at_two_hundred_twenty_points() {

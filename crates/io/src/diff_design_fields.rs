@@ -86,6 +86,7 @@ design_diff_fields! {
         reroute_parts: compared,
         meta: compared,
         decoupling: compared,
+        eye_diagram: compared,
         parameters: compared,
         bindings: compared,
         constraints: compared,

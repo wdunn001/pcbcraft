@@ -33,6 +33,9 @@ pub const MAX_PREVIOUS_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 /// carries no build timestamp, so two runs over the same design produce the
 /// same bytes; the value is the earliest date a ZIP entry can hold.
 pub const PACKAGE_CREATION_DATE: &str = "1980-01-01T00:00:00+00:00";
+/// [`PACKAGE_CREATION_DATE`] in Unix seconds, for the layer writers that take
+/// their creation date from the clock.
+pub(crate) const PACKAGE_CREATION_SECONDS: u64 = 315_532_800;
 
 /// Errors, warnings and unrouted nets recorded when a package was built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

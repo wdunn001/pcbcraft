@@ -140,6 +140,106 @@ pub(crate) fn waits_for_control(
 ///
 /// A card clips its own words to its row, so two texts with the same clip are on the same card
 /// and words on the card above or below never count.
+/// True when `needle` is painted and fully visible on the library card row that shows `card_label`.
+pub(crate) fn library_card_shows_text(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    needle: &str,
+) -> bool {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == needle
+                && card_clips.contains(&shape.clip_rect)
+            {
+                let badge = egui::Rect::from_min_size(text.pos, text.galley.size());
+                let center = text.pos + text.galley.size() / 2.0;
+                if shape.clip_rect.contains(center) && shape.clip_rect.contains_rect(badge) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Top-left of `needle` on the library card row that also paints `card_label` exactly.
+/// Bounding box of the first text on `card_label`'s row whose galley starts with `prefix`.
+pub(crate) fn library_card_text_rect_starting_with(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    prefix: &str,
+) -> Option<egui::Rect> {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && card_clips.contains(&shape.clip_rect)
+                && text.galley.text().starts_with(prefix)
+            {
+                return Some(egui::Rect::from_min_size(text.pos, text.galley.size()));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn painted_text_at_on_library_card(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    needle: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == needle
+                && card_clips.contains(&shape.clip_rect)
+            {
+                return Ok(Some(text.pos));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn one_card_paints(
     ctx: &egui::Context,
     app: &mut App,
@@ -277,8 +377,10 @@ pub(crate) fn dialog_area_rect(ctx: &egui::Context, id: &str) -> Option<egui::Re
     ctx.memory(|m| m.area_rect(egui::Id::new(("pcbcraft-dialog", id))))
 }
 
-/// Center of the leftmost on-screen text shape whose label is exactly `word`
-/// and whose centre passes `keep`.
+/// Center of the painted letters of the leftmost on-screen text shape whose label is
+/// exactly `word` and whose centre passes `keep`. A link that follows other words in a
+/// wrapped row starts indented inside its own galley, so the galley's middle can lie on
+/// the link before it.
 ///
 /// Contract: crates/ui-egui/src/e2e/support.rs
 pub(crate) fn leftmost_painted_text_center_filtered(
@@ -294,13 +396,14 @@ pub(crate) fn leftmost_painted_text_center_filtered(
             if let egui::Shape::Text(text) = &shape.shape
                 && text.galley.text() == word
             {
-                let center = text.pos + text.galley.size() / 2.0;
+                let ink = text.galley.mesh_bounds.translate(text.pos.to_vec2());
+                let center = ink.center();
                 if !shape.clip_rect.contains(center) || !keep(center) {
                     continue;
                 }
                 match best {
-                    Some((x, _)) if text.pos.x >= x => {}
-                    _ => best = Some((text.pos.x, center)),
+                    Some((x, _)) if ink.left() >= x => {}
+                    _ => best = Some((ink.left(), center)),
                 }
             }
         }
@@ -1354,6 +1457,15 @@ pub(crate) fn tap_properties_segment(
     count: usize,
 ) -> Result<(), String> {
     let _tall = TallScope::enter();
+    // Lay the tall screen out first: the strip is measured from the last frame.
+    for _ in 0..3 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
     tap_segment(ctx, app, group, PROPERTIES_LEFT, f32::INFINITY, slot, count)
 }
 

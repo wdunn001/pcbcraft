@@ -1,4 +1,5 @@
 use super::*;
+use pcbcraft_library::part_draft::reconcile_part_record_height;
 use pcbcraft_library::{
     FootprintSource, Model3dRef, MpnSource, PackageKey, Part, VerifyContext,
     load_symbol_footprint_files, part_from_library_bundle, verify_part,
@@ -246,13 +247,28 @@ fn part_set(p: &mut Project, params: &Value) -> Result<Value, Error> {
     a.part
         .validate()
         .map_err(|e| Error::Invalid(e.to_string()))?;
+    let part_id = a.part.id;
+    let bodies: Vec<String> = p
+        .components
+        .iter()
+        .filter_map(|c| {
+            if c.part == Some(part_id) {
+                c.field("body").map(str::to_owned)
+            } else {
+                None
+            }
+        })
+        .collect();
     let slot = p
         .library
         .parts
         .iter_mut()
-        .find(|x| x.id == a.part.id)
+        .find(|x| x.id == part_id)
         .ok_or_else(|| Error::Invalid("part not found".into()))?;
     *slot = a.part;
+    for body in &bodies {
+        reconcile_part_record_height(slot, body);
+    }
     Ok(json!({"id": slot.id}))
 }
 

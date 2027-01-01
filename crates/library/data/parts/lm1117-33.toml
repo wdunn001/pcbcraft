@@ -23,7 +23,7 @@ pin_count = 4
 body_length_mm = 6.5
 body_width_mm = 3.5
 pinout = "Figure 6-1 and Table 6-1, page 3"
-drawing = "DCY0004A outline and board layout 4214843/C"
+drawing = "DCY0004A outline and board layout 4214843/C, page 45"
 
 [package.land]
 style = "sot223"

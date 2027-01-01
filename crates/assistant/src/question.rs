@@ -6,34 +6,66 @@
 //! # Rules
 //! - No tools are ever offered, so text inside the question cannot make the model act.
 //! - An answer that was cut off or held back is an error, not half a result.
+//! - [`Question::cancel`] stops the in-flight request and drops a late answer.
 //!
 //! # Dependencies
+//! - crates/assistant/src/backend.rs (PromptPart)
 //! - crates/assistant/src/provider.rs (ModelProvider)
 //! - crates/assistant/src/api.rs (message shapes, reply parsing)
 //!
 //! # Do not
 //! - Add the reply to a chat transcript.
 use crate::api::{reply, stop_note, user_message};
-use crate::backend::PromptPart;
+use crate::backend::{PromptPart, USER_CANCELLED};
 use crate::provider::{ChatRequest, Done, ModelProvider};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Handle to one [`ask`] in flight; cancel stops the provider or transport.
+#[derive(Clone, Debug)]
+pub struct Question {
+    stop: Arc<AtomicBool>,
+}
+
+impl Question {
+    /// Stop the model request; a late answer is not reported to `done`.
+    pub fn cancel(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
 
 /// Ask `provider` one question; the answer's text goes to `done`, once.
 ///
 /// # Rules
 /// - Never blocks. `done` may run on another thread.
+/// - Call [`Question::cancel`] to stop; the transport sees the same flag.
 ///
 /// # Dependencies
 /// - crates/assistant/src/provider.rs
-pub fn ask(provider: &dyn ModelProvider, system: &str, parts: &[PromptPart], done: Done<String>) {
+pub fn ask(
+    provider: &dyn ModelProvider,
+    system: &str,
+    parts: &[PromptPart],
+    done: Done<String>,
+) -> Question {
+    let stop = Arc::new(AtomicBool::new(false));
     let wire = provider.wire();
     let request = ChatRequest {
         system: system.to_owned(),
         messages: vec![user_message(wire, parts)],
         tools: Vec::new(),
+        cancel: Some(stop.clone()),
     };
+    let dropped = stop.clone();
     provider.send(
         request,
         Box::new(move |result| {
+            if dropped.load(Ordering::Relaxed) {
+                if matches!(&result, Err(why) if why == USER_CANCELLED) {
+                    done(Err(USER_CANCELLED.into()));
+                }
+                return;
+            }
             done(result.and_then(|body| {
                 let answer = reply(wire, &body);
                 if let Some(note) = answer.stop.as_deref().and_then(stop_note) {
@@ -52,15 +84,18 @@ pub fn ask(provider: &dyn ModelProvider, system: &str, parts: &[PromptPart], don
             }));
         }),
     );
+    Question { stop }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::Protocol;
-    use crate::provider::MemProvider;
+    use crate::backend::{HttpRequest, HttpResponse, USER_CANCELLED};
+    use crate::provider::{CloudProvider, MemKeys, MemProvider, ModelKeyStore, Transport};
     use serde_json::json;
     use std::sync::mpsc::channel;
+    use std::sync::{Arc, Mutex};
 
     fn answer(body: serde_json::Value) -> Option<Result<String, String>> {
         let provider = MemProvider::new(Protocol::OpenAi, vec![Ok(body)]);
@@ -89,5 +124,94 @@ mod tests {
         let cut = json!({"choices": [{"message": {"content": "{\"pins\": ["}, "finish_reason": "length"}]});
         assert!(matches!(answer(cut), Some(Err(_))));
         assert!(matches!(answer(MemProvider::text_reply(" ")), Some(Err(_))));
+    }
+
+    /// Keeps the request and its callback until the test answers it.
+    #[derive(Default)]
+    struct HeldTransport(Mutex<Option<(HttpRequest, Done<HttpResponse>)>>);
+
+    /// Contract: crates/assistant/src/provider.rs
+    impl Transport for HeldTransport {
+        fn send(&self, request: HttpRequest, done: Done<HttpResponse>) {
+            if let Ok(mut slot) = self.0.lock() {
+                *slot = Some((request, done));
+            }
+        }
+    }
+
+    #[test]
+    fn pressing_stop_reaches_the_transport_cancel_flag() -> Result<(), String> {
+        let keys = Arc::new(MemKeys::default());
+        keys.set("k", "test-key").map_err(|e| e.to_string())?;
+        let transport = Arc::new(HeldTransport::default());
+        let provider = CloudProvider::new(
+            Protocol::OpenAi,
+            "https://example.test/v1",
+            "m",
+            Some("k".into()),
+            keys,
+            transport.clone(),
+        );
+        let (tx, rx) = channel();
+        let question = ask(
+            &provider,
+            "s",
+            &[PromptPart::Text("page".into())],
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        let held = transport.0.lock().map_err(|e| e.to_string())?.take();
+        let (request, done) = held.ok_or("nothing reached the transport")?;
+        assert!(request.cancel.is_some());
+        assert!(!request.user_cancelled());
+        question.cancel();
+        assert!(request.user_cancelled());
+        done(Err(USER_CANCELLED.into()));
+        let got = rx.try_recv().map_err(|e| e.to_string())?;
+        assert_eq!(got.err().as_deref(), Some(USER_CANCELLED));
+        Ok(())
+    }
+
+    /// Keeps the callback until the test answers it.
+    #[derive(Default)]
+    struct HeldProvider(Mutex<Option<Done<serde_json::Value>>>);
+
+    /// Contract: crates/assistant/src/provider.rs
+    impl ModelProvider for HeldProvider {
+        fn kind(&self) -> crate::provider::ProviderKind {
+            crate::provider::ProviderKind::Cloud
+        }
+        fn wire(&self) -> Protocol {
+            Protocol::OpenAi
+        }
+        fn label(&self) -> String {
+            "held".into()
+        }
+        fn send(&self, _request: ChatRequest, done: Done<serde_json::Value>) {
+            if let Ok(mut slot) = self.0.lock() {
+                *slot = Some(done);
+            }
+        }
+    }
+
+    #[test]
+    fn pressing_stop_sends_no_follow_on_answer_after_cancel() -> Result<(), String> {
+        let provider = HeldProvider::default();
+        let (tx, rx) = channel();
+        let question = ask(
+            &provider,
+            "s",
+            &[PromptPart::Text("one".into())],
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        question.cancel();
+        let held = provider.0.lock().map_err(|e| e.to_string())?.take();
+        let done = held.ok_or("nothing reached the provider")?;
+        done(Ok(MemProvider::text_reply("late")));
+        assert!(rx.try_recv().is_err(), "a late answer was delivered");
+        Ok(())
     }
 }

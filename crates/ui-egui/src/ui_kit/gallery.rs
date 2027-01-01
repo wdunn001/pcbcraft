@@ -36,7 +36,7 @@ const SWATCH_TILE_WIDTH: f32 = 96.0;
 /// How many swatches `swatch_rows` lays out on one line.
 const SWATCHES_PER_ROW: usize = 9;
 
-/// Minimum viewport width so a full row of nine swatches is not clipped.
+/// Minimum viewport width so a full row of swatches is not clipped.
 pub const SWATCH_ROW_MIN_WIDTH: f32 =
     SWATCHES_PER_ROW as f32 * SWATCH_TILE_WIDTH + (SWATCHES_PER_ROW as f32 - 1.0) * SPACE[1];
 
@@ -136,7 +136,7 @@ fn swatch(ui: &mut egui::Ui, t: &Tokens, name: &str, color: Color32) {
 }
 
 fn swatch_rows(ui: &mut egui::Ui, t: &Tokens, items: &[(&str, Color32)]) {
-    for row in items.chunks(9) {
+    for row in items.chunks(SWATCHES_PER_ROW) {
         ui.horizontal(|ui| {
             for (name, color) in row {
                 swatch(ui, t, name, *color);
@@ -1361,6 +1361,118 @@ mod tests {
             if tints < 3 {
                 return Err(format!(
                     "the rows page (dark={dark}) should paint three copper row tints, saw {tints}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The gallery source above this test module.
+    ///
+    /// Why: a source check that also read the tests would match its own search strings.
+    fn gallery_code() -> Result<&'static str, String> {
+        include_str!("gallery.rs")
+            .split_once("#[cfg(test)]")
+            .map(|(code, _)| code)
+            .ok_or_else(|| "gallery.rs should have a test module after its code".to_owned())
+    }
+
+    /// Row splitting in `swatch_rows` follows `SWATCHES_PER_ROW`, not a bare chunk size.
+    #[test]
+    fn swatch_rows_chunks_by_swatches_per_row() -> Result<(), String> {
+        let src = gallery_code()?;
+        if !src.contains("items.chunks(SWATCHES_PER_ROW)") {
+            return Err("swatch_rows must call items.chunks(SWATCHES_PER_ROW)".into());
+        }
+        if src.contains("chunks(9)") {
+            return Err("swatch_rows must not call items.chunks(9)".into());
+        }
+        Ok(())
+    }
+
+    /// Swatch row layout in this file does not duplicate the per-row count as another constant.
+    #[test]
+    fn swatch_layout_has_no_duplicate_per_row_literal() -> Result<(), String> {
+        let src = gallery_code()?;
+        let mut per_row_literals = 0usize;
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("const SWATCHES_PER_ROW") {
+                per_row_literals += 1;
+            }
+            if trimmed.contains(".chunks(")
+                && !trimmed.contains("SWATCHES_PER_ROW")
+                && trimmed.chars().any(|c| c.is_ascii_digit())
+            {
+                return Err(format!(
+                    "swatch chunk size must use SWATCHES_PER_ROW, not: {trimmed}"
+                ));
+            }
+        }
+        if per_row_literals != 1 {
+            return Err(format!(
+                "expected exactly one SWATCHES_PER_ROW constant, saw {per_row_literals}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The swatch page still lays out full rows of colour tiles at the current per-row count.
+    #[test]
+    fn the_swatches_page_lays_out_full_rows_matching_min_width() -> Result<(), String> {
+        const TILE_W: f32 = 96.0;
+        const TILE_H: f32 = 40.0;
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            let state = GalleryState::new(dark);
+            theme::apply(&ctx, &state.tokens);
+            crate::fonts::install(&ctx);
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(SWATCH_ROW_MIN_WIDTH, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| swatches(ui, &state),
+            );
+            out.textures_delta.clear();
+            let mut rows: std::collections::BTreeMap<i32, usize> =
+                std::collections::BTreeMap::new();
+            for s in &out.shapes {
+                let egui::Shape::Rect(r) = &s.shape else {
+                    continue;
+                };
+                // Tints are translucent tiles; only the tile outlines have no fill at all.
+                if r.fill == Color32::TRANSPARENT {
+                    continue;
+                }
+                if (r.rect.width() - TILE_W).abs() > 0.5 || (r.rect.height() - TILE_H).abs() > 0.5 {
+                    continue;
+                }
+                let key = (r.rect.top() * 2.0).round() as i32;
+                *rows.entry(key).or_default() += 1;
+            }
+            let counts: Vec<usize> = rows.values().copied().collect();
+            let tiles: usize = counts.iter().sum();
+            if tiles != 34 {
+                return Err(format!(
+                    "the swatch page (dark={dark}) should paint 34 colour tiles, saw {tiles}"
+                ));
+            }
+            for count in &counts {
+                if *count > SWATCHES_PER_ROW {
+                    return Err(format!(
+                        "the swatch page (dark={dark}) paints {count} tiles on one row, \
+                         but SWATCHES_PER_ROW is {SWATCHES_PER_ROW}"
+                    ));
+                }
+            }
+            if counts.iter().filter(|c| **c == SWATCHES_PER_ROW).count() < 2 {
+                return Err(format!(
+                    "the swatch page (dark={dark}) should paint at least two full rows \
+                     of {SWATCHES_PER_ROW} tiles at the minimum width"
                 ));
             }
         }

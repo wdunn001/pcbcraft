@@ -22,7 +22,8 @@
 //! - crates/library/src/connector_catalog.rs (`ConnectorCatalog`, one listing per series)
 //! - crates/library/src/connector_series_data.rs (`series_spec`: position and row limits, codes)
 //! - crates/library/src/connector_series_generate.rs (`generate_connector_part`)
-//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/engine/src/authoring.rs
+//! - `part.place`
 //! - crates/ui-egui/src/library_dock.rs (lists the series and calls `dock_series_panel` under the open one)
 //!
 //! # Do not
