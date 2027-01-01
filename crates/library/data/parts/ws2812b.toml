@@ -21,7 +21,7 @@ idd_white_max = "60 mA"
 
 [[package]]
 id = "led5050"
-label = "5050 SMD"
+label = "5050 metric SMD"
 pin_count = 4
 body_length_mm = 5.0
 body_width_mm = 5.0

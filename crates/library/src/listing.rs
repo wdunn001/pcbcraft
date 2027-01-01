@@ -439,7 +439,7 @@ const IMPERIAL_CHIPS: [&str; 11] = [
 
 /// Families whose first number names the variant, not the pin count.
 const VARIANT_FAMILIES: [&str; 5] = ["sot", "to", "sod", "sc", "sma"];
-const PIN_FAMILIES: [&str; 16] = [
+const PIN_FAMILIES: [&str; 17] = [
     "soic",
     "tssop",
     "ssop",
@@ -450,6 +450,7 @@ const PIN_FAMILIES: [&str; 16] = [
     "lqfp",
     "tqfp",
     "dip",
+    "sip",
     "bga",
     "lga",
     "wlcsp",
@@ -1591,6 +1592,8 @@ mod tests {
             ("SPDIP-28", "dip-28"),
             ("Module-41 (ESP32-S3-WROOM-1)", "module-41"),
             ("Connector-16 (SMT top mount)", "connector-16"),
+            ("5050 metric SMD", "chip-metric-5050"),
+            ("SIP-4 (LED, 5 mm THT)", "sip-4"),
             ("Mystery", ""),
         ];
         for (text, key) in keys {

@@ -20,7 +20,7 @@ vih_min = "2.7 V"
 
 [[package]]
 id = "led5mm"
-label = "5 mm THT"
+label = "SIP-4 (LED, 5 mm THT)"
 pin_count = 4
 body_length_mm = 8.6
 body_width_mm = 5.0
