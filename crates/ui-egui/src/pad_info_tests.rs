@@ -177,7 +177,7 @@ fn collect_painted_silk_labels(
     let ctx = egui::Context::default();
     let mut output = ctx.run_ui(egui::RawInput::default(), |root| {
         egui::CentralPanel::default().show(root, |ui| {
-            paint_pad_labels(ui.painter(), pad_labels, 40.0);
+            paint_pad_labels(ui.painter(), pad_labels.clone(), 40.0);
         });
     });
     output.textures_delta.clear();

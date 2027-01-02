@@ -275,6 +275,7 @@ impl Fit {
 }
 
 /// A label waiting for every pad to be painted.
+#[derive(Clone)]
 pub(crate) struct PadLabel {
     pub(crate) room: PadBox,
     pub(crate) parts: Vec<String>,
