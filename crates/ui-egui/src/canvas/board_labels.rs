@@ -2027,7 +2027,9 @@ mod tests {
     fn label_layout_budget_failure_message_describes_average_or_total() -> Result<(), String> {
         let message = sparse_label_layout_measurement_budget_failure(5000, 1000);
         if message.contains("each part is measured") {
-            return Err("the message must not claim every part is measured at most four times".into());
+            return Err(
+                "the message must not claim every part is measured at most four times".into(),
+            );
         }
         if !message.contains("average") {
             return Err(format!(
@@ -2046,7 +2048,9 @@ mod tests {
     fn label_layout_budget_failure_message_reports_measured_and_part_count() -> Result<(), String> {
         let message = sparse_label_layout_measurement_budget_failure(42, 10);
         if !message.contains("got 42") {
-            return Err(format!("the message must report the measured count: {message}"));
+            return Err(format!(
+                "the message must report the measured count: {message}"
+            ));
         }
         if !message.contains("10 parts") {
             return Err(format!("the message must report the part count: {message}"));
