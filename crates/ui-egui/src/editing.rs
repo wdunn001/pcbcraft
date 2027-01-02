@@ -2327,23 +2327,13 @@ mod selection_move_tests {
             .session
             .lock()
             .map_err(|_| "the engine session should be available")?;
-        let free_at = app
-            .project
-            .footprint(free)
-            .ok_or("free footprint")?
-            .position;
-        let stuck_at = app
-            .project
-            .footprint(stuck)
-            .ok_or("stuck footprint")?
-            .position;
         let move_free = pcbcraft_engine::Command {
-            command: "footprint.move".into(),
-            params: json!({"id": free, "position": {"x": free_at.x + dx, "y": free_at.y}}),
+            command: "object.nudge".into(),
+            params: json!({"id": free, "dx": dx, "dy": 0.0}),
         };
         let move_stuck = pcbcraft_engine::Command {
-            command: "footprint.move".into(),
-            params: json!({"id": stuck, "position": {"x": stuck_at.x + dx, "y": stuck_at.y}}),
+            command: "object.nudge".into(),
+            params: json!({"id": stuck, "dx": dx, "dy": 0.0}),
         };
         assert!(
             session
