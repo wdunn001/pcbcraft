@@ -199,6 +199,11 @@ fn ssop14_matches_the_db0014a_land_pattern() -> Result<(), String> {
 #[test]
 fn lqfp32_matches_its_datasheet_footprint() -> Result<(), String> {
     let def = build("qfp", 0.8, 32, (7.0, 7.0), 0.0)?;
+    assert_eq!(
+        def.pads.len(),
+        32,
+        "LQFP32 land pattern has one pad per pin"
+    );
     let side = (1.2, 0.5);
     let end = (0.5, 1.2);
     let expected: [((f64, f64), (f64, f64)); 32] = [
