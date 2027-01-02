@@ -3,7 +3,7 @@
 //! # Rules
 //! - Recovery notes apply only to microcontroller kind components.
 //! - At most [`MAX_PROGRAMMING_RECOVERY_NOTES`] notes; one note per component id.
-//! - Loading reachability needs a connector or test point on a net of any loading pin.
+//! - A loading interface is reachable only when every pin net has a connector or test point.
 //!
 //! # Dependencies
 //! - crates/doc/src/firmware_design.rs (`FirmwareContext`, `load_firmware_context`)
@@ -92,7 +92,7 @@ pub struct LoadingInterfaceLine {
     pub label: String,
     /// Pins that belong to this interface and their nets.
     pub pins: Vec<LoadingPinLine>,
-    /// True when a connector or test point reaches at least one loading pin net.
+    /// True when a connector or test point reaches every pin net of this interface.
     pub reachable: bool,
 }
 
@@ -146,7 +146,7 @@ pub struct ProgrammingDetail {
     pub boot_pins: Vec<BootPinLine>,
     /// Loading interfaces from the MCU record with schematic nets.
     pub loading: Vec<LoadingInterfaceLine>,
-    /// True when every required interface reaches the board edge or a test point.
+    /// True when at least one loading interface has every pin on a connector or test point net.
     pub loading_reachable: bool,
     /// Stored recovery note for this MCU, empty when none is set.
     pub recovery_note: String,
@@ -182,10 +182,11 @@ fn loading_interface_line(
             net: net_label(project, pin_net_id(project, component_id, pin)),
         })
         .collect();
-    let reachable = pins.iter().any(|row| {
-        pin_net_id(project, component_id, &row.pin)
-            .is_some_and(|net| access_point_on_net(project, net))
-    });
+    let reachable = !iface.pins.is_empty()
+        && iface.pins.iter().all(|pin_ref| {
+            pin_net_id(project, component_id, pin_ref)
+                .is_some_and(|net| access_point_on_net(project, net))
+        });
     LoadingInterfaceLine {
         id: iface.id.clone(),
         label: iface.label.clone(),
@@ -207,7 +208,7 @@ pub fn loading_interface_lines(
         .collect()
 }
 
-/// True when any loading pin net reaches a connector or test point.
+/// True when at least one loading interface has every pin net on a connector or test point.
 pub fn loading_connection_reachable(project: &Project, ctx: &FirmwareContext) -> bool {
     if ctx.mcu.loading.is_empty() {
         return true;
@@ -446,6 +447,154 @@ mod tests {
                 .any(|iface| iface.id == "swd" && iface.pins.len() == 2),
             "loading: {:?}",
             detail.loading
+        );
+        Ok(())
+    }
+
+    fn loading_context(project: &Project) -> Result<FirmwareContext, String> {
+        load_firmware_context(project)
+    }
+
+    fn assign_swd_pin_nets(project: &mut Project) -> Result<(), String> {
+        for pin in &mut project.components[0].pins {
+            if pin.number == "PA13" || pin.name == "PA13" {
+                pin.net = Some(12);
+            } else if pin.number == "PA14" || pin.name == "PA14" {
+                pin.net = Some(13);
+            }
+        }
+        project.nets.push(Net {
+            id: 12,
+            name: "SWDIO".into(),
+            ..Net::default()
+        });
+        project.nets.push(Net {
+            id: 13,
+            name: "SWCLK".into(),
+            ..Net::default()
+        });
+        Ok(())
+    }
+
+    #[test]
+    fn a_partial_loading_interface_is_not_reachable() -> Result<(), String> {
+        let mut project = firmware_fixture()?;
+        assign_swd_pin_nets(&mut project)?;
+        project.components.push(Component {
+            id: 2,
+            reference: "J1".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(12),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let ctx = loading_context(&project)?;
+        let detail = programming_detail(&project, 1)?;
+        assert!(
+            !detail.loading_reachable,
+            "one SWD pin on a header should not count as reachable: {:?}",
+            detail.loading
+        );
+        assert!(
+            !loading_connection_reachable(&project, &ctx),
+            "partial interface should not make loading_connection_reachable true"
+        );
+        let swd = detail
+            .loading
+            .iter()
+            .find(|iface| iface.id == "swd")
+            .ok_or("missing swd interface")?;
+        assert!(!swd.reachable, "swd should be partial");
+        Ok(())
+    }
+
+    #[test]
+    fn a_complete_loading_interface_is_reachable() -> Result<(), String> {
+        let mut project = firmware_fixture()?;
+        assign_swd_pin_nets(&mut project)?;
+        project.components.push(Component {
+            id: 2,
+            reference: "J1".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::default(),
+                    net: Some(12),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::default(),
+                    net: Some(13),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let ctx = loading_context(&project)?;
+        let detail = programming_detail(&project, 1)?;
+        assert!(detail.loading_reachable);
+        assert!(loading_connection_reachable(&project, &ctx));
+        assert_eq!(
+            detail.loading_reachable,
+            loading_connection_reachable(&project, &ctx)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn loading_connection_reachable_matches_programming_detail() -> Result<(), String> {
+        let project = firmware_fixture()?;
+        let ctx = loading_context(&project)?;
+        let detail = programming_detail(&project, 1)?;
+        assert_eq!(
+            detail.loading_reachable,
+            loading_connection_reachable(&project, &ctx)
         );
         Ok(())
     }

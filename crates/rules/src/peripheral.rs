@@ -455,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn a_connector_on_a_loading_net_clears_the_unreachable_warning() -> Result<(), String> {
+    fn a_partial_loading_interface_still_warns_unreachable() -> Result<(), String> {
         let mut project = fixture_project();
         project.components[0].pins.push(Pin {
             number: "PA13".into(),
@@ -467,9 +467,24 @@ mod tests {
             unit: 1,
             appearances: Default::default(),
         });
+        project.components[0].pins.push(Pin {
+            number: "PA14".into(),
+            name: "PA14".into(),
+            offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            net: Some(13),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
         project.nets.push(Net {
             id: 12,
-            name: "SWD".into(),
+            name: "SWDIO".into(),
+            ..Net::default()
+        });
+        project.nets.push(Net {
+            id: 13,
+            name: "SWCLK".into(),
             ..Net::default()
         });
         project.components.push(Component {
@@ -489,6 +504,90 @@ mod tests {
                 unit: 1,
                 appearances: Default::default(),
             }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        });
+        assert!(
+            peripheral(&project)
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "one SWD pin on a header should still warn"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_connector_on_a_loading_net_clears_the_unreachable_warning() -> Result<(), String> {
+        let mut project = fixture_project();
+        project.components[0].pins.push(Pin {
+            number: "PA13".into(),
+            name: "PA13".into(),
+            offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            net: Some(12),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.components[0].pins.push(Pin {
+            number: "PA14".into(),
+            name: "PA14".into(),
+            offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            net: Some(13),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 12,
+            name: "SWDIO".into(),
+            ..Net::default()
+        });
+        project.nets.push(Net {
+            id: 13,
+            name: "SWCLK".into(),
+            ..Net::default()
+        });
+        project.components.push(Component {
+            id: 2,
+            reference: "J1".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                    net: Some(12),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                    net: Some(13),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
             units: vec![],
             library_symbol: None,
             library_footprint: None,
