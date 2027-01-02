@@ -200,8 +200,10 @@ impl ImportPlugin for TooManyResultsStub {
     }
 }
 
-fn out_of_bounds_import_fails_with_result_count_error() -> Result<(), String> {
-    match check_import_plugin(&TooManyResultsStub, &Project::default()) {
+fn out_of_bounds_import_fails_with_result_count_error(
+    plugin: &dyn ImportPlugin,
+) -> Result<(), String> {
+    match check_import_plugin(plugin, &Project::default()) {
         Err(message) if message.contains("import results must be") => Ok(()),
         Err(message) => Err(format!("unexpected error: {message}")),
         Ok(()) => Err("out of bounds import outcome should fail contract".into()),
@@ -210,12 +212,7 @@ fn out_of_bounds_import_fails_with_result_count_error() -> Result<(), String> {
 
 #[test]
 fn contract_rejects_out_of_bounds_import_outcomes() -> Result<(), String> {
-    out_of_bounds_import_fails_with_result_count_error()
-}
-
-#[test]
-fn contract_out_of_bounds_import_error_is_result_count_mismatch() -> Result<(), String> {
-    out_of_bounds_import_fails_with_result_count_error()
+    out_of_bounds_import_fails_with_result_count_error(&TooManyResultsStub)
 }
 
 struct UnrelatedValidImportErrStub;
@@ -250,11 +247,8 @@ impl ImportPlugin for UnrelatedValidImportErrStub {
 
 #[test]
 fn contract_out_of_bounds_import_error_is_not_generic_err() -> Result<(), String> {
-    match check_import_plugin(&UnrelatedValidImportErrStub, &Project::default()) {
-        Err(message) if message.contains("import results must be") => {
-            Err("unrelated import error must not match result count message".into())
-        }
+    match out_of_bounds_import_fails_with_result_count_error(&UnrelatedValidImportErrStub) {
         Err(_) => Ok(()),
-        Ok(()) => Err("contract should fail for unrelated import error".into()),
+        Ok(()) => Err("unrelated import error must not satisfy result count matcher".into()),
     }
 }
