@@ -98,6 +98,23 @@ fn numbers_are_written_without_scale_letters() -> Result<(), String> {
 }
 
 #[test]
+fn written_numbers_read_back_exactly_over_the_finite_range() -> Result<(), String> {
+    for value in [
+        f64::MAX,
+        f64::MIN,
+        f64::MIN_POSITIVE,
+        1e-300,
+        1e-3,
+        1e-3_f64.next_up(),
+    ] {
+        let text = spice_number(value);
+        let read = text.parse::<f64>().map_err(|e| format!("{text}: {e}"))?;
+        assert_eq!(read.to_bits(), value.to_bits(), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
 #[expect(
     non_snake_case,
     reason = "the farad unit letter is the point of the test"
@@ -127,8 +144,9 @@ fn ordinary_reference_output_is_unchanged_for_write_spice_netlist() -> Result<()
 
 #[test]
 fn a_pulse_waveform_netlist_matches_its_golden_fixture() -> Result<(), String> {
-    let (net, names) =
-        two_node_voltage_with_wave(SourceWave::parse("pulse 0 5 1u 10n 10n 50u 100u")?)?;
+    // Exponent form reads to the nearest number; `50u` multiplies by a scale and can miss it.
+    let wave = SourceWave::parse("pulse 0 5 1e-6 10e-9 10e-9 50e-6 100e-6")?;
+    let (net, names) = two_node_voltage_with_wave(wave)?;
     let text = write_spice_netlist("pulse", &net, &names, Some(CARD))?;
     assert_eq!(text, include_str!("fixtures/sim/wave_pulse.cir"));
     Ok(())
