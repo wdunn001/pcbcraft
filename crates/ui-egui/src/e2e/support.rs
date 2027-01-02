@@ -1168,17 +1168,26 @@ pub(crate) fn interactive_rects(ctx: &egui::Context, app: &mut App) -> Vec<(Stri
     out
 }
 
-/// Make the tall-screen mode last for one scope, even when a story bails out.
-pub(crate) struct TallScope;
+/// Turn tall-screen mode on for one scope and put the previous flag back on drop.
+///
+/// Nested scopes stack: dropping an inner scope leaves tall mode on when an outer
+/// scope is still active.
+pub(crate) struct TallScope {
+    restore: bool,
+}
 impl TallScope {
     pub(crate) fn enter() -> Self {
-        TALL_SCREEN.with(|tall| tall.set(true));
-        Self
+        let restore = TALL_SCREEN.with(|tall| {
+            let was = tall.get();
+            tall.set(true);
+            was
+        });
+        Self { restore }
     }
 }
 impl Drop for TallScope {
     fn drop(&mut self) {
-        TALL_SCREEN.with(|tall| tall.set(false));
+        TALL_SCREEN.with(|tall| tall.set(self.restore));
     }
 }
 
@@ -2336,6 +2345,37 @@ pub(crate) fn real_settings_names() -> Result<Option<Vec<String>>, String> {
     }
     names.sort();
     Ok(Some(names))
+}
+
+#[test]
+fn nested_tall_scopes_restore_outer_mode_after_inner_drop() {
+    TALL_SCREEN.with(|t| t.set(false));
+    let _outer = TallScope::enter();
+    {
+        let _inner = TallScope::enter();
+        assert!(TALL_SCREEN.with(std::cell::Cell::get));
+    }
+    assert!(
+        TALL_SCREEN.with(std::cell::Cell::get),
+        "dropping the inner scope should leave tall mode on for the outer scope"
+    );
+}
+
+#[test]
+fn nested_tall_scopes_turn_tall_off_after_outer_drop() {
+    TALL_SCREEN.with(|t| t.set(false));
+    {
+        let outer = TallScope::enter();
+        {
+            let _inner = TallScope::enter();
+        }
+        assert!(TALL_SCREEN.with(std::cell::Cell::get));
+        drop(outer);
+    }
+    assert!(
+        !TALL_SCREEN.with(std::cell::Cell::get),
+        "dropping the outer scope should turn tall mode off"
+    );
 }
 
 /// Recents and other host files stay in each test's own folder and never touch

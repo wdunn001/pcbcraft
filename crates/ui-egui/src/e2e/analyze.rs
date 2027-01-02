@@ -1193,6 +1193,10 @@ fn a_newcomer_sees_a_failing_eye_when_the_channel_is_too_lossy() -> Result<(), S
     press(&ctx, &mut app, "Eye diagram")?;
     type_into(&ctx, &mut app, "spinbutton:Bit rate", "10000")?;
     type_into(&ctx, &mut app, "spinbutton:Channel length", "2000")?;
+    assert!(
+        TALL_SCREEN.with(std::cell::Cell::get),
+        "type_into should not turn off the story tall scope before the final check"
+    );
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
@@ -1200,6 +1204,19 @@ fn a_newcomer_sees_a_failing_eye_when_the_channel_is_too_lossy() -> Result<(), S
         paints_text(&ctx, &mut app, "Status Fail:")?,
         "a long lossy channel should show a failing mask verdict, not only Pass: {}",
         painted(&ctx, &mut app)
+    );
+    Ok(())
+}
+
+#[test]
+fn type_into_leaves_tall_mode_on_inside_outer_tall_scope() -> Result<(), String> {
+    let _outer = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    press(&ctx, &mut app, "Eye diagram")?;
+    type_into(&ctx, &mut app, "spinbutton:Bit rate", "1000")?;
+    assert!(
+        TALL_SCREEN.with(std::cell::Cell::get),
+        "type_into should not turn off an outer tall scope"
     );
     Ok(())
 }
