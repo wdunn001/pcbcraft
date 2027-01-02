@@ -1365,7 +1365,7 @@ mod tests {
     #[test]
     fn improve_routed_fills_rip_vias_at_one_site_only() {
         const SRC: &str = include_str!("route_auto.rs");
-        let sites = SRC.matches("rip_vias.extend").count();
+        let sites = SRC.matches(concat!("rip_vias", ".extend")).count();
         assert_eq!(
             sites, 1,
             "improve_routed must collect rip_vias in one place only, found {sites}"
