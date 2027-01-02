@@ -558,17 +558,15 @@ fn assign_feeders(pp: &PickPlaceSection, plan: &mut PlacementPlan) {
             part.feeder = assigned
                 .get(&(part.comment.clone(), part.package.clone()))
                 .copied();
-        } else if banks_configured {
-            if let Some(n) = part.feeder.filter(|n| !in_bank(*n)) {
-                bad.push(PlanProblem {
-                    code: "placement_feeders",
-                    message: format!(
-                        "{} is set to feeder {n}, which is outside every feeder bank of this machine",
-                        part.reference
-                    ),
-                    components: vec![part.component],
-                });
-            }
+        } else if banks_configured && let Some(n) = part.feeder.filter(|n| !in_bank(*n)) {
+            bad.push(PlanProblem {
+                code: "placement_feeders",
+                message: format!(
+                    "{} is set to feeder {n}, which is outside every feeder bank of this machine",
+                    part.reference
+                ),
+                components: vec![part.component],
+            });
         }
     }
     plan.problems.extend(bad);

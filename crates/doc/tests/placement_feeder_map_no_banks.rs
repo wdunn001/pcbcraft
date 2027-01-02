@@ -7,8 +7,8 @@
 //! - Duplicate the banked-feeder cases covered in crates/io/tests/neoden_nozzles.rs.
 
 use pcbcraft_doc::{
-    Component, ComponentField, FeederMapRow, Footprint, LibraryFootprint, NozzleRow, Pad,
-    PickPlaceSection, PlacementRuleRow, Project, FIELD_FEEDER, plan_placement,
+    Component, ComponentField, FIELD_FEEDER, FeederMapRow, Footprint, LibraryFootprint, NozzleRow,
+    Pad, PickPlaceSection, PlacementRuleRow, Project, plan_placement,
 };
 use pcbcraft_geom::Point;
 use pcbcraft_library::{FootprintDefinition, FootprintPad};
@@ -130,7 +130,11 @@ fn empty_feeders_matching_feeder_map_row_sets_planned_feeder() -> T {
         nozzle: String::new(),
     }]);
     let plan = plan_placement(&p, &pp, None);
-    let r1 = plan.parts.iter().find(|q| q.reference == "R1").ok_or("R1")?;
+    let r1 = plan
+        .parts
+        .iter()
+        .find(|q| q.reference == "R1")
+        .ok_or("R1")?;
     assert_eq!(r1.feeder, Some(42));
     assert!(feeder_problems(&plan).is_empty());
     Ok(())
@@ -141,7 +145,11 @@ fn empty_feeders_no_feeder_map_row_leaves_feeder_unset_and_clean() -> T {
     let mut p = Project::default();
     mount_part(&mut p, "U1", "part", "SOT23", vec![])?;
     let plan = plan_placement(&p, &pp_no_banks(vec![]), None);
-    let u1 = plan.parts.iter().find(|q| q.reference == "U1").ok_or("U1")?;
+    let u1 = plan
+        .parts
+        .iter()
+        .find(|q| q.reference == "U1")
+        .ok_or("U1")?;
     assert_eq!(u1.feeder, None);
     assert!(feeder_problems(&plan).is_empty());
     Ok(())
@@ -167,7 +175,11 @@ fn empty_feeders_part_feeder_preserved_without_bank_complaint() -> T {
         nozzle: String::new(),
     }]);
     let plan = plan_placement(&p, &pp, None);
-    let r1 = plan.parts.iter().find(|q| q.reference == "R1").ok_or("R1")?;
+    let r1 = plan
+        .parts
+        .iter()
+        .find(|q| q.reference == "R1")
+        .ok_or("R1")?;
     assert_eq!(r1.feeder, Some(7));
     assert!(feeder_problems(&plan).is_empty());
     Ok(())
@@ -193,8 +205,16 @@ fn nonempty_feeder_map_with_empty_feeders_is_covered() -> T {
         },
     ]);
     let plan = plan_placement(&p, &pp, None);
-    let r1 = plan.parts.iter().find(|q| q.reference == "R1").ok_or("R1")?;
-    let r2 = plan.parts.iter().find(|q| q.reference == "R2").ok_or("R2")?;
+    let r1 = plan
+        .parts
+        .iter()
+        .find(|q| q.reference == "R1")
+        .ok_or("R1")?;
+    let r2 = plan
+        .parts
+        .iter()
+        .find(|q| q.reference == "R2")
+        .ok_or("R2")?;
     assert_eq!(r1.feeder, Some(3));
     assert_eq!(r2.feeder, Some(4));
     assert!(feeder_problems(&plan).is_empty());
