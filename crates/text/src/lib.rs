@@ -2238,7 +2238,7 @@ mod tests {
     #[test]
     fn inch_and_mil_length_labels_round_trip_within_a_thousandth_of_a_mm() -> Result<(), String> {
         let c = Catalog::english();
-        for mm in [0.127_f64, 0.128, 0.2, 2.54] {
+        for mm in [0.127_f64, 0.128, 0.2, 0.3, 2.54] {
             for unit in ["mil", "inch"] {
                 let label = c.format_length(mm, unit);
                 let number = label
