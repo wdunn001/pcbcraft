@@ -1,10 +1,11 @@
 //! Project query, clearance, and schematic helper oracle tests.
 use pcbcraft_doc::{
-    ArtKind, ArtLayer, ArtShape, BoardText, Component, Footprint, Layer, Net, NetClass,
-    NetPairRule, Pad, Project, RuleArea, RuleRegion, SymbolUnitPlacement, Track, ViaCovering,
-    ViaKind, component_template, fill::KeepoutKind, symbol_units,
+    ArtKind, ArtLayer, ArtShape, BoardText, Component, Footprint, Layer, LibraryFootprint, Net,
+    NetClass, NetPairRule, Pad, Project, RuleArea, RuleRegion, SymbolUnitPlacement, Track,
+    ViaCovering, ViaKind, component_template, fill::KeepoutKind, symbol_units,
 };
 use pcbcraft_geom::Point;
+use pcbcraft_library::Graphic;
 use std::collections::BTreeSet;
 
 type T = Result<(), String>;
@@ -52,6 +53,105 @@ fn footprint_drawing_points_include_pad_outlines() -> T {
     };
     let points = fp.drawing_points(&p);
     assert!(!points.is_empty());
+    Ok(())
+}
+
+fn asymmetric_artwork_fixture(side: Option<Layer>) -> Result<(Project, Footprint), String> {
+    let mut project = Project::default();
+    project.components.push(Component {
+        id: 1,
+        reference: "U1".into(),
+        value: "TEST".into(),
+        library_footprint: Some(LibraryFootprint {
+            library: "Test".into(),
+            definition: pcbcraft_library::FootprintDefinition {
+                name: "ASY".into(),
+                graphics: vec![Graphic::Line {
+                    start: Point::new(2.0, -0.5),
+                    end: Point::new(4.0, 0.5),
+                    width: 0.12,
+                    layer: "F.SilkS".into(),
+                }],
+                ..Default::default()
+            },
+        }),
+        ..Default::default()
+    });
+    let footprint = Footprint {
+        id: 2,
+        component: 1,
+        position: Point::default(),
+        rotation: 0.0,
+        locked: None,
+        side,
+        pads: vec![],
+        preserved: Default::default(),
+    };
+    project.board.footprints.push(footprint.clone());
+    Ok((project, footprint))
+}
+
+fn local_x_bounds(points: &[Point]) -> (f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    for point in points {
+        min_x = min_x.min(point.x);
+        max_x = max_x.max(point.x);
+    }
+    (min_x, max_x)
+}
+
+fn world_x_bounds(footprint: &Footprint, points: &[Point]) -> (f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    for point in points {
+        let world = footprint.place(*point);
+        min_x = min_x.min(world.x);
+        max_x = max_x.max(world.x);
+    }
+    (min_x, max_x)
+}
+
+#[test]
+fn top_mounted_drawing_points_unchanged_for_asymmetric_artwork() -> T {
+    let (project, footprint) = asymmetric_artwork_fixture(None)?;
+    let points = footprint.drawing_points(&project);
+    let (min_x, max_x) = local_x_bounds(&points);
+    assert!(
+        min_x > 1.0 && max_x > min_x,
+        "top artwork stays on positive x: min {min_x} max {max_x}"
+    );
+    Ok(())
+}
+
+#[test]
+fn bottom_mounted_drawing_points_mirror_asymmetric_artwork() -> T {
+    let (project, footprint) = asymmetric_artwork_fixture(Some(Layer::Back))?;
+    let points = footprint.drawing_points(&project);
+    let (min_x, max_x) = local_x_bounds(&points);
+    assert!(
+        max_x < -1.0 && min_x < max_x,
+        "bottom artwork mirrors to negative x: min {min_x} max {max_x}"
+    );
+    Ok(())
+}
+
+#[test]
+fn asymmetric_footprint_extents_differ_by_board_side() -> T {
+    let (top_project, top_fp) = asymmetric_artwork_fixture(None)?;
+    let (bottom_project, bottom_fp) = asymmetric_artwork_fixture(Some(Layer::Back))?;
+    let top_local = local_x_bounds(&top_fp.drawing_points(&top_project));
+    let bottom_local = local_x_bounds(&bottom_fp.drawing_points(&bottom_project));
+    assert!(
+        (top_local.0 + bottom_local.1).abs() < 1e-9 && (top_local.1 + bottom_local.0).abs() < 1e-9,
+        "local bounds mirror: top {top_local:?} bottom {bottom_local:?}"
+    );
+    let top_world = world_x_bounds(&top_fp, &top_fp.drawing_points(&top_project));
+    let bottom_world = world_x_bounds(&bottom_fp, &bottom_fp.drawing_points(&bottom_project));
+    assert!(
+        top_world.0 != bottom_world.0 || top_world.1 != bottom_world.1,
+        "world extents differ when the part flips: top {top_world:?} bottom {bottom_world:?}"
+    );
     Ok(())
 }
 

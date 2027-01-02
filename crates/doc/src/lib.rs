@@ -2157,17 +2157,25 @@ impl Footprint {
     ///
     /// # Rules
     /// - Pad copper outlines plus library graphics; a placeholder rectangle when the library link is missing.
+    /// - On the bottom, library graphic points turn over in x like pad offsets, as for keepouts.
     ///
     /// # Dependencies
     /// - crates/library/src/lib.rs
     pub fn drawing_points(&self, project: &Project) -> Vec<Point> {
+        let bottom = self.board_side() == Layer::Back;
         let mut points: Vec<Point> = self.pads.iter().flat_map(|p| p.outline_points()).collect();
         if let Some(library) = project
             .component(self.component)
             .and_then(|c| c.library_footprint.as_ref())
         {
             for graphic in &library.definition.graphics {
-                points.extend(graphic.path_points());
+                for point in graphic.path_points() {
+                    points.push(if bottom {
+                        Point::new(-point.x, point.y)
+                    } else {
+                        point
+                    });
+                }
             }
         } else {
             points.extend([Point::new(-3.75, -1.5), Point::new(3.75, 1.5)]);
