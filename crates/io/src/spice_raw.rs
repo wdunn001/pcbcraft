@@ -123,9 +123,22 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
+/// Line prefixes that mark the start of the next plot when scanning file tail.
+const NEXT_PLOT_HEADER_PREFIXES: &[&str] = &["Title:", "Plotname:", "Date:"];
+
+/// True when `line` begins a next-plot header after leading whitespace.
+fn line_starts_next_plot_header(line: &str) -> bool {
+    let line = line.trim_start();
+    NEXT_PLOT_HEADER_PREFIXES
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+}
+
 fn binary_tail_is_next_plot_header(tail: &[u8]) -> bool {
     let tail = tail.trim_ascii_start();
-    tail.starts_with(b"Title:") || tail.starts_with(b"Plotname:") || tail.starts_with(b"Date:")
+    NEXT_PLOT_HEADER_PREFIXES
+        .iter()
+        .any(|prefix| tail.starts_with(prefix.as_bytes()))
 }
 
 fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String> {
@@ -189,10 +202,7 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
                 variables.push(parse_variable_line(line, expected)?);
             }
             HeaderMode::ValuesTail => {
-                if line.starts_with("Title:")
-                    || line.starts_with("Plotname:")
-                    || line.starts_with("Date:")
-                {
+                if line_starts_next_plot_header(line) {
                     break;
                 }
                 let block = values_block.get_or_insert_with(String::new);
@@ -470,6 +480,46 @@ fn read_f64_le(bytes: &[u8], offset: &mut usize) -> Result<f64, String> {
         return Err("a binary value is not finite".to_string());
     }
     Ok(v)
+}
+
+#[cfg(test)]
+mod plot_header_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn shared_helper_defines_plot_header_prefixes_once() {
+        assert_eq!(NEXT_PLOT_HEADER_PREFIXES, &["Title:", "Plotname:", "Date:"]);
+        assert!(!line_starts_next_plot_header("Flags: real"));
+        assert!(!binary_tail_is_next_plot_header(b"Variables:"));
+    }
+
+    #[test]
+    fn all_next_plot_entry_points_use_the_shared_helper() {
+        for prefix in NEXT_PLOT_HEADER_PREFIXES {
+            assert!(line_starts_next_plot_header(prefix));
+            assert!(line_starts_next_plot_header(&format!("  {prefix}")));
+            assert!(binary_tail_is_next_plot_header(prefix.as_bytes()));
+            assert!(binary_tail_is_next_plot_header(
+                format!("  {prefix}").as_bytes()
+            ));
+        }
+    }
+
+    #[test]
+    fn existing_spice_raw_tests_still_pass() -> Result<(), String> {
+        let ascii = b"Title: t\nPlotname: First\nFlags: real\nNo. Variables: 1\nNo. Points: 1\nVariables:\n\t0\ttime\ttime\nValues:\n0\t0.0\nTitle: second\nPlotname: Second\n";
+        let plot = read_spice_raw(ascii)?;
+        if plot.plot_name != "First" {
+            return Err(format!(
+                "expected plot name First but read {}",
+                plot.plot_name
+            ));
+        }
+        if plot.point_count() != 1 {
+            return Err("the first plot should still have one point".to_string());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
