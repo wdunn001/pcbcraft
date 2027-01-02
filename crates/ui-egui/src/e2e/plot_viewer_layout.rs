@@ -632,17 +632,30 @@ fn a_newcomer_keeps_plot_canvas_height_stable_when_scrolling_the_page() -> Resul
     load_plot_folder(&ctx, &mut app, dir.path())?;
     settled_at(&ctx, &mut app, WIDE);
     let canvas_id = egui::Id::new(("manufacture", "plot-canvas"));
-    let height_at_start = widget_rect(&ctx, canvas_id)
-        .ok_or("a loaded plot viewer should register the plot canvas rect on a large window")?
-        .height();
+    let canvas_at_start = widget_rect(&ctx, canvas_id)
+        .ok_or("a loaded plot viewer should register the plot canvas rect on a large window")?;
+    let height_at_start = canvas_at_start.height();
+    let top_at_start = canvas_at_start.min.y;
     scroll_manufacture_page(&ctx, &mut app, WIDE, -60.0, 280);
-    let height_after_scroll = widget_rect(&ctx, canvas_id)
-        .ok_or("the plot canvas should keep a layout rect while the page scrolls")?
-        .height();
+    settled_at(&ctx, &mut app, WIDE);
+    let canvas_after_scroll = widget_rect(&ctx, canvas_id)
+        .ok_or("the plot canvas should keep a layout rect while the page scrolls")?;
+    let height_after_scroll = canvas_after_scroll.height();
+    let top_after_scroll = canvas_after_scroll.min.y;
     scroll_manufacture_page(&ctx, &mut app, WIDE, -60.0, 80);
-    let height_at_end = widget_rect(&ctx, canvas_id)
-        .ok_or("the plot canvas should keep a layout rect after more scrolling")?
-        .height();
+    settled_at(&ctx, &mut app, WIDE);
+    let canvas_at_end = widget_rect(&ctx, canvas_id)
+        .ok_or("the plot canvas should keep a layout rect after more scrolling")?;
+    let height_at_end = canvas_at_end.height();
+    let top_at_end = canvas_at_end.min.y;
+    assert!(
+        top_after_scroll < top_at_start - SCROLL_MARKER_Y_TOL,
+        "page scroll should move the plot canvas up: top at {top_at_start}, then {top_after_scroll}"
+    );
+    assert!(
+        (top_at_end - top_after_scroll).abs() <= SCROLL_MARKER_Y_TOL,
+        "extra page scroll at the end should not move the canvas: after first batch {top_after_scroll}, then {top_at_end}"
+    );
     assert!(
         (height_at_start - height_after_scroll).abs() < 0.5,
         "page scroll should not change the plot canvas height: before {}, after {}",
