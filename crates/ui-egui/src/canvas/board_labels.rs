@@ -268,6 +268,8 @@ const PLACED_LABEL_GRID_CELL_PX: f32 = 96.0;
 struct PlacedLabelSpatialIndex {
     rects: Vec<Rect>,
     buckets: HashMap<(i32, i32), Vec<usize>>,
+    #[cfg(test)]
+    overlap_examine_count: std::cell::Cell<usize>,
 }
 
 impl PlacedLabelSpatialIndex {
@@ -275,6 +277,8 @@ impl PlacedLabelSpatialIndex {
         PlacedLabelSpatialIndex {
             rects: Vec::new(),
             buckets: HashMap::new(),
+            #[cfg(test)]
+            overlap_examine_count: std::cell::Cell::new(0),
         }
     }
 
@@ -310,17 +314,22 @@ impl PlacedLabelSpatialIndex {
     }
 
     fn overlaps(&self, candidate: Rect) -> bool {
-        self.each_rect_in_buckets(candidate, |index| self.rects[index].intersects(candidate))
+        self.each_rect_in_buckets(candidate, |index| {
+            #[cfg(test)]
+            self.overlap_examine_count
+                .set(self.overlap_examine_count.get().saturating_add(1));
+            self.rects[index].intersects(candidate)
+        })
     }
 
     #[cfg(test)]
-    fn label_bucket_probe_count(&self, candidate: Rect) -> usize {
-        let mut probes = 0usize;
-        self.each_rect_in_buckets(candidate, |_| {
-            probes += 1;
-            false
-        });
-        probes
+    fn reset_overlap_examine_count(&self) {
+        self.overlap_examine_count.set(0);
+    }
+
+    #[cfg(test)]
+    fn overlap_examine_count(&self) -> usize {
+        self.overlap_examine_count.get()
     }
 }
 
@@ -1829,7 +1838,12 @@ mod tests {
             placed.push(far);
         }
         const PLACED: usize = 50;
-        let probes = placed.label_bucket_probe_count(candidate);
+        placed.reset_overlap_examine_count();
+        assert!(
+            !placed.overlaps(candidate),
+            "the candidate must stay clear of the nearby placed label"
+        );
+        let probes = placed.overlap_examine_count();
         assert!(
             probes < PLACED,
             "placed-label overlap must not scan every label on the board: {probes} of {PLACED}"
@@ -1837,10 +1851,6 @@ mod tests {
         assert_eq!(
             probes, 1,
             "only the nearby placed label bucket should be consulted: {probes}"
-        );
-        assert!(
-            !placed.overlaps(candidate),
-            "the candidate must stay clear of the nearby placed label"
         );
         let blocked = candidate.translate(Vec2::new(40.0, 0.0));
         assert!(

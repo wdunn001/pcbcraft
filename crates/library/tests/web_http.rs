@@ -144,6 +144,8 @@ fn other_hosts_and_offline_send_nothing() {
 fn the_page_policy_opens_only_connections_and_only_over_https_or_loopback() {
     let policy = include_str!("../../../apps/pcbcraft-web/content-security-policy.txt");
     let parts: Vec<&str> = policy.trim().split(';').map(str::trim).collect();
+    // The bare `https:` covers the distributors, the hosts of the open and Celestial
+    // libraries, and any server the person adds.
     assert_eq!(
         parts,
         [

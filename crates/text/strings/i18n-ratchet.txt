@@ -15,5 +15,5 @@ literals | impedance_panel.rs | 0
 literals | reference_panel.rs | 0
 literals | sources.rs | 0
 literals | via_span.rs | 0
-unused | keys | 78
+unused | keys | 76
 concatenation | library_dock.rs | 0

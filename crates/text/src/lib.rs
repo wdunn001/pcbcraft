@@ -1644,6 +1644,117 @@ mod tests {
     }
 
     #[test]
+    fn all_four_catalogs_define_switch_the_route_layer_between() {
+        const KEY: &str = "shortcut.switch_the_route_layer_between";
+        for (name, blob) in [
+            ("de.txt", GERMAN_DE),
+            ("es.txt", SPANISH_ES),
+            ("fr.txt", FRENCH_FR),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let defined = parse(blob).0.iter().any(|(k, _)| k == KEY);
+            assert!(defined, "{name} should define {KEY}");
+        }
+    }
+
+    #[test]
+    fn all_four_catalogs_define_shift_arrows_and_move_ten_grid_steps_shortcuts() {
+        for key in [
+            "shortcut.keys.shift_arrows",
+            "shortcut.move_the_keyboard_cursor_ten",
+        ] {
+            for (name, blob) in [
+                ("de.txt", GERMAN_DE),
+                ("es.txt", SPANISH_ES),
+                ("fr.txt", FRENCH_FR),
+                ("pt-BR.txt", PORTUGUESE_PT_BR),
+            ] {
+                let defined = parse(blob).0.iter().any(|(k, _)| k == key);
+                assert!(defined, "{name} should define {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn footer_tip_in_four_locales_mentions_shift_arrows_and_ten_grid_steps() {
+        for (locale, blob) in [
+            ("de", GERMAN_DE),
+            ("es", SPANISH_ES),
+            ("fr", FRENCH_FR),
+            ("pt-BR", PORTUGUESE_PT_BR),
+        ] {
+            let catalog = Catalog::english().with_language(locale, blob);
+            let shift = catalog.get("shortcut.keys.shift_arrows");
+            let tip = catalog.get("board.footer.key_cursor_xy_mm.tip");
+            assert!(
+                tip.contains(&shift),
+                "{locale} footer tip should name shift+arrows like {shift}: {tip}"
+            );
+            let lower = tip.to_lowercase();
+            let mentions_ten = ["zehn", "diez", "dix", "dez"]
+                .iter()
+                .any(|word| lower.contains(word));
+            assert!(
+                mentions_ten,
+                "{locale} footer tip should mention ten grid steps: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn de_es_and_fr_start_layer_tip_matches_english_micro_meaning() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        let english = lookup(KEY, &[]);
+        assert!(
+            english.contains("no deeper than its hole is wide"),
+            "en.json {KEY} should name the micro depth rule: {english}"
+        );
+        for (tag, blob, needle) in [
+            ("de", GERMAN_DE, "nicht tiefer als sein Loch breit"),
+            ("es", SPANISH_ES, "no más honda que ancha"),
+            ("fr", FRENCH_FR, "pas plus profond que large"),
+        ] {
+            let tip = Catalog::english().with_language(tag, blob).get(KEY);
+            assert!(
+                tip.contains(needle),
+                "{tag}.txt {KEY} should match the English micro depth rule: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_translated_start_layer_tip_equates_micro_with_blind_only() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        for (tag, blob, forbidden) in [
+            ("de", GERMAN_DE, "Mikro ist ein"),
+            ("de", GERMAN_DE, "Blind-Via"),
+            ("es", SPANISH_ES, "micro es una ciega"),
+            ("fr", FRENCH_FR, "micro est un borgne"),
+        ] {
+            let tip = Catalog::english().with_language(tag, blob).get(KEY);
+            assert!(
+                !tip.contains(forbidden),
+                "{tag}.txt {KEY} should not equate micro with blind only: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_translated_start_layer_tip_mentions_laser_drilling_for_micro() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        for (tag, blob) in [("de", GERMAN_DE), ("es", SPANISH_ES), ("fr", FRENCH_FR)] {
+            let lower = Catalog::english()
+                .with_language(tag, blob)
+                .get(KEY)
+                .to_lowercase();
+            assert!(
+                !lower.contains("laser") && !lower.contains("láser"),
+                "{tag}.txt {KEY} should not say micro vias are laser drilled: {lower}"
+            );
+        }
+    }
+
+    #[test]
     fn french_place_by_rule_none_uses_negation_ne() {
         let french = Catalog::english().with_language("fr", FRENCH_FR);
         let none = french.get("board.inspector.place_by_rule.none");
@@ -2281,6 +2392,17 @@ mod tests {
         assert_ne!(title, key, "lookup must not return the raw catalog key");
         assert_eq!(title, "Layer change");
         Ok(())
+    }
+
+    #[test]
+    fn the_catalog_drops_unused_laser_rivets_heading_keys() {
+        let catalog = Catalog::english();
+        for key in ["laser.rivets", "laser.rivets.tip"] {
+            assert!(
+                !catalog.defines(key),
+                "en.json must not define unused key {key}"
+            );
+        }
     }
 
     #[test]

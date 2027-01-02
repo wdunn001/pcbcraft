@@ -292,6 +292,29 @@ mod tests {
             .ok_or_else(|| Error::Invalid("no file".into()))
     }
 
+    fn session_board_without_holes() -> Session {
+        let mut s = Session::default();
+        s.project.board.width = 40.0;
+        s.project.board.height = 30.0;
+        s.project.board.thickness = 1.6;
+        s
+    }
+
+    fn drill_empty_board(s: &mut Session) -> Result<Value, Error> {
+        s.execute(
+            "cam.snapmaker_drill",
+            json!({"profile_id": A350T, "tool_ids": ["drill-0.8"]}),
+            None,
+        )
+    }
+
+    fn returned_file_count(out: &Value) -> usize {
+        out["result"]["files"]
+            .as_array()
+            .map(|files| files.len())
+            .unwrap_or(0)
+    }
+
     const A350T: &str = "snapmaker-2-a350t-200w-cnc";
 
     #[test]
@@ -395,17 +418,11 @@ mod tests {
     }
 
     #[test]
-    fn cam_snapmaker_drill_on_board_with_no_holes_says_no_holes() -> Result<(), Error> {
-        let mut s = Session::default();
-        s.project.board.width = 40.0;
-        s.project.board.height = 30.0;
-        s.project.board.thickness = 1.6;
+    fn cam_snapmaker_drill_refuses_board_with_no_holes_returns_error_with_reason()
+    -> Result<(), Error> {
+        let mut s = session_board_without_holes();
         let before = s.revision;
-        let refused = s.execute(
-            "cam.snapmaker_drill",
-            json!({"profile_id": A350T, "tool_ids": ["drill-0.8"]}),
-            None,
-        );
+        let refused = drill_empty_board(&mut s);
         let msg = refused
             .as_ref()
             .err()
@@ -414,6 +431,35 @@ mod tests {
         assert!(msg.contains("no holes to drill"), "{msg}");
         assert!(!msg.contains("never starts the spindle"), "{msg}");
         assert_eq!(s.revision, before);
+        Ok(())
+    }
+
+    #[test]
+    fn cam_snapmaker_drill_refuses_board_with_no_holes_returns_no_files() -> Result<(), Error> {
+        let mut s = session_board_without_holes();
+        let refused = drill_empty_board(&mut s);
+        let count = match &refused {
+            Ok(out) => returned_file_count(out),
+            Err(_) => 0,
+        };
+        assert_eq!(count, 0, "refusal must not include drill files");
+        Ok(())
+    }
+
+    #[test]
+    fn cam_snapmaker_drill_refuses_board_with_no_holes_fails_if_a_file_is_returned()
+    -> Result<(), Error> {
+        let mut s = session_board_without_holes();
+        let refused = drill_empty_board(&mut s);
+        if let Ok(out) = refused {
+            let count = returned_file_count(&out);
+            if count > 0 {
+                return Err(Error::Invalid(format!(
+                    "expected refusal, got {count} file(s)"
+                )));
+            }
+            return Err(Error::Invalid("expected refusal, got success".into()));
+        }
         Ok(())
     }
 

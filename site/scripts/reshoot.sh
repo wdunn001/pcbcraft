@@ -14,5 +14,5 @@ cd "$root"
 PCBCRAFT_SHOT_OUT=$out PCBCRAFT_SHOT_ONLY=${1:-} WGPU_BACKEND=vulkan SOURCE_DATE_EPOCH=1700000000 \
   cargo test --locked -p pcbcraft-ui-egui --features shots --lib render_the_shot_catalog -- --ignored --nocapture
 if [ -z "${1:-}" ]; then
-  node site/scripts/make-screens.mjs --captures "$out" --site-only
+  node site/scripts/make-screens.mjs --captures "$out"
 fi

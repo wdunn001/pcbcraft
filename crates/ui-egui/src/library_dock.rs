@@ -43,7 +43,7 @@ const MAX_TAGS: usize = 12;
 const PAGE: usize = 100;
 
 /// Kind toggles: the name kept in state, its label and tip catalog keys, and
-/// the listing categories it stands for.
+/// the categories it stands for. All but [`CARD_ONLY_CATEGORY`] are listing categories.
 const KINDS: [(&str, &str, &str, &[&str]); 4] = [
     (
         "passive",
@@ -81,9 +81,23 @@ const KINDS: [(&str, &str, &str, &[&str]); 4] = [
         "mechanical",
         "library.dock.kind.mechanical",
         "library.dock.kind.mechanical.tip",
-        &["mechanical", "module", "test_point"],
+        &["mechanical", "module", CARD_ONLY_CATEGORY],
     ),
 ];
+
+/// Keeps the test point cards under their kind toggle. `library.list` has no such category
+/// and refuses a filter that names it, so it is never sent.
+const CARD_ONLY_CATEGORY: &str = "test_point";
+
+/// The categories `library.list` is asked for when these kind toggles are on.
+fn listing_categories(kinds: &BTreeSet<String>) -> Vec<&'static str> {
+    KINDS
+        .iter()
+        .filter(|(k, ..)| kinds.contains(*k))
+        .flat_map(|(.., cats)| cats.iter().copied())
+        .filter(|cat| *cat != CARD_ONLY_CATEGORY)
+        .collect()
+}
 
 /// Height of one card row, thumbnail included.
 const ROW_HEIGHT: f32 = 96.0;
@@ -718,7 +732,7 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                 None,
             ),
             Entry::Part(Card::Online(p, _)) => {
-                let open = p.source == pcbcraft_library::open_library::SOURCE_NAME;
+                let open = sources::is_library_card(p);
                 // A distributor answer may carry no stock number, so its maker and part
                 // number tell its cards apart.
                 let source_ref = if open {
@@ -983,6 +997,32 @@ fn card_has_footprint(card: &Card) -> bool {
         Card::BuiltIn(..) | Card::Online(..) | Card::Record(_) => true,
         Card::Project(d) => !d.footprint.trim().is_empty(),
         Card::Installed(i) => !i.package.trim().is_empty(),
+    }
+}
+
+/// What an online symbol card says about its footprint: the name, or the pin count without one.
+///
+/// # Rules
+/// - A Celestial library symbol may name a footprint that is not in the library or lacks a pad,
+///   so only the footprint that was found counts there.
+pub(crate) fn footprint_words(
+    symbol: &SymbolDefinition,
+    found: Option<&FootprintDefinition>,
+    celestial: bool,
+) -> String {
+    let name = if celestial {
+        found.map_or("", |f| f.name.trim())
+    } else {
+        symbol.footprint.trim()
+    };
+    if !name.is_empty() {
+        return name.to_owned();
+    }
+    let pins = t!("library.dock.pins", count = symbol.pins.len());
+    if celestial {
+        format!("{pins} \u{b7} {}", t!("library.dock.no_footprint"))
+    } else {
+        pins
     }
 }
 
@@ -1641,12 +1681,7 @@ impl App {
             filter["text"] = json!(query);
         }
         if !self.dock.kinds.is_empty() {
-            let wanted: Vec<&str> = KINDS
-                .iter()
-                .filter(|(k, ..)| self.dock.kinds.contains(*k))
-                .flat_map(|(.., cats)| cats.iter().copied())
-                .collect();
-            filter["categories"] = json!(wanted);
+            filter["categories"] = json!(listing_categories(&self.dock.kinds));
         }
         let args = json!({"filter": filter, "limit": PAGE});
         let project = self.project.clone();
@@ -2256,16 +2291,16 @@ impl App {
                 }
             }
             Card::Online(p, credit) => {
-                let from_open = p.source == pcbcraft_library::open_library::SOURCE_NAME;
+                let from_open = sources::is_library_card(p);
                 if from_open
                     && !self.dock.online.contains_key(&p.sku)
                     && self.dock.online_request.is_none()
-                    && let Some(source) = self.part_sources.open()
+                    && let Some(source) = self.part_sources.library_of(p)
                 {
                     let sku = p.sku.clone();
                     let reply = spawn_read(ui.ctx(), {
                         let sku = sku.clone();
-                        move || library_online::peek_open(&source, &sku)
+                        move || library_online::peek_open(source.as_ref(), &sku)
                     });
                     self.dock.online_request = Some((sku, reply));
                 }
@@ -2284,7 +2319,11 @@ impl App {
                 let alone = p
                     .sku
                     .strip_prefix(pcbcraft_library::open_library::FOOTPRINT_SKU_PREFIX);
-                let mut meta = if from_open
+                let celestial = p.source == pcbcraft_library::celestial::SOURCE_NAME;
+                let mut meta = if celestial {
+                    let place = alone.unwrap_or(&p.sku);
+                    place.split('/').next().unwrap_or_default().to_owned()
+                } else if from_open
                     && !self.has_distributor_key()
                     && p.distributor.is_empty()
                     && p.price_breaks.is_empty()
@@ -2302,12 +2341,8 @@ impl App {
                         "{meta} \u{b7} {}",
                         t!("library.dock.pads", count = fp.pads.len())
                     );
-                } else if let Some((d, _)) = def {
-                    let extra = if d.footprint.trim().is_empty() {
-                        t!("library.dock.pins", count = d.pins.len())
-                    } else {
-                        d.footprint.trim().to_owned()
-                    };
+                } else if let Some((d, fp)) = def {
+                    let extra = footprint_words(d, fp.as_ref(), celestial);
                     meta = format!("{meta} \u{b7} {extra}");
                 }
                 let licence_name = credit.split(". ").next().unwrap_or_default();
@@ -2895,7 +2930,7 @@ impl App {
         }
         // Only an open library part has a drawing to read; a shop's answer is complete.
         if let Card::Online(p, _) = card
-            && p.source == pcbcraft_library::open_library::SOURCE_NAME
+            && sources::is_library_card(p)
             && !self.dock.online.contains_key(&p.sku)
         {
             let spot = Rect::from_center_size(
@@ -2970,7 +3005,7 @@ impl App {
         }
         let online_importable = matches!(
             card,
-            Card::Online(p, _) if p.source == pcbcraft_library::open_library::SOURCE_NAME
+            Card::Online(p, _) if sources::is_library_card(p)
         );
         if hovered && facts.outside && online_importable {
             let spot = Rect::from_min_size(
@@ -3084,8 +3119,7 @@ impl App {
             if facts.outside
                 && matches!(
                     card,
-                    Card::Online(p, _)
-                        if p.source == pcbcraft_library::open_library::SOURCE_NAME
+                    Card::Online(p, _) if sources::is_library_card(p)
                 )
             {
                 edit.push(
@@ -3865,11 +3899,11 @@ impl App {
             );
             return;
         }
-        if part.source != pcbcraft_library::open_library::SOURCE_NAME {
+        if !sources::is_library_card(part) {
             self.message = t!("library.dock.distributor_no_cad", source = part.source);
             return;
         }
-        let Some(source) = self.part_sources.open() else {
+        let Some(source) = self.part_sources.library_of(part) else {
             self.message = t!("library.dock.online_off");
             return;
         };
@@ -3884,7 +3918,7 @@ impl App {
         }
         let fetch_3d = self.preferences.fetch_open_library_3d;
         let reply = spawn_read(ctx, move || {
-            library_online::import_open(&source, &sku, fetch_3d)
+            library_online::import_open(source.as_ref(), &sku, fetch_3d)
         });
         self.dock.pending = Some(Pending {
             intent: Intent::OnlineImport,
@@ -4084,18 +4118,18 @@ impl App {
         at: Point,
         sheet: Option<Id>,
     ) {
-        if part.source != pcbcraft_library::open_library::SOURCE_NAME {
+        if !sources::is_library_card(part) {
             self.distributor_place_open(ctx, part.clone(), target, at, sheet);
             return;
         }
-        let Some(source) = self.part_sources.open() else {
+        let Some(source) = self.part_sources.library_of(part) else {
             self.message = t!("library.dock.online_off");
             return;
         };
         let sku = part.sku.clone();
         let fetch_3d = self.preferences.fetch_open_library_3d;
         let reply = spawn_read(ctx, move || {
-            library_online::import_open(&source, &sku, fetch_3d)
+            library_online::import_open(source.as_ref(), &sku, fetch_3d)
         });
         self.dock.pending = Some(Pending {
             intent: Intent::Online {
@@ -4368,6 +4402,34 @@ pub(crate) fn footprint_image(
         fill(&mut pixels, &pad.drill_outline_points(), hole);
     }
     egui::ColorImage::new([n, n], pixels)
+}
+
+#[cfg(test)]
+mod kind_category_tests {
+    use super::{KINDS, listing_categories};
+    use pcbcraft_library::listing::PartFilter;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn the_listing_accepts_the_categories_of_every_kind_chip_together() -> Result<(), String> {
+        let all: BTreeSet<String> = KINDS.iter().map(|(name, ..)| (*name).to_owned()).collect();
+        let filter: PartFilter =
+            serde_json::from_value(json!({"categories": listing_categories(&all)}))
+                .map_err(|e| e.to_string())?;
+        filter.validate()
+    }
+
+    #[test]
+    fn the_test_point_cards_stay_visible_when_the_mechanical_kind_chip_is_on() {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        app.dock.kinds.insert("mechanical".to_owned());
+        assert!(
+            !app.dock_test_point_wanted("").is_empty(),
+            "the mechanical kind chip must still list the test point generators"
+        );
+    }
 }
 
 #[cfg(test)]

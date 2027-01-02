@@ -10035,6 +10035,30 @@ mod drill_tests {
     }
 
     #[test]
+    fn repeated_pad_numbers_are_accepted_by_validate_footprint_support() -> Result<(), String> {
+        let definition = pcbcraft_library::FootprintDefinition {
+            name: "SplitGnd".into(),
+            description: String::new(),
+            keywords: String::new(),
+            pads: vec![
+                thru_pin("1", -2.54),
+                thru_pin("1", 2.54),
+                thru_pin("2", 5.08),
+            ],
+            graphics: vec![],
+            model: None,
+            rules: None,
+            box_body: None,
+            source: None,
+            raw_source: String::new(),
+            unsupported: vec![],
+            retained: vec![],
+        };
+        validate_footprint_support(&definition)?;
+        Ok(())
+    }
+
+    #[test]
     fn project_validate_rejects_root_sheet_name_that_matches_another_page() -> Result<(), String> {
         let mut p = Project {
             root_sheet_name: Some("Main".into()),

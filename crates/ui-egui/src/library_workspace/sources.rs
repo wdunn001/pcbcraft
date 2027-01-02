@@ -12,7 +12,8 @@
 //!
 //! Local rules: a switch writes the same names the library list already reads
 //! (`Preferences::library_sources_off`): `built_in`, `project`, `installed`, `online`,
-//! `folder:<path>` for one linked folder and `distributor:<name>` for one distributor. A name in that list is off. The list is saved with the
+//! `folder:<path>` for one linked folder and `distributor:<name>` for one distributor. A name in that list is off.
+//! The Celestial library starts off, so the list holds `on:celestial` once it is on. The list is saved with the
 //! other preferences. Adding and removing a folder go through the existing `library.add_folder`
 //! and `library.remove_folder` reads, run on a worker, exactly as the Vendors page does.
 //!
@@ -54,6 +55,12 @@ pub(crate) fn sources_section_text(browser: bool) -> String {
 pub(crate) const FOLDER_PREFIX: &str = "folder:";
 /// The prefix of the name a switched off distributor keeps in `library_sources_off`.
 pub(crate) const DISTRIBUTOR_PREFIX: &str = "distributor:";
+
+/// Row key of the Celestial library.
+pub(crate) const CELESTIAL_KEY: &str = "celestial";
+/// The prefix a source that starts off keeps in `library_sources_off` once it is switched on.
+/// The app ships with it off, so what has to be remembered is that the person wants it.
+pub(crate) const OPTED_IN_PREFIX: &str = "on:";
 
 /// Where the shared sources table is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +110,7 @@ pub(crate) enum Section {
 /// One row of the sources table.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SourceRow {
-    /// Stable key: `project`, `built_in`, `installed`, `online`, `folder:<path>` or
+    /// Stable key: `project`, `built_in`, `installed`, `online`, `celestial`, `folder:<path>` or
     /// `distributor:<name>`.
     pub(crate) key: String,
     /// What the person calls it.
@@ -152,6 +159,11 @@ impl App {
             .any(|folder| std::path::Path::new(path).starts_with(folder))
     }
 
+    /// Whether the person has switched the Celestial library on.
+    pub(crate) fn celestial_on(&self) -> bool {
+        self.library_source_is_off(&format!("{OPTED_IN_PREFIX}{CELESTIAL_KEY}"))
+    }
+
     /// Switch a source on or off and save the choice with the other preferences.
     ///
     /// # Rules
@@ -163,6 +175,14 @@ impl App {
             "project" => self.dock.hide_project = !on,
             "installed" => self.dock.hide_installed = !on,
             "online" => self.dock.hide_online = !on,
+            CELESTIAL_KEY => {
+                let name = format!("{OPTED_IN_PREFIX}{CELESTIAL_KEY}");
+                let list = &mut self.preferences.library_sources_off;
+                list.retain(|n| *n != name);
+                if on {
+                    list.push(name);
+                }
+            }
             name => {
                 let list = &mut self.preferences.library_sources_off;
                 list.retain(|n| n != name);
@@ -229,7 +249,7 @@ impl App {
     ///
     /// # Rules
     /// - The row order is This project, Built in parts, Installed libraries, linked folders,
-    ///   Open library, distributors.
+    ///   Open library, Celestial library, distributors.
     /// - A distributor row exists only while its key is stored.
     /// - A folder row exists only when the folder listing names it; the browser build lists none.
     pub(crate) fn library_source_rows(&self) -> Vec<SourceRow> {
@@ -365,6 +385,20 @@ impl App {
             symbols: 0,
             footprints: 0,
             tip: t!("libws.sources.row.online.tip"),
+        });
+        let celestial_on = self.celestial_on();
+        rows.push(SourceRow {
+            key: CELESTIAL_KEY.into(),
+            name: pcbcraft_library::celestial::SOURCE_NAME.into(),
+            kind: t!("libws.sources.row.online.kind"),
+            location: t!("libws.sources.row.online.location"),
+            contents: t!("libws.sources.row.celestial.contents"),
+            state: state_for(celestial_on, t!("libws.sources.state.ready")),
+            on: celestial_on,
+            folder: None,
+            symbols: 0,
+            footprints: 0,
+            tip: t!("libws.sources.row.celestial.tip"),
         });
         for (name, host) in self.configured_distributors() {
             let key = format!("{DISTRIBUTOR_PREFIX}{name}");
@@ -915,7 +949,11 @@ impl App {
                 value(ui, t!("libws.sources.props.name"), row.name.clone());
                 value(ui, t!("libws.sources.props.location"), row.location.clone());
                 value(ui, t!("libws.sources.props.state"), row.state.clone());
-                if row.key != "online" && !row.key.starts_with(DISTRIBUTOR_PREFIX) {
+                // An online source is searched, not counted, so it has no numbers to show.
+                let counted = row.key != "online"
+                    && row.key != CELESTIAL_KEY
+                    && !row.key.starts_with(DISTRIBUTOR_PREFIX);
+                if counted {
                     value(
                         ui,
                         t!("libws.sources.props.symbols"),

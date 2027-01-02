@@ -26,6 +26,7 @@ mod bottom_sheet;
 mod browser_limits;
 mod builds;
 mod capture_sheet;
+mod celestial;
 mod checks;
 mod ci_budget;
 mod cited_parts;
