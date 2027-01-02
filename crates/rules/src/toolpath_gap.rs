@@ -220,6 +220,17 @@ pub fn toolpath_gap_findings(
     tool_diameter_mm: f64,
     clearance_mm: f64,
 ) -> Vec<Finding> {
+    gap_findings_and_compared_pairs(segments, tool_diameter_mm, clearance_mm).0
+}
+
+/// The findings of [`toolpath_gap_findings`] and how many segment pairs it measured.
+///
+/// The count lets a test notice a return to comparing every pair without reading a clock.
+fn gap_findings_and_compared_pairs(
+    segments: &[ToolpathSegmentRef],
+    tool_diameter_mm: f64,
+    clearance_mm: f64,
+) -> (Vec<Finding>, usize) {
     let minimum = tool_diameter_mm + clearance_mm;
     let margin = if minimum.is_finite() {
         minimum.max(0.0)
@@ -228,6 +239,7 @@ pub fn toolpath_gap_findings(
     };
     let grid = SegmentGrid::new(segments, margin);
     let mut result = vec![];
+    let mut compared = 0;
 
     for (i, a) in segments.iter().enumerate() {
         for &j in &grid.near[i] {
@@ -238,6 +250,7 @@ pub fn toolpath_gap_findings(
             if a.path_id == b.path_id {
                 continue;
             }
+            compared += 1;
             let dist = segment_distance(
                 pcbcraft_geom::Point::new(a.from[0], a.from[1]),
                 pcbcraft_geom::Point::new(a.to[0], a.to[1]),
@@ -262,18 +275,20 @@ pub fn toolpath_gap_findings(
                     },
                 });
                 if result.len() >= 50 {
-                    return result;
+                    return (result, compared);
                 }
             }
         }
     }
 
-    result
+    (result, compared)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type TimingBoardKnownGap = ([f64; 2], [f64; 2], u32, [f64; 2], [f64; 2], u32, [f64; 2]);
 
     fn seg(from: [f64; 2], to: [f64; 2], id: u32) -> ToolpathSegmentRef {
         ToolpathSegmentRef {
@@ -436,6 +451,92 @@ mod tests {
         segments
     }
 
+    /// Dense ring count for the timing board; deliberate gaps sit in this layout.
+    const TIMING_BOARD_DENSE_SEGMENTS: usize = 6000;
+
+    /// Extra segments beside the dense layout so pairwise work grows without new gaps.
+    ///
+    /// The whole board then has 100,006 segments, which is about 5 billion pairs.
+    const TIMING_BOARD_FILLER_SEGMENTS: usize = 94_000;
+
+    /// Wall clock budget of the indexed check; an overrun is noted, never asserted.
+    ///
+    /// A full scan would have to measure a pair every 0.6 ns to fit, which is about three
+    /// clock cycles at 5 GHz. One `segment_distance` call between separate segments does four
+    /// divisions and four point distances, so it cannot.
+    const TIMING_BOARD_WALL_CLOCK: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// Deliberate sub-minimum gaps used by the dense-board timing test.
+    ///
+    /// Each entry is two segments on different `path_id`s and the finding centre
+    /// the check should report (same formula as `toolpath_gap_findings`).
+    const TIMING_BOARD_KNOWN_GAPS: [TimingBoardKnownGap; 3] = [
+        (
+            [10.0, 5.0],
+            [40.0, 5.0],
+            200,
+            [10.0, 5.35],
+            [40.0, 5.35],
+            201,
+            [25.0, 5.175],
+        ),
+        (
+            [120.0, 20.0],
+            [150.0, 20.0],
+            202,
+            [120.0, 20.35],
+            [150.0, 20.35],
+            203,
+            [135.0, 20.175],
+        ),
+        (
+            [60.0, 41.0],
+            [110.0, 41.0],
+            204,
+            [60.0, 41.35],
+            [110.0, 41.35],
+            205,
+            [85.0, 41.175],
+        ),
+    ];
+
+    /// Segments above the dense ring so brute-force pair work grows without new gaps.
+    ///
+    /// They sit at least 2 mm apart, and the 300 columns keep the board inside the grid's
+    /// size limit. Past that limit distant rows would share cells and slow the indexed check.
+    fn timing_board_filler_segments(first_path_id: u32, count: usize) -> Vec<ToolpathSegmentRef> {
+        let mut segments = Vec::with_capacity(count);
+        for index in 0..count {
+            let x = (index % 300) as f64 * 4.0;
+            let y = 400.0 + (index / 300) as f64 * 4.0;
+            segments.push(seg([x, y], [x + 2.0, y], first_path_id + index as u32));
+        }
+        segments
+    }
+
+    fn timing_board_segments() -> Vec<ToolpathSegmentRef> {
+        let mut segments = dense_isolation_ring_segments(TIMING_BOARD_DENSE_SEGMENTS);
+        segments.extend(timing_board_filler_segments(
+            300,
+            TIMING_BOARD_FILLER_SEGMENTS,
+        ));
+        for &(from_a, to_a, id_a, from_b, to_b, id_b, _) in &TIMING_BOARD_KNOWN_GAPS {
+            segments.push(seg(from_a, to_a, id_a));
+            segments.push(seg(from_b, to_b, id_b));
+        }
+        segments
+    }
+
+    fn finding_covers_gap(findings: &[Finding], centre: [f64; 2]) -> bool {
+        const TOL_MM: f64 = 0.02;
+        findings.iter().any(|finding| {
+            finding.code == "toolpath_gap"
+                && finding.markers.place_mm.is_some_and(|place| {
+                    (place[0] - centre[0]).abs() < TOL_MM && (place[1] - centre[1]).abs() < TOL_MM
+                })
+        })
+    }
+
     #[test]
     fn spatial_index_on_a_dense_board_does_not_compare_every_pair() {
         let segments = dense_isolation_ring_segments(5000);
@@ -451,17 +552,46 @@ mod tests {
     #[test]
     fn toolpath_gap_findings_on_a_dense_large_board_finishes_within_its_budget()
     -> Result<(), String> {
-        const SEGMENTS: usize = 6000;
-        const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
-        let segments = dense_isolation_ring_segments(SEGMENTS);
+        let segments = timing_board_segments();
         assert!(segments.len() > 4000);
         #[expect(
             clippy::disallowed_methods,
             reason = "host-only timing guard for issue 2254"
         )]
         let started = std::time::Instant::now();
-        let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
-        pcbcraft_clock::time_limit("the dense board gap findings", started.elapsed(), LIMIT);
+        let (findings, compared) = gap_findings_and_compared_pairs(&segments, 0.5, 0.1);
+        pcbcraft_clock::time_limit(
+            "the dense board gap findings",
+            started.elapsed(),
+            TIMING_BOARD_WALL_CLOCK,
+        );
+        let every_pair = segments.len() * (segments.len() - 1) / 2;
+        assert!(
+            compared * 20 < every_pair,
+            "the check measured {compared} of {every_pair} pairs, so it no longer skips distant ones"
+        );
+        assert!(
+            findings.len() >= TIMING_BOARD_KNOWN_GAPS.len(),
+            "expected at least one finding per known gap, got {:?}",
+            findings
+        );
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding.code == "toolpath_gap"
+                    && !finding.message.contains("Too many")),
+            "findings must be real gaps, not refusal rows: {:?}",
+            findings
+        );
+        for &(_, _, _, _, _, _, centre) in &TIMING_BOARD_KNOWN_GAPS {
+            assert!(
+                finding_covers_gap(&findings, centre),
+                "missing documented gap near {:.2}, {:.2} mm in {:?}",
+                centre[0],
+                centre[1],
+                findings
+            );
+        }
         assert!(
             findings.len() < 50,
             "the bench board should stay under the fifty-finding cap, got {}",
