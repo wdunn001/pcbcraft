@@ -2090,13 +2090,13 @@ mod mark_tests {
         Ok(())
     }
 
-    fn hairpin_ring_with_tip_at(tip_x: f64) -> Vec<Point> {
+    fn hairpin_ring_with_tip_at(tip_x: f64, return_y: f64) -> Vec<Point> {
         use pcbcraft_geom::Point;
         vec![
             Point::new(0.0, 0.0),
             Point::new(10.0, 0.0),
             Point::new(tip_x, 0.0),
-            Point::new(10.0, 0.0),
+            Point::new(10.0, return_y),
             Point::new(10.0, 10.0),
             Point::new(0.0, 10.0),
         ]
@@ -2104,7 +2104,7 @@ mod mark_tests {
 
     #[test]
     fn full_reversal_vertex_offset_is_twice_distance() -> Result<(), String> {
-        let ring = hairpin_ring_with_tip_at(20.0);
+        let ring = hairpin_ring_with_tip_at(20.0, 0.0);
         let distance = 1.0;
         let tip = 2usize;
         let off = offset_vertices_outward(&ring, distance);
@@ -2144,12 +2144,22 @@ mod mark_tests {
     fn exact_reversal_matches_near_reversal_offset_length() -> Result<(), String> {
         let distance = 1.0;
         let tip = 2usize;
-        let exact = hairpin_ring_with_tip_at(20.0);
-        let near = hairpin_ring_with_tip_at(20.0 - 1e-4);
+        let want = distance * EDGE_BAND_MITER_MAX_SCALE;
+        let exact = hairpin_ring_with_tip_at(20.0, 0.0);
+        // Return leg slightly off the outgoing axis so the tip is not another exact reversal.
+        let near = hairpin_ring_with_tip_at(20.0, 1e-4);
         let off_exact = offset_vertices_outward(&exact, distance);
         let off_near = offset_vertices_outward(&near, distance);
         let len_exact = offset_length_at(&exact, &off_exact, tip);
         let len_near = offset_length_at(&near, &off_near, tip);
+        assert!(
+            (len_exact - want).abs() < 1e-6,
+            "exact reversal offset {len_exact} should be {want}"
+        );
+        assert!(
+            (len_near - want).abs() < 1e-6,
+            "near reversal offset {len_near} should be {want}"
+        );
         assert!(
             (len_exact - len_near).abs() < 0.02,
             "exact reversal offset {len_exact} should nearly match near reversal {len_near}"
