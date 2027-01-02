@@ -269,8 +269,14 @@ fn import_message_shows_new_name_when_reader_notes_and_rename() -> Result<(), St
         .position
         .x = 999.0;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    shared
+        .lock()
+        .map_err(|_| "session lock".to_string())?
+        .project
+        .library
+        .footprints
+        .push(decoy);
     let mut app = App::create(shared, Preferences::default(), None, None);
-    app.project.library.footprints.push(decoy);
     app.refresh();
     app.change_tab(Tab::Library);
     let ctx = egui::Context::default();
