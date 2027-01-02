@@ -386,6 +386,22 @@ fn net_pair_rule_lines(project: &Project, params: &Value, set: bool) -> Vec<Stri
     }
 }
 
+/// One keepout summary for `rules.area_add`, matching [`pcbcraft_doc::RuleArea::active_keepout`].
+fn area_add_keepout_line(params: &Value) -> Option<String> {
+    if let Some(forbid) = params.get("forbid").and_then(Value::as_str) {
+        let kind = if forbid == "all_copper" {
+            "all copper"
+        } else {
+            forbid
+        };
+        return Some(format!("keepout: not set -> {kind}"));
+    }
+    if params.get("keepout").and_then(Value::as_bool) == Some(true) {
+        return Some("keepout: not set -> all copper".into());
+    }
+    None
+}
+
 fn rule_area_add_lines(params: &Value) -> Vec<String> {
     let name = params
         .get("name")
@@ -399,11 +415,8 @@ fn rule_area_add_lines(params: &Value) -> Vec<String> {
         None => format!("rule area: none -> {name}"),
     };
     let mut out = vec![head];
-    if params.get("keepout").and_then(Value::as_bool) == Some(true) {
-        out.push("keepout: not set -> yes".into());
-    }
-    if let Some(forbid) = params.get("forbid").and_then(Value::as_str) {
-        out.push(format!("forbid: not set -> {forbid}"));
+    if let Some(line) = area_add_keepout_line(params) {
+        out.push(line);
     }
     if let Some(height) = params.get("max_height").and_then(Value::as_f64) {
         out.push(format!("max height: not set -> {}", fmt_mm(height)));
@@ -1273,21 +1286,104 @@ mod tests {
             }),
         );
         assert!(
-            lines
-                .iter()
-                .any(|l| l.contains("keepout") && l.contains("yes")),
+            lines.iter().any(|l| l == "keepout: not set -> tracks"),
             "{lines:?}"
         );
-        assert!(
-            lines
-                .iter()
-                .any(|l| l.contains("forbid") && l.contains("tracks")),
-            "{lines:?}"
-        );
+        assert!(!lines.iter().any(|l| l.contains("forbid")), "{lines:?}");
         assert!(
             lines
                 .iter()
                 .any(|l| l.contains("max height") && l.contains("3.5")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn area_add_preview_with_keepout_and_forbid_tracks_names_tracks_only() {
+        let project = Project::default();
+        let lines = preview_lines(
+            &project,
+            "rules.area_add",
+            &json!({
+                "name": "RF",
+                "clearance": 0.2,
+                "x": 0.0,
+                "y": 0.0,
+                "width": 1.0,
+                "height": 1.0,
+                "keepout": true,
+                "forbid": "tracks",
+            }),
+        );
+        assert!(
+            lines.iter().any(|l| l == "keepout: not set -> tracks"),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("forbid")), "{lines:?}");
+    }
+
+    #[test]
+    fn area_add_preview_forbid_only_shows_keepout_kind() {
+        let project = Project::default();
+        let lines = preview_lines(
+            &project,
+            "rules.area_add",
+            &json!({
+                "name": "Via fence",
+                "clearance": 0.1,
+                "x": 0.0,
+                "y": 0.0,
+                "width": 2.0,
+                "height": 2.0,
+                "forbid": "vias",
+            }),
+        );
+        assert!(
+            lines.iter().any(|l| l == "keepout: not set -> vias"),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("forbid")), "{lines:?}");
+    }
+
+    #[test]
+    fn area_add_preview_keepout_only_shows_all_copper() {
+        let project = Project::default();
+        let lines = preview_lines(
+            &project,
+            "rules.area_add",
+            &json!({
+                "name": "Shield",
+                "clearance": 0.3,
+                "x": 0.0,
+                "y": 0.0,
+                "width": 4.0,
+                "height": 4.0,
+                "keepout": true,
+            }),
+        );
+        assert!(
+            lines.iter().any(|l| l == "keepout: not set -> all copper"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn area_add_preview_without_keepout_or_forbid_omits_keepout_line() {
+        let project = Project::default();
+        let lines = preview_lines(
+            &project,
+            "rules.area_add",
+            &json!({
+                "name": "Height only",
+                "clearance": 0.2,
+                "x": 0.0,
+                "y": 0.0,
+                "width": 1.0,
+                "height": 1.0,
+            }),
+        );
+        assert!(
+            !lines.iter().any(|l| l.starts_with("keepout:")),
             "{lines:?}"
         );
     }
@@ -1338,12 +1434,10 @@ mod tests {
             "{lines:?}"
         );
         assert!(
-            lines
-                .iter()
-                .any(|l| l.contains("forbid") && l.contains("all_copper")),
+            lines.iter().any(|l| l == "keepout: not set -> all copper"),
             "{lines:?}"
         );
-        assert!(!lines.iter().any(|l| l.contains("keepout:")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("forbid")), "{lines:?}");
         let lines = preview_lines(
             &project,
             "rules.area_add",
