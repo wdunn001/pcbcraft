@@ -68,7 +68,7 @@ fn app_with_distributors(
 ) -> Result<App, String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app =
-        App::create(shared, Preferences::default(), None, None).with_distributors(http, store);
+        create_app(shared, Preferences::default(), None, None).with_distributors(http, store);
     app.refresh();
     Ok(app)
 }

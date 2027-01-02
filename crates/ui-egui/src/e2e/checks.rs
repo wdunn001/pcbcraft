@@ -15,7 +15,7 @@ use super::support::*;
 #[test]
 fn a_newcomer_sees_findings_as_rows_in_the_bottom_sheet() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -62,7 +62,7 @@ fn a_newcomer_sees_findings_as_rows_in_the_bottom_sheet() -> Result<(), String> 
 #[test]
 fn a_newcomer_quiets_a_check_that_nags() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -105,7 +105,7 @@ fn a_newcomer_quiets_a_check_that_nags() -> Result<(), String> {
 #[test]
 fn a_newcomer_silences_a_check_around_a_spot() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let total = |app: &App| -> usize {
@@ -170,7 +170,7 @@ fn a_newcomer_silences_a_check_around_a_spot() -> Result<(), String> {
 #[test]
 fn a_newcomer_hides_a_finding_they_have_checked() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tool_call(
@@ -254,7 +254,7 @@ fn a_newcomer_hides_a_finding_they_have_checked() -> Result<(), String> {
 #[test]
 fn a_newcomer_writes_their_own_check() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -326,7 +326,7 @@ fn a_newcomer_writes_their_own_check() -> Result<(), String> {
 #[test]
 fn a_newcomer_jumps_from_a_finding_to_the_copper_it_names() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -353,7 +353,7 @@ fn a_newcomer_jumps_from_a_finding_to_the_copper_it_names() -> Result<(), String
 #[test]
 fn a_newcomer_reads_the_showcase_findings() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -514,7 +514,7 @@ fn a_newcomer_changes_the_decoupling_limit_and_sees_the_findings_change() -> Res
         )?)?;
         exec(&mut s, "netclass.assign", json!({"net":vcc,"class":class}))?;
     }
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     assert_eq!(
         decoupling_distance_findings(&app),
@@ -959,7 +959,7 @@ fn a_newcomer_clears_a_decoupling_limit_refusal_with_use_default() -> Result<(),
 #[test]
 fn a_newcomer_sees_a_decoupling_finding_when_the_capacitor_is_removed() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     assert!(app.tool_call("sample_design", json!({})), "{}", app.message);
     {
@@ -1068,7 +1068,7 @@ fn a_newcomer_sees_a_decoupling_finding_when_the_capacitor_is_removed() -> Resul
 #[test]
 fn a_newcomer_sees_a_pin_conflict_in_the_findings_list() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     {
@@ -1161,7 +1161,7 @@ fn a_newcomer_sees_a_pin_conflict_in_the_findings_list() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_an_uncovered_net_in_the_findings_list() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     {
         let mut s = shared.lock().map_err(|e| e.to_string())?;
@@ -1268,7 +1268,7 @@ fn a_newcomer_sees_an_uncovered_net_in_the_findings_list() -> Result<(), String>
 #[test]
 fn a_newcomer_opens_about_these_checks_and_reads_what_is_not_covered() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -1319,7 +1319,7 @@ fn a_newcomer_opens_about_these_checks_and_reads_what_is_not_covered() -> Result
 #[test]
 fn a_newcomer_narrows_the_findings_to_warnings_and_back() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();

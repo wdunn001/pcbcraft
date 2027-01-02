@@ -5,7 +5,7 @@ use super::support::*;
 /// Every pad sits exactly where the spec says.
 fn board(specs: &[(usize, f64, f64, f64)]) -> Result<App, String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.run("board.resize", json!({"width":40.0,"height":30.0}));
     let mut nets = vec![];

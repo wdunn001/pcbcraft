@@ -21,7 +21,7 @@ fn library_tab_ctx() -> egui::Context {
 
 fn library_aside_sample(width: f32, main_tab: Tab) -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     if main_tab != app.tab {
@@ -1226,7 +1226,7 @@ fn paints_geometry_in_thumb(
 #[test]
 fn a_newcomer_sees_how_often_a_part_is_already_on_the_design() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.tool_call("sample_design", json!({}));
@@ -1288,7 +1288,7 @@ fn a_newcomer_sees_how_often_a_part_is_already_on_the_design() -> Result<(), Str
 #[test]
 fn a_newcomer_narrows_project_parts_with_a_keyword_chip() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.tool_call("sample_design", json!({}));
@@ -1345,7 +1345,7 @@ fn a_newcomer_sees_geometry_in_a_project_part_thumbnail() -> Result<(), String> 
         FootprintDefinition, FootprintPad, Graphic, SymbolDefinition, SymbolPin, UnitGraphic,
     };
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.tool_call("sample_design", json!({}));

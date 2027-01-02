@@ -215,7 +215,7 @@ fn a_newcomer_adds_a_power_rail() -> Result<(), String> {
 #[test]
 fn a_newcomer_is_told_when_nets_of_one_name_were_merged_on_open() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let mut twins = app.project.clone();
     for (i, id) in [901, 902].into_iter().enumerate() {

@@ -14,7 +14,7 @@ use super::support::*;
 #[test]
 fn a_newcomer_puts_a_pin_on_a_connection_and_takes_it_back_off() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call(
         "component.add",
@@ -80,7 +80,7 @@ fn a_newcomer_puts_a_pin_on_a_connection_and_takes_it_back_off() -> Result<(), S
 #[test]
 fn a_newcomer_clears_the_wiring_on_one_connection_then_the_whole_board() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tool_call(
@@ -142,7 +142,7 @@ fn a_newcomer_clears_the_wiring_on_one_connection_then_the_whole_board() -> Resu
 #[test]
 fn a_newcomer_thickens_a_wire_with_one_click() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tool_call(
@@ -194,7 +194,7 @@ fn a_newcomer_thickens_a_wire_with_one_click() -> Result<(), String> {
 #[test]
 fn a_newcomer_hardens_the_junctions_for_the_etcher() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.run(
@@ -252,7 +252,7 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
         "mil-grade widths need a third decimal in millimetres"
     );
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tool_call(
@@ -364,7 +364,7 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
 #[test]
 fn a_newcomer_declares_a_pair_of_connections() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -422,7 +422,7 @@ fn a_newcomer_declares_a_pair_of_connections() -> Result<(), String> {
 #[test]
 fn a_newcomer_keeps_two_connections_apart() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     assert!(
@@ -468,7 +468,7 @@ fn a_newcomer_keeps_two_connections_apart() -> Result<(), String> {
 #[test]
 fn a_newcomer_thickens_a_whole_connection_at_once() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tool_call(
@@ -543,7 +543,7 @@ fn a_newcomer_thickens_a_whole_connection_at_once() -> Result<(), String> {
 #[test]
 fn a_newcomer_cuts_a_wire_in_half() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tool_call(
@@ -594,7 +594,7 @@ fn a_newcomer_cuts_a_wire_in_half() -> Result<(), String> {
 #[test]
 fn a_newcomer_renumbers_a_messy_pile_of_parts_in_one_step() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.run(
@@ -640,7 +640,7 @@ fn a_newcomer_renumbers_a_messy_pile_of_parts_in_one_step() -> Result<(), String
 #[test]
 fn a_newcomer_marks_an_unused_pin_so_no_one_asks_again() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.run(
@@ -703,7 +703,7 @@ fn a_newcomer_marks_an_unused_pin_so_no_one_asks_again() -> Result<(), String> {
 #[test]
 fn a_newcomer_spotlights_a_net_and_sees_its_name_in_the_spotlight_line() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -738,7 +738,7 @@ fn a_newcomer_spotlights_a_net_in_pseudo_rtl_and_the_latin_name_stays_in_order()
     use pcbcraft_text::FIXTURE_RTL_TAG;
 
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     app.set_language(&ctx, FIXTURE_RTL_TAG);
@@ -792,7 +792,7 @@ fn a_newcomer_spotlights_a_net_in_pseudo_rtl_and_the_latin_name_stays_in_order()
 fn a_newcomer_sets_a_net_private_and_a_same_named_net_on_another_page_stays_apart()
 -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("schematic.new_sheet", json!({"name": "Page 1"}));
     let page1 = app
@@ -945,7 +945,7 @@ fn a_newcomer_sets_a_net_private_and_a_same_named_net_on_another_page_stays_apar
 #[test]
 fn a_newcomer_sets_a_net_public_again_and_it_joins_by_name() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("schematic.new_sheet", json!({"name": "Page 1"}));
     let page1 = app

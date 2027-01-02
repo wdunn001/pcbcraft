@@ -95,7 +95,7 @@ fn with_calls_in(
     config: &pcbcraft_engine::user_config::UserConfig,
 ) -> App {
     let shared = super::support::session_with(config);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.preferences.aside_lower_tab = 1;
     let model = FakeModel::new(
@@ -274,7 +274,7 @@ fn settings_app(
     keys: std::sync::Arc<FakeKeychain>,
 ) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None).with_host(Host {
+    let mut app = create_app(shared, Preferences::default(), None, None).with_host(Host {
         http: Some(fake_http(calls)),
         transport: None,
         keys: Some(keys),
@@ -399,7 +399,7 @@ fn with_the_assistant_switched_off_nothing_is_probed() -> Result<(), String> {
 fn a_newcomer_selects_a_part_and_the_assistant_already_knows_which_one() -> Result<(), String> {
     let session = pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(session);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.preferences.aside_lower_tab = 1;
     let script = pcbcraft_assistant::ScriptBackend::default();
@@ -462,7 +462,7 @@ fn a_newcomer_closes_the_app_and_finds_the_conversation_where_she_left_it() -> R
     drop(app);
 
     let shared = super::support::session_with(&config);
-    let mut reopened = App::create(shared, Preferences::default(), None, None)
+    let mut reopened = create_app(shared, Preferences::default(), None, None)
         .with_project_path(Some(path.clone()));
     reopened.refresh();
     reopened.preferences.aside_lower_tab = 1;
@@ -520,7 +520,7 @@ fn local_connection() -> pcbcraft_assistant::Connection {
 
 fn app_with_http(http: &pcbcraft_assistant::CountingHttp, connected: bool) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None).with_host(Host {
+    let mut app = create_app(shared, Preferences::default(), None, None).with_host(Host {
         http: Some(http.http()),
         transport: None,
         keys: None,
@@ -627,7 +627,7 @@ fn a_newcomer_loses_the_endpoint_and_gets_a_plain_reason_and_a_retry_button() ->
 #[test]
 fn a_newcomer_presses_stop_and_the_assistant_stops_within_a_frame() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.preferences.aside_lower_tab = 1;
     let script = pcbcraft_assistant::ScriptBackend::default();
@@ -666,8 +666,7 @@ fn a_newcomer_presses_stop_and_the_assistant_stops_within_a_frame() -> Result<()
 #[test]
 fn a_newcomer_in_a_shell_with_no_way_to_send_is_told_so_in_plain_words() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app =
-        App::create(shared, Preferences::default(), None, None).with_host(Host::default());
+    let mut app = create_app(shared, Preferences::default(), None, None).with_host(Host::default());
     app.refresh();
     app.preferences.aside_lower_tab = 1;
     let ctx = egui::Context::default();

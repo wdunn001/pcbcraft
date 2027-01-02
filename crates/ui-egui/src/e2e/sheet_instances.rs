@@ -12,7 +12,7 @@ fn fresh() -> Result<(egui::Context, App), String> {
         setup_wizard_seen: true,
         ..Preferences::default()
     };
-    let mut app = App::create(shared, preferences, None, None);
+    let mut app = create_app(shared, preferences, None, None);
     app.refresh();
     app.home_open = false;
     let ctx = egui::Context::default();

@@ -2115,7 +2115,7 @@ mod tests {
 
     fn sample_app() -> App {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.refresh();

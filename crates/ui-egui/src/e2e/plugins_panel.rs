@@ -109,7 +109,7 @@ fn wired_project() -> Project {
 #[test]
 fn a_newcomer_approves_a_plugin_before_exporting_its_template() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     shared
         .lock()
         .map_err(|_| "the session is busy".to_string())?
@@ -252,7 +252,7 @@ fn a_newcomer_reads_the_enabled_single_template_export_tooltip() -> Result<(), S
 #[test]
 fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     shared
         .lock()
         .map_err(|_| "the session is busy".to_string())?

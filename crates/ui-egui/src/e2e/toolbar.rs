@@ -7,7 +7,7 @@ use crate::authoring;
 
 fn layout_page() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -278,7 +278,7 @@ fn a_newcomer_sees_the_width_field_only_when_routing() -> Result<(), String> {
 #[test]
 fn schematic_tool_strip_only_on_schematic_tab() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();

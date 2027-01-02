@@ -2,8 +2,8 @@
 
 use super::super::{App, Preferences};
 use super::support::{
-    TallScope, frame, painted_text_at, paints_text, tap_at, tap_named_holding, type_into,
-    waits_until,
+    TallScope, create_app, frame, painted_text_at, paints_text, tap_at, tap_named_holding,
+    type_into, waits_until,
 };
 use crate::cloud::{
     Account, CloudBackend, Event, Fault, Job, Post, READ_ONLY_SAVE_REFUSAL_MARK, has_target,
@@ -322,7 +322,7 @@ fn app_with_cloud() -> Result<(App, egui::Context, ShareLog, CloudLog), String> 
     let _tall = TallScope::enter();
     let shared =
         pcbcraft_mcp::shared(pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?);
-    let mut app = App::create(
+    let mut app = create_app(
         shared,
         Preferences {
             setup_wizard_seen: true,
@@ -773,7 +773,7 @@ fn sharing_stays_off_the_menu_without_a_cloud_design() -> Result<(), String> {
 fn without_a_service_url_no_share_control_appears() -> Result<(), String> {
     let _tall = TallScope::enter();
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     crate::fonts::install(&ctx);

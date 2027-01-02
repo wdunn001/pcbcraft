@@ -19,7 +19,7 @@ use crate::project_settings;
 #[test]
 fn a_newcomer_copies_a_part_with_one_click() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let resistor = app
@@ -68,7 +68,7 @@ fn a_newcomer_copies_a_part_with_one_click() -> Result<(), String> {
 #[test]
 fn a_newcomer_freezes_a_part_so_nothing_moves_it() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -111,7 +111,7 @@ fn a_newcomer_freezes_a_part_so_nothing_moves_it() -> Result<(), String> {
 #[test]
 fn a_newcomer_docks_a_part_flush_to_the_board_edge() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.select(Some(10));
@@ -151,7 +151,7 @@ fn a_newcomer_docks_a_part_flush_to_the_board_edge() -> Result<(), String> {
 #[test]
 fn a_newcomer_smooths_a_corner_for_the_etcher() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tool_call(
@@ -199,7 +199,7 @@ fn a_newcomer_smooths_a_corner_for_the_etcher() -> Result<(), String> {
 #[test]
 fn a_newcomer_lengthens_a_wire_to_match_its_partner() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tool_call(
@@ -273,7 +273,7 @@ fn short_stacked_export_wheel_lanes(screen_height: f32) -> [(f32, f32); 3] {
 
 fn practice_at(size: Vec2) -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.assistant.agent_detection = Some(super::a11y_gate::no_agent());
     app.tool_call("sample_design", json!({}));
@@ -810,7 +810,7 @@ fn a_newcomer_zooms_to_four_hundred_percent_and_every_dock_still_fits() -> Resul
 #[test]
 fn a_newcomer_narrows_the_window_and_still_sees_the_whole_sample_schematic() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.preferences.reduced_motion = true;
     app.refresh();
     app.tool_call("sample_design", json!({}));
@@ -896,7 +896,7 @@ fn a_newcomer_reads_every_start_tile_on_one_line_at_any_window_size() -> Result<
         for scale in [0.75_f32, 1.0, 1.5, 2.0, 3.0] {
             let (w, h) = (px_w / scale, px_h / scale);
             let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-            let mut app = App::create(shared, Preferences::default(), None, None);
+            let mut app = create_app(shared, Preferences::default(), None, None);
             app.refresh();
             app.home_open = true;
             let ctx = egui::Context::default();
@@ -1034,7 +1034,7 @@ fn arrange_session() -> Result<(pcbcraft_engine::Session, [u64; 3]), String> {
 fn a_newcomer_lets_the_app_arrange_the_unlocked_parts() -> Result<(), String> {
     let (session, ids) = arrange_session()?;
     let shared = pcbcraft_mcp::shared(session);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Pcb);
     let ctx = egui::Context::default();
@@ -1192,7 +1192,7 @@ fn decoupling_placement_session() -> Result<(pcbcraft_engine::Session, u64, u64)
 fn a_newcomer_lets_the_app_place_a_decoupling_capacitor_next_to_its_pin() -> Result<(), String> {
     let (session, c1_fp, u1) = decoupling_placement_session()?;
     let shared = pcbcraft_mcp::shared(session);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Pcb);
     app.select(Some(c1_fp));
@@ -1350,7 +1350,7 @@ fn a_newcomer_shortens_selected_tracks() -> Result<(), String> {
         .map(|t| t.length())
         .sum();
     let shared = pcbcraft_mcp::shared(session);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Pcb);
     app.selected = Some(track);
@@ -1390,7 +1390,7 @@ fn a_newcomer_shortens_selected_tracks() -> Result<(), String> {
 fn a_newcomer_polishes_a_layout_without_breaking_any_rule() -> Result<(), String> {
     let (session, ids) = arrange_session()?;
     let shared = pcbcraft_mcp::shared(session);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Pcb);
     let ctx = egui::Context::default();
@@ -1568,7 +1568,7 @@ fn walk_keyboard_cursor_to(
 #[test]
 fn a_newcomer_routes_a_track_with_the_keyboard_only() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -1628,7 +1628,7 @@ fn a_newcomer_routes_a_track_with_the_keyboard_only() -> Result<(), String> {
 #[test]
 fn a_newcomer_nudges_a_part_with_the_arrow_keys() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -1679,7 +1679,7 @@ fn a_newcomer_nudges_a_part_with_the_arrow_keys() -> Result<(), String> {
 #[test]
 fn a_newcomer_nudges_a_part_after_clicking_the_board_with_two_arrows() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -1807,7 +1807,7 @@ fn a_newcomer_picks_the_pseudo_right_to_left_language_and_the_docks_flip() -> Re
     use pcbcraft_text::FIXTURE_RTL_TAG;
 
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Library);
@@ -1942,7 +1942,7 @@ fn the_board_and_schematic_canvases_keep_their_orientation_in_rtl() -> Result<()
     use pcbcraft_text::FIXTURE_RTL_TAG;
 
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();

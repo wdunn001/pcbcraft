@@ -4,14 +4,14 @@
 
 use super::super::*;
 use super::audit::{analyze_entry, listed_walk_controls, walk_ctx};
-use super::support::{TallScope, frame};
+use super::support::{TallScope, create_app, frame};
 use std::collections::HashSet;
 
 const ALLOWED: [f32; 5] = [11.0, 12.0, 13.0, 16.0, 22.0];
 
 fn sample_app(tab: Option<&str>) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, tab);
+    let mut app = create_app(shared, Preferences::default(), None, tab);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app

@@ -10,7 +10,7 @@ use pcbcraft_library::FootprintPad;
 /// side by side. Returns the app plus both footprints' ids.
 fn pair_board(right_angles: bool) -> Result<(App, Id, Id), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.run("project.set_auto_sync", json!({"auto_sync": false}));
     for (reference, y) in [("R1", 20.0), ("R2", 34.0)] {

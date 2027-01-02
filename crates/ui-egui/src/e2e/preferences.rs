@@ -10,7 +10,7 @@ use super::support::*;
 /// The sample board on the Layout tab, a few frames drawn.
 fn board() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -26,7 +26,7 @@ fn board() -> (egui::Context, App) {
 fn libraries_open(name: &str) -> Result<(std::path::PathBuf, App, egui::Context), String> {
     let (config, folder) = private_config(name)?;
     let shared = session_with(&config);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -298,7 +298,7 @@ fn a_newcomer_pins_the_minimap_and_sets_its_size_and_opacity() -> Result<(), Str
 fn a_newcomer_sees_the_language_follow_the_system_and_can_change_it() -> Result<(), String> {
     let _hint = pcbcraft_text::system_language_hint_scope("de-DE");
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     for _ in 0..2 {
@@ -338,7 +338,7 @@ fn a_newcomer_sees_the_language_follow_the_system_and_can_change_it() -> Result<
         "the language list takes its English name at once"
     );
     let saved = prefs_round_trip(&app)?;
-    let mut again = App::create(shared, saved, None, None);
+    let mut again = create_app(shared, saved, None, None);
     again.refresh();
     for _ in 0..2 {
         frame(&ctx, &mut again, vec![], egui::Modifiers::NONE);
@@ -704,7 +704,7 @@ fn a_newcomer_adds_a_library_source_in_preferences() -> Result<(), String> {
     .map_err(|e| format!("fixture shelf missing: {e}"))?;
     let (config, folder) = private_config("prefs-add-source")?;
     let shared = session_with(&config);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -928,7 +928,7 @@ fn preferences_libraries_ready(app: &mut App, ctx: &egui::Context) -> Result<(),
 fn a_newcomer_on_the_web_sees_read_only_library_controls_in_preferences() -> Result<(), String> {
     let (config, folder) = private_config("prefs-web-readonly")?;
     let shared = session_with(&config);
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_project_host(Box::new(pcbcraft_mcp::NativeHost));
     app.browser = true;
     app.refresh();
@@ -946,7 +946,7 @@ fn a_newcomer_with_a_byte_host_sees_read_only_library_controls_in_preferences() 
 {
     let (config, folder) = private_config("prefs-byte-readonly")?;
     let shared = session_with(&config);
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_project_host(Box::new(pcbcraft_mcp::MemHost::default()));
     app.refresh();
     let ctx = egui::Context::default();

@@ -77,7 +77,7 @@ fn replay_one_tour(tour: &Tour, profile: Profile) -> Result<(), String> {
 
 fn play_tour(tour: &Tour, profile: Profile) -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.preferences.ui_scale = profile.ui_scale;
     app.preferences.reduced_motion = profile.reduced_motion;

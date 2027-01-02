@@ -67,7 +67,7 @@ fn footprint_named(app: &App, name: &str) -> bool {
 #[test]
 fn a_newcomer_adds_a_downloaded_footprint_file_by_dropping_it() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Library);
     let ctx = egui::Context::default();

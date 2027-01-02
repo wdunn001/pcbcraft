@@ -44,7 +44,7 @@ impl ProjectHost for Shared {
 
 fn browser_app(host: &Shared) -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_project_host(Box::new(host.clone()));
     app.browser = true;
     app.refresh();
@@ -546,7 +546,7 @@ fn a_newcomer_opens_a_design_from_the_browser_start_screen() -> Result<(), Strin
         .borrow_mut()
         .push(("board.pcbcraft".into(), sample_bytes()?));
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_project_host(Box::new(host.clone()));
     app.browser = true;
     app.home_open = true;

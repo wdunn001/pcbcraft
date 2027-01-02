@@ -20,7 +20,7 @@ fn undo(app: &mut App) -> Result<(), String> {
 /// An empty board of 72 by 60 millimetres on the Layout tab.
 fn empty_board() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("new_design", json!({}));
     app.run(

@@ -969,7 +969,7 @@ mod tests {
     #[test]
     fn delete_on_a_three_corner_outline_keeps_the_corner_pick() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.change_tab(Tab::Pcb);
         app.run(
@@ -1050,7 +1050,7 @@ mod tests {
     #[test]
     fn shape_keys_ignore_arrows_while_the_keyboard_cursor_is_on() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.change_tab(Tab::Pcb);
         app.run(

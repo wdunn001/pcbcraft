@@ -14,7 +14,7 @@
 //! icons published through `App::record_icon`.
 
 use super::super::*;
-use super::support::{TALL_SCREEN, frame, with_worker_answer_limit};
+use super::support::{TALL_SCREEN, create_app, frame, with_worker_answer_limit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
@@ -234,7 +234,7 @@ pub(crate) fn record_touches_to(
 
 fn sample_app(tab: Option<&str>) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, tab);
+    let mut app = create_app(shared, Preferences::default(), None, tab);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app

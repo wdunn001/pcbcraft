@@ -12,7 +12,7 @@ const QUOTES: &str = include_str!("fixtures/supplier-quotes.json");
 /// The sample board on the Library tab, with the browser showing.
 fn library_open() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     if let Ok(source) = pcbcraft_library::sources::FixtureSource::from_json(QUOTES) {
@@ -724,7 +724,7 @@ fn a_newcomer_copies_a_part_to_the_personal_library() -> Result<(), String> {
 
     let (config, _config_folder) = private_config("personal")?;
     let shared = session_with(&config);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let added = app.tool_call(

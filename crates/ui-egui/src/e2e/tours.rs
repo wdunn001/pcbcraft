@@ -17,7 +17,7 @@ fn a_newcomer_opens_help_tours_and_sees_every_tour_listed() -> Result<(), String
         doc.tour.len()
     );
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     authoring::tests::tap(&ctx, &mut app, "Help")?;
@@ -37,7 +37,7 @@ fn a_newcomer_opens_help_tours_and_sees_every_tour_listed() -> Result<(), String
 #[test]
 fn canvas_tour_anchors_resolve_the_first_part_in_board_units() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", serde_json::json!({}));
     app.change_tab(Tab::Schematic);
@@ -67,7 +67,7 @@ fn canvas_tour_anchors_resolve_the_first_part_in_board_units() -> Result<(), Str
 #[test]
 fn canvas_tour_anchors_resolve_the_first_net_in_board_units_on_layout() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", serde_json::json!({}));
     app.change_tab(Tab::Pcb);
@@ -95,7 +95,7 @@ fn every_shipped_tour_step_target_is_registered() -> Result<(), String> {
     let doc = data::embedded()?;
     for tour in &doc.tour {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = create_app(shared, Preferences::default(), None, None);
         app.refresh();
         open_tour_workspace(&mut app, &tour.workspace)?;
         let ctx = egui::Context::default();
@@ -126,7 +126,7 @@ fn every_shipped_tour_step_target_is_registered() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_the_tour_card_beside_the_control_it_names() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Schematic);
     app.region().left_tab = "library".into();
@@ -211,7 +211,7 @@ fn probe_step_wait(
 #[test]
 fn a_newcomer_clicks_the_highlighted_control_while_a_tour_step_is_open() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Schematic);
     let target = "shell.tab.layout";
@@ -264,7 +264,7 @@ fn a_newcomer_clicks_the_highlighted_control_while_a_tour_step_is_open() -> Resu
 #[test]
 fn a_newcomer_tries_the_highlighted_control_from_the_tour_card() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Schematic);
     let target = "shell.tab.layout";
@@ -318,7 +318,7 @@ fn a_newcomer_tries_the_highlighted_control_from_the_tour_card() -> Result<(), S
 #[test]
 fn a_newcomer_cannot_press_the_dimmed_app_behind_a_tour_step() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     start_keyboard_probe(&mut app);
     let ctx = egui::Context::default();
@@ -339,7 +339,7 @@ fn a_newcomer_cannot_press_the_dimmed_app_behind_a_tour_step() -> Result<(), Str
 #[test]
 fn a_newcomer_cannot_press_the_dimmed_app_on_a_full_screen_tour_step() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     start_keyboard_probe(&mut app);
     let ctx = egui::Context::default();
@@ -364,7 +364,7 @@ fn a_newcomer_cannot_press_the_dimmed_app_on_a_full_screen_tour_step() -> Result
 #[test]
 fn tab_and_esc_work_on_a_full_screen_tour_step() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     start_keyboard_probe(&mut app);
     let ctx = egui::Context::default();
@@ -422,7 +422,7 @@ fn tab_and_esc_work_on_a_full_screen_tour_step() -> Result<(), String> {
 fn a_newcomer_clicks_the_highlighted_control_after_back_from_a_full_screen_step()
 -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     start_keyboard_probe(&mut app);
     let ctx = egui::Context::default();
@@ -454,7 +454,7 @@ fn a_newcomer_clicks_the_highlighted_control_after_back_from_a_full_screen_step(
 #[test]
 fn a_newcomer_follows_a_tour_card_with_a_spotlight_and_leaves_it_with_skip() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Schematic);
     app.preferences.reduced_motion = true;
@@ -639,7 +639,7 @@ fn start_keyboard_probe(app: &mut App) {
 #[test]
 fn a_newcomer_steps_through_a_tour_by_keyboard_only() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     start_keyboard_probe(&mut app);
     let ctx = egui::Context::default();
@@ -695,7 +695,7 @@ fn a_newcomer_steps_through_a_tour_by_keyboard_only() -> Result<(), String> {
 #[test]
 fn tab_focus_stays_inside_card_and_esc_closes() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     start_keyboard_probe(&mut app);
     let ctx = egui::Context::default();
@@ -744,7 +744,7 @@ fn tab_focus_stays_inside_card_and_esc_closes() -> Result<(), String> {
 #[test]
 fn access_tree_has_card_dialog_without_dim_nodes() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     start_keyboard_probe(&mut app);
     let ctx = egui::Context::default();
@@ -796,7 +796,7 @@ fn access_tree_has_card_dialog_without_dim_nodes() -> Result<(), String> {
 #[test]
 fn reduced_motion_snaps_the_cutout_when_the_tour_step_changes() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.preferences.reduced_motion = true;
     start_two_spotlight_cutout_probe(&mut app);

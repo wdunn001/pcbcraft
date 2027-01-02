@@ -9,7 +9,7 @@ use pcbcraft_library::{ConnectorSeriesOptions, generate_connector_part, series_s
 /// A Library-tab dock on a sample design, ready for a search.
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.region().left_tab = "library".to_owned();

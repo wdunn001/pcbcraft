@@ -11,7 +11,7 @@ use pcbcraft_io::formats::{self, Direction, Scope};
 /// The sample board on the Layout tab with a fresh make folder.
 fn board(dir: &std::path::Path) -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -390,7 +390,7 @@ fn a_newcomer_exports_from_a_common_item_with_the_dialog_preconfigured() -> Resu
 fn a_newcomer_exports_the_placement_file_with_a_bottom_part() -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -651,7 +651,7 @@ fn design_with_uncovered_probe_net(shared: &pcbcraft_mcp::SharedSession) -> Resu
 fn a_newcomer_adds_a_test_point_for_an_uncovered_net() -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     let net_id = design_with_uncovered_probe_net(&shared)?;
     app.refresh();
@@ -969,7 +969,7 @@ fn a_newcomer_exports_a_solder_paste_stencil_package() -> Result<(), String> {
 #[test]
 fn a_newcomer_opens_an_interchange_board_file() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -1024,7 +1024,7 @@ fn a_newcomer_opens_an_interchange_board_file() -> Result<(), String> {
 #[test]
 fn a_newcomer_opens_an_existing_schematic() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Schematic);

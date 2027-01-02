@@ -21,7 +21,7 @@ fn sources_open(
 > {
     let (config, folder) = private_config(name)?;
     let shared = session_with(&config);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.change_tab(Tab::Library);
@@ -164,7 +164,7 @@ fn a_newcomer_switches_a_source_off_and_its_parts_leave_the_list() -> Result<(),
     let text = serde_json::to_string(&app.preferences).map_err(|e| e.to_string())?;
     let stored: Preferences = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let again = App::create(shared, stored, None, None);
+    let again = create_app(shared, stored, None, None);
     assert!(again.dock.hide_project, "off stays off after a restart");
     tap_id(&ctx, &mut app, "checkbox:This project on")?;
     assert!(!app.dock.hide_project, "switching it on again");
@@ -240,6 +240,21 @@ fn a_newcomer_adds_a_folder_sees_its_counts_switches_it_and_removes_it() -> Resu
         .map_err(|_| "config vanished")?;
     assert!(!saved.contains(&shelf), "the config forgot the folder");
     let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_library_sources_from_the_view_menu() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = create_app(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    crate::authoring::tests::open_page(&ctx, &mut app, "Library sources")?;
+    assert!(
+        app.tab == Tab::Library && app.libws.page == Page::Sources,
+        "View > Library sources opens Library > Sources"
+    );
     Ok(())
 }
 
@@ -368,7 +383,7 @@ fn a_newcomer_sent_to_the_project_footprints_can_still_scroll_the_page() -> Resu
 fn a_newcomer_finds_library_sources_in_preferences_not_on_project_pages() -> Result<(), String> {
     let (config, folder) = private_config("prefs-tab-not-on-pages")?;
     let shared = session_with(&config);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     for tab in [
@@ -437,7 +452,7 @@ fn a_newcomer_with_an_old_saved_preference_lands_on_the_library_tab() -> Result<
     }
     let stored: Preferences = serde_json::from_value(value).map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, stored, None, Some("libraries"));
+    let mut app = create_app(shared, stored, None, Some("libraries"));
     app.refresh();
     assert_eq!(
         app.tab,
@@ -509,7 +524,7 @@ fn a_newcomer_who_types_a_wrong_folder_is_told_so() -> Result<(), String> {
 #[test]
 fn a_newcomer_on_the_browser_build_sees_why_sources_are_missing() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.browser = true;
     app.refresh();
     app.region().left_tab = "library".to_owned();

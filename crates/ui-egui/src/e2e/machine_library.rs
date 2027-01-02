@@ -8,7 +8,7 @@ use super::support::*;
 
 fn library_app() -> Result<(egui::Context, App, std::path::PathBuf), String> {
     let (config, folder) = private_config("machines")?;
-    let mut app = App::create(session_with(&config), Preferences::default(), None, None);
+    let mut app = create_app(session_with(&config), Preferences::default(), None, None);
     app.refresh();
     if !app.open_showcase() {
         return Err(format!("the showcase did not open: {}", app.message));
@@ -302,7 +302,7 @@ fn painted_count(ctx: &egui::Context, app: &mut App, needle: &str) -> usize {
 fn a_newcomer_moves_between_the_parts_and_machines_tabs_of_the_library_page() -> Result<(), String>
 {
     let (config, folder) = private_config("machine-tabs")?;
-    let mut app = App::create(session_with(&config), Preferences::default(), None, None);
+    let mut app = create_app(session_with(&config), Preferences::default(), None, None);
     app.refresh();
     if !app.open_showcase() {
         return Err(format!("the showcase did not open: {}", app.message));

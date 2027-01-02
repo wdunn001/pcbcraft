@@ -104,7 +104,7 @@ impl HttpClient for Recorded {
 fn dock(http: Arc<Recorded>, store: Arc<MemoryKeyStore>) -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app =
-        App::create(shared, Preferences::default(), None, None).with_distributors(http, store);
+        create_app(shared, Preferences::default(), None, None).with_distributors(http, store);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();
@@ -762,7 +762,7 @@ impl HttpClient for RecordedMouser {
 fn a_newcomer_adds_a_mouser_key_and_sees_stock() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let store = Arc::new(MemoryKeyStore::default());
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_distributors(Arc::new(RecordedMouser { good: true }), store.clone());
     app.refresh();
     app.region().left_tab = "library".to_owned();

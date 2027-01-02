@@ -75,7 +75,7 @@ fn text_at(ctx: &egui::Context, app: &mut App, label: &str) -> Option<egui::Pos2
 #[test]
 fn a_newcomer_picks_usb_2_0_and_gets_the_net_class_and_required_parts() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     usb_connections(&ctx, &mut app);
@@ -202,7 +202,7 @@ fn a_newcomer_picks_usb_2_0_and_gets_the_net_class_and_required_parts() -> Resul
 #[test]
 fn a_newcomer_applies_the_spi_template_to_spi_named_nets() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     named_connections(
@@ -228,7 +228,7 @@ fn a_newcomer_applies_the_spi_template_to_spi_named_nets() -> Result<(), String>
 #[test]
 fn a_newcomer_adds_missing_usb_parts_in_one_undo_step() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     app.route_layer = pcbcraft_doc::Layer::Back;
@@ -284,7 +284,7 @@ fn a_newcomer_adds_missing_usb_parts_in_one_undo_step() -> Result<(), String> {
 #[test]
 fn a_newcomer_applies_the_i2c_template_to_sda_and_scl() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     named_connections(&ctx, &mut app, &["SDA", "SCL"]);
@@ -325,7 +325,7 @@ fn a_newcomer_applies_the_i2c_template_to_sda_and_scl() -> Result<(), String> {
 #[test]
 fn a_newcomer_applies_the_can_template_with_bus_termination_hints() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     named_connections(&ctx, &mut app, &["CAN_H", "CAN_L"]);

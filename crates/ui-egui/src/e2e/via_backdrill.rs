@@ -4,7 +4,7 @@ use super::support::*;
 #[test]
 fn a_newcomer_backdrills_a_via_and_sees_it_in_the_drill_table() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     // A six-layer board: the stack-up gives the stub something to measure.

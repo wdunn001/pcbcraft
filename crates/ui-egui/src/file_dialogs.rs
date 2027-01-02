@@ -2057,7 +2057,7 @@ mod tests {
 
     fn sample_project() -> Result<Project, String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Default::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Default::default(), None, None);
         app.tool_call("sample_design", json!({}));
         Ok(app.project.clone())
     }

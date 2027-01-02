@@ -271,7 +271,7 @@ fn sheet_output_run_fixtures(
 #[test]
 fn a_newcomer_keeps_the_bottom_sheet_collapsed_after_reopening_the_app() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -281,7 +281,7 @@ fn a_newcomer_keeps_the_bottom_sheet_collapsed_after_reopening_the_app() -> Resu
     tap_id(&ctx, &mut app, "tab:Console")?;
     settle(&ctx, &mut app);
     let saved = prefs_round_trip(&app)?;
-    let mut reopened = App::create(shared.clone(), saved, None, None);
+    let mut reopened = create_app(shared.clone(), saved, None, None);
     reopened.refresh();
     reopened.change_tab(Tab::Pcb);
     settle(&ctx, &mut reopened);
@@ -297,7 +297,7 @@ fn a_newcomer_keeps_the_bottom_sheet_collapsed_after_reopening_the_app() -> Resu
     tap_id(&ctx, &mut reopened, "button:Collapse")?;
     settle(&ctx, &mut reopened);
     let saved_collapsed = prefs_round_trip(&reopened)?;
-    let mut again = App::create(shared, saved_collapsed, None, None);
+    let mut again = create_app(shared, saved_collapsed, None, None);
     again.refresh();
     again.change_tab(Tab::Pcb);
     settle(&ctx, &mut again);
@@ -587,7 +587,7 @@ fn a_newcomer_reads_the_assistant_tail_in_the_console_tab() -> Result<(), String
 #[test]
 fn a_newcomer_clicks_a_finding_row_and_selects_its_copper() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();

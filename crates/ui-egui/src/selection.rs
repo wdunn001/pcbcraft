@@ -361,7 +361,8 @@ mod tests {
 
     fn sample() -> Project {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        let mut app =
+            crate::e2e::support::create_app(shared, crate::Preferences::default(), None, None);
         app.tool_call("sample_design", serde_json::json!({}));
         app.project.clone()
     }

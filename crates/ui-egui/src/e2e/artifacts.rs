@@ -159,7 +159,7 @@ const FRONT_COPPER_RGB: [u8; 3] = [184, 115, 51];
 #[test]
 fn a_newcomer_prints_a_drawing_of_the_board() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let folder = std::env::temp_dir().join(format!("pcbcraftdraw-{}", std::process::id()));
@@ -210,7 +210,7 @@ fn a_newcomer_prints_a_drawing_of_the_board() -> Result<(), String> {
 #[test]
 fn a_newcomer_pours_a_block_of_copper() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let before = app.project.board.zones.len();
@@ -257,7 +257,7 @@ fn a_newcomer_pours_a_block_of_copper() -> Result<(), String> {
 #[test]
 fn a_newcomer_fills_a_copper_area_with_vias() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let net = app
@@ -312,7 +312,7 @@ fn a_newcomer_fills_a_copper_area_with_vias() -> Result<(), String> {
 #[test]
 fn a_newcomer_writes_a_drill_map() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let folder = std::env::temp_dir().join(format!("pcbcraft-drill-{}", std::process::id()));
@@ -341,7 +341,7 @@ fn a_newcomer_writes_a_drill_map() -> Result<(), String> {
 #[test]
 fn a_newcomer_gets_a_3d_model_of_the_board() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let folder = std::env::temp_dir().join(format!("pcbcraft3d-{}", std::process::id()));
@@ -396,7 +396,7 @@ fn a_newcomer_gets_a_3d_model_of_the_board() -> Result<(), String> {
 #[test]
 fn a_newcomer_plans_a_panel_of_board_copies() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -453,7 +453,7 @@ fn a_newcomer_plans_a_panel_of_board_copies() -> Result<(), String> {
 fn a_newcomer_exports_a_two_by_two_panel_and_sees_four_placement_references() -> Result<(), String>
 {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let directory = std::env::temp_dir().join(format!("pcbcraft-panel-{}", std::process::id()));
@@ -514,7 +514,7 @@ fn a_newcomer_exports_a_two_by_two_panel_and_sees_four_placement_references() ->
 #[test]
 fn a_newcomer_panel_settings_survive_save_and_reopen() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.panel_enabled = true;
@@ -532,7 +532,7 @@ fn a_newcomer_panel_settings_survive_save_and_reopen() -> Result<(), String> {
         "save the design with panel settings: {}",
         app.message
     );
-    let mut reopened = App::create(shared, Preferences::default(), None, None);
+    let mut reopened = create_app(shared, Preferences::default(), None, None);
     assert!(
         reopened.tool_call("open", json!({"path": path.to_string_lossy()})),
         "reopen the saved design: {}",
@@ -594,7 +594,7 @@ fn plot_tap_world(
 #[test]
 fn a_newcomer_opens_their_factory_zip_and_hides_a_layer() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     // The practice board's starter pads write no copper flashes or holes, so give it two vias.
@@ -759,7 +759,7 @@ fn a_newcomer_opens_their_factory_zip_and_hides_a_layer() -> Result<(), String> 
 #[test]
 fn a_newcomer_makes_print_art_for_the_silkscreen() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let folder = std::env::temp_dir().join(format!("pcbcraftuv-{}", std::process::id()));
@@ -809,7 +809,7 @@ fn outputs_in(tag: &str) -> Result<std::collections::BTreeMap<String, Vec<u8>>, 
 
 fn outputs_in_pinned(tag: &str) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.set_language(&egui::Context::default(), tag);
     app.tool_call("sample_design", json!({}));
@@ -945,7 +945,7 @@ fn io_and_mcp_never_use_the_localized_formatters() -> Result<(), String> {
 #[test]
 fn a_newcomer_exports_silkscreen_layers_with_the_fabrication_files() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let directory = std::env::temp_dir().join(format!("pcbcraft-silk-{}", std::process::id()));

@@ -278,7 +278,6 @@ mod tests {
 
     #[test]
     fn a_saved_reduced_motion_choice_wins_over_the_reader() -> Result<(), String> {
-        use crate::App;
         use crate::e2e::support::{frame, tap_id};
         use crate::preferences::TAB_APPEARANCE;
         use pcbcraft_engine::Session;
@@ -303,7 +302,7 @@ mod tests {
             "a profile read from disk must keep the saved checkbox, not the reader"
         );
         let shared = pcbcraft_mcp::shared(Session::default());
-        let mut app = App::create(shared, loaded, None, None);
+        let mut app = crate::e2e::support::create_app(shared, loaded, None, None);
         let ctx = egui::Context::default();
         assert!(!app.preferences.reduced_motion);
         app.open_preferences(TAB_APPEARANCE);

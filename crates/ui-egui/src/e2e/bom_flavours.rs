@@ -10,7 +10,7 @@ use super::support::*;
 /// The showcase board opened, on the Layout tab, with a fresh make folder.
 fn showcase(dir: &std::path::Path) -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.open_showcase();
     app.change_tab(Tab::Pcb);

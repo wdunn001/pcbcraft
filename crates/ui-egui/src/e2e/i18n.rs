@@ -301,7 +301,7 @@ fn a_newcomer_sees_every_label_in_english_from_the_catalog() -> Result<(), Strin
     // Start screen (no open project): labels come from the English JSON catalog.
     let start_ctx = egui::Context::default();
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut start_app = App::create(shared, Preferences::default(), None, None);
+    let mut start_app = create_app(shared, Preferences::default(), None, None);
     start_app.home_open = true;
     start_app.catalog = Arc::new(pcbcraft_text::Catalog::for_language("en"));
     pcbcraft_text::activate(&start_app.catalog);

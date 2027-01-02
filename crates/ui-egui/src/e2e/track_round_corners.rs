@@ -11,7 +11,7 @@ use super::support::*;
 /// so the orthogonal route between them has a right-angle corner.
 fn board() -> Result<App, String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.run("board.resize", json!({"width":40.0,"height":30.0}));
     app.run("net.create", json!({"name":"N0"}));

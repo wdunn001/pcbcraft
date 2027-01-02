@@ -6,7 +6,7 @@ use super::super::browser::{
 };
 use super::super::library_workspace::Page;
 use super::super::*;
-use super::support::{WORKER_ANSWER_LIMIT, frame, waits_for_text};
+use super::support::{WORKER_ANSWER_LIMIT, create_app, frame, waits_for_text};
 use super::workbench::centre_of;
 use eframe::Storage as _;
 use pcbcraft_datasheet::{BrowserCacheError, browser_cache::CACHE_CAP_BYTES, fixture_pdf, gate};
@@ -273,7 +273,7 @@ fn browser_app_with_picker() -> (egui::Context, App, Rc<RefCell<Vec<Picked>>>) {
         staged: Rc::clone(&staged),
     };
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_project_host(Box::new(project_host));
     app.browser = true;
     app.datasheet.browser = true;

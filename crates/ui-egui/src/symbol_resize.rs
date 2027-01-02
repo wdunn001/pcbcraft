@@ -258,7 +258,7 @@ mod tests {
     /// A part placed from a library symbol, selected, on the schematic.
     fn placed() -> Result<(App, Id), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../library/tests/fixtures/device.kicad_sym");

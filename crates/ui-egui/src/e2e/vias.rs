@@ -33,7 +33,7 @@ pub(super) fn four_layer_app() -> Result<(App, egui::Context), String> {
             }
         }
     }
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Pcb);
     app.run("net.create", json!({"name": "SIG"}));

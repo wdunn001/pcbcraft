@@ -110,7 +110,7 @@ fn pour_app(wall: bool, blocked: bool) -> Result<(App, egui::Context, Id), Strin
         });
         s.replace(p).map_err(|e| e.to_string())?;
     }
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Pcb);
     app.refresh();
@@ -371,7 +371,7 @@ fn pour_report_lines_turns_a_zone_fill_result_into_plain_sentences() {
 #[test]
 fn a_newcomer_ticks_keep_all_copper_out_and_loses_the_gap_field() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     authoring::tests::open_page(&ctx, &mut app, "Rules")?;

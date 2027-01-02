@@ -1,7 +1,7 @@
 //! Stories for project-library part records: verification badge and Verify now.
 use super::super::*;
 use super::support::{
-    frame, leftmost_painted_text_center_filtered, library_card_shows_text,
+    create_app, frame, leftmost_painted_text_center_filtered, library_card_shows_text,
     library_card_text_rect_starting_with, painted_text_at_on_library_card, paints_text,
     paints_while_hovering, scrolled_to, show_tooltips_immediately, tap_at,
 };
@@ -107,7 +107,7 @@ pub(super) fn seed_soic8_part_record(
 fn a_newcomer_sees_why_a_part_is_not_verified() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-BAD", true, "TestMfg")?;
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Library);
     let ctx = egui::Context::default();
@@ -374,7 +374,7 @@ fn a_part_record_card_with_a_long_source_line_still_shows_its_verified_or_unveri
 -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-LONG-SRC", true, "TestMfg")?;
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.set_part_record_card_source_for_test(part_id, long_part_record_source_line());
     app.refresh();
     app.change_tab(Tab::Library);
@@ -392,7 +392,7 @@ fn a_part_record_card_with_a_long_source_line_still_shows_its_verified_or_unveri
 fn hovering_the_wrapped_verification_pill_shows_the_matching_tooltip() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-WRAP-TIP", true, "TestMfg")?;
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.set_part_record_card_source_for_test(part_id, long_part_record_source_line());
     app.refresh();
     app.change_tab(Tab::Library);
@@ -425,7 +425,7 @@ fn the_verification_pill_does_not_overlap_other_card_text_or_buttons_at_default_
         true,
         long_part_record_manufacturer(),
     )?;
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.set_part_record_card_source_for_test(part_id, long_part_record_source_line());
     app.refresh();
     app.change_tab(Tab::Library);
@@ -608,7 +608,7 @@ fn a_newcomer_with_a_narrow_library_sees_the_pill_and_the_used_count_on_one_card
     const CARD: &str = "TEST-R8";
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     seed_soic8_part_record(&shared, CARD, true, long_part_record_manufacturer())?;
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Library);
     let ctx = egui::Context::default();
@@ -634,7 +634,7 @@ fn a_test_covers_a_source_line_too_long_for_the_pill_to_fit_beside_it() -> Resul
 fn a_newcomer_hovers_the_verification_pill_without_the_pick_tooltip() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let _part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-PILL", true, "TestMfg")?;
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Library);
     let ctx = egui::Context::default();

@@ -1024,7 +1024,7 @@ fn a_newcomer_opens_a_broken_drawing_and_reads_why() -> Result<(), String> {
     let path = dir.path().join("broken.pcbcraft");
     pcbcraft_io::save(&session.project, &path)?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let file = path.to_str().ok_or("the path is text")?;
     assert!(app.tool_call("open", json!({ "path": file })), "it opens");
@@ -1080,7 +1080,7 @@ fn a_newcomer_shows_the_wire_a_wiring_finding_names() -> Result<(), String> {
     let path = dir.path().join("loose.pcbcraft");
     pcbcraft_io::save(&session.project, &path)?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let file = path.to_str().ok_or("the path is text")?;
     assert!(app.tool_call("open", json!({ "path": file })), "it opens");

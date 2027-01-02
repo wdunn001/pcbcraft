@@ -10,7 +10,7 @@ use super::support::*;
 /// A fresh window on the sample board, showing the Analyze tab.
 fn analyze_open() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Analyze);
@@ -83,7 +83,7 @@ fn is_enabled(ctx: &egui::Context, app: &mut App, label: &str) -> Result<bool, S
 fn a_newcomer_finds_the_analyze_tab_after_layout_and_opens_it() -> Result<(), String> {
     use super::super::tour::anchor;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     for _ in 0..3 {
@@ -116,7 +116,7 @@ fn a_newcomer_finds_the_analyze_tab_after_layout_and_opens_it() -> Result<(), St
 #[test]
 fn a_newcomer_opens_analyze_from_the_view_menu() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     for _ in 0..3 {
@@ -875,7 +875,7 @@ fn a_newcomer_reaches_the_last_analyze_toolbar_button_at_three_twenty_points() -
 {
     let _tall = TallScope::enter();
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Analyze);

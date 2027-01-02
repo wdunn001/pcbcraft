@@ -117,7 +117,7 @@ pub(crate) fn firmware_project() -> Project {
 #[test]
 fn a_newcomer_exports_the_pin_map_of_the_board() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     shared
         .lock()
         .map_err(|_| "the session is busy".to_string())?
@@ -227,7 +227,7 @@ fn has_peripheral_code(app: &App, code: &str) -> bool {
 #[test]
 fn a_newcomer_is_told_a_pin_cannot_do_the_function_it_was_given() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     shared
         .lock()
         .map_err(|_| "the session is busy".to_string())?
@@ -274,7 +274,7 @@ fn a_newcomer_is_told_a_pin_cannot_do_the_function_it_was_given() -> Result<(), 
 #[test]
 fn a_newcomer_drops_a_duplicate_pin_function_with_fix() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     shared
         .lock()
         .map_err(|_| "the session is busy".to_string())?
@@ -333,7 +333,7 @@ fn design_text(shared: &pcbcraft_mcp::SharedSession) -> Result<String, String> {
 #[test]
 fn a_newcomer_moves_an_invalid_function_with_fix() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     shared
         .lock()
         .map_err(|_| "the session is busy".to_string())?

@@ -13,7 +13,7 @@ use pcbcraft_geom::Point;
 /// An empty 60 by 40 board on the Layout tab with the Cutout tool armed.
 fn bare_board() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.run(
         "board.set_outline",

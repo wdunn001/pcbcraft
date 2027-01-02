@@ -1,11 +1,11 @@
 use super::super::*;
-use super::support::{frame, paints_text};
+use super::support::{create_app, frame, paints_text};
 use serde_json::json;
 
 #[test]
 fn a_newcomer_compares_their_board_with_yesterdays() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let baseline = std::env::temp_dir().join(format!(
@@ -80,7 +80,7 @@ fn a_newcomer_sees_which_button_builds_the_compare_report() -> Result<(), String
 #[test]
 fn a_newcomer_compares_from_the_file_menu() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let baseline = std::env::temp_dir().join(format!(

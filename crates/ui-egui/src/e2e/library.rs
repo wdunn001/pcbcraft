@@ -16,7 +16,7 @@ use pcbcraft_library::Graphic;
 #[test]
 fn a_newcomer_searches_for_a_part_and_it_is_ready_to_place() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.tool_call("sample_design", json!({}));
@@ -90,7 +90,7 @@ fn a_newcomer_searches_for_a_part_and_it_is_ready_to_place() -> Result<(), Strin
 #[test]
 fn a_newcomer_searches_a_chip_and_its_body_fits_the_footprint() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.tool_call("sample_design", json!({}));
@@ -134,7 +134,7 @@ fn a_newcomer_searches_a_chip_and_its_body_fits_the_footprint() -> Result<(), St
 #[test]
 fn a_newcomer_sees_what_each_part_is_and_hides_a_whole_set() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.tool_call("sample_design", json!({}));
@@ -370,7 +370,7 @@ fn a_newcomer_places_a_connector_with_locating_pegs() -> Result<(), String> {
     let mut session = pcbcraft_engine::Session::default();
     session.project = project.clone();
     let shared = pcbcraft_mcp::shared(session);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -414,7 +414,7 @@ fn a_newcomer_sees_pegs_drawn_as_holes_and_not_as_copper() -> Result<(), String>
 #[test]
 fn a_newcomer_finds_a_real_part_by_number_and_places_it() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();
@@ -488,7 +488,7 @@ fn a_newcomer_finds_a_real_part_by_number_and_places_it() -> Result<(), String> 
 #[test]
 fn a_newcomer_finds_a_chip_package_by_name_and_places_it_on_the_board() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();
@@ -563,7 +563,7 @@ fn a_newcomer_finds_a_chip_package_by_name_and_places_it_on_the_board() -> Resul
 fn open_library_3d_models_fetch_only_when_the_person_asks() -> Result<(), String> {
     use crate::library_online;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     use_recorded_library(&mut app, "real-part-second")?;
     let source = app
         .part_sources
@@ -590,7 +590,7 @@ fn open_library_3d_models_fetch_only_when_the_person_asks() -> Result<(), String
 /// project library the way an import would.
 fn app_with_overlapping_pads() -> Result<(App, egui::Context), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(
+    let mut app = create_app(
         shared,
         Preferences::default(),
         None,
@@ -700,7 +700,7 @@ fn a_newcomer_sees_a_quality_badge_beside_each_project_footprint() -> Result<(),
 #[test]
 fn a_newcomer_sees_the_clockwise_pin_warning_in_the_library() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(
+    let mut app = create_app(
         shared,
         Preferences::default(),
         None,
@@ -1270,7 +1270,7 @@ fn library_editor_canvas_and_form_show_the_same_pin_position_after_drag() -> Res
 #[test]
 fn a_newcomer_makes_a_qfn_from_its_datasheet_numbers() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(
+    let mut app = create_app(
         shared.clone(),
         Preferences::default(),
         None,
@@ -1364,7 +1364,7 @@ fn a_newcomer_makes_a_qfn_from_its_datasheet_numbers() -> Result<(), String> {
 #[test]
 fn a_newcomer_makes_an_msop_from_its_datasheet_numbers() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(
+    let mut app = create_app(
         shared.clone(),
         Preferences::default(),
         None,
@@ -1401,7 +1401,7 @@ fn a_newcomer_makes_an_msop_from_its_datasheet_numbers() -> Result<(), String> {
 #[test]
 fn a_newcomer_types_the_lead_span_of_an_soic() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(
+    let mut app = create_app(
         shared.clone(),
         Preferences::default(),
         None,
@@ -1443,7 +1443,7 @@ fn a_newcomer_types_the_lead_span_of_an_soic() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_why_impossible_numbers_cannot_make_a_footprint() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(
+    let mut app = create_app(
         shared,
         Preferences::default(),
         None,
@@ -1514,7 +1514,7 @@ fn a_newcomer_makes_a_chamfered_pad_and_then_a_custom_pad() -> Result<(), String
 
 fn editor_app(page: &str) -> (App, egui::Context) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, Some(page));
+    let mut app = create_app(shared, Preferences::default(), None, Some(page));
     app.refresh();
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -1820,7 +1820,7 @@ fn a_newcomer_lays_out_a_footprint_with_pads_and_a_drawing() -> Result<(), Strin
 #[test]
 fn a_newcomer_switches_between_the_library_and_the_editor() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.tool_call("sample_design", json!({}));
@@ -1867,7 +1867,7 @@ fn a_newcomer_switches_between_the_library_and_the_editor() -> Result<(), String
 #[test]
 fn a_newcomer_reaches_parts_and_sources_from_the_library_menu() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     app.change_tab(Tab::Schematic);
@@ -2102,7 +2102,7 @@ fn libraries_page(
 ) -> Result<(OwnSources, pcbcraft_mcp::SharedSession, App, egui::Context), String> {
     let own = OwnSources::take(name)?;
     let shared = session_with(&own.config);
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     app.open_library_browse();
@@ -2238,7 +2238,7 @@ fn a_newcomer_saves_a_collection_file_and_loads_it_back() -> Result<(), String> 
     let folder = story_folder("collection")?;
     let file = folder.join("library.pcbcraft-lib");
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(
+    let mut app = create_app(
         shared.clone(),
         Preferences::default(),
         None,
@@ -2292,7 +2292,7 @@ fn a_newcomer_is_told_why_a_collection_file_would_not_load() -> Result<(), Strin
     std::fs::write(folder.join("broken.pcbcraft-lib"), "not a collection")
         .map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
+    let mut app = create_app(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
     tap_id(&ctx, &mut app, "tab:Sources")?;
@@ -2313,7 +2313,7 @@ fn a_newcomer_is_told_why_a_collection_file_would_not_load() -> Result<(), Strin
 #[test]
 fn a_newcomer_cancels_the_chooser_and_nothing_changes() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
+    let mut app = create_app(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
     tap_id(&ctx, &mut app, "tab:Sources")?;
@@ -2332,7 +2332,7 @@ fn a_newcomer_cancels_the_chooser_and_nothing_changes() -> Result<(), String> {
 #[test]
 fn a_newcomer_closes_the_load_chooser_with_escape_from_the_path_field() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
+    let mut app = create_app(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
     tap_id(&ctx, &mut app, "tab:Sources")?;
@@ -2504,7 +2504,7 @@ fn a_newcomer_views_and_edits_a_3d_model_for_a_part_in_the_library() -> Result<(
 #[test]
 fn a_newcomer_publishes_a_part_and_installs_it_from_a_registry_folder() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();

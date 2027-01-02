@@ -6,7 +6,7 @@ use pcbcraft_doc::Component;
 
 fn sample() -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app
@@ -412,7 +412,7 @@ fn a_newcomer_runs_track_cleanup_from_the_menu() -> Result<(), String> {
 /// Four resistors placed by hand and synced to the board, at staggered heights.
 fn four_board_parts() -> Result<(App, Vec<Id>), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     for (i, y) in [10.0, 14.0, 8.0, 12.0].into_iter().enumerate() {
         app.run(

@@ -27,7 +27,7 @@ fn reading(fixture: &str) -> Result<(egui::Context, App, tempfile::TempDir), Str
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     let url = format!("file:///{}", path.display().to_string().replace('\\', "/"));
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let resistor = app
@@ -472,7 +472,7 @@ fn split_readers_use_distinct_textures_for_different_pdfs_on_the_same_page() -> 
     let url_a = local_file_url(dir.path(), "resistor.pdf", &bytes_a)?;
     let url_b = local_file_url(dir.path(), "led.pdf", &bytes_b)?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let resistor = app

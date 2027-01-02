@@ -684,7 +684,7 @@ fn fill_stacked_reference_board(app: &mut App) -> Result<Point, String> {
 #[test]
 fn a_newcomer_zooms_in_and_labels_scale() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     app.refresh();
     app.run(
@@ -764,7 +764,7 @@ fn a_newcomer_zooms_in_and_labels_scale() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_no_label_collisions_on_dense_board() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     let center = fill_stacked_reference_board(&mut app)?;
     settle_board_shell(&ctx, &mut app);
@@ -841,7 +841,7 @@ fn a_newcomer_sees_no_label_collisions_on_dense_board() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_stable_reference_when_panning() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     app.change_tab(Tab::Pcb);
     app.refresh();
@@ -893,7 +893,7 @@ fn a_newcomer_sees_stable_reference_when_panning() -> Result<(), String> {
     );
     let solo = {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut solo_app = App::create(shared, Preferences::default(), None, None);
+        let mut solo_app = create_app(shared, Preferences::default(), None, None);
         solo_app.change_tab(Tab::Pcb);
         solo_app.refresh();
         solo_app.run(
@@ -956,7 +956,7 @@ fn a_newcomer_sees_stable_reference_when_panning() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_selected_reference_when_layout_hides_it() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     let (center, hidden_id) = fill_hidden_reference_board(&mut app)?;
     settle_board_shell(&ctx, &mut app);
@@ -978,7 +978,7 @@ fn a_newcomer_sees_selected_reference_when_layout_hides_it() -> Result<(), Strin
 #[test]
 fn a_newcomer_sees_value_hidden_when_colliding() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     let center = place_hidden_value_board(&mut app)?;
     settle_board_shell(&ctx, &mut app);
@@ -1022,7 +1022,7 @@ fn a_newcomer_sees_value_hidden_when_colliding() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_front_reference_clear_of_back_through_pad() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     let at = Point::new(BOARD_SPOT.0, BOARD_SPOT.1);
     app.change_tab(Tab::Pcb);
@@ -1090,7 +1090,7 @@ fn a_newcomer_sees_front_reference_clear_of_back_through_pad() -> Result<(), Str
     let stacked_offset = reference_offset_from_footprint(&app, &stacked, &main_fp, "R_FRONT")?;
     let solo = {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut solo_app = App::create(shared, Preferences::default(), None, None);
+        let mut solo_app = create_app(shared, Preferences::default(), None, None);
         solo_app.change_tab(Tab::Pcb);
         solo_app.refresh();
         solo_app.run(
@@ -1137,7 +1137,7 @@ fn a_newcomer_sees_front_reference_clear_of_back_through_pad() -> Result<(), Str
 fn a_newcomer_sees_wide_value_nudge_clear_of_neighbour_pad() -> Result<(), String> {
     const LONG_VALUE: &str = "RESISTOR_VALUE_10K_1PCT";
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     let at = Point::new(BOARD_SPOT.0, BOARD_SPOT.1);
     app.change_tab(Tab::Pcb);
@@ -1209,7 +1209,7 @@ fn a_newcomer_sees_wide_value_nudge_clear_of_neighbour_pad() -> Result<(), Strin
     let nudged = value_offset_from_footprint(&app, &stacked, &wide_fp, LONG_VALUE)?;
     let solo = {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut solo_app = App::create(shared, Preferences::default(), None, None);
+        let mut solo_app = create_app(shared, Preferences::default(), None, None);
         solo_app.change_tab(Tab::Pcb);
         solo_app.refresh();
         solo_app.run(
@@ -1250,7 +1250,7 @@ fn a_newcomer_sees_wide_value_nudge_clear_of_neighbour_pad() -> Result<(), Strin
         .ok_or_else(|| format!("the value {LONG_VALUE} is not painted"))?;
     let solo_rect = {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut solo_app = App::create(shared, Preferences::default(), None, None);
+        let mut solo_app = create_app(shared, Preferences::default(), None, None);
         solo_app.change_tab(Tab::Pcb);
         solo_app.refresh();
         solo_app.run(
@@ -1300,7 +1300,7 @@ fn four_layer_board(app: &mut App) -> Result<(), String> {
 fn a_newcomer_sees_near_side_reference_keep_anchor_when_mirrored_on_four_layers()
 -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     let at = Point::new(BOARD_SPOT.0, BOARD_SPOT.1);
     app.change_tab(Tab::Pcb);
@@ -1350,7 +1350,7 @@ fn a_newcomer_sees_near_side_reference_keep_anchor_when_mirrored_on_four_layers(
     let stacked_bot = reference_offset_from_footprint(&app, &stacked, &bot_fp, "R_BOT")?;
     let solo_bot = {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut solo_app = App::create(shared, Preferences::default(), None, None);
+        let mut solo_app = create_app(shared, Preferences::default(), None, None);
         solo_app.change_tab(Tab::Pcb);
         solo_app.refresh();
         four_layer_board(&mut solo_app)?;
@@ -1385,7 +1385,7 @@ fn a_newcomer_sees_near_side_reference_keep_anchor_when_mirrored_on_four_layers(
 #[test]
 fn a_newcomer_sees_near_side_reference_keep_anchor_when_mirrored() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     let ctx = egui::Context::default();
     let at = Point::new(BOARD_SPOT.0, BOARD_SPOT.1);
     app.change_tab(Tab::Pcb);
@@ -1434,7 +1434,7 @@ fn a_newcomer_sees_near_side_reference_keep_anchor_when_mirrored() -> Result<(),
     let stacked_bot = reference_offset_from_footprint(&app, &stacked, &bot_fp, "R_BOT")?;
     let solo_bot = {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut solo_app = App::create(shared, Preferences::default(), None, None);
+        let mut solo_app = create_app(shared, Preferences::default(), None, None);
         solo_app.change_tab(Tab::Pcb);
         solo_app.refresh();
         solo_app.run(
@@ -1476,7 +1476,7 @@ fn a_newcomer_sees_near_side_reference_keep_anchor_when_mirrored() -> Result<(),
         .clone();
     let solo_top = {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut solo_app = App::create(shared, Preferences::default(), None, None);
+        let mut solo_app = create_app(shared, Preferences::default(), None, None);
         solo_app.change_tab(Tab::Pcb);
         solo_app.refresh();
         solo_app.run(
@@ -1508,7 +1508,7 @@ fn a_newcomer_sees_near_side_reference_keep_anchor_when_mirrored() -> Result<(),
 #[test]
 fn a_newcomer_sees_showcase_part_labels_without_collision() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     if !app.open_showcase() {
         return Err(format!("the showcase did not open: {}", app.message));

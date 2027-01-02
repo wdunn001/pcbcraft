@@ -1,5 +1,5 @@
 use super::super::*;
-use super::support::frame;
+use super::support::{create_app, frame};
 use crate::authoring;
 use crate::keymap::KeyAction;
 use egui::Key;
@@ -92,7 +92,7 @@ fn a_newcomer_finds_the_l_key_and_shift_arrows_in_the_shortcuts() -> Result<(), 
 fn a_newcomer_rebinds_rotate_to_another_key() -> Result<(), String> {
     let session =
         pcbcraft_mcp::shared(pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?);
-    let mut app = App::create(session, Preferences::default(), None, None);
+    let mut app = create_app(session, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -176,7 +176,7 @@ fn a_newcomer_rebinds_rotate_to_another_key() -> Result<(), String> {
 #[test]
 fn a_newcomer_turns_automatic_board_sync_off_from_the_keyboard() -> Result<(), String> {
     let session = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(session, Preferences::default(), None, None);
+    let mut app = create_app(session, Preferences::default(), None, None);
     app.refresh();
     assert!(app.project.auto_sync, "new designs start with sync on");
     let ctx = egui::Context::default();

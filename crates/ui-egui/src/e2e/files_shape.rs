@@ -9,7 +9,7 @@ use super::support::*;
 
 /// A new project showing the Files tab.
 fn blank_files() -> Result<(egui::Context, App), String> {
-    let mut app = App::create(
+    let mut app = create_app(
         pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
         Preferences::default(),
         None,

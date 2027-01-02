@@ -25,7 +25,7 @@ fn open_net_classes(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
 #[test]
 fn a_newcomer_adds_a_rule_set_and_tunes_its_numbers() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -70,7 +70,7 @@ fn a_newcomer_adds_a_rule_set_and_tunes_its_numbers() -> Result<(), String> {
 #[test]
 fn a_newcomer_puts_a_connection_under_a_rule_set_and_lets_it_go() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -108,7 +108,7 @@ fn a_newcomer_puts_a_connection_under_a_rule_set_and_lets_it_go() -> Result<(), 
 #[test]
 fn a_newcomer_opens_rules_from_the_top() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -143,7 +143,7 @@ fn a_newcomer_opens_rules_from_the_top() -> Result<(), String> {
 
 fn sample_in_rules() -> Result<(App, egui::Context), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -327,7 +327,7 @@ fn clearance_findings(app: &App) -> usize {
 #[test]
 fn a_newcomer_picks_a_fab_preset_and_sees_the_numbers_change() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -394,7 +394,7 @@ fn a_newcomer_picks_a_fab_preset_and_sees_the_numbers_change() -> Result<(), Str
 #[test]
 fn a_newcomer_keeps_two_classes_further_apart() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let (net_a, net_b) = {
@@ -552,7 +552,7 @@ fn a_newcomer_sees_how_much_of_the_board_is_still_unrouted() -> Result<(), Strin
 
 fn usb_board() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     for net in ["USB_D+", "USB_D-"] {
         app.tool_call("net.create", json!({"name": net}));
@@ -690,7 +690,7 @@ fn a_newcomer_sees_which_values_are_defaults() -> Result<(), String> {
 #[test]
 fn a_newcomer_cannot_apply_a_profile_until_its_connections_exist() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     open_usb_preview(&ctx, &mut app)?;

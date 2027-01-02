@@ -46,7 +46,7 @@ impl ModelKeyStore for PageKeys {
 
 fn browser_app(fetch: Arc<CannedFetch>, keys: Arc<PageKeys>) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None).with_host(Host {
+    let mut app = create_app(shared, Preferences::default(), None, None).with_host(Host {
         http: None,
         transport: Some(fetch),
         keys: Some(keys),

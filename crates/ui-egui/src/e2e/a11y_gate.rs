@@ -212,7 +212,7 @@ pub(crate) fn no_agent() -> pcbcraft_assistant::AcpDetection {
 
 pub(crate) fn practice() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.assistant.agent_detection = Some(no_agent());
     app.tool_call("sample_design", json!({}));

@@ -8,7 +8,7 @@ use super::support::*;
 fn a_newcomer_searches_for_a_header_series_and_generates_a_footprint_with_its_pads()
 -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     app.tool_call("sample_design", json!({}));

@@ -200,11 +200,7 @@ impl Controller {
 
     /// Tour controller wired from [`crate::App::create_with_recovery`].
     pub fn for_shell_at_app_create(catalog: Vec<TourMeta>, capture: Option<&str>) -> Self {
-        if cfg!(test) && capture.is_none() {
-            Self::for_shell(catalog, true)
-        } else {
-            Self::for_shell_with_capture(catalog, capture)
-        }
+        Self::for_shell_with_capture(catalog, capture)
     }
 
     /// Allow or stop offers the controller makes on its own. Capture mode and the
@@ -671,6 +667,36 @@ mod tests {
         let mut normal = Controller::for_shell_with_capture(catalog, None);
         normal.sync_triggers(view, pcbcraft_clock::instant_now());
         assert!(normal.pending_offer().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn app_create_wiring_allows_unprompted_offers_without_capture() -> Result<(), String> {
+        let catalog = vec![TourMeta {
+            id: "welcome".into(),
+            version: 1,
+            trigger: Trigger::FirstLaunch,
+            workspace: WorkspaceId::Files,
+            step_count: 3,
+        }];
+        let progress = BTreeMap::new();
+        let view = ShellView {
+            offer_tours: true,
+            modal_open: false,
+            file_busy: false,
+            tab: crate::Tab::Files,
+            workspace: Some(WorkspaceId::Files),
+            progress: &progress,
+            first_launch_done: false,
+            tab_changed_at: None,
+        };
+        let mut ctrl = Controller::for_shell_at_app_create(catalog, None);
+        ctrl.sync_triggers(view, pcbcraft_clock::instant_now());
+        if ctrl.pending_offer().is_none() {
+            return Err(
+                "app create wiring must allow first-launch offers when capture is off".into(),
+            );
+        }
         Ok(())
     }
 

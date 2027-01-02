@@ -17,7 +17,7 @@ fn field(session: &pcbcraft_engine::Session, key: &str) -> Option<String> {
 #[test]
 fn a_newcomer_types_a_chip_number_clicks_the_card_and_gets_a_real_part() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();

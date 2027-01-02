@@ -17,7 +17,7 @@ const CTRL: Modifiers = Modifiers {
 
 pub(crate) fn sample(tab: Tab) -> (App, egui::Context) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.tab = tab;
@@ -447,7 +447,7 @@ fn hovering_a_part_paints_its_outline_inside_the_frame_budget() -> Result<(), St
 #[test]
 fn a_newcomer_opens_the_tool_keys_in_preferences() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.open_preferences(crate::preferences::TAB_KEYS);

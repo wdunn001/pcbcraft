@@ -47,6 +47,28 @@ pub(crate) fn use_recorded_library(app: &mut App, name: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// Builds an app for headless stories and unit tests, with unprompted tour
+/// offers off so a first-launch card does not cover the canvas.
+///
+/// Stories that need unprompted offers call `set_unprompted_offers(true)` on the
+/// tour controller after this. Capture mode keeps offers off through shell
+/// wiring only; use `App::create` when testing that path.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/lib.rs (`App::create`)
+pub(crate) fn create_app(
+    session: SharedSession,
+    preferences: Preferences,
+    capture: Option<String>,
+    tab: Option<&str>,
+) -> App {
+    let mut app = App::create(session, preferences, capture.clone(), tab);
+    if capture.is_none() {
+        app.tour.set_unprompted_offers(false);
+    }
+    app
+}
+
 /// How long a story gives the library worker thread to answer before it
 /// gives up. A loaded runner can starve that thread for minutes, so the limit is three minutes.
 pub(crate) const WORKER_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);

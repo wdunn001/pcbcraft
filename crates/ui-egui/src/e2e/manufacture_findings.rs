@@ -225,7 +225,7 @@ fn a_newcomer_reads_a_toolpath_gap_warning_in_the_cnc_preview() -> Result<(), St
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     board_with_narrow_isolation_gap(&shared)?;
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.make_dir = dir.path().to_string_lossy().into_owned();
     app.refresh();
     app.run(
@@ -283,7 +283,7 @@ fn a_newcomer_sees_an_uncovered_net_in_the_bring_up_export_view() -> Result<(), 
         .map_err(|e| e.to_string())?;
         s.revision += 1;
     }
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.make_dir = dir.path().to_string_lossy().into_owned();
     app.refresh();
     let ctx = egui::Context::default();

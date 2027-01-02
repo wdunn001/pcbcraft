@@ -1,7 +1,7 @@
 //! Plot viewer layout at reflow, medium and wide widths (issues #1363, #1545, #2062).
 
 use super::super::*;
-use super::support::{frame, frame_at, paints_text, replay_frame, scrolled_to_at_size};
+use super::support::{create_app, frame, frame_at, paints_text, replay_frame, scrolled_to_at_size};
 
 const REFLOW: egui::Vec2 = egui::Vec2::new(320.0, 640.0);
 /// Narrow width with extra height: stacked layout used to grow the canvas with the window.
@@ -75,7 +75,7 @@ const WHEEL_SCROLL_GERBER: &str = concat!(
 
 fn fresh_plot_tab() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::PlotFiles);

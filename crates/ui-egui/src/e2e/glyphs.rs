@@ -67,7 +67,7 @@ fn visit(dir: &std::path::Path, found: &mut std::collections::BTreeMap<char, Str
 #[test]
 fn every_non_ascii_character_the_interface_draws_is_in_a_loaded_font() -> Result<(), String> {
     let ctx = egui::Context::default();
-    let mut app = App::create(
+    let mut app = create_app(
         pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
         Preferences::default(),
         None,
@@ -107,7 +107,7 @@ fn every_non_ascii_character_the_interface_draws_is_in_a_loaded_font() -> Result
 #[test]
 fn the_scan_can_tell_a_missing_glyph_from_a_present_one() -> Result<(), String> {
     let ctx = egui::Context::default();
-    let mut app = App::create(
+    let mut app = create_app(
         pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
         Preferences::default(),
         None,

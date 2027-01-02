@@ -29,4 +29,9 @@ test('marketing pages claim DC probe readings only', () => {
   assert.match(rules, /area\.id === 'rules'/, 'rules area section exists');
   assert.match(rules, /DC/i, 'rules area mentions DC');
   assert.match(rules, /showcase-schematic-probes/, 'rules area shows schematic probes');
+  assert.match(
+    rules,
+    /probe-closer-grid/,
+    'rules probe section uses a grid wide enough for the Analyze capture',
+  );
 });

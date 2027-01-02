@@ -109,7 +109,7 @@ fn assert_agree(app: &mut App, what: &str) {
 fn finding_counts_agree_on_every_example() -> Result<(), String> {
     for path in examples()? {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = create_app(shared, Preferences::default(), None, None);
         app.refresh();
         open_example(&mut app, &path)?;
         let name = path.display().to_string();
@@ -150,7 +150,7 @@ fn finding_counts_agree_on_every_example() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_the_same_finding_counts_everywhere() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -223,7 +223,7 @@ fn a_newcomer_sees_the_same_finding_counts_everywhere() -> Result<(), String> {
 #[test]
 fn a_newcomer_opens_findings_from_the_status_strip_error_count() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -264,7 +264,7 @@ fn the_showcase_status_strip_reads_zero_and_the_variant_reads_its_three() -> Res
         ("showcase-with-findings.pcbcraft", (1, 2)),
     ] {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = create_app(shared, Preferences::default(), None, None);
         app.refresh();
         open_example(&mut app, &dir.join(file))?;
         let set = app.findings();
@@ -298,7 +298,7 @@ fn the_showcase_status_strip_reads_zero_and_the_variant_reads_its_three() -> Res
 #[test]
 fn embedded_checks_startup_opens_layout_with_findings() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, Some("checks"));
+    let mut app = create_app(shared, Preferences::default(), None, Some("checks"));
     app.refresh();
     let ctx = egui::Context::default();
     for _ in 0..6 {
@@ -319,7 +319,7 @@ fn embedded_checks_startup_opens_layout_with_findings() -> Result<(), String> {
 fn the_sheet_flag_opens_layout_with_findings() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app =
-        App::create(shared, Preferences::default(), None, Some("pcb")).with_capture_sheet(true);
+        create_app(shared, Preferences::default(), None, Some("pcb")).with_capture_sheet(true);
     app.refresh();
     let ctx = egui::Context::default();
     for _ in 0..6 {

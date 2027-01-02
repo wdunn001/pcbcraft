@@ -15,7 +15,7 @@ use super::support::*;
 
 pub(crate) fn pcb_app() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -1432,7 +1432,7 @@ fn a_newcomer_saves_a_four_layer_board_and_the_file_names_the_bottom_layer() -> 
 #[test]
 fn a_newcomer_sees_where_the_last_page_ends() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tab = Tab::Schematic;
     app.tool_call(
@@ -1608,7 +1608,7 @@ fn dot_colours(ctx: &egui::Context, app: &mut App) -> Vec<egui::Color32> {
 /// Empty board on the Layout tab, used to read copper colours without sample routing.
 fn empty_layout_app() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("new_design", json!({}));
     app.run(

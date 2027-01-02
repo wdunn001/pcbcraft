@@ -6,7 +6,7 @@ use super::support::*;
 #[test]
 fn a_newcomer_opens_the_showcase_example() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.home_open = true;
     let ctx = egui::Context::default();
@@ -46,7 +46,7 @@ fn a_newcomer_opens_the_showcase_example() -> Result<(), String> {
 #[test]
 fn a_newcomer_opens_the_showcase_example_in_the_browser() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.browser = true;
     app.refresh();
     app.home_open = true;
@@ -84,7 +84,7 @@ fn a_newcomer_opens_the_showcase_example_in_the_browser() -> Result<(), String> 
 fn a_newcomer_reads_the_showcase_probes_in_analyze() -> Result<(), String> {
     let _tall = TallScope::enter();
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.home_open = true;
     let ctx = egui::Context::default();

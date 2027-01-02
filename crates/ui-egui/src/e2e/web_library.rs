@@ -83,7 +83,7 @@ fn web(store: Arc<MemoryKeyStore>) -> Web {
         &["gitlab.com"],
         offline.clone(),
     ));
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_web_transport(library, offline)
         .with_distributors(route.clone(), store);
     app.refresh();
