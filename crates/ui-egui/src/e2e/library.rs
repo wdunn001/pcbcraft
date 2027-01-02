@@ -2736,6 +2736,94 @@ fn a_newcomer_clicks_an_online_card_three_times_quickly_and_gets_one_part() -> R
     Ok(())
 }
 
+/// Move the pointer onto an online library card so its Import overlay paints.
+fn hover_online_library_card(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_gate_id: &str,
+) -> Result<egui::Pos2, String> {
+    let center = control_center(ctx, app, card_gate_id)?;
+    for _ in 0..6 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(center)],
+            egui::Modifiers::NONE,
+        );
+    }
+    Ok(center)
+}
+
+/// Centre of the Import overlay on one online library card after hover.
+fn online_card_import_at(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_gate_id: &str,
+) -> Result<egui::Pos2, String> {
+    let card = hover_online_library_card(ctx, app, card_gate_id)?;
+    const NEAR_CARD: f32 = 220.0;
+    super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.rect.height() >= 1.0
+                && c.id.as_deref() == Some("button:Import")
+                && (c.rect.center() - card).length() < NEAR_CARD
+        })
+        .min_by(|a, b| {
+            let da = (a.rect.center() - card).length_sq();
+            let db = (b.rect.center() - card).length_sq();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|c| c.rect.center())
+        .ok_or_else(|| format!("no Import overlay on {card_gate_id}"))
+}
+
+#[test]
+fn a_newcomer_hovers_import_on_an_online_library_card_without_the_row_tooltip() -> Result<(), String>
+{
+    let (_shared, mut app, ctx) = open_online_library("import-row-tooltip", false)?;
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    app.dock.hide_project = true;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    search_open_library(&ctx, &mut app, "R_Small")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "R_Small")?,
+        "the online list answers: {}",
+        app.message
+    );
+    show_tooltips_immediately(&ctx);
+    let pick_tip = t!("library.dock.pick.tip");
+    let import_tip = t!("library.dock.import_online.tip");
+    let import_at = online_card_import_at(&ctx, &mut app, R_SMALL_CARD)?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, import_at, &import_tip)?,
+        "hovering Import still shows the Import button tooltip"
+    );
+    assert!(
+        !paints_while_hovering(&ctx, &mut app, import_at, &pick_tip)?,
+        "hovering Import must not paint the card pick tooltip"
+    );
+    assert!(
+        !paints_while_hovering(&ctx, &mut app, import_at, "Licence:")?,
+        "hovering Import must not paint the card licence tooltip"
+    );
+    let title_at = leftmost_painted_text_center_filtered(&ctx, &mut app, "R_Small", |c| {
+        c.x > 80.0 && c.x < 400.0
+    })?
+    .ok_or("the online card should paint its title")?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, title_at, &pick_tip)?,
+        "hovering elsewhere on the card still shows the pick tooltip"
+    );
+    assert!(
+        paints_while_hovering(&ctx, &mut app, title_at, "Licence:")?,
+        "hovering elsewhere on the card still shows the licence tooltip"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_imports_a_part_and_sees_where_its_licence_is_recorded() -> Result<(), String> {
     let (shared, mut app, ctx) = open_online_library("import-licence", false)?;
