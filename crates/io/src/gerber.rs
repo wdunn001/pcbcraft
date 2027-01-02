@@ -36,12 +36,17 @@ const MAX_FILE_OPS: usize = 50_000;
 /// Upper bound on distinct apertures in one written file.
 const MAX_FILE_APERTURES: usize = 64;
 
-/// One filled Gerber region from a closed ring, using stroke aperture `code`.
-fn fill_ring(body: &mut String, current: &mut Option<usize>, code: usize, ring: &[Point]) {
-    if current != Some(code) {
+/// Select aperture `code` in `body` when it is not already active.
+fn select_aperture(body: &mut String, current: &mut Option<usize>, code: usize) {
+    if *current != Some(code) {
         body.push_str(&format!("D{code}*\n"));
         *current = Some(code);
     }
+}
+
+/// One filled Gerber region from a closed ring, using stroke aperture `code`.
+fn fill_ring(body: &mut String, current: &mut Option<usize>, code: usize, ring: &[Point]) {
+    select_aperture(body, current, code);
     body.push_str("G36*\n");
     for (index, point) in ring.iter().enumerate() {
         body.push_str(&format!(
@@ -230,12 +235,6 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
     };
     let mut body = String::new();
     let mut current: Option<usize> = None;
-    let mut select = |body: &mut String, code: usize| {
-        if current != Some(code) {
-            body.push_str(&format!("D{code}*\n"));
-            current = Some(code);
-        }
-    };
     // Pours before tracks so later flashes never get cleared by a region hole.
     let pour_stroke = define(Aperture::Standard("C,0.001".into()));
     for zone in &p.board.zones {
@@ -258,7 +257,7 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
     }
     for t in p.board.tracks.iter().filter(|t| t.layer == layer) {
         let code = define(Aperture::Standard(format!("C,{}", aperture_mm(t.width))));
-        select(&mut body, code);
+        select_aperture(&mut body, &mut current, code);
         let (a, b) = (to_gerber(t.start), to_gerber(t.end));
         body.push_str(&format!(
             "X{}Y{}D02*\nX{}Y{}D01*\n",
@@ -328,7 +327,7 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
                 }
             };
             let code = define(aperture);
-            select(&mut body, code);
+            select_aperture(&mut body, &mut current, code);
             let at = to_gerber(center);
             body.push_str(&format!("X{}Y{}D03*\n", coordinate(at.x), coordinate(at.y)));
         }
@@ -347,7 +346,7 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
             continue;
         }
         let code = define(Aperture::Standard(format!("C,{}", decimal(v.diameter))));
-        select(&mut body, code);
+        select_aperture(&mut body, &mut current, code);
         let at = to_gerber(v.position);
         body.push_str(&format!("X{}Y{}D03*\n", coordinate(at.x), coordinate(at.y)));
     }
