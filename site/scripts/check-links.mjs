@@ -534,7 +534,7 @@ test('entity_href_to_missing_file_still_reported', () => {
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.equal(problems.length, 1);
-      assert.match(problems[0], /no&amp;file\.html/);
+      assert.match(problems[0], /no&file\.html not found in dist/);
     },
   );
 });
