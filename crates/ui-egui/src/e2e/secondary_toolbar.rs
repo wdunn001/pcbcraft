@@ -523,6 +523,35 @@ fn layout_row_tool_labels(
 }
 
 #[test]
+fn main_toolbar_more_lists_overflow_tool_when_narrow() -> Result<(), String> {
+    let narrow = egui::Vec2::new(320.0, 640.0);
+    let wide = egui::Vec2::new(1280.0, 640.0);
+    let (ctx, mut app) = sample_app();
+    let wide_labels = layout_row_tool_labels(&ctx, &mut app, wide)?;
+    let narrow_labels = layout_row_tool_labels(&ctx, &mut app, narrow)?;
+    let overflow = wide_labels
+        .into_iter()
+        .find(|label| !narrow_labels.contains(label))
+        .ok_or("at least one Layout tool should move into More at 320 points")?;
+    REPLAY_SCREEN.with(|cell| cell.set(Some((narrow.x, narrow.y))));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_on_tool_strip(&ctx, &mut app, "More")?,
+        "More appears when the Layout row is narrow"
+    );
+    tap(&ctx, &mut app, "More")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, &overflow)?,
+        "{overflow} should list in More when it does not fit the row"
+    );
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_sees_the_same_layout_tools_on_the_row_in_both_directions() -> Result<(), String> {
     use pcbcraft_text::FIXTURE_RTL_TAG;
 

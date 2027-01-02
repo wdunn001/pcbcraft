@@ -2257,6 +2257,62 @@ mod tests {
     }
 
     #[test]
+    fn a_long_implementations_list_with_wrapped_items_has_no_length_warning() {
+        let mut body = String::from("|/// Registry.\n|///\n|/// # Implementations\n");
+        for i in 0..25 {
+            body.push_str(&format!(
+                "|/// - crates/a/src/f{i}.rs (`Impl{i}`)\n|///   in the same file as the trait\n"
+            ));
+        }
+        body.push_str("|pub fn commands() {}");
+        let text = fx(&body);
+        assert!(long_block_warnings("f.rs", &parse_blocks(&text)).is_empty());
+    }
+
+    #[test]
+    fn a_long_implementations_list_followed_by_long_prose_warns_with_expected_line_count() {
+        let mut body = String::from("|/// Registry.\n|///\n|/// # Implementations\n");
+        for i in 0..20 {
+            body.push_str(&format!("|/// - crates/a/src/f{i}.rs\n"));
+        }
+        body.push_str("|///\n");
+        for i in 0..16 {
+            body.push_str(&format!("|/// Detail line {i} about behaviour.\n"));
+        }
+        body.push_str("|pub fn commands() {}");
+        let text = fx(&body);
+        let blocks = parse_blocks(&text);
+        let warnings = long_block_warnings("f.rs", &blocks);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("block has 20 lines"));
+    }
+
+    #[test]
+    fn a_long_implementations_list_followed_by_another_section_counts_that_sections_lines() {
+        let mut body = String::from("|/// Registry.\n|///\n|/// # Implementations\n");
+        for i in 0..25 {
+            body.push_str(&format!("|/// - crates/a/src/f{i}.rs\n"));
+        }
+        body.push_str("|///\n|/// # Do not\n");
+        for i in 0..14 {
+            body.push_str(&format!("|/// - rule {i}\n"));
+        }
+        body.push_str("|pub fn commands() {}");
+        let text = fx(&body);
+        let blocks = parse_blocks(&text);
+        let warnings = long_block_warnings("f.rs", &blocks);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("block has 19 lines"));
+
+        let mut short = String::from("|/// Registry.\n|///\n|/// # Implementations\n");
+        for i in 0..25 {
+            short.push_str(&format!("|/// - crates/a/src/f{i}.rs\n"));
+        }
+        short.push_str("|pub fn commands() {}");
+        assert!(long_block_warnings("f.rs", &parse_blocks(&fx(&short))).is_empty());
+    }
+
+    #[test]
     fn a_newcomer_with_long_prose_still_gets_the_warning() {
         let long = format!(
             "|/// Summary.\n{}\n|pub fn f() {{}}",

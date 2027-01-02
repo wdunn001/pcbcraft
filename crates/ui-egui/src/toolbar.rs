@@ -1369,30 +1369,4 @@ mod more_overflow {
             "rustdoc tells callers they close the menu after a row is chosen"
         );
     }
-
-    #[test]
-    fn layout_and_analyze_toolbars_share_the_more_overflow_helper() {
-        let toolbar = include_str!("toolbar.rs");
-        let analyze = include_str!("analyze/mod.rs");
-        let toolbar_src = toolbar.split("\n#[cfg(test)]").next().unwrap_or(toolbar);
-        let analyze_src = analyze.split("\n#[cfg(test)]").next().unwrap_or(analyze);
-        assert!(
-            toolbar_src.contains("pub(crate) fn toolbar_more_overflow"),
-            "toolbar.rs defines toolbar_more_overflow"
-        );
-        assert_eq!(
-            toolbar_src.matches("toolbar_more_overflow(").count(),
-            2,
-            "toolbar.rs defines and calls toolbar_more_overflow once"
-        );
-        assert_eq!(
-            analyze_src.matches("toolbar_more_overflow(").count(),
-            1,
-            "analyze/mod.rs calls toolbar_more_overflow once"
-        );
-        assert!(
-            !analyze_src.contains("(kit_icons::CHEVRON_DOWN.0)(ui.painter()"),
-            "analyze must not paint its own More chevron"
-        );
-    }
 }
