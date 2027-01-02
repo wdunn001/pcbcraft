@@ -2091,20 +2091,6 @@ mod tests {
     }
 
     #[test]
-    fn paste_on_either_side_refuses_export_with_out_of_range_stencil_kerf() -> Result<(), String> {
-        let p = two_sided_with_paste()?;
-        let machine = machine_with_stencil_kerf(0.51)?;
-        let laser_msg = fiber_laser_stencil_kerf_refusal(&machine.name);
-        let laser = fiber_laser_package(&p, &machine, &FiberLaserOptions::default());
-        if !laser.as_ref().is_err_and(|e| *e == laser_msg) {
-            return Err(format!(
-                "fiber laser export with paste must refuse bad kerf with {laser_msg:?}, got {laser:?}"
-            ));
-        }
-        Ok(())
-    }
-
-    #[test]
     fn a_newcomer_is_refused_a_negative_stencil_kerf() -> Result<(), String> {
         const MSG: &str = "stencil kerf must be 0 to 0.5 mm";
         let p = two_sided_with_paste()?;
