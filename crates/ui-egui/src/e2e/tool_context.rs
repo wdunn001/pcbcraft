@@ -99,6 +99,38 @@ fn a_newcomer_sees_placement_tools_with_a_part_picked() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_sees_placement_tools_when_the_parts_row_is_picked_in_the_layers_tree()
+-> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    row_is(&ctx, &mut app, &COPPER);
+    tap_id(&ctx, &mut app, "button:Parts")?;
+    assert_eq!(
+        app.subject,
+        crate::selection::Selection::Row("components".into()),
+        "the Parts row is the selection, not a footprint on the board: {:?}",
+        app.subject
+    );
+    row_is(&ctx, &mut app, &PLACEMENT);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_placement_tools_when_a_parts_sublayer_is_picked_in_the_layers_tree()
+-> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    row_is(&ctx, &mut app, &COPPER);
+    press_on(&ctx, &mut app, "side:top/components", egui::Key::Enter);
+    assert_eq!(
+        app.subject,
+        crate::selection::Selection::Sublayer("side:top/components".into()),
+        "the top Pads sublayer is the selection: {:?}",
+        app.subject
+    );
+    row_is(&ctx, &mut app, &PLACEMENT);
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_keeps_select_move_and_measure_in_the_same_place() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     let places = |ctx: &egui::Context, app: &mut App| -> Result<Vec<egui::Pos2>, String> {
