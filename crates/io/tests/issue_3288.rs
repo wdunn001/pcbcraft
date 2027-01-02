@@ -1,5 +1,6 @@
 //! Regression checks for issue #3288: the nested zone cutout test keeps the
-//! paint order assertion without brittle comment or call-layout guards.
+//! paint order helper inside `assert!` and checks SVG paint order without
+//! brittle comment wording guards.
 
 use pcbcraft_doc::{CopperZone, Layer, Net, Project};
 use pcbcraft_geom::Point;
@@ -20,6 +21,73 @@ fn cutout_listed_first_test_body() -> Result<&'static str, String> {
         .map(|i| i + 1)
         .unwrap_or(after_fn.len());
     Ok(&after_fn[..next_test])
+}
+
+/// Returns the byte index of the `assert!(` macro whose argument list contains
+/// `index`, or an error when no such macro exists.
+fn assert_macro_enclosing_index(body: &str, index: usize) -> Result<usize, String> {
+    let before = &body[..index];
+    let mut search_end = before.len();
+    while search_end > 0 {
+        let slice = &before[..search_end];
+        let Some(rel) = slice.rfind("assert!(") else {
+            break;
+        };
+        if assert_opens_before_index(body, rel, index) {
+            return Ok(rel);
+        }
+        search_end = rel;
+    }
+    Err(
+        "even_odd_host_painted_before_inner_pour must be called inside assert!, not as a discarded statement"
+            .into(),
+    )
+}
+
+fn assert_opens_before_index(body: &str, assert_start: usize, index: usize) -> bool {
+    let Some(open_paren_rel) = body[assert_start..].find('(') else {
+        return false;
+    };
+    let open_paren = assert_start + open_paren_rel;
+    let mut depth = 0i32;
+    for (offset, ch) in body[open_paren..].char_indices() {
+        let abs = open_paren + offset;
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return index > open_paren && index < abs;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn paint_order_call_index(body: &str) -> Result<usize, String> {
+    const PREFIX: &str = "even_odd_host_painted_before_inner_pour";
+    let mut from = 0;
+    while let Some(rel) = body[from..].find(PREFIX) {
+        let at = from + rel;
+        let before = body[..at].trim_end();
+        if before.ends_with("fn") {
+            from = at + PREFIX.len();
+            continue;
+        }
+        return Ok(at);
+    }
+    Err(
+        "the nested zone cutout test must call even_odd_host_painted_before_inner_pour inside assert!"
+            .into(),
+    )
+}
+
+fn paint_order_helper_result_must_be_asserted(body: &str) -> Result<(), String> {
+    let call_at = paint_order_call_index(body)?;
+    assert_macro_enclosing_index(body, call_at)?;
+    Ok(())
 }
 
 fn body_calls_even_odd_host_paint_order_check(body: &str) -> Result<(), String> {
@@ -251,6 +319,29 @@ fn svg_with_reversed_host_and_inner_paint_order(
 }
 
 #[test]
+fn paint_order_source_guard_fails_when_helper_result_is_discarded() -> Result<(), String> {
+    let discarded = r#"
+        fn sample() {
+            let svg = "";
+            even_odd_host_painted_before_inner_pour(&svg, &p, &opts);
+        }
+    "#;
+    paint_order_helper_result_must_be_asserted(discarded)
+        .err()
+        .ok_or("a bare call without assert! must fail the source guard")?;
+    let asserted = r#"
+        fn sample() {
+            assert!(
+                even_odd_host_painted_before_inner_pour(&svg, &p, &opts),
+                "msg"
+            );
+        }
+    "#;
+    paint_order_helper_result_must_be_asserted(asserted)?;
+    Ok(())
+}
+
+#[test]
 fn rewording_the_raster_comment_does_not_fail_tests() -> Result<(), String> {
     let mut source = RASTER.to_string();
     source = source.replace(
@@ -268,6 +359,7 @@ fn rewording_the_raster_comment_does_not_fail_tests() -> Result<(), String> {
     let body = &after_fn[..next_test];
     explanatory_comment_sits_above_paint_order_call(body)?;
     body_calls_even_odd_host_paint_order_check(body)?;
+    paint_order_helper_result_must_be_asserted(body)?;
     Ok(())
 }
 
@@ -289,12 +381,14 @@ fn reformatting_even_odd_host_painted_before_inner_pour_call_does_not_fail_tests
         .unwrap_or(after_fn.len());
     let body = &after_fn[..next_test];
     body_calls_even_odd_host_paint_order_check(body)?;
+    paint_order_helper_result_must_be_asserted(body)?;
     Ok(())
 }
 
 #[test]
 fn explanatory_comment_stays_in_raster_rs() -> Result<(), String> {
     let body = cutout_listed_first_test_body()?;
+    paint_order_helper_result_must_be_asserted(body)?;
     explanatory_comment_sits_above_paint_order_call(body)
 }
 
