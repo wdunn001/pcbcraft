@@ -1024,9 +1024,34 @@ fn a_newcomer_eye_diagram_starts_from_the_usb_differential_pair() -> Result<(), 
         app.project.eye_diagram.bit_rate_hz.is_none(),
         "opening the page should not write the bit rate to the project"
     );
+    const EYE_DIM_MM_TOL: f64 = 0.05;
+    const USB_ROUTE_LEN_MM: f64 = 30.0;
+    const USB_TRACE_WIDTH_MM: f64 = 0.35;
+    let channel = pcbcraft_rules::eye_design_channel(&app.project, None)
+        .ok_or("the USB pair should resolve from the routed tracks")?;
     assert!(
-        (app.analyze.eye.channel_length_mm - 30.0).abs() < 2.0,
-        "channel length should come from the routed pair, not the 80 mm default"
+        (app.analyze.eye.channel_length_mm - USB_ROUTE_LEN_MM).abs() < EYE_DIM_MM_TOL,
+        "channel length should come from the routed pair, not the 80 mm default: got {}",
+        app.analyze.eye.channel_length_mm
+    );
+    assert!(
+        (app.analyze.eye.trace_width_mm - USB_TRACE_WIDTH_MM).abs() < EYE_DIM_MM_TOL,
+        "trace width on the eye page should match the routed pair: got {}",
+        app.analyze.eye.trace_width_mm
+    );
+    assert!(
+        (app.analyze.eye.dielectric_mm - channel.dielectric_mm).abs() < EYE_DIM_MM_TOL,
+        "dielectric height on the eye page should match the board stackup: got {} expected {}",
+        app.analyze.eye.dielectric_mm,
+        channel.dielectric_mm
+    );
+    assert!(
+        (channel.channel_length_mm - USB_ROUTE_LEN_MM).abs() < EYE_DIM_MM_TOL,
+        "stackup channel length should match the USB route"
+    );
+    assert!(
+        (channel.trace_width_mm - USB_TRACE_WIDTH_MM).abs() < EYE_DIM_MM_TOL,
+        "stackup channel width should match the USB route"
     );
     Ok(())
 }
