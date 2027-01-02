@@ -11963,7 +11963,7 @@ mod tests {
                 number: "1".into(),
                 pad_type: "smd".into(),
                 shape: "rect".into(),
-                position: Point::new(0.0, 0.0),
+                position: Point::new(PAD_OFFSET_X, 0.0),
                 rotation: 0.0,
                 size: Point::new(1.0, 1.0),
                 layers: vec!["F.Cu".into()],
