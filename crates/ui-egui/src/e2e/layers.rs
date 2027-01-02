@@ -127,35 +127,23 @@ fn type_tree(ctx: &egui::Context, app: &mut App, text: &str) {
     frame(ctx, app, vec![], egui::Modifiers::NONE);
 }
 
-/// One frame with a key press and the text event a real key also sends, then a release.
+/// One key stroke as a real keyboard sends it: a frame with the press and the text event
+/// a real key also sends, then a frame with the release.
 fn key_press_with_text(ctx: &egui::Context, app: &mut App, which: egui::Key, text: &str) {
+    let stroke = |pressed: bool| egui::Event::Key {
+        key: which,
+        physical_key: Some(which),
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
     frame(
         ctx,
         app,
-        vec![
-            egui::Event::Key {
-                key: which,
-                physical_key: Some(which),
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::Text(text.to_owned()),
-        ],
+        vec![stroke(true), egui::Event::Text(text.to_owned())],
         egui::Modifiers::NONE,
     );
-    frame(
-        ctx,
-        app,
-        vec![egui::Event::Key {
-            key: which,
-            physical_key: Some(which),
-            pressed: false,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-        egui::Modifiers::NONE,
-    );
+    frame(ctx, app, vec![stroke(false)], egui::Modifiers::NONE);
 }
 
 #[test]
@@ -413,6 +401,37 @@ fn layer_shortcuts_ignore_the_matching_text_event() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_types_to_layer_one_from_another_layer_row() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    focus_tree_row(&ctx, &mut app, "side:bottom");
+    key_press_with_text(&ctx, &mut app, egui::Key::L, "l");
+    assert!(
+        app.tree.locked.contains("copper:back"),
+        "L alone on the bottom layer header locks it: {}",
+        app.message
+    );
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some("side:bottom"),
+        "L must not jump rows until search continues: {}",
+        app.message
+    );
+    type_tree(&ctx, &mut app, "ayer 1");
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some("side:top"),
+        "continuing the search must type-ahead to Layer 1 and undo the lock: {}",
+        app.message
+    );
+    assert!(
+        !app.tree.locked.contains("copper:back"),
+        "the lock from the first L must be undone when search continues: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_cycles_tree_rows_when_the_same_letter_is_typed_again() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     focus_tree_row(&ctx, &mut app, "side:top/copper");
@@ -441,6 +460,37 @@ fn a_newcomer_cycles_tree_rows_when_the_same_letter_is_typed_again() -> Result<(
         second,
         app.message
     );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_locks_the_bottom_layer_subrows_and_board_edge_with_l() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    for row in ["side:bottom", "side:bottom/copper", "edge"] {
+        focus_tree_row(&ctx, &mut app, row);
+        let lock_key = match row {
+            "edge" => "outline",
+            "side:bottom" | "side:bottom/copper" => "copper:back",
+            _ => continue,
+        };
+        assert!(
+            !app.tree.locked.contains(lock_key),
+            "{row} must start unlocked: {}",
+            app.message
+        );
+        key_press_with_text(&ctx, &mut app, egui::Key::L, "l");
+        assert!(
+            app.tree.locked.contains(lock_key),
+            "L locks {row}: {}",
+            app.message
+        );
+        key(&ctx, &mut app, egui::Key::L);
+        assert!(
+            !app.tree.locked.contains(lock_key),
+            "L again unlocks {row}: {}",
+            app.message
+        );
+    }
     Ok(())
 }
 

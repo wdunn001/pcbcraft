@@ -2284,6 +2284,17 @@ mod tests {
     }
 
     #[test]
+    fn the_catalog_drops_unused_laser_rivets_heading_keys() {
+        let catalog = Catalog::english();
+        for key in ["laser.rivets", "laser.rivets.tip"] {
+            assert!(
+                !catalog.defines(key),
+                "en.json must not define unused key {key}"
+            );
+        }
+    }
+
+    #[test]
     fn json_catalog_rejects_a_non_string_value() -> Result<(), String> {
         for bad in [
             r#"{"app.name": 42}"#,
