@@ -65,7 +65,7 @@ fn custom_pad_docs_sit_above_custom_pad_polygon() -> Result<(), String> {
 
 #[test]
 fn custom_pad_docs_sit_above_custom_pad_polygon_on_crlf_source() -> Result<(), String> {
-    let crlf = SRC.replace('\n', "\r\n");
+    let crlf = SRC.replace("\r\n", "\n").replace('\n', "\r\n");
     assert_custom_pad_doc(&doc_before_in(&crlf, "fn custom_pad_polygon(")?)
 }
 
@@ -76,7 +76,7 @@ fn footprint_keepout_docs_describe_only_keepout() -> Result<(), String> {
 
 #[test]
 fn footprint_keepout_docs_describe_only_keepout_on_crlf_source() -> Result<(), String> {
-    let crlf = SRC.replace('\n', "\r\n");
+    let crlf = SRC.replace("\r\n", "\n").replace('\n', "\r\n");
     assert_keepout_doc(&doc_before_in(&crlf, "fn footprint_keepout(")?)
 }
 
