@@ -4,5 +4,5 @@ area: layout
 issues: [3741]
 user_visible: true
 docs: [crates/rules/src/thermal_imbalance.rs]
-summary: Thermal imbalance sums outline-crossing exit widths instead of every touching segment.
+summary: The thermal imbalance check counts each track that leaves a pad once and ignores short segments inside the pad.
 ---

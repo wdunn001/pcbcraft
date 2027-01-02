@@ -499,26 +499,13 @@ fn fan_out_exits_from_pad_center_each_count_toward_width() -> Result<(), String>
 fn single_segment_through_pad_counts_toward_width() -> Result<(), String> {
     let at = Point::new(25.0, 25.0);
     let mut p = chip_board(r1206_board(), "R1", at)?;
-    p.board.zones.push(CopperZone {
-        id: 20,
-        net: 1,
-        layer: Layer::Front,
-        outline: square(5.0, 5.0, 45.0, 45.0),
-        cutouts: vec![],
-        filled: true,
-        kind: None,
-        pour: Some(ZonePour {
-            pad_connect: ZoneConnect::Solid,
-            ..ZonePour::default()
-        }),
-        preserved: Default::default(),
-    });
-    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board.zones.push(solid_ground(vec![]));
+    // Starts in the gap between the pads, so it does not short ground pad 1.
     p.board.tracks.push(thin_track(
         30,
         2,
-        Point::new(pad2.x - 3.75, pad2.y),
-        Point::new(pad2.x + 3.25, pad2.y),
+        Point::new(25.0, at.y),
+        Point::new(29.0, at.y),
     ));
     p.validate().map_err(|e| e.to_string())?;
     assert_eq!(
@@ -526,5 +513,98 @@ fn single_segment_through_pad_counts_toward_width() -> Result<(), String> {
         1,
         "one track through pad 2 with endpoints outside should count its width against the ground pour on pad 1"
     );
+    Ok(())
+}
+
+fn solid_ground(cutouts: Vec<Vec<Point>>) -> CopperZone {
+    CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts,
+        filled: true,
+        kind: None,
+        pour: Some(ZonePour {
+            pad_connect: ZoneConnect::Solid,
+            ..ZonePour::default()
+        }),
+        preserved: Default::default(),
+    }
+}
+
+#[test]
+fn pad_inside_a_zone_cutout_gets_no_pour_width() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(r1206_board(), "R1", at)?;
+    p.board
+        .zones
+        .push(solid_ground(vec![square(23.0, 23.0, 27.0, 27.0)]));
+    let pad1 = Point::new(at.x - 0.75, at.y);
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board
+        .tracks
+        .push(thin_track(30, 1, pad1, Point::new(pad1.x - 5.0, pad1.y)));
+    p.board
+        .tracks
+        .push(thin_track(31, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "the ground pour is cut away around pad 1, so both pads only have one equal track"
+    );
+    Ok(())
+}
+
+#[test]
+fn track_reaching_the_pad_only_by_its_width_counts() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    // Pad 2 spans x 25.3 to 26.2 and y 24.5 to 25.5; each track is 0.2 mm wide
+    // and starts less than 0.1 mm outside that outline.
+    for (start, end) in [
+        (Point::new(26.25, 25.0), Point::new(30.0, 25.0)),
+        (Point::new(25.75, 25.58), Point::new(25.75, 30.0)),
+    ] {
+        let mut p = chip_board(r1206_board(), "R1", at)?;
+        p.board.zones.push(solid_ground(vec![]));
+        p.board.tracks.push(thin_track(30, 2, start, end));
+        p.validate().map_err(|e| e.to_string())?;
+        assert_eq!(
+            imbalance_hits(&drc(&p)).len(),
+            1,
+            "a track from {start:?} overlaps pad 2 by its width and should count against the pour on pad 1"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn track_split_just_outside_the_pad_counts_once() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let pad1 = Point::new(at.x - 0.75, at.y);
+    // The first track starts at the centre of pad 2, then just outside its edge.
+    // The joint is outside too, but close enough for both tracks to overlap the pad.
+    for (start_x, joint_x) in [(25.75, 26.22), (26.25, 26.28)] {
+        let mut p = chip_board(r1206_board(), "R1", at)?;
+        p.board.tracks.push(Track {
+            width: 0.1,
+            ..thin_track(30, 1, pad1, Point::new(pad1.x - 5.0, pad1.y))
+        });
+        let joint = Point::new(joint_x, at.y);
+        for (id, a, b) in [
+            (31, Point::new(start_x, at.y), joint),
+            (32, joint, Point::new(30.0, at.y)),
+        ] {
+            p.board.tracks.push(Track {
+                width: 0.3,
+                ..thin_track(id, 2, a, b)
+            });
+        }
+        p.validate().map_err(|e| e.to_string())?;
+        assert!(
+            imbalance_hits(&drc(&p)).is_empty(),
+            "a 0.3 mm track split at x {joint_x} is one contact, not 0.6 mm against 0.1 mm"
+        );
+    }
     Ok(())
 }

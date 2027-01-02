@@ -4,24 +4,25 @@
 //! - Only surface footprints with exactly two pads, both surface mount, on the
 //!   part side. Body span along pads must stay within a 1206-sized envelope.
 //! - Per pad, on its copper layer: sum the width of each track segment that
-//!   crosses the pad outline from inside to outside, reached through wholly
-//!   inside segments, plus solid pour credit or thermal spoke width when poured
-//!   copper covers the pad. A straight track through the pad counts once.
+//!   crosses the pad outline, plus solid pour credit or thermal spoke width when
+//!   poured copper covers the pad. Segments wholly inside the pad add nothing,
+//!   and a straight track through the pad counts once.
+//! - A track whose centreline stays outside the pad but whose copper overlaps it
+//!   counts too, unless it only continues a track that is already counted.
 //! - One warning when the heavier connection is several times the lighter one.
 //! - Code `thermal_imbalance`, default severity `warning` through
 //!   `Project::rule_severity`. Objects are the footprint id.
 //!
 //! # Dependencies
-//! - crates/rules/src/lib.rs (`copper`, `touching`)
+//! - crates/rules/src/lib.rs (`copper`, `inside`, `polygon_segment`)
 //! - crates/doc/src/fill.rs (`zone_fill`)
 //!
 //! # Do not
 //! - Report through-hole or multi-pad packages here.
 //! - Filter by `rule_disabled`; `drc` does that for every code.
-use super::{Finding, FindingMarkers, copper, inside, touching};
+use super::{Finding, FindingMarkers, copper, inside, polygon_segment};
 use pcbcraft_doc::{Footprint, Layer, Pad, Project, Track, ZoneConnect};
 use pcbcraft_geom::{Point, point_segment, segment_distance};
-use std::collections::{HashSet, VecDeque};
 
 /// Longest chip body edge treated as a small part (1206 class), in millimetres.
 const SMALL_CHIP_MAX_MM: f64 = 3.25;
@@ -119,22 +120,6 @@ fn pad_size_mm(pad: &Pad) -> (f64, f64) {
         .map_or((pad.diameter, pad.diameter), |g| (g.size.x, g.size.y))
 }
 
-fn same_point(a: Point, b: Point) -> bool {
-    (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6
-}
-
-fn pad_copper<'a>(
-    items: &'a [super::Copper],
-    footprint: &Footprint,
-    pad: &Pad,
-    layer: Layer,
-) -> Option<&'a super::Copper> {
-    let at = footprint.pad_world_position(pad);
-    items
-        .iter()
-        .find(|c| c.pad && c.id == footprint.id && c.layer == layer && same_point(c.start, at))
-}
-
 fn pad_outline_world(footprint: &Footprint, pad: &Pad) -> Vec<Point> {
     pad.outline_points()
         .into_iter()
@@ -148,8 +133,12 @@ fn on_outline_boundary(point: Point, outline: &[Point], tol: f64) -> bool {
         .any(|edge| point_segment(point, edge[0], edge[1]) <= tol)
 }
 
+fn within_pad_reach(point: Point, outline: &[Point], reach: f64) -> bool {
+    inside(point, outline) || on_outline_boundary(point, outline, reach)
+}
+
 fn in_or_on_pad(point: Point, outline: &[Point]) -> bool {
-    inside(point, outline) || on_outline_boundary(point, outline, PAD_EDGE_TOUCH_MM)
+    within_pad_reach(point, outline, PAD_EDGE_TOUCH_MM)
 }
 
 fn segment_crosses_pad_outline(outline: &[Point], track: &Track) -> bool {
@@ -173,21 +162,16 @@ fn segment_crosses_pad_outline(outline: &[Point], track: &Track) -> bool {
         .any(|edge| segment_distance(edge[0], edge[1], track.start, track.end) <= PAD_EDGE_TOUCH_MM)
 }
 
-fn tracks_share_endpoint(a: &Track, b: &Track) -> bool {
-    a.start.distance(b.start) < ENDPOINT_MERGE_MM
-        || a.start.distance(b.end) < ENDPOINT_MERGE_MM
-        || a.end.distance(b.start) < ENDPOINT_MERGE_MM
-        || a.end.distance(b.end) < ENDPOINT_MERGE_MM
-}
-
-fn track_touches_pad(pad_item: &super::Copper, track: &Track, items: &[super::Copper]) -> bool {
+/// True when the full width of the track, not only its centreline, meets the pad.
+fn track_copper_meets_pad(outline: &[Point], track: &Track, items: &[super::Copper]) -> bool {
     items
         .iter()
         .filter(|c| c.id == track.id && !c.pad && c.layer == track.layer)
-        .any(|c| touching(pad_item, c))
+        .any(|c| polygon_segment(outline, c.start, c.end) <= c.radius)
 }
 
-fn shared_junction_on_pad(outline: &[Point], a: &Track, b: &Track) -> Option<Point> {
+/// Point where two tracks join, when it lies on the pad or within `reach` of it.
+fn shared_junction(outline: &[Point], a: &Track, b: &Track, reach: f64) -> Option<Point> {
     let pairs = [
         (a.start, b.start),
         (a.start, b.end),
@@ -195,12 +179,17 @@ fn shared_junction_on_pad(outline: &[Point], a: &Track, b: &Track) -> Option<Poi
         (a.end, b.end),
     ];
     pairs.into_iter().find_map(|(p, q)| {
-        if p.distance(q) < ENDPOINT_MERGE_MM && in_or_on_pad(p, outline) {
+        if p.distance(q) < ENDPOINT_MERGE_MM && within_pad_reach(p, outline, reach) {
             Some(p)
         } else {
             None
         }
     })
+}
+
+/// True when two tracks join so close to the pad that their copper meets it as one contact.
+fn share_pad_contact(outline: &[Point], a: &Track, b: &Track) -> bool {
+    shared_junction(outline, a, b, a.width.max(b.width) / 2.0).is_some()
 }
 
 fn other_endpoint(track: &Track, junction: Point) -> Point {
@@ -228,7 +217,7 @@ fn through_pad_outline_double_count(crossing: &[&Track], outline: &[Point]) -> f
             if (left.width - right.width).abs() > 1e-9 {
                 continue;
             }
-            let Some(junction) = shared_junction_on_pad(outline, left, right) else {
+            let Some(junction) = shared_junction(outline, left, right, PAD_EDGE_TOUCH_MM) else {
                 continue;
             };
             let out_a = other_endpoint(left, junction);
@@ -256,7 +245,49 @@ fn through_pad_outline_double_count(crossing: &[&Track], outline: &[Point]) -> f
     extra
 }
 
-/// Sum track widths for each segment that crosses the pad outline from the pad side.
+/// Width of tracks whose copper overlaps the pad while their centreline stays outside it.
+///
+/// # Rules
+/// - Tracks joined within reach of the pad are one contact and count once, at the widest.
+/// - A contact that continues a track in `crossing` adds nothing; that track is counted.
+fn edge_contact_width(
+    layer_tracks: &[&Track],
+    crossing: &[&Track],
+    outline: &[Point],
+    items: &[super::Copper],
+) -> f64 {
+    let mut waiting: Vec<&Track> = layer_tracks
+        .iter()
+        .copied()
+        .filter(|t| {
+            !in_or_on_pad(t.start, outline)
+                && !segment_crosses_pad_outline(outline, t)
+                && track_copper_meets_pad(outline, t, items)
+        })
+        .collect();
+    let mut sum = 0.0;
+    while let Some(first) = waiting.pop() {
+        let mut contact = vec![first];
+        let mut next = 0;
+        while let Some(current) = contact.get(next).copied() {
+            let (joined, rest): (Vec<&Track>, Vec<&Track>) = waiting
+                .into_iter()
+                .partition(|t| share_pad_contact(outline, current, t));
+            waiting = rest;
+            contact.extend(joined);
+            next += 1;
+        }
+        let counted = contact
+            .iter()
+            .any(|t| crossing.iter().any(|c| share_pad_contact(outline, t, c)));
+        if !counted {
+            sum += contact.iter().map(|t| t.width).fold(0.0, f64::max);
+        }
+    }
+    sum
+}
+
+/// Sum track widths for each separate track contact that leaves the pad.
 fn track_width_sum(
     project: &Project,
     footprint: &Footprint,
@@ -264,9 +295,6 @@ fn track_width_sum(
     layer: Layer,
     items: &[super::Copper],
 ) -> f64 {
-    let Some(pad_item) = pad_copper(items, footprint, pad, layer) else {
-        return 0.0;
-    };
     let net = pad.net.unwrap_or(0);
     let outline = pad_outline_world(footprint, pad);
     let layer_tracks: Vec<&Track> = project
@@ -275,44 +303,14 @@ fn track_width_sum(
         .iter()
         .filter(|t| t.layer == layer && t.net == net)
         .collect();
-    let mut seeds: HashSet<u64> = layer_tracks
+    let crossing: Vec<&Track> = layer_tracks
         .iter()
-        .filter(|t| track_touches_pad(pad_item, t, items))
-        .map(|t| t.id)
+        .copied()
+        .filter(|t| segment_crosses_pad_outline(&outline, t))
         .collect();
-    for t in &layer_tracks {
-        if segment_crosses_pad_outline(&outline, t) {
-            seeds.insert(t.id);
-        }
-    }
-    if seeds.is_empty() {
-        return 0.0;
-    }
-    let mut seen = HashSet::new();
-    let mut queue = VecDeque::new();
-    for &seed in &seeds {
-        queue.push_back(seed);
-    }
-    let mut crossing = Vec::new();
-    while let Some(id) = queue.pop_front() {
-        if !seen.insert(id) {
-            continue;
-        }
-        let Some(track) = layer_tracks.iter().find(|t| t.id == id) else {
-            continue;
-        };
-        if segment_crosses_pad_outline(&outline, track) {
-            crossing.push(*track);
-        }
-        for other in &layer_tracks {
-            if other.id != id && tracks_share_endpoint(track, other) {
-                queue.push_back(other.id);
-            }
-        }
-    }
-    let mut sum = crossing.iter().map(|t| t.width).sum::<f64>();
-    sum -= through_pad_outline_double_count(&crossing, &outline);
-    sum
+    let crossed = crossing.iter().map(|t| t.width).sum::<f64>();
+    crossed - through_pad_outline_double_count(&crossing, &outline)
+        + edge_contact_width(&layer_tracks, &crossing, &outline, items)
 }
 
 fn pour_width(
@@ -337,18 +335,19 @@ fn pour_width(
         if settings.pad_connect == ZoneConnect::None {
             continue;
         }
+        let fill = pcbcraft_doc::zone_fill(project, zone)?;
+        if !fill.contains(at) {
+            continue;
+        }
         match settings.pad_connect {
-            ZoneConnect::Solid if inside(at, &zone.outline) => {
+            ZoneConnect::Solid => {
                 let (w, h) = pad_size_mm(pad);
                 sum += w.max(h);
             }
             ZoneConnect::Relief => {
-                let fill = pcbcraft_doc::zone_fill(project, zone)?;
-                if fill.contains(at) {
-                    sum += f64::from(settings.spokes) * settings.spoke_width;
-                }
+                sum += f64::from(settings.spokes) * settings.spoke_width;
             }
-            ZoneConnect::Solid | ZoneConnect::None => {}
+            ZoneConnect::None => {}
         }
     }
     Ok(sum)
