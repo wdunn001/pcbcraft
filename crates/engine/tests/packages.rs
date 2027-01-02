@@ -348,6 +348,61 @@ fn duplicating_a_package_with_a_refused_option_pair_is_refused() -> Result<(), S
     Ok(())
 }
 
+const COMMANDS_REFERENCE: &str = include_str!("../../../docs/guide/en/reference/commands.md");
+
+fn package_duplicate_registered_description() -> Result<&'static str, String> {
+    pcbcraft_engine::commands()
+        .into_iter()
+        .find(|c| c.id == "package.duplicate")
+        .map(|c| c.description)
+        .ok_or_else(|| "package.duplicate is not registered".into())
+}
+
+fn package_duplicate_reference_description() -> Result<String, String> {
+    let line = COMMANDS_REFERENCE
+        .lines()
+        .find(|l| l.contains("`package.duplicate`"))
+        .ok_or_else(|| "commands.md has no package.duplicate row".to_string())?;
+    let parts: Vec<&str> = line.split('|').collect();
+    if parts.len() < 4 {
+        return Err(format!("malformed package.duplicate row: {line}"));
+    }
+    Ok(parts[2].trim().to_string())
+}
+
+#[test]
+fn package_duplicate_description_mentions_refused_invalid_options() -> Result<(), String> {
+    let desc = package_duplicate_registered_description()?;
+    if !desc.contains("invalid options") || !desc.contains("refused") {
+        return Err(format!(
+            "description must refuse invalid options on the source: {desc}"
+        ));
+    }
+    if !desc.contains("invalid option pair") {
+        return Err(format!(
+            "description must refuse an invalid option pair on the source: {desc}"
+        ));
+    }
+    if !desc.contains("bundled id") || !desc.contains("'<old name> copy'") {
+        return Err(format!(
+            "description must still document new id and default name rules: {desc}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn generated_artifacts_match_package_duplicate_description() -> Result<(), String> {
+    let registered = package_duplicate_registered_description()?;
+    let reference = package_duplicate_reference_description()?;
+    if registered != reference {
+        return Err(format!(
+            "commands.md must match the registered description; engine: {registered}; reference: {reference}"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn the_workbook_package_writes_a_valid_spreadsheet_and_a_grouped_list() -> Result<(), String> {
     let mut s = Session::sample().map_err(|e| e.to_string())?;

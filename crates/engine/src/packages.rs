@@ -41,7 +41,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "package.duplicate",
-            description: "Duplicate an existing package (bundled or saved in the project) under a new id, so it can be edited without changing the original. The new id must not already be in use or be a bundled id. If a name is not given, the duplicate is called '<old name> copy'",
+            description: "Duplicate an existing package (bundled or saved in the project) under a new id, so it can be edited without changing the original. The new id must not already be in use or be a bundled id. If a name is not given, the duplicate is called '<old name> copy'. A source package with invalid options or an invalid option pair is refused",
             input_schema: schema(
                 json!({"id":{"type":"string","minLength":1,"maxLength":32},"new_id":{"type":"string","minLength":1,"maxLength":32},"name":{"type":"string","minLength":1,"maxLength":64}}),
                 &["id", "new_id"],
