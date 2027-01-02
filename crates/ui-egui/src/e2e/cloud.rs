@@ -18,6 +18,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+/// Fake-server write refusal for a non-writable entry. Must not contain
+/// [`READ_ONLY_SAVE_REFUSAL_MARK`], which is reserved for local read-only save refusal.
+const FAKE_CLOUD_READ_ONLY_WRITE_REFUSAL: &str = "write refused on shared file";
+
 fn sample_bytes() -> Result<Vec<u8>, String> {
     save_bytes(
         &pcbcraft_engine::Session::sample()
@@ -79,7 +83,9 @@ impl CloudBackend for CloudLog {
                 let saved = if entry.writable {
                     Ok(entry.clone())
                 } else {
-                    Err(Fault::Refused("reading only".to_owned()))
+                    Err(Fault::Refused(
+                        FAKE_CLOUD_READ_ONLY_WRITE_REFUSAL.to_owned(),
+                    ))
                 };
                 Some(Event::Saved {
                     uid: *uid,
@@ -786,5 +792,57 @@ fn without_a_service_url_no_share_control_appears() -> Result<(), String> {
     if crate::authoring::tests::tap(&ctx, &mut app, "Share…").is_ok() {
         return Err("the File menu should not list Share without a cloud service".into());
     }
+    Ok(())
+}
+
+#[test]
+fn fake_server_write_refusal_is_not_the_local_read_only_mark() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let cloud = CloudLog::default();
+    let mut app = App::create(
+        pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
+        Preferences::default(),
+        None,
+        None,
+    );
+    app.cloud.connect(cloud);
+    let bytes = sample_bytes()?;
+    let shared = entry("/shared/team.pcbcraft", false, Some("Owner"));
+    let uid = app.design_uid;
+    craft_ui::cloud::submit(
+        &app,
+        Job::Write {
+            uid,
+            entry: shared,
+            bytes,
+        },
+    );
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    crate::fonts::install(&ctx);
+    pumped(&mut app, &ctx);
+    if app.message.is_empty() {
+        return Err("a refused cloud write should surface a status message".into());
+    }
+    if app.message.contains(READ_ONLY_SAVE_REFUSAL_MARK) {
+        return Err(format!(
+            "fake server write refusal must not reuse the local read-only save mark: {}",
+            app.message
+        ));
+    }
+    if !app.message.contains(FAKE_CLOUD_READ_ONLY_WRITE_REFUSAL) {
+        return Err(format!(
+            "the message should carry the fake server's refusal text: {}",
+            app.message
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn read_only_share_stories_still_pass() -> Result<(), String> {
+    a_read_only_shared_design_saves_as_a_copy()?;
+    a_read_only_share_save_tool_offers_save_as_a_copy()?;
+    a_read_only_share_on_close_offers_save_as_a_copy()?;
     Ok(())
 }
