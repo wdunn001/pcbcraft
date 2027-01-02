@@ -2160,6 +2160,25 @@ mod tests {
     }
 
     #[test]
+    fn layer_naming_has_no_in_memory_tweak_and_stays_out_of_project_diff() {
+        use diff_design_fields::{FieldClass, PROJECT_FIELDS};
+
+        assert!(
+            PROJECT_FIELDS.iter().any(|(name, class)| {
+                *name == "layer_naming" && matches!(class, FieldClass::Excluded(_))
+            }),
+            "layer_naming must stay excluded from design diff"
+        );
+        let base = minimal_project();
+        let mut probe = base.clone();
+        assert!(
+            !field_audit::tweak_excluded_field("layer_naming", &mut probe),
+            "layer_naming is a file marker with no alternate in memory"
+        );
+        assert!(project_diff(&base, &base).is_empty());
+    }
+
+    #[test]
     fn every_design_field_is_compared_or_excluded() {
         let base = minimal_project();
         project_diff_touch_fields(&base);

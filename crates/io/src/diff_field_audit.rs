@@ -78,7 +78,6 @@ pub(crate) fn tweak_excluded_field(field: &str, project: &mut Project) -> bool {
         "format" => project.format = "other-format".into(),
         "version" => project.version = project.version.saturating_add(1),
         "collab_seq" => project.collab_seq = Some(42),
-        "layer_naming" => project.layer_naming = pcbcraft_doc::LayerNaming,
         "preserved" => {
             project.board.preserved.nodes.push("kept-node".into());
         }
@@ -86,6 +85,9 @@ pub(crate) fn tweak_excluded_field(field: &str, project: &mut Project) -> bool {
     }
     true
 }
+
+/// Excluded registry fields with no alternate in-memory value (see [`pcbcraft_doc::LayerNaming`]).
+const EXCLUDED_NO_MEMORY_TWEAK: &[&str] = &["layer_naming"];
 
 pub(crate) fn tweak_compared_project_field(
     field: &str,
@@ -787,6 +789,9 @@ pub(crate) fn run_field_audit(base: &Project) {
             }
             FieldClass::Excluded(reason) => {
                 assert!(!reason.is_empty(), "{field} needs a reason");
+                if EXCLUDED_NO_MEMORY_TWEAK.contains(&field) {
+                    continue;
+                }
                 assert!(
                     tweak_excluded_field(field, &mut new),
                     "no audit tweak for {field}"
