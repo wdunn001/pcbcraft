@@ -18,7 +18,7 @@
 
 #![cfg(test)]
 
-use crate::theme::{self, SHEET_TAB_HEIGHT, Tokens};
+use crate::theme::{self, Tokens};
 use crate::ui_kit::gallery::{GalleryState, Page, tabs};
 use crate::ui_kit::segmented::{Segment, TRACK_HEIGHT, group_id, segmented};
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
@@ -178,7 +178,7 @@ fn panel_header_bottom_rule_y(
     title_left: f32,
     title_right: f32,
 ) -> Option<f32> {
-    let want_y = title_center + SHEET_TAB_HEIGHT * 0.5 - 0.5;
+    let want_y = title_center + 36.0 * 0.5 - 0.5;
     let mut best: Option<(f32, f32)> = None;
     for clipped in &out.shapes {
         walk_shapes(&clipped.shape, &mut |shape| {
@@ -318,18 +318,53 @@ fn has_empty_state_raised_disc(out: &egui::FullOutput, t: &Tokens) -> bool {
     })
 }
 
+fn accesskit_bounds(node: &egui::accesskit::Node) -> Option<egui::Rect> {
+    let b = node.bounds()?;
+    Some(egui::Rect::from_min_max(
+        egui::pos2(b.x0 as f32, b.y0 as f32),
+        egui::pos2(b.x1 as f32, b.y1 as f32),
+    ))
+}
+
 fn status_button_bounds(out: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
     let update = out.platform_output.accesskit_update.as_ref()?;
     update.nodes.iter().find_map(|(_, node)| {
         if node.role() != Role::Button || node.label() != Some(label) {
             return None;
         }
-        let b = node.bounds()?;
-        Some(egui::Rect::from_min_max(
-            egui::pos2(b.x0 as f32, b.y0 as f32),
-            egui::pos2(b.x1 as f32, b.y1 as f32),
-        ))
+        accesskit_bounds(node)
     })
+}
+
+/// Full strip bounds for the panel header titled `title` under a gallery caption.
+///
+/// Why: aside tabs can share the title; pick the labelled header below the caption, not a tab.
+/// Label widgets store their text in `value()`; the inner title node is narrower than the strip.
+fn panel_header_bounds_under_caption(
+    out: &egui::FullOutput,
+    caption: &str,
+    title: &str,
+) -> Option<egui::Rect> {
+    let bottom = caption_bottom(out, caption)?;
+    let min_y = bottom + 0.5;
+    let update = out.platform_output.accesskit_update.as_ref()?;
+    update
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| {
+            if node.role() == Role::Tab {
+                return None;
+            }
+            if node.label().or_else(|| node.value()) != Some(title) {
+                return None;
+            }
+            let rect = accesskit_bounds(node)?;
+            if rect.min.y < min_y {
+                return None;
+            }
+            Some(rect)
+        })
+        .max_by(|a, b| a.width().total_cmp(&b.width()))
 }
 
 fn has_status_items_sized_and_muted(out: &egui::FullOutput, t: &Tokens) -> bool {
@@ -424,14 +459,20 @@ fn a_newcomer_sees_panel_header_in_gallery() -> Result<(), String> {
                 t.theme
             ));
         };
-        let strip_top = title_center - SHEET_TAB_HEIGHT * 0.5;
-        let strip_bottom = rule_y + 0.5;
+        let Some(header) = panel_header_bounds_under_caption(&out, "Panel header (36)", "Layers")
+        else {
+            return Err(format!(
+                "theme {:?} missing accesskit bounds for the panel header under its caption",
+                t.theme
+            ));
+        };
         assert!(
-            rect_height_near(strip_bottom - strip_top, SHEET_TAB_HEIGHT),
-            "theme {:?} panel header strip should be {} px tall, measured {:?} px from title center to bottom rule",
+            rect_height_near(header.height(), 36.0),
+            "theme {:?} panel header strip should be {} px tall, measured {:?} px from its widget bounds (bottom rule at {:?})",
             t.theme,
-            SHEET_TAB_HEIGHT,
-            strip_bottom - strip_top
+            36.0,
+            header.height(),
+            rule_y
         );
     }
     Ok(())
