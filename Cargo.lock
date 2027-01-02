@@ -4107,6 +4107,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "pcbcraft-clock",
  "pcbcraft-datasheet",
+ "pcbcraft-doc",
  "pcbcraft-geom",
  "pcbcraft-io",
  "pcbcraft-platform",
