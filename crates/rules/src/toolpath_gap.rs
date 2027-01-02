@@ -130,7 +130,7 @@ impl SegmentGrid {
     }
 
     fn is_wide(&self, index: usize) -> bool {
-        self.wide.iter().any(|&item| item == index)
+        self.wide.contains(&index)
     }
 
     /// Spatial neighbour indices for one segment, only `other > item` and different `path_id`.
@@ -143,8 +143,8 @@ impl SegmentGrid {
         let path_id = segments[item].path_id;
         let mut candidates = Vec::new();
         if self.is_wide(item) {
-            for other in item + 1..segments.len() {
-                if segments[other].path_id != path_id {
+            for (other, segment) in segments.iter().enumerate().skip(item + 1) {
+                if segment.path_id != path_id {
                     candidates.push(other);
                 }
             }
