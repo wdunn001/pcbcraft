@@ -5395,7 +5395,8 @@ mod tests {
     }
 
     fn sample_art_shapes() -> [pcbcraft_doc::ArtShape; 5] {
-        use pcbcraft_doc::{ArtShape, Point};
+        use pcbcraft_doc::ArtShape;
+        use pcbcraft_geom::Point;
         [
             ArtShape::Line {
                 start: Point::new(1.0, 2.0),
@@ -5430,7 +5431,7 @@ mod tests {
 
     #[test]
     fn art_shape_row_labels_use_string_tables_in_english() -> Result<(), String> {
-        use pcbcraft_doc::Point;
+        use pcbcraft_geom::Point;
         use pcbcraft_text::{Catalog, activate, lookup};
         use std::sync::Arc;
 
