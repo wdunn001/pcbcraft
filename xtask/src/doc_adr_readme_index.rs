@@ -147,8 +147,8 @@ mod tests {
     #[test]
     fn readme_adr_rows_match_record_status() -> Result<(), String> {
         let index = sample_index().replace("(Proposed)", "(Accepted)");
-        let errs_hitl = check_one(index, &RULES[0], sample_adr_status());
-        let errs_fw = check_one(index, &RULES[1], sample_adr_status());
+        let errs_hitl = check_one(&index, &RULES[0], sample_adr_status());
+        let errs_fw = check_one(&index, &RULES[1], sample_adr_status());
         if errs_hitl.iter().any(|e| e.contains("Proposed"))
             && errs_fw.iter().any(|e| e.contains("Proposed"))
         {
