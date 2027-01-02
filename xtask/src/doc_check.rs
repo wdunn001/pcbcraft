@@ -766,7 +766,8 @@ fn check_agents(text: &str) -> Vec<String> {
 }
 
 /// Lines in a block that count toward the soft length limit.
-/// List items under `# Implementations` are omitted; a command registry may list many files.
+/// List items under `# Implementations` are omitted; indented wraps of those items are omitted too.
+/// Unindented lines after a list item count even when there is no blank line between.
 fn block_lines_for_length_warning(block: &Block) -> usize {
     let mut in_implementations = false;
     let mut skipping_impl_item = false;
@@ -788,7 +789,7 @@ fn block_lines_for_length_warning(block: &Block) -> usize {
             skipping_impl_item = true;
             continue;
         }
-        if in_implementations && skipping_impl_item && list_item_continuation(line) {
+        if in_implementations && skipping_impl_item && list_item_indented_continuation(line) {
             continue;
         }
         skipping_impl_item = false;
@@ -2285,6 +2286,41 @@ mod tests {
         let warnings = long_block_warnings("f.rs", &blocks);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("block has 20 lines"));
+    }
+
+    #[test]
+    fn unindented_prose_directly_after_last_implementations_item_is_counted() {
+        let body = "|/// Registry.\n|///\n|/// # Implementations\n\
+            |/// - crates/a/src/one.rs\n|/// Extra prose with no blank line before it.\n\
+            |pub fn commands() {}";
+        let blocks = parse_blocks(&fx(body));
+        assert_eq!(block_lines_for_length_warning(&blocks[0]), 4);
+    }
+
+    #[test]
+    fn indented_wrapped_implementation_item_lines_still_excluded_from_count() {
+        let body = "|/// Registry.\n|///\n|/// # Implementations\n\
+            |/// - crates/a/src/f.rs (`X`)\n|///   wrapped detail on the next line\n\
+            |pub fn commands() {}";
+        let blocks = parse_blocks(&fx(body));
+        assert_eq!(block_lines_for_length_warning(&blocks[0]), 3);
+    }
+
+    #[test]
+    fn prose_with_no_blank_line_after_implementations_list_reports_expected_line_count() {
+        let mut body = String::from("|/// Registry.\n|///\n|/// # Implementations\n");
+        for i in 0..20 {
+            body.push_str(&format!("|/// - crates/a/src/f{i}.rs\n"));
+        }
+        for i in 0..16 {
+            body.push_str(&format!("|/// Detail line {i} about behaviour.\n"));
+        }
+        body.push_str("|pub fn commands() {}");
+        let blocks = parse_blocks(&fx(&body));
+        assert_eq!(block_lines_for_length_warning(&blocks[0]), 19);
+        let warnings = long_block_warnings("f.rs", &blocks);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("block has 19 lines"));
     }
 
     #[test]
