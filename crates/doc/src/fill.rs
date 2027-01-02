@@ -1215,7 +1215,7 @@ pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
 #[cfg(test)]
 mod angle_on_arc_tests {
     use super::angle_on_arc;
-    use pcbcraft_geom::Arc;
+    use pcbcraft_geom::{Arc, Point};
 
     const PI: f64 = std::f64::consts::PI;
 
