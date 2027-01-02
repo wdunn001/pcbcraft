@@ -1449,17 +1449,25 @@ summary: The library layout change file now ends with a newline.
     #[test]
     fn changeset_list_still_parses_cur_issue_1836() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let sets = load_dir(&root).map_err(|e| format!("load changesets: {e}"))?;
-        let Some(c) = sets.iter().find(|s| s.slug == CUR_ISSUE_1836_SLUG) else {
-            return Err(format!(
-                "changeset list must include {CUR_ISSUE_1836_SLUG} (issue #2593)"
-            ));
-        };
+        let path = find_changeset_file(&root, CUR_ISSUE_1836_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1836_SLUG, &text)
+            .map_err(|e| format!("parse issue 1836 changeset: {e}"))?;
         if c.issues != [1836] {
             return Err(format!(
                 "issue 1836 changeset must list issue 1836, not {:?} (issue #2593)",
                 c.issues
             ));
+        }
+        if !c.docs.is_empty() {
+            return Err(format!(
+                "issue 1836 docs list must be empty, not {:?} (issue #2593)",
+                c.docs
+            ));
+        }
+        if c.docs_reason.is_none() {
+            return Err("issue 1836 must use docs: n/a with a reason (issue #2593)".into());
         }
         Ok(())
     }
