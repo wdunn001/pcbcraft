@@ -7,7 +7,9 @@
 //! # Do not
 //! - Assert a keepout hit without naming the violator reference and the module.
 
-use pcbcraft_doc::{Footprint, LibraryFootprint, Net, Pad, Project, component_template};
+use std::collections::BTreeSet;
+
+use pcbcraft_doc::{Footprint, LibraryFootprint, Net, Pad, Pin, Project, component_template};
 use pcbcraft_geom::Point;
 use pcbcraft_library::{FootprintBoxBody, FootprintDefinition, FootprintPad, read_footprint};
 use pcbcraft_rules::drc;
@@ -22,6 +24,26 @@ fn module_project() -> Result<Project, String> {
     p.board.height = 100.0;
     let mut component = component_template("ic", 1, "U1".into(), Point::new(50.0, 50.0))
         .ok_or("component template")?;
+    let pin_numbers: BTreeSet<String> = definition
+        .pads
+        .iter()
+        .filter(|pad| !pad.number.is_empty())
+        .map(|pad| pad.number.clone())
+        .collect();
+    component.pins = pin_numbers
+        .iter()
+        .map(|number| Pin {
+            number: number.clone(),
+            name: number.clone(),
+            offset: Point::default(),
+            net: None,
+            electrical_type: "passive".into(),
+            direction: None,
+            unit: 1,
+            appearances: vec![],
+        })
+        .collect();
+    component.value = definition.name.clone();
     component.library_footprint = Some(LibraryFootprint {
         library: "test".into(),
         definition: definition.clone(),

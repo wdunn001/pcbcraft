@@ -3256,7 +3256,10 @@ pub fn drc(project: &Project) -> Vec<Finding> {
                         || format!("keepout area {}", hit.area),
                         |c| format!("the keepout area of {}", c.reference),
                     );
-                let message = if hit.kind == pcbcraft_doc::KeepoutKind::Footprints {
+                let message = if matches!(
+                    hit.kind,
+                    pcbcraft_doc::KeepoutKind::Footprints | pcbcraft_doc::KeepoutKind::Pads
+                ) {
                     let part = project
                         .footprint(hit.object)
                         .and_then(|f| project.component(f.component))
