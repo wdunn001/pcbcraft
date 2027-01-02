@@ -14,6 +14,52 @@ fn place_text(params: serde_json::Value) -> (&'static str, serde_json::Value) {
 }
 
 #[test]
+fn a_newcomer_edits_a_board_drawing_with_no_sublayer_from_properties() -> Result<(), String> {
+    let (mut app, ctx) = bench(
+        Tab::Pcb,
+        &[add_graphic(json!({
+            "layer":"board","shape":"line","width":0.2,"sublayer":"",
+            "points":[{"x":10.0,"y":20.0},{"x":30.0,"y":40.0}]
+        }))],
+    )?;
+    let line = app
+        .project
+        .graphics
+        .first()
+        .map(|g| g.id)
+        .ok_or("the imported line exists")?;
+    app.select(Some(line));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text_in_properties(&ctx, &mut app, "Stroke")?,
+        "Properties shows stroke width for a board line with no sublayer"
+    );
+    tap_properties_segment(&ctx, &mut app, "Print layer", 1, 2)?;
+    assert_eq!(
+        app.project
+            .graphics
+            .iter()
+            .find(|g| g.id == line)
+            .map(|g| g.sublayer.as_str()),
+        Some("F.Mask"),
+        "Print layer picks top solder mask for an unassigned board line: {}",
+        app.message
+    );
+    tap_properties_segment(&ctx, &mut app, "Side", 1, 2)?;
+    assert_eq!(
+        app.project
+            .graphics
+            .iter()
+            .find(|g| g.id == line)
+            .map(|g| g.sublayer.as_str()),
+        Some("B.Mask"),
+        "Side moves the mask graphic to the bottom: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_edits_a_silkscreen_shape_from_the_tree_and_properties() -> Result<(), String> {
     let (mut app, ctx) = bench(
         Tab::Pcb,
