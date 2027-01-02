@@ -215,9 +215,9 @@ impl TimingState {
     }
 
     pub(crate) fn commit_frequency_draft(&mut self) {
-        match parse_timing_frequency(&self.frequency_draft) {
-            Ok(hz) => self.set_frequency_hz(hz),
-            Err(reason) => self.frequency_error = Some(reason),
+        let draft = self.frequency_draft.clone();
+        if let Err(reason) = self.apply_frequency_text(&draft) {
+            self.frequency_error = Some(reason);
         }
     }
 
