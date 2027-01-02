@@ -180,8 +180,10 @@ fn a_newcomer_reads_preview_and_source_in_the_inventree_place_dialog() -> Result
     Ok(())
 }
 
+/// Reads `a_newcomer_reads_preview_and_source_in_the_inventree_place_dialog` source only.
+/// It rejects the `names no drawing` overclaim in assertion messages and keeps description checks.
 #[test]
-fn story_assertion_messages_match_what_they_check() -> Result<(), String> {
+fn place_dialog_story_rejects_names_no_drawing_claim() -> Result<(), String> {
     let source = include_str!("inventree.rs");
     // The leading line break keeps the search from finding this literal instead of the story.
     let marker = "\nfn a_newcomer_reads_preview_and_source_in_the_inventree_place_dialog";
