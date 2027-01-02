@@ -441,8 +441,12 @@ mod tests {
     #[test]
     fn toolpath_gap_pair_candidates_is_test_only_not_public_api() {
         let source = include_str!("toolpath_gap.rs");
+        let production = source
+            .split_once("mod tests")
+            .map_or(source, |(before, _)| before);
+        let exported = ["pub", "fn", "toolpath_gap_pair_candidates"].join(" ");
         assert!(
-            !source.contains("pub fn toolpath_gap_pair_candidates"),
+            !production.contains(&exported),
             "the pair-count helper must not be exported"
         );
     }
