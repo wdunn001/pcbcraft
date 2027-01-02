@@ -832,7 +832,7 @@ fn a_newcomer_sets_a_net_private_and_a_same_named_net_on_another_page_stays_apar
     tap_id(&ctx, &mut app, "button:SIG")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        paints_text(&ctx, &mut app, "Private")?,
+        paints_text_in_properties(&ctx, &mut app, "Private")?,
         "Properties shows Private on the selected net: {}",
         app.message
     );
@@ -848,7 +848,8 @@ fn a_newcomer_sets_a_net_private_and_a_same_named_net_on_another_page_stays_apar
         app.message
     );
     assert!(
-        paints_text(&ctx, &mut app, "Private")?,
+        paints_text_in_properties(&ctx, &mut app, "Private")?
+            && paints_text_in_properties(&ctx, &mut app, "SIG")?,
         "toggling Private keeps the net selected in Properties"
     );
     app.session
