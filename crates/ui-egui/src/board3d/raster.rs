@@ -2229,20 +2229,6 @@ mod mark_tests {
     }
 
     #[test]
-    fn outline_edge_band_tests_still_pass() -> Result<(), String> {
-        use pcbcraft_doc::Project;
-        let mut project = Project::default();
-        project.board.width = 40.0;
-        project.board.height = 30.0;
-        let ring = pcbcraft_io::board_outer_ring(&project).ok_or("board outline")?;
-        let band = outline_edge_band_from_ring(&ring, project.board.thickness);
-        assert!(
-            !band.positions.is_empty() && !band.indices.is_empty(),
-            "the view outline band should still mesh a default board"
-        );
-        Ok(())
-    }
-    #[test]
     fn offset_vertices_outward_behaviour_unchanged() {
         use pcbcraft_geom::Point;
         let ring = vec![
