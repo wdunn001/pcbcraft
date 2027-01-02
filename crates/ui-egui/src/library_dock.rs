@@ -4665,15 +4665,6 @@ mod part_record_filter_tests {
         }
     }
 
-    /// Filter used before `ranked`; omits category to prove the live filter needs it.
-    fn part_record_matches_search_without_category(query: &str, part: &Part) -> bool {
-        query.is_empty()
-            || super::finds(query, &part.mpn)
-            || super::finds(query, &part.manufacturer)
-            || super::finds(query, &part.symbol)
-            || super::finds(query, &part.footprint)
-    }
-
     #[test]
     fn typed_search_matches_part_records_by_category_through_dock_filter() {
         let part = stub_part(
@@ -4692,21 +4683,6 @@ mod part_record_filter_tests {
                 && !super::finds(query, &part.footprint)
         );
         assert!(part_record_matches_search(query, &part));
-    }
-
-    #[test]
-    fn typed_search_by_category_fails_without_category_in_filter() {
-        let part = stub_part(
-            8,
-            "QX-88",
-            "South Pole Labs",
-            "Q",
-            "PKG-0603",
-            "piezoelectric",
-        );
-        let query = "piezoelectric";
-        assert!(part_record_matches_search(query, &part));
-        assert!(!part_record_matches_search_without_category(query, &part));
     }
 
     #[test]
