@@ -85,10 +85,10 @@ fn lock_packages(text: &str) -> Result<BTreeSet<(String, String)>, String> {
             }
         } else if let Some(rest) = line.strip_prefix("version = ") {
             let quoted = rest.trim().trim_matches('"');
-            if let Some(crate_name) = name.as_ref() {
-                if !quoted.is_empty() {
-                    out.insert((crate_name.clone(), quoted.to_owned()));
-                }
+            if let Some(crate_name) = name.as_ref()
+                && !quoted.is_empty()
+            {
+                out.insert((crate_name.clone(), quoted.to_owned()));
             }
         }
     }
