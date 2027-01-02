@@ -4,14 +4,6 @@
 //! - A detached config has no folder. Reads find nothing. Writes are refused or skipped.
 //! - Only the application entry points call UserConfig::from_environment and
 //!   ClientHomes::from_environment.
-//! # Dependencies
-//! - crates/engine/src/recents.rs
-//! - crates/engine/src/library.rs
-//! - crates/engine/src/compliance_lists.rs
-//! - crates/engine/src/profiles.rs
-//! - crates/engine/src/recovery.rs
-//! - crates/assistant/src/store.rs
-//! - crates/mcp/src/agent_setup.rs
 //! # Do not
 //! - Read `XDG_CONFIG_HOME`, `APPDATA` or `HOME` anywhere else.
 //! - Keep a process-wide override; pass the config instead.
