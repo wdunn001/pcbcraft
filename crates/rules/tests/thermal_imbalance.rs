@@ -302,3 +302,148 @@ fn a_newcomer_can_silence_the_imbalance_warning() -> Result<(), String> {
     );
     Ok(())
 }
+
+fn r1206_board() -> FootprintDefinition {
+    FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    }
+}
+
+#[test]
+fn segments_wholly_inside_pad_do_not_add_extra_width() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(r1206_board(), "R1", at)?;
+    let pad1 = Point::new(at.x - 0.75, at.y);
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board
+        .tracks
+        .push(thin_track(31, 1, pad1, Point::new(pad1.x - 5.0, pad1.y)));
+    p.board
+        .tracks
+        .push(thin_track(32, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    for (id, x0, x1) in [(40, 25.55, 25.62), (41, 25.62, 25.69), (42, 25.69, 25.76)] {
+        p.board.tracks.push(thin_track(
+            id,
+            2,
+            Point::new(x0, at.y),
+            Point::new(x1, at.y),
+        ));
+    }
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "stubs wholly inside pad 2 must not inflate its joined copper width"
+    );
+    Ok(())
+}
+
+#[test]
+fn count_reflects_copper_that_leaves_the_pad() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(r1206_board(), "R1", at)?;
+    let pad1 = Point::new(at.x - 0.75, at.y);
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    let thin = 0.1;
+    let heavy = 0.25;
+    p.board.tracks.push(Track {
+        width: thin,
+        ..thin_track(31, 1, pad1, Point::new(pad1.x - 5.0, pad1.y))
+    });
+    p.board.tracks.push(Track {
+        width: heavy,
+        ..thin_track(32, 2, pad2, Point::new(pad2.x + 5.0, pad2.y))
+    });
+    for (id, x0, x1) in [(40, 25.55, 25.62), (41, 25.62, 25.69), (42, 25.69, 25.76)] {
+        p.board.tracks.push(Track {
+            width: heavy,
+            ..thin_track(id, 2, Point::new(x0, at.y), Point::new(x1, at.y))
+        });
+    }
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "only the exit track width should count toward pad 2, not inside stubs"
+    );
+    Ok(())
+}
+
+#[test]
+fn short_segments_inside_pad_matches_single_segment() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let mut single = chip_board(r1206_board(), "R1", at)?;
+    let pad1 = Point::new(at.x - 0.75, at.y);
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    single
+        .board
+        .tracks
+        .push(thin_track(31, 1, pad1, Point::new(pad1.x - 5.0, pad1.y)));
+    single
+        .board
+        .tracks
+        .push(thin_track(32, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+
+    let mut split = chip_board(r1206_board(), "R1", at)?;
+    split
+        .board
+        .tracks
+        .push(thin_track(31, 1, pad1, Point::new(pad1.x - 5.0, pad1.y)));
+    let chain = [
+        (pad2, Point::new(26.05, at.y)),
+        (Point::new(26.05, at.y), Point::new(26.35, at.y)),
+        (Point::new(26.35, at.y), Point::new(26.65, at.y)),
+        (Point::new(26.65, at.y), Point::new(pad2.x + 5.0, pad2.y)),
+    ];
+    for (id, (a, b)) in chain.iter().enumerate() {
+        split
+            .board
+            .tracks
+            .push(thin_track(50 + id as u64, 2, *a, *b));
+    }
+    single.validate().map_err(|e| e.to_string())?;
+    split.validate().map_err(|e| e.to_string())?;
+    assert_eq!(
+        imbalance_hits(&drc(&single)).len(),
+        imbalance_hits(&drc(&split)).len(),
+        "many short segments inside the pad should match one long exit track"
+    );
+    Ok(())
+}
+
+#[test]
+fn track_passing_through_pad_has_expected_count() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(r1206_board(), "R1", at)?;
+    let pad1 = Point::new(at.x - 0.75, at.y);
+    let through_w = 0.25;
+    let light = 0.1;
+    p.board.tracks.push(Track {
+        width: light,
+        ..thin_track(30, 1, pad1, Point::new(pad1.x - 5.0, pad1.y))
+    });
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board.tracks.push(Track {
+        width: through_w,
+        ..thin_track(31, 2, Point::new(22.0, at.y), pad2)
+    });
+    p.board.tracks.push(Track {
+        width: through_w,
+        ..thin_track(32, 2, pad2, Point::new(29.0, at.y))
+    });
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "a through path split in two should count once at {through_w} mm, not {through_w} mm twice"
+    );
+    Ok(())
+}
