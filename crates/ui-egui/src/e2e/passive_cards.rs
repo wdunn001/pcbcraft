@@ -345,3 +345,29 @@ fn a_newcomer_types_an_inductor_rating_picks_package_and_decade_places_on_the_bo
     assert_eq!(app.project.board.footprints.len(), feet);
     Ok(())
 }
+
+#[test]
+fn a_newcomer_picks_and_places_a_one_millihenry_inductor() -> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Inductor generator")?;
+    press(&ctx, &mut app, "Button 1 mH")?;
+    let made = generate_inductor(
+        ESeries::E12,
+        1e-3,
+        "0603",
+        10,
+        "1 A",
+        InductorPinout::Pin1AtPad1,
+    )?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, &format!("Makes {}, 1 mH, 1 A", made.mpn))?,
+        "the form shows the 1 mH inductor"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(placed.value, "1 mH");
+    Ok(())
+}

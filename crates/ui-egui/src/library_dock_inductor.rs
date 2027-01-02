@@ -51,8 +51,19 @@ impl Default for InductorState {
     }
 }
 
+/// Largest inductance accepted by `generate_inductor` (1 mH).
+const MAX_INDUCTANCE_H: f64 = 1e-3;
+
 fn decades() -> std::ops::RangeInclusive<i32> {
-    -9..=-4
+    -9..=-3
+}
+
+/// Values in `exp` offered by the inductor card, capped at `MAX_INDUCTANCE_H`.
+fn offered_values(series: ESeries, exp: i32) -> Vec<f64> {
+    decade_values(series, exp)
+        .into_iter()
+        .filter(|&v| v <= MAX_INDUCTANCE_H)
+        .collect()
 }
 
 fn value_text(value: f64) -> String {
@@ -111,19 +122,19 @@ impl InductorState {
         self.series = ESeries::E12;
         self.package = "0603";
         self.exp = -5;
-        self.value = nearest(&decade_values(self.series, self.exp), 10e-6);
+        self.value = nearest(&offered_values(self.series, self.exp), 10e-6);
         self.pinout = InductorPinout::Pin1AtPad1;
         self.current_rating = "1 A".into();
     }
 
     pub(crate) fn set_series(&mut self, series: ESeries) {
         self.series = series;
-        self.value = nearest(&decade_values(series, self.exp), self.value);
+        self.value = nearest(&offered_values(series, self.exp), self.value);
     }
 
     pub(crate) fn set_decade(&mut self, exp: i32) {
         self.exp = exp;
-        if let Some(first) = decade_values(self.series, exp).first() {
+        if let Some(first) = offered_values(self.series, exp).first() {
             self.value = *first;
         }
     }
@@ -218,7 +229,7 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.passive.value_label")).color(muted));
-                for v in decade_values(state.series, state.exp) {
+                for v in offered_values(state.series, state.exp) {
                     let text = value_text(v);
                     let tip = t!("library.dock.passive.value.tip", value = text);
                     let on = (state.value / v - 1.0).abs() < 1e-9;
@@ -339,6 +350,24 @@ mod tests {
         assert!(state.open_for_test());
         assert!((state.value_for_test() - 10e-6).abs() < 1e-12);
         state.make()?;
+        Ok(())
+    }
+
+    #[test]
+    fn one_millihenry_decade_offers_only_one_millihenry_and_builds() -> Result<(), String> {
+        assert!(decades().contains(&-3));
+        for (series, _) in SERIES {
+            let values = offered_values(series, -3);
+            assert_eq!(values.len(), 1);
+            assert!((values[0] - 1e-3).abs() < 1e-12);
+        }
+        let mut state = InductorState::default();
+        state.start();
+        state.set_decade(-3);
+        assert!((state.value_for_test() - 1e-3).abs() < 1e-12);
+        let made = state.make()?;
+        assert!((made.value - 1e-3).abs() < 1e-12);
+        assert_eq!(value_text(made.value), "1 mH");
         Ok(())
     }
 }
