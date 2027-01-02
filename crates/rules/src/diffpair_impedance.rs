@@ -91,7 +91,6 @@ fn node_index(nodes: &mut Vec<Point>, at: Point) -> usize {
 
 fn resolve_node(
     nodes: &mut Vec<Point>,
-    adj: &mut [Vec<(usize, f64)>],
     pad_to_node: &mut BTreeMap<usize, usize>,
     pads: &[NetPad],
     at: Point,
@@ -102,7 +101,6 @@ fn resolve_node(
         }
         let n = nodes.len();
         nodes.push(pads[pi].center);
-        adj.push(vec![]);
         pad_to_node.insert(pi, n);
         return n;
     }
@@ -229,14 +227,12 @@ fn net_link_path_length(project: &Project, net: Id) -> f64 {
             let len = (t1 - t0) * track.length();
             let a = resolve_node(
                 &mut nodes,
-                &mut adj,
                 &mut pad_to_node,
                 &pads,
                 point_on_track(track, t0),
             );
             let b = resolve_node(
                 &mut nodes,
-                &mut adj,
                 &mut pad_to_node,
                 &pads,
                 point_on_track(track, t1),
