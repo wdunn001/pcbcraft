@@ -64,6 +64,7 @@ mod files_shape;
 mod findings_counts;
 mod footer;
 mod footprint_keepout;
+mod footprint_wizard;
 mod glyphs;
 mod header_cards;
 mod help_reference;

@@ -3,7 +3,7 @@
 //! into the footprint editor like any hand-made footprint.
 //!
 //! # Rules
-//! - Families match `pcbcraft_library::generate_footprint` ids, including TSSOP, DFN, LGA, SOD and TO.
+//! - Families match `pcbcraft_library::generate_footprint` ids, including TSSOP, DFN, LGA, SOD, moulded tantalum and TO.
 //! - Optional terminal width maps to land pattern `lead_width`; zero keeps each family's default.
 //!
 //! # Dependencies
@@ -16,12 +16,16 @@ use pcbcraft_library::{
 };
 use pcbcraft_text::lookup;
 
-pub(super) const FAMILIES: [(&str, &str); 18] = [
+pub(super) const FAMILIES: [(&str, &str); 19] = [
     (
         "chip_2terminal",
         "library.footprint_wizard.family.chip_2terminal",
     ),
     ("sod", "library.footprint_wizard.family.sod"),
+    (
+        "tantalum_molded",
+        "library.footprint_wizard.family.tantalum_molded",
+    ),
     ("sot", "library.footprint_wizard.family.sot"),
     ("soic", "library.footprint_wizard.family.soic"),
     ("tssop", "library.footprint_wizard.family.tssop"),
@@ -45,6 +49,16 @@ pub(super) const FAMILIES: [(&str, &str); 18] = [
     ("radial", "library.footprint_wizard.family.radial"),
     ("axial", "library.footprint_wizard.family.axial"),
 ];
+
+/// IPC nominal body length and width for molded tantalum cases A to D (millimetres).
+const TANTALUM_MOLDED_CASES: [(f64, f64); 4] = [(3.2, 1.6), (3.5, 2.8), (6.0, 3.2), (7.3, 4.3)];
+
+fn tantalum_molded_body_matches(length: f64, width: f64) -> bool {
+    const EPS: f64 = 0.05;
+    TANTALUM_MOLDED_CASES
+        .iter()
+        .any(|(l, w)| (length - l).abs() <= EPS && (width - w).abs() <= EPS)
+}
 
 /// What the person has typed so far.
 pub(super) struct Wizard {
@@ -93,8 +107,15 @@ impl Wizard {
     pub fn build(&self) -> Result<FootprintDefinition, String> {
         let density = LandPatternDensity::parse(&self.density.to_string())
             .ok_or_else(|| t!("library.footprint_wizard.err_pick_density"))?;
-        if !self.pitch.is_finite() || !(0.1..=25.4).contains(&self.pitch) {
+        if self.family != "tantalum_molded"
+            && (!self.pitch.is_finite() || !(0.1..=25.4).contains(&self.pitch))
+        {
             return Err(t!("library.footprint_wizard.err_pitch_range"));
+        }
+        if self.family == "tantalum_molded"
+            && !tantalum_molded_body_matches(self.body_length, self.body_width)
+        {
+            return Err(t!("library.footprint_wizard.err_tantalum_case"));
         }
         let params = LandPatternParams {
             name: self.name.trim().to_string(),
@@ -202,7 +223,7 @@ impl App {
                         .named(&t!("a11y.footprint_name"))
                         .on_hover_text(t!("library.footprint_wizard.name.tip"));
                 });
-                if !matches!(w.family, "chip_2terminal" | "sod") {
+                if !matches!(w.family, "chip_2terminal" | "sod" | "tantalum_molded") {
                     field(
                         ui,
                         "library.footprint_wizard.pitch",
@@ -238,7 +259,10 @@ impl App {
                             &unit,
                         );
                     }
-                } else if !matches!(w.family, "chip_2terminal" | "radial" | "axial" | "sod") {
+                } else if !matches!(
+                    w.family,
+                    "chip_2terminal" | "radial" | "axial" | "sod" | "tantalum_molded"
+                ) {
                     let (pin_key, pin_tip, pin_max) = if w.family == "to_single" {
                         (
                             "library.footprint_wizard.pins_row",
@@ -396,6 +420,69 @@ mod tests {
         let b = &def.pads[1];
         let gap = (b.position.x - a.position.x).abs() - a.size.x / 2.0 - b.size.x / 2.0;
         gap < 0.0
+    }
+
+    #[test]
+    fn a_newcomer_sees_moulded_tantalum_in_the_package_list() -> Result<(), String> {
+        let (_id, label_key) = FAMILIES
+            .iter()
+            .find(|(id, _)| *id == "tantalum_molded")
+            .ok_or("moulded tantalum should appear in the package list")?;
+        let label = lookup(label_key, &[]);
+        if !label.to_lowercase().contains("tantalum") {
+            return Err(format!("package label should name tantalum: {label}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn moulded_tantalum_cases_a_through_d_build_a_footprint() -> Result<(), String> {
+        for (body_length, body_width) in TANTALUM_MOLDED_CASES {
+            let wizard = Wizard {
+                family: "tantalum_molded",
+                density: 'B',
+                name: "TANT_generated".into(),
+                body_length,
+                body_width,
+                ..Wizard::default()
+            };
+            let def = wizard
+                .build()
+                .map_err(|e| format!("case {body_length} x {body_width} mm: {e}"))?;
+            if def.pads.len() != 2 {
+                return Err(format!(
+                    "case {body_length} x {body_width} mm should have two pads"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn moulded_tantalum_unsupported_body_size_lists_accepted_sizes() -> Result<(), String> {
+        let wizard = Wizard {
+            family: "tantalum_molded",
+            density: 'B',
+            name: "TANT_bad".into(),
+            body_length: 5.0,
+            body_width: 5.0,
+            ..Wizard::default()
+        };
+        match wizard.build() {
+            Ok(_) => Err("unsupported body size should not build".into()),
+            Err(message) => {
+                let expected = lookup("library.footprint_wizard.err_tantalum_case", &[]);
+                if message != expected {
+                    return Err(format!("unexpected error: {message}"));
+                }
+                for case in ['A', 'B', 'C', 'D'] {
+                    if !message.contains(case) {
+                        return Err(format!("error should name case {case}: {message}"));
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 
     #[test]
