@@ -321,9 +321,9 @@ fn comment_lists_gull_wing_fields(
         format!("{e_mm:.2} mm"),
         format!("{l_max_mm:.2} mm"),
         format!("{pitch_mm:.2} mm"),
-        "e ",
-        "l ",
-        "schema.md",
+        "e ".to_string(),
+        "l ".to_string(),
+        "schema.md".to_string(),
     ] {
         if !lower.contains(&token.to_ascii_lowercase()) {
             return Err(format!("comment must mention {token}, got {comment}"));
