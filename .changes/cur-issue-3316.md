@@ -1,5 +1,5 @@
 ---
-type: docs
+type: test
 area: xtask
 issues: [3316]
 user_visible: false

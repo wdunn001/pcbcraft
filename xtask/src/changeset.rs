@@ -1776,4 +1776,57 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("issue 3562 changeset should pass check: {e}"))?;
         Ok(())
     }
+
+    const MISSING_SHEET_TEXT_CHANGESET_SLUG: &str = "cur-issue-3316";
+    const MISSING_SHEET_TEXT_CHANGESET: &str = ".changes/cur-issue-3316.md";
+
+    const CUR_ISSUE_3653_SLUG: &str = "cur-issue-3653";
+    const CUR_ISSUE_3653_CHANGESET: &str = ".changes/cur-issue-3653.md";
+
+    #[test]
+    fn change_note_for_missing_sheet_text_uses_type_test() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, MISSING_SHEET_TEXT_CHANGESET_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(MISSING_SHEET_TEXT_CHANGESET_SLUG, &text)
+            .map_err(|e| format!("parse missing sheet text changeset: {e}"))?;
+        if c.kind != "test" {
+            return Err(format!(
+                "missing sheet text changeset must be type test, not {:?} (issue #3653)",
+                c.kind
+            ));
+        }
+        if c.user_visible {
+            return Err(
+                "missing sheet text changeset must keep user_visible false (issue #3653)".into(),
+            );
+        }
+        if c.issues != [3316] {
+            return Err(format!(
+                "missing sheet text changeset must list issue 3316, not {:?}",
+                c.issues
+            ));
+        }
+        let pr = files(&[MISSING_SHEET_TEXT_CHANGESET]);
+        let read = |p: &str| (p == MISSING_SHEET_TEXT_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3316 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn cargo_xtask_changeset_check_passes_after_type_fix() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3653_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_3653_SLUG, &text)
+            .map_err(|e| format!("parse issue 3653 changeset: {e}"))?;
+        let pr = files(&[CUR_ISSUE_3653_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| (p == CUR_ISSUE_3653_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3653 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 }
