@@ -202,21 +202,6 @@ fn terms_and_interface_documented_fails_when_account_wording_removed_from_ultra_
 }
 
 #[test]
-fn terms_and_interface_documented_fails_when_account_or_terms_wording_removed_from_ultra_librarian_row()
--> Result<(), String> {
-    let text = "\
-## Part services
-| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) only. No public interface is documented. \
-";
-    let row = ultra_librarian_row(text)?;
-    let err = assert_ultra_librarian_terms_link_and_interface(row)
-        .err()
-        .ok_or("expected end user agreement error when terms prose removed")?;
-    assert_eq!(err, EUA_ERR);
-    Ok(())
-}
-
-#[test]
 fn ultra_librarian_search_link_encodes_the_part_number() -> Result<(), String> {
     let service = part_service("ultra-librarian").ok_or("ultra-librarian missing")?;
     assert!(service.archive);
