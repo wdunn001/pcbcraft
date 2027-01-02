@@ -1220,21 +1220,30 @@ mod tests {
             .collect())
     }
 
+    fn fab_rules_as_json(rules: Option<&FabRules>) -> Result<Value, String> {
+        match rules {
+            Some(r) => serde_json::to_value(r).map_err(|e| e.to_string()),
+            None => Ok(json!({})),
+        }
+    }
+
     fn assert_preset_apply_preview_matches_rules(
         project: &Project,
         preset_name: &str,
     ) -> Result<(), String> {
         let preset = fab_preset(preset_name).ok_or("known preset")?;
-        let old_rules = project.board.rules.as_ref();
+        let old_json = fab_rules_as_json(project.board.rules.as_ref())?;
+        let new_json = fab_rules_as_json(Some(&preset.rules))?;
         let lines = preview_lines(project, "rules.preset_apply", &json!({"name": preset_name}));
         for key in preset_apply_fab_field_keys()? {
-            let old = fab_field(old_rules, &key);
-            let new = fab_field(Some(&preset.rules), &key);
             let prefix = format!("{key}:");
-            if old != new {
+            let changed = old_json.get(&key) != new_json.get(&key);
+            if changed {
                 assert!(
                     lines.iter().any(|l| l.starts_with(&prefix)),
-                    "changed {key} ({old} -> {new}) missing from preset preview: {lines:?}"
+                    "changed {key} ({:?} -> {:?}) missing from preset preview: {lines:?}",
+                    old_json.get(&key),
+                    new_json.get(&key),
                 );
             } else {
                 assert!(
@@ -1242,6 +1251,21 @@ mod tests {
                     "unchanged {key} should not appear in preset preview: {lines:?}"
                 );
             }
+        }
+        Ok(())
+    }
+
+    fn assert_every_fab_field_listed_in_preset_apply_preview(
+        project: &Project,
+        preset_name: &str,
+    ) -> Result<(), String> {
+        let lines = preview_lines(project, "rules.preset_apply", &json!({"name": preset_name}));
+        for key in preset_apply_fab_field_keys()? {
+            let prefix = format!("{key}:");
+            assert!(
+                lines.iter().any(|l| l.starts_with(&prefix)),
+                "distinct {key} should appear in preset preview: {lines:?}"
+            );
         }
         Ok(())
     }
@@ -1302,7 +1326,7 @@ mod tests {
         for name in pcbcraft_doc::FAB_PRESET_NAMES {
             let mut project = Project::default();
             project.board.rules = Some(old_rules.clone());
-            assert_preset_apply_preview_matches_rules(&project, name)?;
+            assert_every_fab_field_listed_in_preset_apply_preview(&project, name)?;
         }
         Ok(())
     }
