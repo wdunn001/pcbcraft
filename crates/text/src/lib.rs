@@ -1150,7 +1150,7 @@ fn de_formal_address_grandfathered(text: &str, matched: &str) -> bool {
         .any(|snippet| text.contains(snippet) && snippet.contains(matched))
 }
 
-const DE_FORMAL_SIE_PHRASES: [&str; 20] = [
+const DE_FORMAL_SIE_PHRASES: [&str; 19] = [
     "bis Sie ",
     "wenn Sie ",
     "damit Sie ",
