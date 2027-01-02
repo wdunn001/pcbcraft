@@ -1,6 +1,7 @@
 //! The documentation standard check behind `cargo xtask docs check`.
-//! Six checks: paths named in doc blocks exist, trait implementation lists
-//! match the code, AGENTS.md stays small, relative links in root docs resolve,
+//! Seven checks: paths named in doc blocks exist, trait implementation lists
+//! match the code, AGENTS.md stays small and carries test-run and failure-path
+//! workflow guidance, relative links in root docs resolve,
 //! missing-docs warnings only fall, and docs/doc-standard.md links plus Contracts
 //! paths stay aligned with `PartSource` and `ChatBackend` trait blocks.
 //!
@@ -9,6 +10,8 @@
 //! - Failures print `docs-check: <file>:<line>: <message>` on stderr.
 //!
 //! # Dependencies
+//! - AGENTS.md
+//! - .cursor/rules/pcbcraft-tests.mdc
 //! - docs/doc-standard.md
 //! - xtask/doc-ratchet.toml
 //! - xtask/src/doc_cosim_interface.rs
@@ -765,6 +768,88 @@ fn check_agents(text: &str) -> Vec<String> {
     errors
 }
 
+/// Markers for test-run stopping rules in AGENTS.md.
+const AGENTS_TEST_RUN_MARKERS: &[&str] = &[
+    "question it answers",
+    "stopping condition",
+    "Do not repeat expensive runs",
+    "output looks clean",
+];
+
+/// Markers for failure-path review rules in AGENTS.md.
+const AGENTS_FAILURE_PATH_MARKERS: &[&str] = &[
+    "blocking I/O",
+    "concurrency",
+    "shared state",
+    "stalls",
+    "full queues",
+    "disconnects",
+    "overlapping operations",
+    "covered by tests",
+    "only read in review",
+];
+
+/// Full sentences from `pcbcraft-tests.mdc` that must not be copied into AGENTS.md.
+const AGENTS_BANNED_TEST_RULE_COPIES: &[&str] = &[
+    "Anything a user does gets an end-to-end test",
+    "Tests never touch the network",
+    "Every generated output (Gerber, drill, placement, BOM)",
+];
+
+fn agents_missing_markers(text: &str, markers: &[&str], topic: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    markers
+        .iter()
+        .filter(|m| !lower.contains(&m.to_lowercase()))
+        .map(|m| format!("AGENTS.md:1: missing {topic} guidance: `{m}`"))
+        .collect()
+}
+
+/// Test-run question, stopping condition, and no cosmetic reruns.
+fn check_agents_test_run_guidance(text: &str) -> Vec<String> {
+    agents_missing_markers(text, AGENTS_TEST_RUN_MARKERS, "test-run")
+}
+
+/// Failure-path review for blocking I/O, concurrency and shared state.
+fn check_agents_failure_path_guidance(text: &str) -> Vec<String> {
+    agents_missing_markers(text, AGENTS_FAILURE_PATH_MARKERS, "failure-path")
+}
+
+/// AGENTS.md must not repeat long guidance already in the tests rule file.
+fn check_agents_not_duplicating_test_rules(agents: &str, tests_mdc: &str) -> Vec<String> {
+    let mut errors = Vec::new();
+    for phrase in AGENTS_BANNED_TEST_RULE_COPIES {
+        if agents.contains(phrase) {
+            errors.push(format!(
+                "AGENTS.md:1: duplicates pcbcraft-tests.mdc guidance: `{phrase}`"
+            ));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for line in agents.lines() {
+        let t = line.trim();
+        if t.len() < 40 || !t.starts_with('-') {
+            continue;
+        }
+        if !seen.insert(t.to_string()) {
+            errors.push(format!("AGENTS.md:1: duplicate bullet: `{t}`"));
+        }
+    }
+    if tests_mdc.contains("Known flaky tests") && agents.contains("Known flaky tests") {
+        errors.push(
+            "AGENTS.md:1: flaky-test rerun guidance belongs in pcbcraft-tests.mdc, not here".into(),
+        );
+    }
+    errors
+}
+
+fn check_agents_workflow_guidance(agents: &str, tests_mdc: &str) -> Vec<String> {
+    let mut errors = check_agents_test_run_guidance(agents);
+    errors.extend(check_agents_failure_path_guidance(agents));
+    errors.extend(check_agents_not_duplicating_test_rules(agents, tests_mdc));
+    errors
+}
+
 /// Lines in a block that count toward the soft length limit.
 /// List items under `# Implementations` are omitted; a command registry may list many files.
 fn block_lines_for_length_warning(block: &Block) -> usize {
@@ -1266,7 +1351,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     ));
     errors.extend(check_root_doc_links(&root));
     let agents = std::fs::read_to_string(root.join("AGENTS.md")).map_err(|e| e.to_string())?;
+    let tests_rules = std::fs::read_to_string(root.join(".cursor/rules/pcbcraft-tests.mdc"))
+        .map_err(|e| e.to_string())?;
     errors.extend(check_agents(&agents));
+    errors.extend(check_agents_workflow_guidance(&agents, &tests_rules));
     if !args.iter().any(|a| a == "--static") || args.iter().any(|a| a == "--write-ratchet") {
         let counts = count_missing_docs(&root)?;
         if args.iter().any(|a| a == "--write-ratchet") {
@@ -2183,6 +2271,53 @@ mod tests {
     fn agents_passes_the_real_shape() {
         let text = "# PCBCraft agent instructions\n\n## Before coding\n\nRead.\n\n## Before editing a file (docs/doc-standard.md)\n\n- **Pre-edit:** a\n- **Pre-edit:** b\n- **Pre-edit:** c\n- Never shorten a `# Do not` section.\n\n## Parallel agents\n\n- One clone.\n\n## Architecture invariants\n\n- Layering.\n";
         assert!(check_agents(text).is_empty());
+    }
+
+    fn repo_root() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+    }
+
+    fn read_agents_and_tests_rules() -> (String, String) {
+        let root = repo_root();
+        let agents = std::fs::read_to_string(root.join("AGENTS.md")).expect("read AGENTS.md");
+        let tests = std::fs::read_to_string(root.join(".cursor/rules/pcbcraft-tests.mdc"))
+            .expect("read pcbcraft-tests.mdc");
+        (agents, tests)
+    }
+
+    #[test]
+    fn agents_md_states_test_run_question_and_stopping_condition() {
+        let (agents, _) = read_agents_and_tests_rules();
+        assert!(
+            check_agents_test_run_guidance(&agents).is_empty(),
+            "{:?}",
+            check_agents_test_run_guidance(&agents)
+        );
+    }
+
+    #[test]
+    fn agents_md_states_failure_path_review_for_io_concurrency_and_shared_state() {
+        let (agents, _) = read_agents_and_tests_rules();
+        assert!(
+            check_agents_failure_path_guidance(&agents).is_empty(),
+            "{:?}",
+            check_agents_failure_path_guidance(&agents)
+        );
+    }
+
+    #[test]
+    fn agents_md_rules_agree_with_existing_and_are_not_duplicated() {
+        let (agents, tests) = read_agents_and_tests_rules();
+        assert!(
+            check_agents(&agents).is_empty(),
+            "{:?}",
+            check_agents(&agents)
+        );
+        assert!(
+            check_agents_not_duplicating_test_rules(&agents, &tests).is_empty(),
+            "{:?}",
+            check_agents_not_duplicating_test_rules(&agents, &tests)
+        );
     }
 
     fn map(entries: &[(&str, u64)]) -> BTreeMap<String, u64> {
