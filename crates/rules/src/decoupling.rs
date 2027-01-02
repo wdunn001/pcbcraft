@@ -434,6 +434,9 @@ fn step_cost(item: &Copper, thickness: f64) -> f64 {
 /// infinite when the net has no via or pour at all. `None` when the check does
 /// not apply: the pad is off the board, its net is not a return path, or the
 /// pad is drilled and so reaches the other layers by itself.
+///
+/// Pour cutouts are excluded from copper, so a pad inside a cutout measures to
+/// the cutout boundary.
 fn ground_return_gap(project: &Project, items: &[Copper], cap: &CapPath<'_>) -> Option<f64> {
     let pin = cap.part.pins.iter().find(|p| p.number == cap.ground_pad)?;
     let ground = pin.net?;
@@ -459,22 +462,16 @@ fn ground_return_gap(project: &Project, items: &[Copper], cap: &CapPath<'_>) -> 
         let plated_via = item.bridge.as_ref().is_some_and(|(_, kind)| kind == "via");
         // A pour is return copper on its own layer only, and another part's
         // pad never is, whatever shape it has.
-        let ring = item
+        let pour = item
             .outline
             .as_ref()
-            .filter(|ring| !item.pad && item.layer == pad.layer && ring.len() > 2);
-        if !plated_via && ring.is_none() {
+            .is_some_and(|ring| !item.pad && item.layer == pad.layer && ring.len() > 2);
+        if !plated_via && !pour {
             continue;
         }
-        let distance = if let Some(ring) = ring {
-            if super::inside(pad.start, ring) {
-                0.0
-            } else {
-                super::polygon_segment(ring, pad.start, pad.start) - pad.radius
-            }
-        } else {
-            super::gap(pad, item)
-        };
+        // `gap` measures around pour cutouts, so a pad inside a cutout only
+        // sees copper at the cutout boundary.
+        let distance = super::gap(pad, item);
         best = best.min(distance.max(0.0));
     }
     Some(best)
@@ -774,4 +771,176 @@ pub(crate) fn decoupling_path_findings(project: &Project) -> Vec<Finding> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pcbcraft_doc::{CopperZone, Footprint, Layer, Net, Pad, PreservedSource, Track};
+    use pcbcraft_geom::Point;
+
+    fn rect_ring(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Point> {
+        vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+            Point::new(x0, y0),
+        ]
+    }
+
+    fn board_with_cutout(cutout: Vec<Point>) -> Result<Project, String> {
+        let mut p = Project::default();
+        let vcc = 1;
+        let gnd = 2;
+        p.nets.push(Net {
+            id: vcc,
+            name: "VCC".into(),
+            ..Default::default()
+        });
+        p.nets.push(Net {
+            id: gnd,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        p.components.push(Component {
+            id: 10,
+            kind: "ic".into(),
+            reference: "U1".into(),
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "VCC".into(),
+                offset: Point::default(),
+                net: Some(vcc),
+                electrical_type: "power_in".into(),
+                direction: Some(0.0),
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            ..Default::default()
+        });
+        p.components.push(Component {
+            id: 11,
+            kind: "capacitor".into(),
+            reference: "C1".into(),
+            value: "100nF".into(),
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::new(-0.5, 0.0),
+                    net: Some(vcc),
+                    electrical_type: "passive".into(),
+                    direction: Some(0.0),
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::new(0.5, 0.0),
+                    net: Some(gnd),
+                    electrical_type: "passive".into(),
+                    direction: Some(0.0),
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        p.board.width = 40.0;
+        p.board.height = 40.0;
+        p.board.footprints.push(Footprint {
+            preserved: PreservedSource::default(),
+            id: 20,
+            component: 10,
+            position: Point::new(10.0, 10.0),
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 0.6,
+                net: Some(vcc),
+                castellated: None,
+                geometry: None,
+            }],
+        });
+        p.board.footprints.push(Footprint {
+            preserved: PreservedSource::default(),
+            id: 21,
+            component: 11,
+            position: Point::new(11.5, 10.0),
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![
+                Pad {
+                    number: "1".into(),
+                    offset: Point::new(-0.5, 0.0),
+                    diameter: 0.4,
+                    net: Some(vcc),
+                    castellated: None,
+                    geometry: None,
+                },
+                Pad {
+                    number: "2".into(),
+                    offset: Point::new(0.5, 0.0),
+                    diameter: 0.4,
+                    net: Some(gnd),
+                    castellated: None,
+                    geometry: None,
+                },
+            ],
+        });
+        p.board.tracks.push(Track {
+            preserved: PreservedSource::default(),
+            id: 30,
+            net: vcc,
+            start: Point::new(10.0, 10.0),
+            end: Point::new(11.0, 10.0),
+            width: 0.25,
+            layer: Layer::Front,
+            arc: None,
+        });
+        p.board.zones.push(CopperZone {
+            preserved: PreservedSource::default(),
+            id: 40,
+            net: gnd,
+            layer: Layer::Front,
+            outline: rect_ring(2.0, 2.0, 38.0, 38.0),
+            cutouts: vec![cutout],
+            filled: true,
+            kind: None,
+            pour: None,
+        });
+        p.validate()?;
+        Ok(p)
+    }
+
+    #[test]
+    fn a_ground_pad_deep_in_a_pour_cutout_raises_the_finding() -> Result<(), String> {
+        let p = board_with_cutout(rect_ring(9.5, 7.5, 14.5, 12.5))?;
+        let findings = decoupling_path_findings(&p);
+        let ground_findings: Vec<_> = findings
+            .iter()
+            .filter(|f| f.code == "decoupling_ground_via")
+            .collect();
+        assert_eq!(ground_findings.len(), 1, "{findings:?}");
+        assert_eq!(ground_findings[0].objects, vec![11]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pad_near_the_cutout_edge_is_within_reach() -> Result<(), String> {
+        let p = board_with_cutout(rect_ring(9.5, 7.5, 12.6, 12.5))?;
+        let findings = decoupling_path_findings(&p);
+        let ground_findings: Vec<_> = findings
+            .iter()
+            .filter(|f| f.code == "decoupling_ground_via")
+            .collect();
+        assert!(ground_findings.is_empty(), "{ground_findings:?}");
+        Ok(())
+    }
 }
