@@ -407,8 +407,9 @@ fn offset_vertices_outward(ring: &[Point], distance: f64) -> Vec<[f64; 2]> {
             (mx / ml, my / ml)
         };
         let dot = nx * n1x + ny * n1y;
-        // Miter scale is distance / dot along the bisector, capped at two times distance so
-        // sharp corners stay at the limit instead of dropping to one times distance.
+        // Offset length is at most 2 * distance. Scale is distance / dot along the bisector
+        // when dot > 1e-12, capped at 2 * distance, otherwise 2 * distance so sharp corners
+        // stay at the limit instead of dropping to one times distance.
         let max_scale = 2.0 * distance;
         let scale = if dot > 1e-12 {
             (distance / dot).min(max_scale)
@@ -2044,6 +2045,51 @@ mod mark_tests {
         let dx = off[i][0] - curr.x;
         let dy = off[i][1] - curr.y;
         (dx * dx + dy * dy).sqrt()
+    }
+
+    fn offset_vertices_outward_source_excerpt() -> Result<&'static str, String> {
+        const SRC: &str = include_str!("raster.rs");
+        let start = SRC
+            .find("fn offset_vertices_outward")
+            .ok_or_else(|| "offset_vertices_outward should exist in this file".to_string())?;
+        let end = SRC[start..]
+            .find("/// Outer-outline gold band")
+            .ok_or_else(|| {
+                "outline_edge_band_from_ring doc should follow offset_vertices_outward".to_string()
+            })?;
+        Ok(&SRC[start..start + end])
+    }
+
+    #[test]
+    fn comment_matches_raw_and_scale_logic() -> Result<(), String> {
+        let body = offset_vertices_outward_source_excerpt()?;
+        assert!(
+            !body.contains("raw uses"),
+            "the comment must not say raw applies the dot >= 0.5 rule"
+        );
+        assert!(
+            body.contains("Scale is distance / dot"),
+            "the comment should describe scale using distance / dot"
+        );
+        assert!(
+            body.contains("capped at 2 * distance"),
+            "scale should be described as capped at 2 * distance"
+        );
+        assert!(
+            body.contains("when dot > 1e-12"),
+            "the comment should name the dot threshold used in code"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn comment_retains_max_offset_twice_distance() -> Result<(), String> {
+        let body = offset_vertices_outward_source_excerpt()?;
+        assert!(
+            body.contains("at most 2 * distance"),
+            "the comment should state the offset length cap"
+        );
+        Ok(())
     }
 
     #[test]
