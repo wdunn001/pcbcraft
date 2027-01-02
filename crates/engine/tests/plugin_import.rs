@@ -56,7 +56,7 @@ impl ImportPlugin for TestImportPlugin {
                     params_json: r#"{"name":"GOOD"}"#.into(),
                 },
                 ProposedChange {
-                    command: "not.allowed.command".into(),
+                    command: "board.sync".into(),
                     params_json: r#"{}"#.into(),
                 },
             ]));
