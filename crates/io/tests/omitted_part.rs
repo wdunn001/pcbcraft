@@ -6,7 +6,7 @@
 
 use pcbcraft_doc::{Component, ComponentField, Pin, Sheet, SheetInstance, Variant};
 use pcbcraft_geom::Point;
-use pcbcraft_io::{BomDnp, bom_artifact_csv, bom_rows};
+use pcbcraft_io::{BomDnp, bom_artifact_csv, bom_rows, bom_xlsx};
 use pcbcraft_library::OmittedPartRecord;
 use std::collections::BTreeMap;
 
@@ -385,6 +385,25 @@ fn exclude_mode_drops_omit_columns_when_dnp_rows_are_hidden() -> Result<(), Stri
     assert!(
         !csv.contains("Risk"),
         "exclude mode must not leave empty omit columns in the header"
+    );
+    Ok(())
+}
+
+#[test]
+fn exclude_mode_xlsx_has_no_note_columns_when_left_off_parts_excluded() -> Result<(), String> {
+    let project = board_with_dnp_part()?;
+    let xlsx = bom_xlsx(&project, &[], Some("Bench"), BomDnp::Exclude)?;
+    assert!(xlsx.starts_with(b"PK"), "the workbook is a zip");
+    let text = String::from_utf8_lossy(&xlsx).into_owned();
+    for forbidden in ["Reason", "First value to try", "Risk"] {
+        assert!(
+            !text.contains(forbidden),
+            "exclude mode must not leave empty omit columns in the XLSX header ({forbidden})"
+        );
+    }
+    assert!(
+        text.contains("Designator"),
+        "the sheet must still name designators so a failed read cannot pass"
     );
     Ok(())
 }
