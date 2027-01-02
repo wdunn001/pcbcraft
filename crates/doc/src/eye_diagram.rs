@@ -17,7 +17,7 @@ use crate::Id;
 /// Minimum eye diagram bit rate in hertz (10 Mb/s).
 pub const EYE_DIAGRAM_MIN_BIT_RATE_HZ: f64 = 10.0e6;
 /// Maximum eye diagram bit rate in hertz (10 000 Mb/s).
-pub const EYE_DIAGRAM_MAX_BIT_RATE_HZ: f64 = 10.0e10;
+pub const EYE_DIAGRAM_MAX_BIT_RATE_HZ: f64 = 10.0e9;
 
 /// Eye diagram inputs the designer chose for this design.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -93,6 +93,38 @@ mod tests {
         assert!(
             low_rate.validate(&[1]).is_err(),
             "1 Hz should be below the minimum"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn max_bit_rate_constant_is_ten_gigahertz() -> Result<(), String> {
+        assert_eq!(
+            EYE_DIAGRAM_MAX_BIT_RATE_HZ, 10.0e9,
+            "the cap should match 10 000 Mb/s"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ten_thousand_mbps_is_accepted_by_settings_validation() -> Result<(), String> {
+        let settings = EyeDiagramSettings {
+            diff_pair_id: None,
+            bit_rate_hz: Some(10_000.0 * 1.0e6),
+        };
+        settings.validate(&[])?;
+        Ok(())
+    }
+
+    #[test]
+    fn above_ten_thousand_mbps_is_rejected_by_settings_validation() -> Result<(), String> {
+        let settings = EyeDiagramSettings {
+            diff_pair_id: None,
+            bit_rate_hz: Some(10_001.0 * 1.0e6),
+        };
+        assert!(
+            settings.validate(&[]).is_err(),
+            "10 001 Mb/s should be above the maximum"
         );
         Ok(())
     }

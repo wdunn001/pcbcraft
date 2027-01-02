@@ -146,4 +146,37 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn ten_thousand_mbps_is_accepted_by_eye_set_settings() -> Result<(), Error> {
+        let mut s = Session {
+            project: pair_project(),
+            ..Default::default()
+        };
+        s.execute(
+            "eye.set_settings",
+            json!({"bit_rate_hz": 10_000.0 * 1.0e6}),
+            None,
+        )?;
+        assert_eq!(s.project.eye_diagram.bit_rate_hz, Some(10.0e9));
+        Ok(())
+    }
+
+    #[test]
+    fn above_ten_thousand_mbps_is_rejected_by_eye_set_settings() -> Result<(), Error> {
+        let mut s = Session {
+            project: pair_project(),
+            ..Default::default()
+        };
+        assert!(
+            s.execute(
+                "eye.set_settings",
+                json!({"bit_rate_hz": 10_001.0 * 1.0e6}),
+                None,
+            )
+            .is_err(),
+            "10 001 Mb/s should be refused"
+        );
+        Ok(())
+    }
 }
