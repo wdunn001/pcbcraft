@@ -39,6 +39,7 @@ const BACKEND_RS: &str = "crates/assistant/src/backend.rs";
 const SHOT_CATALOG_RS: &str = "crates/ui-egui/src/shots/site_catalog.rs";
 const E2E_SESSION_RS: &str = "crates/ui-egui/src/e2e_session.rs";
 const USER_CONFIG_RS: &str = "crates/engine/src/user_config.rs";
+const SHEET_SHAPE_TOOL_RS: &str = "crates/ui-egui/src/sheet_shape_tool.rs";
 const ROOT_DOC_LINK_FILES: [&str; 3] = ["CONTRIBUTING.md", "README.md", "AGENTS.md"];
 
 /// A run of consecutive lines with the same doc prefix (`///` or `//!`), prefix removed.
@@ -1170,6 +1171,99 @@ fn check_shot_catalog_e2e_session_dependency(rel: &str, text: &str) -> Vec<Strin
     )]
 }
 
+/// The `fn` identifier on a line, if the line declares a function.
+fn declared_function_name(line: &str) -> Option<String> {
+    let rest = line.trim().split_once("fn ")?;
+    let name: String = rest
+        .1
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Doc lines that are not under one named `#` section (headers skipped).
+fn text_outside_named_section(block: &Block, skip: &str) -> String {
+    let mut current: Option<&str> = None;
+    let mut parts = Vec::new();
+    for line in &block.lines {
+        let t = line.trim();
+        if let Some(name) = t.strip_prefix("# ") {
+            current = Some(name.trim());
+            continue;
+        }
+        if current != Some(skip) {
+            parts.push(t);
+        }
+    }
+    parts.join(" ")
+}
+
+/// Problems when `sheet_shape_click` omits `graphic.add` arguments outside `# Dependencies`.
+fn sheet_shape_click_graphic_add_note_problems(rel: &str, text: &str) -> Vec<String> {
+    if rel != SHEET_SHAPE_TOOL_RS {
+        return Vec::new();
+    }
+    let source_lines: Vec<&str> = text.lines().collect();
+    for block in parse_blocks(text) {
+        let idx = block.after_line.saturating_sub(1);
+        let Some(line) = source_lines.get(idx) else {
+            continue;
+        };
+        if declared_function_name(line).as_deref() != Some("sheet_shape_click") {
+            continue;
+        }
+        let outside = text_outside_named_section(&block, "Dependencies");
+        let deps_section = sections(&block)
+            .into_iter()
+            .find(|s| s.name == "Dependencies");
+        let deps_text: String = deps_section
+            .as_ref()
+            .map(|s| {
+                s.items
+                    .iter()
+                    .map(|(_, t)| t.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        let prefix = format!("docs-check: {rel}:{}:", block.start);
+        let mut errors = Vec::new();
+        if !outside.contains("graphic.add") {
+            errors.push(format!(
+                "{prefix} sheet_shape_click must document `graphic.add` outside # Dependencies"
+            ));
+        }
+        if !(outside.contains("line")
+            && outside.contains("rectangle")
+            && outside.contains("two points"))
+        {
+            errors.push(format!(
+                "{prefix} sheet_shape_click must say line and rectangle each send two points to `graphic.add`"
+            ));
+        }
+        if !(outside.contains("circle")
+            && outside.contains("one point")
+            && outside.contains("width"))
+        {
+            errors.push(format!(
+                "{prefix} sheet_shape_click must say a circle sends one point with radius as `width`"
+            ));
+        }
+        if deps_text.contains("two points")
+            || (deps_text.contains("one point") && deps_text.contains("width"))
+        {
+            errors.push(format!(
+                "{prefix} sheet_shape_click `graphic.add` note must not sit inside # Dependencies"
+            ));
+        }
+        return errors;
+    }
+    vec![format!(
+        "docs-check: {rel}: sheet_shape_click doc block not found"
+    )]
+}
+
 /// Path and shot-catalog dependency checks for one Rust source file.
 fn per_file_doc_check_errors(
     rel: &str,
@@ -1182,6 +1276,7 @@ fn per_file_doc_check_errors(
     errors.extend(check_paths(rel, &blocks, exists, command_ids));
     errors.extend(check_user_config_dependencies(rel, text));
     errors.extend(check_shot_catalog_e2e_session_dependency(rel, text));
+    errors.extend(sheet_shape_click_graphic_add_note_problems(rel, text));
     errors
 }
 
@@ -2372,17 +2467,6 @@ mod tests {
         }
     }
 
-    /// The `fn` identifier on a line, if the line declares a function.
-    fn declared_function_name(line: &str) -> Option<String> {
-        let rest = line.trim().split_once("fn ")?;
-        let name: String = rest
-            .1
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-        (!name.is_empty()).then_some(name)
-    }
-
     /// Problems with the `submit_sheet_text` dependency note in one file (unit-test guard).
     fn submit_sheet_text_dependency_note_problems(rel: &str, text: &str) -> Vec<String> {
         if rel != SHEET_TEXT_TOOL_RS {
@@ -2491,6 +2575,45 @@ mod tests {
         let bad = submit_sheet_text_dependency_note_problems(SHEET_TEXT_TOOL_RS, &fx(body));
         assert_eq!(bad.len(), 2);
         assert!(bad.iter().all(|m| m.contains("submit_sheet_text")));
+    }
+
+    #[test]
+    fn a_reader_sees_graphic_add_args_for_line_rectangle_and_circle() {
+        let body = "|/// Handle a click while the sheet shape tool is armed.\n|///\n\
+            |/// On the second click the engine command `graphic.add` runs. A line or\n\
+            |/// rectangle sends two points. A circle sends one point and passes the\n\
+            |/// radius as `width`.\n|///\n|/// # Rules\n|/// - First click stores start.\n|///\n\
+            |/// # Dependencies\n|/// - crates/engine/src/lib.rs\n|/// - `graphic.add`\n\
+            |pub(crate) fn sheet_shape_click() {}";
+        let bad = sheet_shape_click_graphic_add_note_problems(SHEET_SHAPE_TOOL_RS, &fx(body));
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn sheet_shape_click_note_is_not_inside_dependencies_list() {
+        let body = "|/// Handle a click while the sheet shape tool is armed.\n|///\n\
+            |/// # Rules\n|/// - First click stores start.\n|///\n|/// # Dependencies\n\
+            |/// - line and rectangle send two points; circle one point with width\n\
+            |pub(crate) fn sheet_shape_click() {}";
+        let bad = sheet_shape_click_graphic_add_note_problems(SHEET_SHAPE_TOOL_RS, &fx(body));
+        assert_eq!(bad.len(), 3);
+        assert!(
+            bad.iter()
+                .any(|m| m.contains("must not sit inside # Dependencies"))
+        );
+    }
+
+    #[test]
+    fn docs_check_passes_after_sheet_shape_click_doc_update() -> Result<(), String> {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = std::fs::read_to_string(root.join(SHEET_SHAPE_TOOL_RS))
+            .map_err(|e| format!("{SHEET_SHAPE_TOOL_RS}: {e}"))?;
+        let bad = sheet_shape_click_graphic_add_note_problems(SHEET_SHAPE_TOOL_RS, &text);
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(bad.join("\n"))
+        }
     }
 
     #[test]
