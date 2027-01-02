@@ -302,6 +302,7 @@ fn a_newcomer_double_clicks_a_row_to_place_it() -> Result<(), String> {
 
 #[test]
 fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String> {
+    const PLACE_DIALOG: &str = "distributor-place";
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
     let before = app.project.components.len();
@@ -315,10 +316,27 @@ fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String
     }
     frame(&ctx, &mut app, vec![], none);
     confirm_resistor_dialog(&ctx, &mut app, "SAMPLE-R10K")?;
+    assert!(
+        app.distributor_place.draft.is_none(),
+        "confirming the dialog clears the place draft: {}",
+        app.message
+    );
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], none);
+    }
+    assert!(
+        app.distributor_place.draft.is_none(),
+        "no second place dialog opens after the extra clicks settle: {}",
+        app.message
+    );
+    assert!(
+        !paints_text_in_dialog(&ctx, &mut app, "Place SAMPLE-R10K", PLACE_DIALOG)?,
+        "the place dialog stays closed after those frames"
+    );
     assert_eq!(
         app.project.components.len(),
         before + 1,
-        "a double click places one part: {}",
+        "two quick clicks on the row leave exactly one new part: {}",
         app.message
     );
     placed_at(&app, expected)
