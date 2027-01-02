@@ -416,8 +416,9 @@ version = "4.2.1"
     fn listed_versions_must_appear_in_the_lockfile() -> Result<(), String> {
         let listing = "\
 Third-party software\n\n\
-PCBCraft is built from the 2 crates below, resolved from Cargo.lock.\n\
+PCBCraft is built from the 3 crates below, resolved from Cargo.lock.\n\
 Generated.\n\n\
+alpha 1.0.0  (MIT)\n\
 zvariant_utils 2.1.0  (MIT)\n\
 zvariant_utils 4.2.1  (MIT)\n";
         check_texts(listing, SAMPLE_LOCK, &sample_workspace())
