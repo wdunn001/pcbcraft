@@ -222,9 +222,13 @@ mod tooltip_copy_tests {
             );
         }
         if !tip.contains("Through joins both outer layers") {
-            return Err(
-                "via start-layer tip should explain through, blind and buried spans".to_string(),
-            );
+            return Err("via start-layer tip should explain through spans".to_string());
+        }
+        if !tip.contains("blind reaches one") {
+            return Err("via start-layer tip should explain blind spans".to_string());
+        }
+        if !tip.contains("buried reaches neither") {
+            return Err("via start-layer tip should explain buried spans".to_string());
         }
         Ok(())
     }
