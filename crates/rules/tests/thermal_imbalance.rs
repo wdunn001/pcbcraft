@@ -183,7 +183,8 @@ fn realistic_0805_lands_with_uneven_copper_warn() -> Result<(), String> {
     ))
     .map_err(|e| e.to_string())?;
     let p = board_with_uneven_copper(def)?;
-    let hits = imbalance_hits(&drc(&p));
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
     assert_eq!(
         hits.len(),
         1,
@@ -210,7 +211,8 @@ fn realistic_1206_lands_with_uneven_copper_warn() -> Result<(), String> {
         retained: vec![],
     };
     let p = board_with_uneven_copper(def)?;
-    let hits = imbalance_hits(&drc(&p));
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
     assert_eq!(
         hits.len(),
         1,
