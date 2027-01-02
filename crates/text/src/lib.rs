@@ -29,6 +29,15 @@ const FRENCH_FR: &str = include_str!("../strings/fr.txt");
 /// The Japanese catalog, shipped in every build.
 const JAPANESE_JA: &str = include_str!("../strings/ja.txt");
 /// The Brazilian Portuguese catalog, shipped in every build.
+///
+/// # Rules
+/// - Use the loanword `footprint` for PCB footprints, library footprints,
+///   and pads on the board.
+/// - Use `encapsulamento` for the component package, symbol package artwork,
+///   variant package swap, and datasheet package dimensions.
+///
+/// # Dependencies
+/// - crates/text/strings/pt-BR.txt
 const PORTUGUESE_PT_BR: &str = include_str!("../strings/pt-BR.txt");
 #[cfg(feature = "fixture")]
 const FIXTURE_FR: &str = include_str!("../strings/fixture-fr.txt");
@@ -1912,6 +1921,70 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn footprint_vs_encapsulamento_rule_is_documented() {
+        let src = include_str!("lib.rs");
+        assert!(
+            src.contains("Use the loanword `footprint`"),
+            "lib.rs should document when pt-BR uses footprint"
+        );
+        assert!(
+            src.contains("Use `encapsulamento`"),
+            "lib.rs should document when pt-BR uses encapsulamento"
+        );
+    }
+
+    #[test]
+    fn pt_br_strings_use_footprint_for_footprint_concept() {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        assert_eq!(
+            portuguese.get("board.inspector.footprint_starter_package"),
+            "Footprint: pacote inicial"
+        );
+        assert_eq!(portuguese.get("props.footprint_starter"), "Pacote inicial");
+        for key in [
+            "board.inspector.footprint_name",
+            "board.inspector.footprint_unassigned",
+            "board.inspector.footprint_starter_package",
+            "props.footprint_starter",
+        ] {
+            let value = portuguese.get(key);
+            assert!(
+                !value.to_lowercase().contains("encapsulamento"),
+                "pt-BR.txt key {key} is footprint UI and should not use encapsulamento: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn pt_br_package_strings_still_use_encapsulamento() {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        assert!(
+            portuguese
+                .get("board.layers_tab.package_artwork")
+                .contains("encapsulamento"),
+            "package_artwork should name the symbol package"
+        );
+        assert!(
+            portuguese
+                .get("board.tool_hint.lmb_place_the_symbol_package")
+                .contains("encapsulamento"),
+            "symbol package placement hint should use encapsulamento"
+        );
+        assert!(
+            portuguese
+                .get("docks.builds_tab.swap_package")
+                .contains("encapsulamento"),
+            "build variant package swap should use encapsulamento"
+        );
+        assert!(
+            portuguese
+                .get("library.library_editor.suggested_footprint.tip")
+                .contains("encapsulamento"),
+            "suggested package name tip should use encapsulamento"
+        );
     }
 
     #[test]
