@@ -10,9 +10,9 @@
 use super::*;
 use pcbcraft_doc::MachineProfile;
 use pcbcraft_io::{
-    CamProfile, DrillOptions, DrillOrder, OutlineCompensation, OutlineOptions, ResolvedMillTool,
-    Side, SnapmakerSettings, Spindle, Tabs, ToolChange, drill_mill_tool, resolve_mill_tool,
-    snapmaker_drill_cam_profile,
+    CamProfile, DrillMillTool, DrillOptions, DrillOrder, OutlineCompensation, OutlineOptions,
+    ResolvedMillTool, Side, SnapmakerSettings, Spindle, Tabs, ToolChange, drill_mill_tool,
+    resolve_mill_tool, snapmaker_drill_cam_profile,
 };
 
 const COMMANDS: [&str; 3] = [
@@ -153,6 +153,22 @@ fn mill_drill_spindle_rpm(
     Ok(drill_mill_tool(profile, resolved, 1, Some(settings))?.spindle_rpm)
 }
 
+/// Drill or outline tool row for a Snapmaker mill artifact, using shared helpers in `crates/io`.
+fn mill_drill_tool_for_artifact(
+    profile: &MachineProfile,
+    resolved: &ResolvedMillTool,
+    number: u8,
+    settings: &SnapmakerSettings,
+) -> Result<DrillMillTool, String> {
+    Ok(DrillMillTool {
+        number,
+        diameter_mm: resolved.diameter_mm,
+        spindle_rpm: mill_drill_spindle_rpm(profile, resolved, settings)?,
+        cut_feed_mm_min: resolved.feed_mm_min,
+        plunge_feed_mm_min: resolved.plunge_mm_min,
+    })
+}
+
 /// Drill and outline writer profile for a Snapmaker mill, using shared helpers in `crates/io`.
 fn mill_snapmaker_drill_cam_profile(settings: &SnapmakerSettings) -> CamProfile {
     snapmaker_drill_cam_profile(settings)
@@ -243,11 +259,11 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
                     .ok_or_else(|| "tool_ids must be names".to_string())?;
                 let resolved = mill_tool_for_artifact(&profile, id, params)?;
                 percent_checked(resolved.spindle_percent, &s)?;
-                tools.push(drill_mill_tool(
+                tools.push(mill_drill_tool_for_artifact(
                     &profile,
                     &resolved,
                     (i + 1) as u8,
-                    Some(&s),
+                    &s,
                 )?);
             }
             let options = DrillOptions {
@@ -276,7 +292,7 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
             percent_checked(resolved.spindle_percent, &s)?;
             let tabs = outline_tabs(params)?;
             let options = OutlineOptions {
-                tool: drill_mill_tool(&profile, &resolved, 1, Some(&s))?,
+                tool: mill_drill_tool_for_artifact(&profile, &resolved, 1, &s)?,
                 pass_depth_mm: pass,
                 tabs: Tabs {
                     count: tabs as u8,
