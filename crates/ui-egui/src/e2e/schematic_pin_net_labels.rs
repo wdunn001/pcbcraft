@@ -271,6 +271,15 @@ fn a_newcomer_reads_pin_numbers_beside_long_labels_and_short_bent_wires() -> Res
     Ok(())
 }
 
+/// Bottom centre of the painted net name `net` on screen.
+fn net_name_center(_app: &App, texts: &[Painted], net: &str) -> Result<egui::Pos2, String> {
+    let (_, rect, _) = texts
+        .iter()
+        .find(|(t, ..)| t == net)
+        .ok_or_else(|| format!("the net name {net} should be painted"))?;
+    Ok(rect.center())
+}
+
 /// The painted anchor of a net name should sit on the text box that names it.
 fn painted_matches_spot(app: &App, label: &Label, texts: &[Painted]) -> Result<(), String> {
     let spot = canvas::sheet::label_spot(&app.project, label, app.schematic);
@@ -321,8 +330,15 @@ fn a_newcomer_drags_a_pin_label_without_the_name_jumping() -> Result<(), String>
     let before_texts = schematic_text_boxes(&app);
     painted_matches_spot(&app, &label, &before_texts)?;
     let spot = canvas::sheet::label_spot(&app.project, &label, app.schematic);
+    let before_center = net_name_center(&app, &before_texts, NET)?;
     let from = screen_of(&app, spot.end);
     let to = from + egui::vec2(72.0, 48.0);
+    let from_world = app.schematic.world(from, app.canvas_rect);
+    let to_world = app.schematic.world(to, app.canvas_rect);
+    let travel = Point::new(to_world.x - from_world.x, to_world.y - from_world.y);
+    let expected_bottom = canvas::snap(
+        canvas::sheet::label_bottom_center(spot).offset(travel),
+    );
     drag(&ctx, &mut app, from, to, Modifiers::NONE);
     let after = app
         .project
@@ -334,8 +350,20 @@ fn a_newcomer_drags_a_pin_label_without_the_name_jumping() -> Result<(), String>
         after.position.distance(pin_at) > 0.1,
         "dragging off the pin stores a position away from the pin centre"
     );
+    assert!(
+        after.position.distance(expected_bottom) < 0.26,
+        "the stored label should land where the painted name moved, not only where the anchor travelled"
+    );
     let after_texts = schematic_text_boxes(&app);
     painted_matches_spot(&app, after, &after_texts)?;
+    let after_center = net_name_center(&app, &after_texts, NET)?;
+    let moved = after_center - before_center;
+    let expected_screen = to - from;
+    if (moved - expected_screen).length() > 3.0 {
+        return Err(format!(
+            "the painted name should follow the pointer travel {expected_screen:?}, not jump to {moved:?}"
+        ));
+    }
     Ok(())
 }
 
@@ -372,6 +400,43 @@ fn a_newcomer_clicks_a_pin_label_without_moving_it() -> Result<(), String> {
     assert_eq!(
         after, pin_at,
         "a click on the painted name without a drag leaves the stored position on the pin"
+    );
+    Ok(())
+}
+
+/// A press and release on a pin label through the drag path, without moving, leaves it on the pin.
+#[test]
+fn a_newcomer_releases_a_pin_label_drag_without_moving_the_pointer() -> Result<(), String> {
+    const NET: &str = "STILL_PIN_NET";
+    let (mut app, ctx) = super::modifiers::sample(Tab::Schematic);
+    let net = new_net(&mut app, NET)?;
+    let part = resistor(&mut app, 120.0, 80.0, 0.0)?;
+    app.run(
+        "net.connect",
+        json!({"net": net, "pins": [{"component": part, "pin": "1"}]}),
+    );
+    let label = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.net == net)
+        .cloned()
+        .ok_or_else(|| format!("connecting the pin should place a label: {}", app.message))?;
+    let pin_at = label.position;
+    app.schematic.zoom = 10.0;
+    let spot = canvas::sheet::label_spot(&app.project, &label, app.schematic);
+    let at = screen_of(&app, spot.end);
+    drag(&ctx, &mut app, at, at, Modifiers::NONE);
+    let after = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == label.id)
+        .map(|l| l.position)
+        .ok_or("the label should remain")?;
+    assert_eq!(
+        after, pin_at,
+        "a drag that returns to the press point without travel leaves the stored position on the pin"
     );
     Ok(())
 }

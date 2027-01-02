@@ -951,6 +951,24 @@ pub(crate) struct LabelSpot {
     pub anchor: Align2,
 }
 
+/// Bottom centre of the painted net name, in world millimetres.
+///
+/// Off-pin labels use the anchor at [`LabelSpot::at`]. On a pin, the anchor is
+/// an edge or top corner, so this converts back to a single point.
+pub(crate) fn label_bottom_center(spot: LabelSpot) -> Point {
+    if spot.at == spot.end {
+        return spot.at;
+    }
+    match spot.anchor {
+        Align2::LEFT_BOTTOM | Align2::RIGHT_BOTTOM => {
+            Point::new((spot.at.x + spot.end.x) / 2.0, spot.at.y)
+        }
+        Align2::CENTER_TOP => Point::new(spot.at.x, spot.end.y),
+        Align2::CENTER_BOTTOM => spot.at,
+        _ => spot.at,
+    }
+}
+
 /// Where a schematic net label is painted and picked.
 ///
 /// # Rules
