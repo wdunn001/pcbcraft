@@ -2091,7 +2091,10 @@ fn object_detail_rows(project: &Project, id: Id) -> Vec<(String, String)> {
             ),
         ));
     } else if let Some(g) = project.graphics.iter().find(|g| g.id == id) {
-        rows.push((t!("schematic.object_detail_rows.shape"), g.tree_label()));
+        rows.push((
+            t!("schematic.object_detail_rows.shape"),
+            g.tree_label(project.unit.as_str()),
+        ));
         rows.push((t!("schematic.object_detail_rows.layer"), g.layer.clone()));
         if g.layer == "board" && !g.sublayer.is_empty() {
             let side = match g.sublayer.as_str() {

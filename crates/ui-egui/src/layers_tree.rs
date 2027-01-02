@@ -1135,7 +1135,7 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
                     key,
                     &format!("gfx:{}", g.id),
                     RowKind::Shape,
-                    g.tree_label(),
+                    g.tree_label(project.unit.as_str()),
                 );
                 r.select = Some(g.id);
                 out.push(r);
@@ -1508,7 +1508,7 @@ fn schematic_children(env: &Env, key: &str) -> Vec<Row> {
                     key,
                     &format!("gfx:{}", g.id),
                     RowKind::Shape,
-                    g.tree_label(),
+                    g.tree_label(project.unit.as_str()),
                 );
                 r.select = Some(g.id);
                 out.push(r);
