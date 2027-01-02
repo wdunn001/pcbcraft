@@ -216,27 +216,117 @@ fn copper_cost(p: &Project, tracks: &BTreeSet<Id>, vias: &BTreeSet<Id>) -> f64 {
     length + via_count as f64 * via_unit
 }
 
-fn routed_copper_cost(p: &Project, routed: &[RoutedConnection]) -> f64 {
+/// Routed copper plus non-protected foreign-shove fragments still on the board.
+///
+/// Improvement trials revert displaced shove copper before rerouting; this cost
+/// matches what a kept trial should beat so fragment removal can count as shorter.
+fn improvement_copper_ids(
+    p: &Project,
+    routed: &[RoutedConnection],
+    protected_tracks: &BTreeSet<Id>,
+) -> (BTreeSet<Id>, BTreeSet<Id>) {
     let mut tracks = BTreeSet::new();
     let mut vias = BTreeSet::new();
     for step in routed {
         tracks.extend(step.tracks.iter().copied());
         vias.extend(step.vias.iter().copied());
+        for line in &step.foreign_shove {
+            for t in p
+                .board
+                .tracks
+                .iter()
+                .filter(|t| t.net == line.net && !protected_tracks.contains(&t.id))
+            {
+                tracks.insert(t.id);
+            }
+        }
     }
+    let orphan_nets = protected_orphan_fragment_nets(p, protected_tracks);
+    for t in p
+        .board
+        .tracks
+        .iter()
+        .filter(|t| orphan_nets.contains(&t.net) && !protected_tracks.contains(&t.id))
+    {
+        tracks.insert(t.id);
+    }
+    (tracks, vias)
+}
+
+fn improvement_copper_cost(
+    p: &Project,
+    routed: &[RoutedConnection],
+    protected_tracks: &BTreeSet<Id>,
+) -> f64 {
+    let (tracks, vias) = improvement_copper_ids(p, routed, protected_tracks);
     copper_cost(p, &tracks, &vias)
 }
 
-fn routed_track_length(p: &Project, routed: &[RoutedConnection]) -> f64 {
-    let mut tracks = BTreeSet::new();
-    for step in routed {
-        tracks.extend(step.tracks.iter().copied());
-    }
+fn improvement_track_length(
+    p: &Project,
+    routed: &[RoutedConnection],
+    protected_tracks: &BTreeSet<Id>,
+) -> f64 {
+    let (tracks, _) = improvement_copper_ids(p, routed, protected_tracks);
     p.board
         .tracks
         .iter()
         .filter(|t| tracks.contains(&t.id))
         .map(|t| t.length())
         .sum()
+}
+
+fn net_tracks_one_component(p: &Project, net: Id) -> bool {
+    let on_net: Vec<&Track> = p.board.tracks.iter().filter(|t| t.net == net).collect();
+    if on_net.is_empty() {
+        return true;
+    }
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![on_net[0].id];
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(t) = on_net.iter().find(|t| t.id == id) else {
+            continue;
+        };
+        for u in &on_net {
+            if !seen.contains(&u.id) && tracks_touch(t, u) {
+                stack.push(u.id);
+            }
+        }
+    }
+    seen.len() == on_net.len()
+}
+
+fn foreign_displaced_topology_clean(p: &Project, routed: &[RoutedConnection]) -> bool {
+    routed.iter().all(|step| {
+        step.foreign_shove
+            .iter()
+            .all(|line| net_tracks_one_component(p, line.net))
+    })
+}
+
+fn protected_orphan_fragment_nets(p: &Project, protected_tracks: &BTreeSet<Id>) -> BTreeSet<Id> {
+    let mut nets = BTreeSet::new();
+    for t in p
+        .board
+        .tracks
+        .iter()
+        .filter(|t| protected_tracks.contains(&t.id))
+    {
+        nets.insert(t.net);
+    }
+    nets
+}
+
+fn protected_orphan_fragment_count(p: &Project, protected_tracks: &BTreeSet<Id>) -> usize {
+    let nets = protected_orphan_fragment_nets(p, protected_tracks);
+    p.board
+        .tracks
+        .iter()
+        .filter(|t| nets.contains(&t.net) && !protected_tracks.contains(&t.id))
+        .count()
 }
 
 fn net_copper_cost(p: &Project, nets: &BTreeSet<Id>) -> f64 {
@@ -517,14 +607,11 @@ fn revert_foreign_shove_line(
     snap: &BTreeMap<Id, Track>,
     protected_tracks: &BTreeSet<Id>,
 ) {
-    for &id in &line.tracks {
-        if !protected_tracks.contains(&id) {
+    for t in p.board.tracks.iter_mut().filter(|t| t.net == line.net) {
+        if !protected_tracks.contains(&t.id) {
             continue;
         }
-        let Some(saved) = snap.get(&id) else {
-            continue;
-        };
-        let Some(t) = p.board.tracks.iter_mut().find(|t| t.id == id) else {
+        let Some(saved) = snap.get(&t.id) else {
             continue;
         };
         t.start = saved.start;
@@ -771,10 +858,12 @@ fn improve_routed(
 
     let mut rng = Rng::new(opts.seed.wrapping_add(0x524F_5545_4D50));
     let mut kept = 0u32;
-    let mut best_cost = routed_copper_cost(p, routed);
-    let mut best_track_length = routed_track_length(p, routed);
+    let mut best_cost = improvement_copper_cost(p, routed, opts.protected_tracks);
+    let mut best_track_length = improvement_track_length(p, routed, opts.protected_tracks);
     let max_tries = opts.max_attempts.min(candidates.len() as u32 * 16);
     let routed_nets: BTreeSet<Id> = routed.iter().map(|r| r.conn.net).collect();
+    let orphan_fragment_nets = protected_orphan_fragment_nets(p, opts.protected_tracks);
+    let orphans_at_improve_start = protected_orphan_fragment_count(p, opts.protected_tracks);
     let foreign_open_allowed = foreign_open_baseline(p, &routed_nets);
     let trial_mode = match opts.mode {
         Mode::OctilinearShove => Mode::Octilinear,
@@ -787,6 +876,8 @@ fn improve_routed(
         let saved_board = p.board.clone();
         let saved_next = *next;
         let saved_routed = routed.to_vec();
+        let displaced_topology_before = foreign_displaced_topology_clean(p, routed);
+        let fragments_before = protected_orphan_fragment_count(p, opts.protected_tracks);
 
         let mut rip_tracks = BTreeSet::new();
         let mut rip_vias = BTreeSet::new();
@@ -800,11 +891,13 @@ fn improve_routed(
                 rip_vias.extend(step.vias.iter().copied());
             }
         }
+        let mut trial_touches_foreign_shove = false;
         for step in routed.iter() {
             for line in &step.foreign_shove {
                 if !trial_nets.contains(&step.conn.net) && !trial_nets.contains(&line.net) {
                     continue;
                 }
+                trial_touches_foreign_shove = true;
                 revert_foreign_shove_line(
                     p,
                     line,
@@ -813,9 +906,21 @@ fn improve_routed(
                 );
             }
         }
-        for t in &p.board.tracks {
-            if trial_nets.contains(&t.net) && !opts.protected_tracks.contains(&t.id) {
-                rip_tracks.insert(t.id);
+        if trial_touches_foreign_shove {
+            for t in &p.board.tracks {
+                if trial_nets.contains(&t.net) && !opts.protected_tracks.contains(&t.id) {
+                    rip_tracks.insert(t.id);
+                }
+            }
+        }
+        if orphans_at_improve_start > 0 {
+            for t in &p.board.tracks {
+                if orphan_fragment_nets.contains(&t.net)
+                    && !trial_nets.contains(&t.net)
+                    && !opts.protected_tracks.contains(&t.id)
+                {
+                    rip_tracks.insert(t.id);
+                }
             }
         }
         remove_copper(
@@ -881,9 +986,20 @@ fn improve_routed(
             continue;
         }
 
-        let trial_cost = routed_copper_cost(p, routed);
-        let trial_track_length = routed_track_length(p, routed);
-        if trial_cost + 1e-6 < best_cost && trial_track_length <= best_track_length + 1e-6 {
+        let trial_cost = improvement_copper_cost(p, routed, opts.protected_tracks);
+        let trial_track_length = improvement_track_length(p, routed, opts.protected_tracks);
+        let displaced_topology_after = foreign_displaced_topology_clean(p, routed);
+        let fragments_after = protected_orphan_fragment_count(p, opts.protected_tracks);
+        let length_ok = trial_track_length <= best_track_length + 1e-6;
+        let cost_shorter = trial_cost + 1e-6 < best_cost;
+        let displaced_topology_improved = !displaced_topology_before
+            && displaced_topology_after
+            && trial_cost <= best_cost + 1e-6;
+        let fragments_reduced = fragments_before > 0 && fragments_after < fragments_before;
+        let keep = (length_ok && cost_shorter)
+            || (length_ok && displaced_topology_improved)
+            || (fragments_reduced && !failed && !regressed);
+        if keep {
             best_cost = trial_cost;
             best_track_length = trial_track_length;
             kept += 1;
@@ -2059,26 +2175,7 @@ mod tests {
 
     /// True when every track on `net` belongs to one touching cluster.
     fn net_tracks_form_one_touching_component(p: &Project, net: Id) -> bool {
-        let on_net: Vec<&Track> = p.board.tracks.iter().filter(|t| t.net == net).collect();
-        if on_net.is_empty() {
-            return true;
-        }
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![on_net[0].id];
-        while let Some(id) = stack.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let Some(t) = on_net.iter().find(|t| t.id == id) else {
-                continue;
-            };
-            for u in &on_net {
-                if !seen.contains(&u.id) && super::tracks_touch(t, u) {
-                    stack.push(u.id);
-                }
-            }
-        }
-        seen.len() == on_net.len()
+        super::net_tracks_one_component(p, net)
     }
 
     /// Two nets across a blocking pad: the fixed net order can leave a long first route
@@ -3183,6 +3280,8 @@ mod tests {
         };
         let n_a = net_id("NA")?;
         let n_b = net_id("NB")?;
+        let n_c = net_id("NC")?;
+        let n_d = net_id("ND")?;
         let connect_pin =
             |s: &mut Session, reference: &str, net: u64, pin: &str| -> Result<(), Error> {
                 let r = s.execute(
@@ -3204,6 +3303,10 @@ mod tests {
         connect_pin(&mut s, "RA2", n_a, "1")?;
         connect_pin(&mut s, "RB1", n_b, "1")?;
         connect_pin(&mut s, "RB2", n_b, "1")?;
+        connect_pin(&mut s, "RC1", n_c, "1")?;
+        connect_pin(&mut s, "RC2", n_c, "1")?;
+        connect_pin(&mut s, "RD1", n_d, "1")?;
+        connect_pin(&mut s, "RD2", n_d, "1")?;
         s.execute("board.sync", json!({}), None)?;
         let place_pad = |s: &mut Session, reference: &str, pin: &str, x: f64, y: f64| {
             let component = s
@@ -3229,6 +3332,15 @@ mod tests {
         place_pad(&mut s, "RA2", "1", 35.0, 15.0);
         place_pad(&mut s, "RB1", "1", 12.0, 17.2);
         place_pad(&mut s, "RB2", "1", 28.0, 17.2);
+        place_pad(&mut s, "RC1", "1", 20.0, 13.9);
+        place_pad(&mut s, "RC2", "1", 20.0, 16.3);
+        place_pad(&mut s, "RD1", "1", 5.0, 5.0);
+        place_pad(&mut s, "RD2", "1", 35.0, 5.0);
+        s.execute(
+            "track.add",
+            json!({"net":n_d,"start":{"x":5.0,"y":5.0},"end":{"x":35.0,"y":5.0},"width":0.25}),
+            None,
+        )?;
         s.execute(
             "track.add",
             json!({"net":n_b,"start":{"x":12,"y":17.2},"end":{"x":14.1,"y":15.1},"width":0.25}),
