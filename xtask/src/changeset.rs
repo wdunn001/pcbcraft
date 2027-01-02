@@ -1108,6 +1108,10 @@ summary: The library layout change file now ends with a newline.
     }
 
     const PACKAGE_GERBER_DATE_SLUG: &str = "cur-issue-1968";
+    const PACKAGE_GERBER_DATE_CHANGESET: &str = ".changes/cur-issue-1968.md";
+    const PACKAGE_GERBER_DATE_SUMMARY: &str = "Fabrication package Gerber files use a fixed creation date; stencil paste Gerbers still carry the export time.";
+    const PACKAGE_GERBER_DATE_NA_DOCS: &str =
+        "behaviour already shipped; this pull request only corrects the release note";
 
     fn package_gerber_date_summary_mentions_gerbers(summary: &str) -> Result<(), String> {
         if !summary.to_ascii_lowercase().contains("gerber") {
@@ -1191,6 +1195,98 @@ summary: The library layout change file now ends with a newline.
         package_gerber_date_summary_mentions_gerbers(summary)?;
         package_gerber_date_summary_states_fixed_creation_date(summary)?;
         package_gerber_date_summary_states_paste_export_time(summary)?;
+        Ok(())
+    }
+
+    #[test]
+    fn change_note_sets_user_visible_true() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PACKAGE_GERBER_DATE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PACKAGE_GERBER_DATE_SLUG, &text)
+            .map_err(|e| format!("parse package Gerber date changeset: {e}"))?;
+        if !c.user_visible {
+            return Err("package Gerber date changeset must be user_visible (issue #3560)".into());
+        }
+        if c.issues != [1968] {
+            return Err(format!(
+                "package Gerber date changeset must list issue 1968, not {:?} (issue #3560)",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn docs_field_meets_user_visible_rules() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PACKAGE_GERBER_DATE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PACKAGE_GERBER_DATE_SLUG, &text)
+            .map_err(|e| format!("parse package Gerber date changeset: {e}"))?;
+        if c.docs_reason.as_deref() != Some(PACKAGE_GERBER_DATE_NA_DOCS) {
+            return Err(format!(
+                "package Gerber date docs must be n/a with {PACKAGE_GERBER_DATE_NA_DOCS:?}, got {:?} (issue #3560)",
+                c.docs_reason
+            ));
+        }
+        if !text.contains(PACKAGE_GERBER_DATE_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {PACKAGE_GERBER_DATE_NA_DOCS:?} (issue #3560)",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_check_accepts_cur_issue_1968() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PACKAGE_GERBER_DATE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let pr = files(&[PACKAGE_GERBER_DATE_CHANGESET]);
+        let read = |p: &str| (p == PACKAGE_GERBER_DATE_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("{PACKAGE_GERBER_DATE_CHANGESET} should pass check: {e}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn released_changelog_still_states_fixed_package_date() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PACKAGE_GERBER_DATE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PACKAGE_GERBER_DATE_SLUG, &text)
+            .map_err(|e| format!("parse package Gerber date changeset: {e}"))?;
+        if c.summary != PACKAGE_GERBER_DATE_SUMMARY {
+            return Err(format!(
+                "expected summary {PACKAGE_GERBER_DATE_SUMMARY:?}, got {:?} (issue #3560)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        if !lower.contains("fixed") || !lower.contains("creation date") {
+            return Err(
+                "package Gerber date note must still describe the fixed creation date users see (issue #3560)".into(),
+            );
+        }
+        let changelog = root.join("CHANGELOG.md");
+        if changelog.is_file() {
+            let body = std::fs::read_to_string(&changelog)
+                .map_err(|e| format!("read {}: {e}", changelog.display()))?;
+            if path.components().any(|c| c.as_os_str() == "released")
+                && !body.to_ascii_lowercase().contains("fixed creation date")
+            {
+                return Err(
+                    "released package Gerber date change must appear in CHANGELOG.md (issue #3560)"
+                        .into(),
+                );
+            }
+        }
         Ok(())
     }
 
