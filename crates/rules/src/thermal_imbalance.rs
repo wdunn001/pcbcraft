@@ -83,7 +83,8 @@ impl<'a> Run<'a> {
         let mut pad_index = HashMap::new();
         for (index, item) in items.iter().enumerate() {
             if item.pad {
-                pad_index.insert((item.id, item.layer, quantize_point(item.start)), index);
+                let (qx, qy) = quantize_point(item.start);
+                pad_index.insert((item.id, item.layer, qx, qy), index);
             } else if item.outline.is_none() {
                 track_index.entry(item.id).or_insert(index);
             }
@@ -199,15 +200,16 @@ fn pad_size_mm(pad: &Pad) -> (f64, f64) {
         .map_or((pad.diameter, pad.diameter), |g| (g.size.x, g.size.y))
 }
 
-fn pad_copper<'a>(
-    run: &'a Run<'_>,
+fn pad_copper_index(
+    run: &Run<'_>,
     footprint: &Footprint,
     pad: &Pad,
     layer: Layer,
-) -> Option<&'a super::Copper> {
+) -> Option<usize> {
     let at = footprint.pad_world_position(pad);
-    let key = (footprint.id, layer, quantize_point(at));
-    run.pad_index.get(&key).map(|&index| &run.items[index])
+    let (qx, qy) = quantize_point(at);
+    let key = (footprint.id, layer, qx, qy);
+    run.pad_index.get(&key).copied()
 }
 
 fn track_width_sum(
@@ -217,7 +219,7 @@ fn track_width_sum(
     layer: Layer,
     run: &mut Run<'_>,
 ) -> f64 {
-    let Some(pad_item) = pad_copper(run, footprint, pad, layer) else {
+    let Some(pad_idx) = pad_copper_index(run, footprint, pad, layer) else {
         return 0.0;
     };
     let net = pad.net.unwrap_or(0);
@@ -228,11 +230,10 @@ fn track_width_sum(
         }
         run.matching_track_checks += 1;
         run.track_copper_lookups += 1;
-        let Some(&index) = run.track_index.get(&track.id) else {
+        let Some(&track_idx) = run.track_index.get(&track.id) else {
             continue;
         };
-        let track_item = &run.items[index];
-        if touching(pad_item, track_item) {
+        if touching(&run.items[pad_idx], &run.items[track_idx]) {
             sum += track.width;
         }
     }
