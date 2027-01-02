@@ -60,29 +60,6 @@ pub fn zbus5_version_from_lock(lock_text: &str) -> Result<String, String> {
     Err("Cargo.lock: no zbus 5 package entry found".into())
 }
 
-/// Resolved `zbus` crate version whose major component is 4.
-pub fn zbus4_version_from_lock(lock_text: &str) -> Result<String, String> {
-    let mut lines = lock_text.lines();
-    while let Some(line) = lines.next() {
-        let trimmed = line.trim();
-        if trimmed != "name = \"zbus\"" {
-            continue;
-        }
-        let version_line = lines
-            .next()
-            .ok_or("Cargo.lock: zbus package missing version line")?;
-        let version = version_line
-            .trim()
-            .strip_prefix("version = \"")
-            .and_then(|rest| rest.strip_suffix('"'))
-            .ok_or("Cargo.lock: could not parse zbus version line")?;
-        if version.starts_with("4.") {
-            return Ok(version.to_owned());
-        }
-    }
-    Err("Cargo.lock: no zbus 4 package entry found".into())
-}
-
 /// Every `5.M.m` substring in text (zbus 5 lockfile version mentions).
 pub fn zbus5_versions_named_in_text(text: &str) -> Vec<String> {
     let mut found = Vec::new();
@@ -225,6 +202,28 @@ mod tests {
 
     fn repo_root() -> Result<std::path::PathBuf, String> {
         crate::root()
+    }
+
+    fn zbus4_version_from_lock(lock_text: &str) -> Result<String, String> {
+        let mut lines = lock_text.lines();
+        while let Some(line) = lines.next() {
+            let trimmed = line.trim();
+            if trimmed != "name = \"zbus\"" {
+                continue;
+            }
+            let version_line = lines
+                .next()
+                .ok_or("Cargo.lock: zbus package missing version line")?;
+            let version = version_line
+                .trim()
+                .strip_prefix("version = \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+                .ok_or("Cargo.lock: could not parse zbus version line")?;
+            if version.starts_with("4.") {
+                return Ok(version.to_owned());
+            }
+        }
+        Err("Cargo.lock: no zbus 4 package entry found".into())
     }
 
     #[test]
