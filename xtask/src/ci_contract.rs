@@ -7,7 +7,7 @@
 //! - `ci/standalone-test-packages.txt` lists the same names as [`crate::ci_select::STANDALONE_TEST_PACKAGES`].
 //! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
-//! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
+//! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow and say it needs a Vulkan driver; software Mesa is enough.
 //! - `docs/ci.md` must document `docs/shots/guide.scenes` and `PCBCRAFT_DOC_OUT` for user guide pictures and must not name `guide-shots.json`.
 //!
 //! # Dependencies
@@ -60,6 +60,7 @@ pub fn check(root: &Path) -> Result<(), String> {
     local_toolchain_lists_rustfmt(root)?;
     standalone_test_packages_file(root)?;
     site_screenshot_doc(&ci_doc)?;
+    site_reshoot_vulkan_doc(&ci_doc)?;
     guide_screenshot_doc(&ci_doc)?;
     guide_test_paths_in_changes(&ci_yml)?;
 
@@ -199,6 +200,33 @@ fn site_screenshot_doc(ci_doc: &str) -> Result<(), String> {
             "{CI_DOC} must document the site screenshot flow (`{RESHOOT}`)"
         ))
     }
+}
+
+/// The CI doc must say `site/scripts/reshoot.sh` needs a Vulkan driver and that software Mesa suffices.
+fn site_reshoot_vulkan_doc(ci_doc: &str) -> Result<(), String> {
+    const RESHOOT: &str = "site/scripts/reshoot.sh";
+    let Some(start) = ci_doc.find(RESHOOT) else {
+        return Err(format!(
+            "{CI_DOC} must document `{RESHOOT}` before Vulkan requirements"
+        ));
+    };
+    let rest = &ci_doc[start..];
+    let window = match rest.find("\n\n") {
+        Some(end) => &rest[..end],
+        None => rest,
+    };
+    let lower = window.to_lowercase();
+    if !lower.contains("vulkan") {
+        return Err(format!(
+            "{CI_DOC} must say `{RESHOOT}` needs a Vulkan driver"
+        ));
+    }
+    if !lower.contains("mesa") {
+        return Err(format!(
+            "{CI_DOC} must say software Mesa is enough for `{RESHOOT}`"
+        ));
+    }
+    Ok(())
 }
 
 /// The CI doc must describe guide pictures through `guide.scenes` and `PCBCRAFT_DOC_OUT`, not the removed crop catalog.
@@ -706,6 +734,29 @@ mod tests {
     fn site_screenshot_doc_requires_reshoot_script() {
         assert!(site_screenshot_doc("Run site/scripts/reshoot.sh after npm ci.\n").is_ok());
         assert!(site_screenshot_doc("xvfb-run cargo xtask screenshots\n").is_err());
+    }
+
+    #[test]
+    fn reshoot_doc_states_vulkan_driver_required() {
+        let ok =
+            "Run site/scripts/reshoot.sh. It needs a Vulkan driver; software Mesa is enough.\n";
+        assert!(site_reshoot_vulkan_doc(ok).is_ok());
+        let bad = "Run site/scripts/reshoot.sh after npm ci.\n";
+        assert!(site_reshoot_vulkan_doc(bad).is_err());
+    }
+
+    #[test]
+    fn reshoot_doc_states_software_mesa_is_enough() {
+        let ok = "site/scripts/reshoot.sh needs a Vulkan driver; software Mesa is enough.\n";
+        assert!(site_reshoot_vulkan_doc(ok).is_ok());
+        let bad = "site/scripts/reshoot.sh needs a Vulkan driver only.\n";
+        assert!(site_reshoot_vulkan_doc(bad).is_err());
+    }
+
+    #[test]
+    fn site_reshoot_vulkan_doc_passes_on_current_docs_ci_md() -> Result<(), String> {
+        let root = fixture_root();
+        site_reshoot_vulkan_doc(&read(&root, CI_DOC)?)
     }
 
     #[test]

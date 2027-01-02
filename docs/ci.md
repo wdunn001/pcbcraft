@@ -379,7 +379,8 @@ needs a display (`--sheet PAGE` opens the schematic view at that page).
 Site product images use a different path. After `npm ci` in `site/`, run
 `site/scripts/reshoot.sh` from anywhere. It renders every shot in `site/shots.json`
 headlessly (`render_the_shot_catalog` in the shot harness, `WGPU_BACKEND=vulkan`, default
-output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` to rebuild
+output `target/site-shots`). It needs a Vulkan driver on the machine; software Mesa is enough.
+It does not need a display. Then it runs `site/scripts/make-screens.mjs --captures` to rebuild
 `site/src/assets/screens/` using the crops in `site/src/data/screens.json`. Pass
 `NAME,NAME` to render only those shots. Each shot uses a fresh settings folder and the default
 dark theme.
