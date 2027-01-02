@@ -1460,7 +1460,7 @@ summary: The library layout change file now ends with a newline.
                 c.docs
             ));
         }
-        if !std::path::Path::new(CUR_ISSUE_1828_CHANGESET).is_file() {
+        if !root.join(CUR_ISSUE_1828_CHANGESET).is_file() {
             return Err(format!("missing {CUR_ISSUE_1828_CHANGESET} (issue #2596)"));
         }
         Ok(())
