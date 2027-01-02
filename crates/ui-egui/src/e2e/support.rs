@@ -1575,7 +1575,37 @@ pub(crate) fn paints_text_tall(
     paints_text(ctx, app, needle)
 }
 
-/// Like [`paints_text_tall`], but matching text must lie inside `dialog_id`.
+/// Like [`paints_text`], but only counts text whose centre lies in the Properties
+/// column (`PROPERTIES_LEFT` and right) and inside the shape clip rectangle.
+/// Matching is by position, not paint layer: text outside Properties does not match.
+pub(crate) fn paints_text_in_properties(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<bool, String> {
+    let _tall = TallScope::enter();
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        if output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let center = text.pos + text.galley.size() / 2.0;
+                text.galley.text().contains(needle)
+                    && center.x >= PROPERTIES_LEFT
+                    && shape.clip_rect.contains(center)
+            } else {
+                false
+            }
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Like [`paints_text_tall`], but only counts text whose centre lies inside the
+/// `dialog_id` area and inside the shape clip rectangle.
+/// Matching is by position, not paint layer: background text in the same rectangle also matches.
+/// Callers should pass a `needle` that background content behind the dialog cannot also paint there.
 pub(crate) fn paints_text_in_dialog(
     ctx: &egui::Context,
     app: &mut App,
@@ -2376,6 +2406,56 @@ fn nested_tall_scopes_turn_tall_off_after_outer_drop() {
         !TALL_SCREEN.with(std::cell::Cell::get),
         "dropping the outer scope should turn tall mode off"
     );
+}
+
+#[cfg(test)]
+mod paints_text_in_dialog_doc {
+    fn rustdoc() -> Result<String, String> {
+        let source = include_str!("support.rs");
+        let marker = "pub(crate) fn paints_text_in_dialog";
+        let fn_pos = source
+            .find(marker)
+            .ok_or_else(|| format!("missing {marker}"))?;
+        let before_fn = &source[..fn_pos];
+        let mut lines: Vec<&str> = Vec::new();
+        for line in before_fn.lines().rev() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("///") {
+                lines.push(trimmed);
+            } else if trimmed.is_empty() {
+                continue;
+            } else {
+                break;
+            }
+        }
+        if lines.is_empty() {
+            return Err("paints_text_in_dialog should have a rustdoc block".into());
+        }
+        lines.reverse();
+        Ok(lines.join("\n"))
+    }
+
+    #[test]
+    fn doc_says_match_is_by_position_not_paint_layer() -> Result<(), String> {
+        let doc = rustdoc()?;
+        assert!(
+            doc.contains("position")
+                && doc.contains("paint layer")
+                && doc.contains("not paint layer"),
+            "the rustdoc should say matching is by position, not paint layer: {doc}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn doc_says_callers_pass_text_background_cannot_also_show() -> Result<(), String> {
+        let doc = rustdoc()?;
+        assert!(
+            doc.contains("Callers") && doc.contains("background"),
+            "the rustdoc should tell callers to pass text the background cannot also paint: {doc}"
+        );
+        Ok(())
+    }
 }
 
 /// Recents and other host files stay in each test's own folder and never touch

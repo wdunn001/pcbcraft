@@ -12,6 +12,7 @@
 //! # Dependencies
 //! - crates/geom/src/lib.rs
 //! - crates/library/src/lib.rs
+//! - crates/text/src/lib.rs (`tree_label` on [`Graphic`])
 mod backdrill;
 pub use backdrill::{BACKDRILL_MAX_MM, BackDrill, BackDrillFrom};
 mod probe;
@@ -1541,47 +1542,57 @@ impl Graphic {
     }
 
     /// Short plain label for a tree row or picker, enough to tell shapes apart.
+    ///
+    /// # Dependencies
+    /// [`pcbcraft_text::lookup`], catalog keys `tree.graphic.*`.
     pub fn tree_label(&self) -> String {
         if self.shape == "text" {
             let word = if self.text.is_empty() {
-                "empty".into()
+                pcbcraft_text::lookup("tree.graphic.empty_word", &[])
             } else {
                 self.text.clone()
             };
-            return format!("Text “{word}”");
+            return pcbcraft_text::lookup("tree.graphic.text", &[("word", &word)]);
         }
         match self.shape.as_str() {
             "line" if self.points.len() >= 2 => {
                 let a = &self.points[0];
                 let b = &self.points[1];
-                format!("Line {} to {}", Self::tree_point(a), Self::tree_point(b))
+                pcbcraft_text::lookup(
+                    "tree.graphic.line",
+                    &[("from", &Self::tree_point(a)), ("to", &Self::tree_point(b))],
+                )
             }
             "rect" if self.points.len() >= 2 => {
                 let a = &self.points[0];
                 let b = &self.points[1];
                 let (width, height) = ((b.x - a.x).abs(), (b.y - a.y).abs());
-                format!(
-                    "Box at {} · {:.2} × {:.2} mm",
-                    Self::tree_point(a),
-                    width,
-                    height
+                pcbcraft_text::lookup(
+                    "tree.graphic.box",
+                    &[
+                        ("anchor", &Self::tree_point(a)),
+                        ("width", &Self::tree_mm(width)),
+                        ("height", &Self::tree_mm(height)),
+                    ],
                 )
             }
             "circle" if !self.points.is_empty() => {
                 let c = &self.points[0];
-                format!(
-                    "Circle at {} · {:.2} mm across",
-                    Self::tree_point(c),
-                    self.width * 2.0
+                pcbcraft_text::lookup(
+                    "tree.graphic.circle",
+                    &[
+                        ("anchor", &Self::tree_point(c)),
+                        ("diameter", &Self::tree_mm(self.width * 2.0)),
+                    ],
                 )
             }
-            "arc" if self.points.len() >= 3 => {
-                format!(
-                    "Arc {} to {}",
-                    Self::tree_point(&self.points[0]),
-                    Self::tree_point(&self.points[2])
-                )
-            }
+            "arc" if self.points.len() >= 3 => pcbcraft_text::lookup(
+                "tree.graphic.arc",
+                &[
+                    ("from", &Self::tree_point(&self.points[0])),
+                    ("to", &Self::tree_point(&self.points[2])),
+                ],
+            ),
             "polygon" if self.points.len() >= 3 => {
                 let (mut min_x, mut max_x, mut min_y, mut max_y) = (
                     f64::INFINITY,
@@ -1596,20 +1607,29 @@ impl Graphic {
                     max_y = max_y.max(p.y);
                 }
                 let anchor = &self.points[0];
-                format!(
-                    "Outline at {} · {:.2} × {:.2} mm",
-                    Self::tree_point(anchor),
-                    max_x - min_x,
-                    max_y - min_y
+                pcbcraft_text::lookup(
+                    "tree.graphic.outline",
+                    &[
+                        ("anchor", &Self::tree_point(anchor)),
+                        ("width", &Self::tree_mm(max_x - min_x)),
+                        ("height", &Self::tree_mm(max_y - min_y)),
+                    ],
                 )
             }
-            "polygon" => format!("Outline through {} points", self.points.len()),
+            "polygon" => {
+                let n = self.points.len().to_string();
+                pcbcraft_text::lookup("tree.graphic.outline_points", &[("n", &n)])
+            }
             other => other.to_owned(),
         }
     }
 
     fn tree_point(p: &Point) -> String {
         format!("{}, {}", p.x.round(), p.y.round())
+    }
+
+    fn tree_mm(value: f64) -> String {
+        format!("{value:.2}")
     }
 }
 /// Centre and radius of the unique circle through three points, or none when the

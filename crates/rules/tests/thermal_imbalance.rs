@@ -1,5 +1,7 @@
 //! Thermal imbalance on small two-pad parts with unequal joined copper.
 //!
+//! Covers solid pours, thermal relief pours, and tracks through `drc`.
+//!
 //! # Dependencies
 //! - crates/rules/src/thermal_imbalance.rs (via `drc`)
 //!
@@ -108,6 +110,15 @@ fn chip_board(def: FootprintDefinition, reference: &str, at: Point) -> Result<Pr
     });
     p.validate().map_err(|e| e.to_string())?;
     Ok(p)
+}
+
+fn relief_pour(spokes: u8, spoke_width: f64) -> ZonePour {
+    ZonePour {
+        pad_connect: ZoneConnect::Relief,
+        spokes,
+        spoke_width,
+        ..ZonePour::default()
+    }
 }
 
 fn thin_track(id: u64, net: u64, start: Point, end: Point) -> Track {
@@ -337,6 +348,140 @@ fn a_newcomer_can_silence_the_imbalance_warning() -> Result<(), String> {
     assert!(
         imbalance_hits(&drc(&p)).is_empty(),
         "severity off silences the check like other rules"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_is_warned_when_one_pad_joins_a_ground_pour_through_thermal_relief()
+-> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(def, "R1", at)?;
+    p.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(relief_pour(4, 0.3)),
+        preserved: Default::default(),
+    });
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board
+        .tracks
+        .push(thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
+    assert_eq!(
+        hits.len(),
+        1,
+        "four 0.3 mm spokes on pad 1 outweigh a 0.2 mm signal track: {hits:?}"
+    );
+    assert_eq!(hits[0].objects, vec![FP]);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_is_warned_when_relief_spoke_credit_crosses_the_warning_ratio() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(def, "R1", at)?;
+    p.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(relief_pour(4, 0.3)),
+        preserved: Default::default(),
+    });
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    let w = 0.21;
+    p.board.tracks.push(Track {
+        width: w,
+        ..thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y))
+    });
+    p.validate().map_err(|e| e.to_string())?;
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
+    assert_eq!(
+        hits.len(),
+        1,
+        "1.2 mm spoke credit on pad 1 over a 0.21 mm track should warn: {hits:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_gets_no_warning_when_relief_spoke_credit_stays_below_the_ratio() -> Result<(), String>
+{
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(def, "R1", at)?;
+    p.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(relief_pour(2, 0.3)),
+        preserved: Default::default(),
+    });
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board
+        .tracks
+        .push(thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "two 0.3 mm spokes (0.6 mm credit) beside a 0.2 mm track stay under the 5:1 ratio"
     );
     Ok(())
 }

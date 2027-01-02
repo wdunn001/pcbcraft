@@ -1,8 +1,8 @@
-//! Static checks for split slow E2E tests before the hosted timing gate runs.
+//! Static checks that slow E2E tests stay split.
 //!
 //! # Contract
 //! - `.config/nextest.toml` lists a `[[profile.ci.overrides]]` row per slow test.
-//! - `xtask/src/e2e_budget.rs` reads JUnit reports in the E2E gate against those caps.
+//! - `xtask/src/e2e_budget.rs` names the slow tests and their time budgets.
 use super::audit::{WalkShard, walk_page_specs};
 
 const WALK_TESTS: [&str; 10] = [
@@ -18,11 +18,12 @@ const WALK_TESTS: [&str; 10] = [
     "e2e::audit::e2e_audit_walk_preferences",
 ];
 
-const CONFIG_PROOF_TESTS: [&str; 5] = [
+const CONFIG_PROOF_TESTS: [&str; 6] = [
     "e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_board3d",
     "e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_files_settings",
     "e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_datasheet_online_tours",
     "e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched",
+    "e2e::config_proof::the_library_editor_stories_leave_the_real_configuration_folder_untouched",
     "e2e::config_proof::the_library_dock_stories_leave_the_real_configuration_folder_untouched",
 ];
 
@@ -100,6 +101,25 @@ fn slow_e2e_tests_are_split_with_nextest_overrides_and_walk_shards_fit_pages() -
         let want = expected_filter(test);
         if !nextest.contains(&format!("filter = \"{want}\"")) {
             return Err(format!("missing nextest ci override with filter {want}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn library_editor_config_proof_list_matches_library_stories() -> Result<(), String> {
+    let root = repo_root()?;
+    let library_rs = std::fs::read_to_string(root.join("crates/ui-egui/src/e2e/library.rs"))
+        .map_err(|e| e.to_string())?;
+    for full in super::LIBRARY_EDITOR_STORIES {
+        let name = full.strip_prefix("e2e::library::").ok_or_else(|| {
+            format!("library editor story path must start with e2e::library::: {full}")
+        })?;
+        let needle = format!("fn {name}(");
+        if !library_rs.contains(&needle) {
+            return Err(format!(
+                "library.rs has no story fn for editor config proof entry {full}; update LIBRARY_EDITOR_STORIES or the story name"
+            ));
         }
     }
     Ok(())

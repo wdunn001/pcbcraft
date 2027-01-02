@@ -1,4 +1,8 @@
-//! PartModel import when a terminal has both power and input or output links.
+//! Integration tests for part-model terminals that link power with input or output,
+//! ground, or no-connection properties.
+//!
+//! Ground and no-connection links are covered on their own and together with a power link
+//! on the same terminal.
 use pcbcraft_library::part_model::read_part_model;
 
 type Boxed = Box<dyn std::error::Error>;

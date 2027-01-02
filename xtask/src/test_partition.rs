@@ -22,7 +22,7 @@ const STORY_TESTS: &str = "test(a_newcomer_) | test(e2e_audit_walk)";
 
 /// The configuration proof tests that run story modules again against sentinel
 /// folders. They take minutes, so they run with the stories.
-const CONFIG_PROOF: &str = "(test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_board3d) | test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_files_settings) | test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_datasheet_online_tours) | test(=e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched) | test(=e2e::config_proof::the_library_dock_stories_leave_the_real_configuration_folder_untouched))";
+const CONFIG_PROOF: &str = "(test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_board3d) | test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_files_settings) | test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_datasheet_online_tours) | test(=e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched) | test(=e2e::config_proof::the_library_editor_stories_leave_the_real_configuration_folder_untouched) | test(=e2e::config_proof::the_library_dock_stories_leave_the_real_configuration_folder_untouched))";
 
 fn module_tests<'a>(modules: impl Iterator<Item = &'a String>) -> String {
     let names: Vec<&str> = modules.map(String::as_str).collect();
