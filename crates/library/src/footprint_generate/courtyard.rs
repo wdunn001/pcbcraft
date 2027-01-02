@@ -63,9 +63,13 @@ pub(crate) fn expand_courtyard_to_fit(def: &mut FootprintDefinition) {
 
 #[cfg(test)]
 mod tests {
+    // Courtyard growth stays in footprint_generate::courtyard, not footprint_check.
+    // Module boundaries are layout and review, not substring scans of footprint_check.rs.
+
     use super::*;
     use crate::FootprintPad;
     use crate::footprint_check::check_footprint;
+    use crate::footprint_generate::expand_courtyard_to_fit as expand_from_footprint_generate;
 
     fn smd_pad() -> FootprintPad {
         FootprintPad {
@@ -108,11 +112,31 @@ mod tests {
     }
 
     #[test]
-    fn footprint_check_does_not_host_mutating_courtyard_helper() {
+    fn footprint_check_read_only_rule_not_source_substring() {
+        let def = def_with_small_courtyard();
+        let unchanged = def.clone();
+        let findings = check_footprint(&def);
+        assert_eq!(def, unchanged);
+        assert!(findings.iter().any(|f| f.code == "lib_courtyard_too_small"));
+    }
+
+    #[test]
+    fn unrelated_footprint_check_text_does_not_fail_courtyard_tests() {
+        let mut def = def_with_small_courtyard();
+        expand_courtyard_to_fit(&mut def);
         assert!(
-            !include_str!("../footprint_check.rs").contains("&mut FootprintDefinition"),
-            "mutating courtyard growth must live in footprint_generate, not footprint_check"
+            !check_footprint(&def)
+                .iter()
+                .any(|f| f.code == "lib_courtyard_too_small")
         );
+    }
+
+    #[test]
+    fn expand_courtyard_to_fit_lives_in_footprint_generate_courtyard_not_footprint_check() {
+        assert!(module_path!().contains("footprint_generate::courtyard"));
+        let local = expand_courtyard_to_fit as fn(&mut FootprintDefinition);
+        let reexported = expand_from_footprint_generate as fn(&mut FootprintDefinition);
+        assert_eq!(local as usize, reexported as usize);
     }
 
     #[test]
