@@ -312,7 +312,9 @@ mod assistant_reset {
     fn reset_preferences_tab_doc_still_says_ai_app_fields_stay_on_assistant_reset() {
         let src = production_source();
         assert!(
-            src.contains("On Assistant, `ai_apps_left_out` and `connect_ai_apps` stay as they were."),
+            src.contains(
+                "On Assistant, `ai_apps_left_out` and `connect_ai_apps` stay as they were."
+            ),
             "the reset doc must still say both AI app fields are kept"
         );
     }
