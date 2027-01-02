@@ -1346,6 +1346,124 @@ mod tests {
         Ok(())
     }
 
+    fn close(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() <= tol
+    }
+
+    /// End points of the muted slot stroke in sheet coordinates (y up).
+    fn slot_stroke_on_sheet(
+        p: &Project,
+        hit: &crate::fab_export::DrillHit,
+    ) -> Result<(Point, Point), String> {
+        let edge = super::board_edge(p);
+        let (min_x, max_x, _min_y, max_y) = edge.iter().fold(
+            (
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |(min_x, max_x, min_y, max_y), pt| {
+                (
+                    min_x.min(pt.x),
+                    max_x.max(pt.x),
+                    min_y.min(pt.y),
+                    max_y.max(pt.y),
+                )
+            },
+        );
+        let design_w = (max_x - min_x).max(0.001);
+        let design_h = edge
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(min_y, max_y), pt| {
+                (min_y.min(pt.y), max_y.max(pt.y))
+            });
+        let design_h = (design_h.1 - design_h.0).max(0.001);
+        let scale = (super::PANEL_W / design_w).min(super::PANEL_H / design_h);
+        let map = |pt: Point| {
+            Point::new(
+                super::PANEL_X + (pt.x - min_x) * scale,
+                super::PANEL_Y + (max_y - pt.y) * scale,
+            )
+        };
+        let centre = map(Point::new(hit.x, hit.y));
+        let ux = hit.ux * scale;
+        let uy = -hit.uy * scale;
+        let len = ux.hypot(uy);
+        if len <= 1e-9 {
+            return Err("slot direction must not be zero".into());
+        }
+        let along = Point::new(ux / len, uy / len);
+        let half = hit.span_um as f64 / 1_000.0 * scale * 0.5;
+        let a = Point::new(centre.x - along.x * half, centre.y - along.y * half);
+        let b = Point::new(centre.x + along.x * half, centre.y + along.y * half);
+        Ok((a, b))
+    }
+
+    fn line_matches_segment(line: &[Point], a: Point, b: Point, tol: f64) -> bool {
+        if line.len() != 2 {
+            return false;
+        }
+        let [p0, p1] = [line[0], line[1]];
+        (close(p0.x, a.x, tol)
+            && close(p0.y, a.y, tol)
+            && close(p1.x, b.x, tol)
+            && close(p1.y, b.y, tol))
+            || (close(p0.x, b.x, tol)
+                && close(p0.y, b.y, tol)
+                && close(p1.x, a.x, tol)
+                && close(p1.y, a.y, tol))
+    }
+
+    #[test]
+    fn fab_drawing_draws_a_diagonal_slot_along_its_axis() -> Result<(), String> {
+        // A 3 by 4 run has length 5, so the unit axis in design space is (0.6, 0.8).
+        let mut project = Project::default();
+        project.board.holes.push(pcbcraft_doc::Hole {
+            id: 1,
+            position: Point::new(10.0, 10.0),
+            diameter: 1.0,
+            end: Some(Point::new(13.0, 14.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        project.validate()?;
+        let hits = crate::fab_export::collect_drill_hits(&project)?;
+        let hit = hits
+            .iter()
+            .find(|h| h.span_um > 0)
+            .ok_or("expected one slotted hole")?;
+        let axis_len = hit.ux.hypot(hit.uy);
+        assert!(axis_len > 0.0, "drill hit must carry a slot axis");
+        assert!(close(hit.ux / axis_len, 0.6, 1e-9));
+        assert!(close(hit.uy / axis_len, 0.8, 1e-9));
+        let (want_a, want_b) = slot_stroke_on_sheet(&project, hit)?;
+        let dx = want_b.x - want_a.x;
+        let dy = want_b.y - want_a.y;
+        let stroke_len = dx.hypot(dy);
+        assert!(
+            dx.abs() > 1e-6 && dy.abs() > 1e-6,
+            "the panel mapper must keep a diagonal slot off the horizontal and vertical"
+        );
+        assert!(close(dx / stroke_len, 0.6, 1e-6));
+        assert!(close(dy / stroke_len, -0.8, 1e-6));
+        let svg = fab_drawing_svg(&project)?;
+        let lines = svg_lines(&svg);
+        let tol = 0.05;
+        assert!(
+            lines
+                .iter()
+                .any(|line| line_matches_segment(line, want_a, want_b, tol)),
+            "SVG must draw the slot between ({0:.3}, {1:.3}) and ({2:.3}, {3:.3})",
+            want_a.x,
+            want_a.y,
+            want_b.x,
+            want_b.y
+        );
+        Ok(())
+    }
+
     #[test]
     fn drill_chart_and_drill_file_group_tools_alike() -> Result<(), String> {
         let mut project = Project::default();
