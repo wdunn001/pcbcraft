@@ -637,6 +637,8 @@ pub fn read_footprint(source: &str) -> Result<FootprintDefinition, Error> {
             }
         } else if let Some(keepout) = footprint_keepout(child)? {
             s.rules.get_or_insert_default().keepouts.push(keepout);
+        } else if let Some(copper) = footprint_copper_zone(child)? {
+            s.rules.get_or_insert_default().copper_zones.push(copper);
         } else if let Some(g) = graphic(child, false)? {
             s.graphics.push(g);
         } else if child.atom.is_none()
@@ -1015,19 +1017,7 @@ fn pad_chamfer(
     Ok(Some(PadChamfer { ratio, corners }))
 }
 
-/// The keepout area a footprint `zone` node states.
-///
-/// # Rules
-/// - `None` when the node is not a zone, pours copper, or has a shape that cannot be kept
-///   exactly. The caller then reports the node as unsupported.
-/// - Only `not_allowed` forbids: older files leave out the kinds they did not know.
-fn footprint_keepout(node: &Node) -> Result<Option<crate::FootprintKeepout>, Error> {
-    if node.name() != "zone" {
-        return Ok(None);
-    }
-    let Some(flags) = node.child("keepout") else {
-        return Ok(None);
-    };
+fn footprint_zone_layers(node: &Node) -> Vec<String> {
     let mut layers: Vec<String> = Vec::new();
     for holder in node
         .children
@@ -1042,6 +1032,12 @@ fn footprint_keepout(node: &Node) -> Result<Option<crate::FootprintKeepout>, Err
                 .filter_map(|c| c.atom.clone()),
         );
     }
+    layers
+}
+
+type ZoneOutline = (Vec<Point>, Vec<Option<Point>>);
+
+fn footprint_zone_polygon(node: &Node) -> Result<Option<ZoneOutline>, Error> {
     let polygons: Vec<&Node> = node
         .children
         .iter()
@@ -1053,22 +1049,97 @@ fn footprint_keepout(node: &Node) -> Result<Option<crate::FootprintKeepout>, Err
     let Some(pts) = polygon.child("pts") else {
         return Ok(None);
     };
+    footprint_polygon_pts(pts)
+}
+
+fn footprint_polygon_pts(pts: &Node) -> Result<Option<ZoneOutline>, Error> {
     let mut outline: Vec<Point> = Vec::new();
-    for corner in pts.children.iter().skip(1) {
-        if corner.name() != "xy" {
-            return Ok(None);
-        }
-        let at = Point::new(num(corner.value(1))?, num(corner.value(2))?);
-        if outline.last() != Some(&at) {
-            outline.push(at);
+    let mut outline_arcs: Vec<Option<Point>> = Vec::new();
+    for corner in pts.children.iter().filter(|c| c.atom.is_none()) {
+        match corner.name() {
+            "xy" => {
+                let at = Point::new(num(corner.value(1))?, num(corner.value(2))?);
+                if outline.last() == Some(&at) {
+                    continue;
+                }
+                if !outline.is_empty() {
+                    while outline_arcs.len() < outline.len() {
+                        outline_arcs.push(None);
+                    }
+                }
+                outline.push(at);
+            }
+            "arc" => {
+                let start = xy_pair(corner.child("start"))?;
+                let mid = xy_pair(corner.child("mid"))?;
+                let end = xy_pair(corner.child("end"))?;
+                if outline.is_empty() {
+                    outline.push(start);
+                } else if outline.last() != Some(&start) {
+                    return Ok(None);
+                }
+                while outline_arcs.len() < outline.len() {
+                    outline_arcs.push(None);
+                }
+                let seg = outline.len() - 1;
+                outline_arcs[seg] = Some(mid);
+                if outline.last() != Some(&end) {
+                    outline.push(end);
+                }
+            }
+            _ => return Ok(None),
         }
     }
     if outline.len() > 1 && outline.first() == outline.last() {
         outline.pop();
     }
+    normalize_zone_arcs(&mut outline_arcs, outline.len());
+    if outline.len() < 3 {
+        return Ok(None);
+    }
+    Ok(Some((outline, outline_arcs)))
+}
+
+fn xy_pair(node: Option<&Node>) -> Result<Point, Error> {
+    let node = node.ok_or_else(|| invalid("arc point missing"))?;
+    Ok(Point::new(num(node.value(1))?, num(node.value(2))?))
+}
+
+fn normalize_zone_arcs(arcs: &mut Vec<Option<Point>>, vertices: usize) {
+    if vertices == 0 {
+        arcs.clear();
+        return;
+    }
+    if arcs.iter().all(Option::is_none) {
+        arcs.clear();
+        return;
+    }
+    arcs.truncate(vertices);
+    while arcs.len() < vertices {
+        arcs.push(None);
+    }
+}
+
+/// The keepout area a footprint `zone` node states.
+///
+/// # Rules
+/// - `None` when the node is not a zone, pours copper, or has a shape that cannot be kept
+///   exactly. The caller then reports the node as unsupported.
+/// - Only `not_allowed` forbids: older files leave out the kinds they did not know.
+fn footprint_keepout(node: &Node) -> Result<Option<crate::FootprintKeepout>, Error> {
+    if node.name() != "zone" {
+        return Ok(None);
+    }
+    let Some(flags) = node.child("keepout") else {
+        return Ok(None);
+    };
+    let layers = footprint_zone_layers(node);
+    let Some((outline, outline_arcs)) = footprint_zone_polygon(node)? else {
+        return Ok(None);
+    };
     if layers.is_empty()
         || layers.len() > 64
-        || crate::validation::keepout_outline_error(&outline).is_some()
+        || crate::validation::keepout_outline_error(&outline, &outline_arcs).is_some()
     {
         return Ok(None);
     }
@@ -1077,11 +1148,43 @@ fn footprint_keepout(node: &Node) -> Result<Option<crate::FootprintKeepout>, Err
         name: node.field("name").to_owned(),
         layers,
         outline,
+        outline_arcs,
         tracks: forbidden("tracks"),
         vias: forbidden("vias"),
         pads: forbidden("pads"),
         copper_pour: forbidden("copperpour"),
         footprints: forbidden("footprints"),
+    }))
+}
+
+/// A footprint zone that pours copper, not a keepout area.
+fn footprint_copper_zone(node: &Node) -> Result<Option<crate::FootprintCopperZone>, Error> {
+    if node.name() != "zone" || node.child("keepout").is_some() {
+        return Ok(None);
+    }
+    let layers = footprint_zone_layers(node);
+    let Some((outline, outline_arcs)) = footprint_zone_polygon(node)? else {
+        return Ok(None);
+    };
+    if layers.is_empty()
+        || layers.len() > 64
+        || crate::validation::keepout_outline_error(&outline, &outline_arcs).is_some()
+    {
+        return Ok(None);
+    }
+    let fill = node.child("fill");
+    let filled = fill.is_some_and(|f| f.value(1) == "yes")
+        || node.child("filled_polygon").is_some()
+        || node.field("filled") == "yes"
+        || fill.is_some();
+    let net_name = node.field("net_name").trim_matches('"').to_owned();
+    Ok(Some(crate::FootprintCopperZone {
+        name: node.field("name").to_owned(),
+        layers,
+        outline,
+        outline_arcs,
+        net_name,
+        filled,
     }))
 }
 

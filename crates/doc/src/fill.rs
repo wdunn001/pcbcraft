@@ -14,7 +14,8 @@
 //! board. Copper too far away to change the pour is not counted.
 
 use crate::{
-    CopperZone, Footprint, Id, Keepout, Layer, Pad, Project, ZoneConnect, ZonePour, keepout_shapes,
+    CopperZone, Footprint, FootprintCopperShape, Id, Keepout, Layer, Pad, Project, ZoneConnect,
+    ZonePour, footprint_copper_shapes, keepout_shapes,
 };
 use pcbcraft_geom::poly::{self, Piece, Region, Ring};
 use pcbcraft_geom::{Point, polygon_area};
@@ -63,6 +64,7 @@ impl ZoneFill {
 }
 
 /// One piece of copper on a layer, seen the way the pour sees it.
+#[derive(Clone)]
 struct Item {
     id: Id,
     net: Id,
@@ -111,6 +113,79 @@ pub fn zone_fills(project: &Project) -> Result<Vec<ZoneFill>, String> {
 /// The poured copper of one zone, after knockouts, reliefs, the width opening
 /// and the island policy.
 pub fn zone_fill(project: &Project, zone: &CopperZone) -> Result<ZoneFill, String> {
+    fill_among(project, zone, || items(project, zone.layer))
+}
+
+/// The copper that the zones inside placed footprints become on one layer.
+///
+/// # Rules
+/// - `ZoneFill::zone` is the id of the footprint that carries the zone.
+/// - The fill keeps clear of foreign pads, tracks, vias, holes, keepouts and the board edge,
+///   as a board zone does. Same-net pads join solid and detached pieces stay, because the
+///   source settings for both are not read.
+/// - A board zone gives way to a footprint zone (`items` lists the footprint outline), so
+///   board zones are not knocked out here. Where two footprint zones of different nets
+///   overlap, the smaller one keeps the copper.
+///
+/// # Dependencies
+/// - crates/doc/src/keepout.rs (`footprint_copper_shapes`)
+///
+/// # Do not
+/// - Plot or check the bare outline instead: it can cross copper of another net.
+pub fn footprint_zone_fills(project: &Project, layer: Layer) -> Result<Vec<ZoneFill>, String> {
+    let shapes: Vec<FootprintCopperShape> = footprint_copper_shapes(project)
+        .into_iter()
+        .filter(|shape| shape.filled && shape.layers.contains(&layer))
+        .collect();
+    if shapes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut others = items(project, layer)?;
+    others.retain(|item| item.kind != Kind::Zone);
+    // Smallest first; the list position settles a tie.
+    let rank =
+        |index: usize, shape: &FootprintCopperShape| (polygon_area(&shape.outline).abs(), index);
+    let mut fills = Vec::with_capacity(shapes.len());
+    for (index, shape) in shapes.iter().enumerate() {
+        let zone = CopperZone {
+            id: shape.id,
+            net: shape.net,
+            layer,
+            outline: shape.outline.clone(),
+            cutouts: Vec::new(),
+            filled: true,
+            kind: None,
+            preserved: Default::default(),
+            pour: Some(ZonePour {
+                pad_connect: ZoneConnect::Solid,
+                islands: crate::ZoneIslands::Keep,
+                ..ZonePour::default()
+            }),
+        };
+        let own = rank(index, shape);
+        let fill = fill_among(project, &zone, || {
+            let mut near = others.clone();
+            near.extend(
+                shapes
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, shape)| rank(*other, shape) < own)
+                    .filter_map(|(_, shape)| shape_item(shape)),
+            );
+            Ok(near)
+        })
+        .map_err(|e| format!("copper zone of footprint {}: {e}", shape.id))?;
+        fills.push(fill);
+    }
+    Ok(fills)
+}
+
+/// Pour `zone` among the copper that `find` lists.
+fn fill_among(
+    project: &Project,
+    zone: &CopperZone,
+    find: impl FnOnce() -> Result<Vec<Item>, String>,
+) -> Result<ZoneFill, String> {
     let settings = zone.pour_settings();
     let layer = zone.layer;
     let fill = ZoneFill {
@@ -139,7 +214,7 @@ pub fn zone_fill(project: &Project, zone: &CopperZone) -> Result<ZoneFill, Strin
     let Some(outline) = ring(&zone.outline) else {
         return Ok(fill);
     };
-    let mut items = items(project, layer)?;
+    let mut items = find()?;
     // A small board keeps every item. Past the limit, only the copper that can
     // change this pour counts, so copies on a panel do not add up.
     if items.len() > MAX_FILL_ITEMS {
@@ -820,7 +895,31 @@ fn items(project: &Project, layer: Layer) -> Result<Vec<Item>, String> {
             rotation: 0.0,
         });
     }
+    items.extend(
+        footprint_copper_shapes(project)
+            .iter()
+            .filter(|shape| shape.layers.contains(&layer))
+            .filter_map(shape_item),
+    );
     Ok(items)
+}
+
+/// A footprint copper zone as the pour sees it: its whole outline.
+fn shape_item(shape: &FootprintCopperShape) -> Option<Item> {
+    let outline = ring(&shape.outline)?;
+    let at = shape
+        .outline
+        .iter()
+        .fold(Point::default(), |sum, point| sum.offset(*point));
+    let count = shape.outline.len().max(1) as f64;
+    Some(Item {
+        id: shape.id,
+        net: shape.net,
+        kind: Kind::Zone,
+        piece: vec![outline],
+        at: Point::new(at.x / count, at.y / count),
+        rotation: 0.0,
+    })
 }
 
 const LAYER_CONNECT_EPS: f64 = 0.01;
@@ -1088,6 +1187,11 @@ fn pad_items(footprint: &Footprint) -> Vec<(Id, Pad, f64, Point, Piece)> {
 fn piece_of(points: &[Point], map: impl Fn(Point) -> Point) -> Option<Piece> {
     let world: Ring = points.iter().map(|point| map(*point)).collect();
     ring(&world).map(|ring| vec![ring])
+}
+
+/// A closed ring from a vertex list, or none when it is degenerate.
+pub fn outline_ring(points: &[Point]) -> Option<Ring> {
+    ring(points)
 }
 
 /// A closed ring from a vertex list, or none when it is degenerate.

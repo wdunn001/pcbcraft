@@ -260,7 +260,25 @@ impl FootprintDefinition {
                 if keepout.layers.is_empty() || keepout.layers.len() > 64 {
                     return Err(bad("a footprint keepout needs 1 to 64 layers"));
                 }
-                if let Some(problem) = keepout_outline_error(&keepout.outline) {
+                if let Some(problem) =
+                    keepout_outline_error(&keepout.outline, &keepout.outline_arcs)
+                {
+                    return Err(bad(problem));
+                }
+            }
+            if rules.copper_zones.len() > crate::MAX_FOOTPRINT_COPPER_ZONES {
+                return Err(bad("a footprint carries at most 64 copper zones"));
+            }
+            for zone in &rules.copper_zones {
+                text(&zone.name)?;
+                text(&zone.net_name)?;
+                for layer in &zone.layers {
+                    text(layer)?;
+                }
+                if zone.layers.is_empty() || zone.layers.len() > 64 {
+                    return Err(bad("a footprint copper zone needs 1 to 64 layers"));
+                }
+                if let Some(problem) = keepout_outline_error(&zone.outline, &zone.outline_arcs) {
                     return Err(bad(problem));
                 }
             }
@@ -385,19 +403,73 @@ impl FootprintDefinition {
     }
 }
 
-/// Why a footprint keepout outline is unusable, or `None` when it is a bounded
-/// simple polygon.
-pub fn keepout_outline_error(outline: &[Point]) -> Option<&'static str> {
+/// Why a footprint zone outline is unusable, or `None` when it is a bounded simple
+/// polygon, straight or with arcs.
+pub fn keepout_outline_error(
+    outline: &[Point],
+    outline_arcs: &[Option<Point>],
+) -> Option<&'static str> {
     if outline.len() < 3 || outline.len() > crate::MAX_KEEPOUT_VERTICES {
         return Some("a footprint keepout needs 3 to 1024 corners");
     }
     if !outline.iter().all(|p| p.valid()) {
         return Some("footprint keepout corners must be finite and in range");
     }
-    if !pcbcraft_geom::polygon_is_simple(outline) {
+    if !outline_arcs.is_empty() && outline_arcs.len() != outline.len() {
+        return Some("a footprint keepout needs one arc entry per segment");
+    }
+    for (i, mid) in outline_arcs.iter().enumerate() {
+        let Some(mid) = mid else { continue };
+        if !mid.valid() {
+            return Some("footprint keepout arc midpoints must be finite and in range");
+        }
+        let a = outline[i];
+        let b = outline[(i + 1) % outline.len()];
+        if pcbcraft_geom::arc_through(a, *mid, b).is_none() {
+            return Some("footprint keepout arc is not a real arc");
+        }
+    }
+    let flat = flatten_keepout_outline(outline, outline_arcs);
+    if flat.len() < 3 || !pcbcraft_geom::polygon_is_simple(&flat) {
         return Some("a footprint keepout outline must not cross itself and needs an area");
     }
     None
+}
+
+fn flatten_keepout_outline(outline: &[Point], arcs: &[Option<Point>]) -> Vec<Point> {
+    if arcs.is_empty() {
+        return outline.to_vec();
+    }
+    const CHORD: f64 = 0.02;
+    let mut ring = Vec::with_capacity(outline.len() * 4);
+    for (i, &p) in outline.iter().enumerate() {
+        ring.push(p);
+        let Some(mid) = arcs.get(i).copied().flatten() else {
+            continue;
+        };
+        let a = outline[i];
+        let b = outline[(i + 1) % outline.len()];
+        let Some(arc) = pcbcraft_geom::arc_through(a, mid, b) else {
+            continue;
+        };
+        let n = chord_count(&arc, CHORD);
+        for k in 1..n {
+            ring.push(arc.point_at(k as f64 / n as f64));
+        }
+    }
+    ring
+}
+
+fn chord_count(arc: &pcbcraft_geom::Arc, max_error: f64) -> usize {
+    let e = max_error.max(1e-6);
+    if e >= arc.radius {
+        return 1;
+    }
+    let step = 2.0 * (1.0 - e / arc.radius).acos();
+    if !step.is_finite() || step <= 0.0 {
+        return 64;
+    }
+    ((arc.sweep.abs() / step).ceil() as usize).clamp(1, 64)
 }
 
 /// Why a custom pad polygon is unusable, or `None` when it is a bounded simple

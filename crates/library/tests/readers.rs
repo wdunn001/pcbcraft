@@ -931,22 +931,30 @@ fn a_footprint_zone_that_cannot_be_kept_exactly_is_still_named()
 -> Result<(), Box<dyn std::error::Error>> {
     let keepout = "(keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints not_allowed))";
     let corners = "(xy -14 -7) (xy 10 -7) (xy 10 -15) (xy -14 -15)";
-    for (from, to) in [
-        // Copper of its own, not a keepout.
-        (keepout, ""),
-        // An outline that crosses itself.
-        (corners, "(xy 0 0) (xy 5 5) (xy 5 0) (xy 0 5)"),
-        // A curved side.
-        (
-            corners,
-            "(xy 0 0) (arc (start 0 0) (mid 2 1) (end 4 0)) (xy 4 5)",
-        ),
-    ] {
-        assert!(ANTENNA_MODULE.contains(from));
-        let fp = read_footprint(&ANTENNA_MODULE.replace(from, to))?;
-        assert_eq!(fp.unsupported, ["footprint expression zone"], "{to}");
-        assert!(fp.rules.is_none());
-    }
+    let copper_only = read_footprint(&ANTENNA_MODULE.replace(keepout, ""))?;
+    assert!(copper_only.unsupported.is_empty());
+    let rules = copper_only.rules.as_ref().ok_or("rules")?;
+    assert_eq!(rules.keepouts.len(), 0);
+    assert_eq!(rules.copper_zones.len(), 1);
+    let curved = read_footprint(&ANTENNA_MODULE.replace(
+        corners,
+        "(xy -14 -7) (xy 10 -7) (arc (start 10 -7) (mid 12 -11) (end 10 -15)) (xy -14 -15)",
+    ))?;
+    assert!(curved.unsupported.is_empty());
+    let curved_rules = curved.rules.as_ref().ok_or("rules")?;
+    assert_eq!(curved_rules.keepouts.len(), 1);
+    assert!(
+        curved_rules.keepouts[0]
+            .outline_arcs
+            .iter()
+            .flatten()
+            .next()
+            .is_some()
+    );
+    let bad =
+        read_footprint(&ANTENNA_MODULE.replace(corners, "(xy 0 0) (xy 5 5) (xy 5 0) (xy 0 5)"))?;
+    assert_eq!(bad.unsupported, ["footprint expression zone"]);
+    assert!(bad.rules.is_none());
     // Files from before a kind existed leave it out, which allows it.
     let old = read_footprint(&ANTENNA_MODULE.replace(" (footprints not_allowed)", ""))?;
     let rules = old.rules.ok_or("rules")?;

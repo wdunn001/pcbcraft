@@ -745,6 +745,7 @@ impl FootprintBoxBody {
 /// - `mask_margin` and `paste_margin` shift the solder mask and paste openings.
 /// - All values are optional; absent fields use the global defaults.
 /// - `keepouts` are the areas the footprint carries, such as under an antenna.
+/// - `copper_zones` are poured copper regions defined inside the footprint.
 ///
 /// # Dependencies
 /// - `crates/library/src/reader.rs` parses footprint rules.
@@ -767,15 +768,21 @@ pub struct FootprintRules {
     /// Areas that keep copper or parts out around the placed footprint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keepouts: Vec<FootprintKeepout>,
+    /// Copper zones defined inside the footprint, poured with a named net.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copper_zones: Vec<FootprintCopperZone>,
 }
 /// Most keepout areas one footprint carries.
 pub const MAX_FOOTPRINT_KEEPOUTS: usize = 64;
+/// Most copper zones one footprint carries.
+pub const MAX_FOOTPRINT_COPPER_ZONES: usize = 64;
 /// Most vertices of one keepout outline.
 pub const MAX_KEEPOUT_VERTICES: usize = 1024;
 /// An area a footprint keeps clear, such as the space around an antenna.
 ///
 /// # Rules
 /// - `outline` is an open simple polygon in footprint-local, y-down millimetres.
+/// - `outline_arcs` holds one optional arc midpoint per segment, the same form as the board outline.
 /// - `layers` are source layer names, `*.Cu` and `F&B.Cu` included, as authored on the top.
 /// - A true flag forbids that kind of object inside the outline.
 ///
@@ -795,6 +802,9 @@ pub struct FootprintKeepout {
     pub layers: Vec<String>,
     /// Corners of the area.
     pub outline: Vec<Point>,
+    /// Arc midpoints for curved sides; empty means every segment is straight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outline_arcs: Vec<Option<Point>>,
     /// Tracks may not enter.
     pub tracks: bool,
     /// Vias may not enter.
@@ -805,6 +815,42 @@ pub struct FootprintKeepout {
     pub copper_pour: bool,
     /// Other parts may not enter. Recorded and exported.
     pub footprints: bool,
+}
+/// A copper zone drawn inside a footprint, such as a shield under the part.
+///
+/// # Rules
+/// - `outline` is a simple polygon in footprint-local, y-down millimetres.
+/// - `outline_arcs` uses the same segment form as keepouts and the board outline.
+/// - `net_name` is the source net name; placement ties it to a board net when possible.
+///
+/// # Dependencies
+/// - `crates/library/src/reader.rs` parses it.
+/// - `crates/io/src/lib.rs` writes it on library and board export.
+///
+/// # Do not
+/// - Store board coordinates here; the zone moves with its part.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FootprintCopperZone {
+    /// Name from the source; empty when it has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Layer names the pour applies to.
+    pub layers: Vec<String>,
+    /// Corners of the pour outline.
+    pub outline: Vec<Point>,
+    /// Arc midpoints for curved sides; empty means every segment is straight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outline_arcs: Vec<Option<Point>>,
+    /// Net name from the source file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub net_name: String,
+    /// Whether the zone is poured copper in the source.
+    #[serde(default = "poured_zone")]
+    pub filled: bool,
+}
+fn poured_zone() -> bool {
+    true
 }
 /// A reference to a 3D model file attached to a footprint, with the
 /// placement transform from the source file's coordinate frame.

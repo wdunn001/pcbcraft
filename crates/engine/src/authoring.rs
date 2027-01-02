@@ -2071,11 +2071,16 @@ pub(super) fn run(
                 .iter_mut()
                 .find(|s| s.name == a.name)
                 .ok_or_else(missing)?;
+            let prior = def.rules.take();
             def.rules = Some(pcbcraft_library::FootprintRules {
                 clearance: a.clearance,
                 mask_margin: a.mask_margin,
                 paste_margin: a.paste_margin,
-                keepouts: def.rules.take().map(|r| r.keepouts).unwrap_or_default(),
+                keepouts: prior
+                    .as_ref()
+                    .map(|r| r.keepouts.clone())
+                    .unwrap_or_default(),
+                copper_zones: prior.map(|r| r.copper_zones).unwrap_or_default(),
             });
             def.validate().map_err(|e| Error::Invalid(e.to_string()))?;
             Ok(json!({"name": a.name, "rules": def.rules}))
@@ -2091,10 +2096,11 @@ pub(super) fn run(
             let Some(rules) = def.rules.take() else {
                 return Err(missing());
             };
-            // The keepout areas are part of the land pattern, not an override.
-            if !rules.keepouts.is_empty() {
+            // The keepout areas and copper zones are part of the land pattern, not an override.
+            if !rules.keepouts.is_empty() || !rules.copper_zones.is_empty() {
                 def.rules = Some(pcbcraft_library::FootprintRules {
                     keepouts: rules.keepouts,
+                    copper_zones: rules.copper_zones,
                     ..Default::default()
                 });
             }
@@ -4399,6 +4405,15 @@ pub(super) fn run(
             for corner in keepout_corners(footprint) {
                 *corner = shift(*corner)?;
             }
+            for mid in keepout_arc_midpoints(footprint) {
+                *mid = shift(*mid)?;
+            }
+            for corner in copper_zone_corners(footprint) {
+                *corner = shift(*corner)?;
+            }
+            for mid in copper_zone_arc_midpoints(footprint) {
+                *mid = shift(*mid)?;
+            }
             if let Some(model) = &mut footprint.model {
                 model.offset = [
                     model.offset[0] - a.delta.x,
@@ -4491,6 +4506,15 @@ pub(super) fn run(
             }
             for corner in keepout_corners(footprint) {
                 *corner = scale(*corner)?;
+            }
+            for mid in keepout_arc_midpoints(footprint) {
+                *mid = scale(*mid)?;
+            }
+            for corner in copper_zone_corners(footprint) {
+                *corner = scale(*corner)?;
+            }
+            for mid in copper_zone_arc_midpoints(footprint) {
+                *mid = scale(*mid)?;
             }
             if let Some(model) = &mut footprint.model {
                 model.offset = [
@@ -5095,6 +5119,32 @@ fn keepout_corners(footprint: &mut FootprintDefinition) -> impl Iterator<Item = 
         .flat_map(|k| k.outline.iter_mut())
 }
 
+fn keepout_arc_midpoints(footprint: &mut FootprintDefinition) -> impl Iterator<Item = &mut Point> {
+    footprint
+        .rules
+        .iter_mut()
+        .flat_map(|r| r.keepouts.iter_mut())
+        .flat_map(|k| k.outline_arcs.iter_mut().filter_map(|mid| mid.as_mut()))
+}
+
+fn copper_zone_corners(footprint: &mut FootprintDefinition) -> impl Iterator<Item = &mut Point> {
+    footprint
+        .rules
+        .iter_mut()
+        .flat_map(|r| r.copper_zones.iter_mut())
+        .flat_map(|z| z.outline.iter_mut())
+}
+
+fn copper_zone_arc_midpoints(
+    footprint: &mut FootprintDefinition,
+) -> impl Iterator<Item = &mut Point> {
+    footprint
+        .rules
+        .iter_mut()
+        .flat_map(|r| r.copper_zones.iter_mut())
+        .flat_map(|z| z.outline_arcs.iter_mut().filter_map(|mid| mid.as_mut()))
+}
+
 /// Turn every pad and footprint graphic about the origin; pad drill offsets turn with them.
 ///
 /// # Rules
@@ -5124,6 +5174,15 @@ fn rotate_footprint(
     for corner in keepout_corners(footprint) {
         *corner = rot(*corner, cos, sin)?;
     }
+    for mid in keepout_arc_midpoints(footprint) {
+        *mid = rot(*mid, cos, sin)?;
+    }
+    for corner in copper_zone_corners(footprint) {
+        *corner = rot(*corner, cos, sin)?;
+    }
+    for mid in copper_zone_arc_midpoints(footprint) {
+        *mid = rot(*mid, cos, sin)?;
+    }
     Ok((footprint.pads.len(), count))
 }
 
@@ -5150,6 +5209,15 @@ fn mirror_footprint(footprint: &mut FootprintDefinition) -> Result<(usize, usize
     }
     for corner in keepout_corners(footprint) {
         *corner = flip_x(*corner);
+    }
+    for mid in keepout_arc_midpoints(footprint) {
+        *mid = flip_x(*mid);
+    }
+    for corner in copper_zone_corners(footprint) {
+        *corner = flip_x(*corner);
+    }
+    for mid in copper_zone_arc_midpoints(footprint) {
+        *mid = flip_x(*mid);
     }
     Ok((footprint.pads.len(), count))
 }

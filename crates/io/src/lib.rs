@@ -2110,6 +2110,22 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
             .collect();
         file.surface(&outline, &holes)?;
     }
+    for layer in p.copper_layers() {
+        let flip = fab_layers::copper_mirror_for_fabrication(p, layer);
+        for fill in pcbcraft_doc::footprint_zone_fills(p, layer)? {
+            let file = copper_feat(&mut copper_feats, p, layer)?;
+            for piece in &fill.pieces {
+                let mut rings = piece.iter().map(|ring| -> Vec<(f64, f64)> {
+                    ring.iter().map(|q| (mirror(q.x, flip), q.y)).collect()
+                });
+                let Some(outline) = rings.next() else {
+                    continue;
+                };
+                let holes: Vec<Vec<(f64, f64)>> = rings.collect();
+                file.surface(&outline, &holes)?;
+            }
+        }
+    }
     for t in &p.board.tracks {
         let flip = fab_layers::copper_mirror_for_fabrication(p, t.layer);
         let file = copper_feat(&mut copper_feats, p, t.layer)?;
@@ -3518,10 +3534,22 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
                 }
                 // A board file holds these corners in board space, not in footprint space.
                 for area in &r.keepouts {
-                    let outline: Vec<Point> =
-                        f.keepout_outline(area).into_iter().map(down).collect();
+                    let (outline, arcs) = f.keepout_board_ring(area);
+                    let outline: Vec<Point> = outline.into_iter().map(down).collect();
+                    let arcs: Vec<Option<Point>> = arcs.into_iter().map(|m| m.map(down)).collect();
                     let layers = f.keepout_layers(area, p.copper_layer_count());
-                    s.push_str(&keepout_node(area, &layers, &outline));
+                    s.push_str(&keepout_node(area, &layers, &outline, &arcs));
+                }
+                for zone in &r.copper_zones {
+                    let (outline, arcs) = f.copper_zone_board_ring(zone);
+                    let outline: Vec<Point> = outline.into_iter().map(down).collect();
+                    let arcs: Vec<Option<Point>> = arcs.into_iter().map(|m| m.map(down)).collect();
+                    let layer_stub = pcbcraft_library::FootprintKeepout {
+                        layers: zone.layers.clone(),
+                        ..Default::default()
+                    };
+                    let layers = f.keepout_layers(&layer_stub, p.copper_layer_count());
+                    s.push_str(&footprint_copper_zone_node(zone, &layers, &outline, &arcs));
                 }
             }
             for graphic in &library.definition.graphics {
@@ -4603,6 +4631,15 @@ fn gerber_files_core(
         pours.entry(index).or_default().push((z.id, fill.pieces));
         for (at, diameter, function) in gerber_fidelity::plane_pour_aperture_flashes(p, z)? {
             plane_flashes.push((index, at, diameter, function));
+        }
+    }
+    for layer in p.copper_layers() {
+        let index = usize::from(layer.index()).min(bottom);
+        for fill in pcbcraft_doc::footprint_zone_fills(p, layer)? {
+            pours
+                .entry(index)
+                .or_default()
+                .push((fill.zone, fill.pieces));
         }
     }
     for (index, zones) in pours {
@@ -9488,25 +9525,49 @@ fn model_source_is_current(model: &pcbcraft_library::Model3D) -> bool {
     a == b
 }
 
+/// One keepout or copper-zone polygon as source `pts`, with optional arc segments.
+fn zone_polygon_pts(outline: &[Point], arcs: &[Option<Point>]) -> String {
+    let fine = |v: f64| (v * 1e6).round() / 1e6 + 0.0;
+    if arcs.is_empty() {
+        return outline
+            .iter()
+            .map(|p| format!("(xy {} {})", fine(p.x), fine(p.y)))
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    let mut parts = Vec::with_capacity(outline.len() * 2);
+    for (i, p) in outline.iter().enumerate() {
+        parts.push(format!("(xy {} {})", fine(p.x), fine(p.y)));
+        if let Some(mid) = arcs.get(i).copied().flatten() {
+            let end = outline[(i + 1) % outline.len()];
+            parts.push(format!(
+                "(arc (start {} {}) (mid {} {}) (end {} {}))",
+                fine(p.x),
+                fine(p.y),
+                fine(mid.x),
+                fine(mid.y),
+                fine(end.x),
+                fine(end.y)
+            ));
+        }
+    }
+    parts.join(" ")
+}
+
 /// One keepout area of a footprint as a source node, with the given layer names and corners.
 fn keepout_node(
     area: &pcbcraft_library::FootprintKeepout,
     layers: &[String],
     outline: &[Point],
+    arcs: &[Option<Point>],
 ) -> String {
     let rule = |forbidden: bool| if forbidden { "not_allowed" } else { "allowed" };
-    // A turned part leaves noise in the last digits; a nanometre is enough. `+ 0.0` drops -0.
-    let fine = |v: f64| (v * 1e6).round() / 1e6 + 0.0;
     let layers: Vec<String> = layers.iter().map(|l| lib_text(l)).collect();
     let name = if area.name.is_empty() {
         String::new()
     } else {
         format!(" (name {})", lib_text(&area.name))
     };
-    let corners: Vec<String> = outline
-        .iter()
-        .map(|p| format!("(xy {} {})", fine(p.x), fine(p.y)))
-        .collect();
     format!(
         "  (zone (layers {}){name} (hatch full 0.508) (connect_pads (clearance 0)) (min_thickness 0.254) (keepout (tracks {}) (vias {}) (pads {}) (copperpour {}) (footprints {})) (fill (thermal_gap 0.508) (thermal_bridge_width 0.508)) (polygon (pts {})))\n",
         layers.join(" "),
@@ -9515,7 +9576,36 @@ fn keepout_node(
         rule(area.pads),
         rule(area.copper_pour),
         rule(area.footprints),
-        corners.join(" ")
+        zone_polygon_pts(outline, arcs)
+    )
+}
+
+fn footprint_copper_zone_node(
+    zone: &pcbcraft_library::FootprintCopperZone,
+    layers: &[String],
+    outline: &[Point],
+    arcs: &[Option<Point>],
+) -> String {
+    let layers: Vec<String> = layers.iter().map(|l| lib_text(l)).collect();
+    let name = if zone.name.is_empty() {
+        String::new()
+    } else {
+        format!(" (name {})", lib_text(&zone.name))
+    };
+    let net = if zone.net_name.is_empty() {
+        String::new()
+    } else {
+        format!(" (net_name {})", lib_text(&zone.net_name))
+    };
+    let fill = if zone.filled {
+        " (fill yes)"
+    } else {
+        " (fill no)"
+    };
+    format!(
+        "  (zone (layers {}){name}{net} (hatch full 0.508) (connect_pads (clearance 0)) (min_thickness 0.254){fill} (polygon (pts {})))\n",
+        layers.join(" "),
+        zone_polygon_pts(outline, arcs)
     )
 }
 
@@ -9618,7 +9708,20 @@ pub fn footprint_library_text(
             out.push_str(&format!("  (solder_paste_margin {value})\n"));
         }
         for area in &rules.keepouts {
-            out.push_str(&keepout_node(area, &area.layers, &area.outline));
+            out.push_str(&keepout_node(
+                area,
+                &area.layers,
+                &area.outline,
+                &area.outline_arcs,
+            ));
+        }
+        for zone in &rules.copper_zones {
+            out.push_str(&footprint_copper_zone_node(
+                zone,
+                &zone.layers,
+                &zone.outline,
+                &zone.outline_arcs,
+            ));
         }
     }
     append_retained_nodes(&mut out, &footprint.retained, "  ");
@@ -20165,6 +20268,7 @@ mod tests {
                         mask_margin: Some(0.1),
                         paste_margin: Some(-0.02),
                         keepouts: Vec::new(),
+                        ..Default::default()
                     }),
                     raw_source: String::new(),
                     unsupported: vec![],
@@ -20258,6 +20362,7 @@ mod tests {
                         mask_margin: Some(0.1),
                         paste_margin: Some(-0.02),
                         keepouts: Vec::new(),
+                        ..Default::default()
                     }),
                     raw_source: String::new(),
                     unsupported: vec![],
@@ -20314,6 +20419,7 @@ mod tests {
                 mask_margin: Some(0.1),
                 paste_margin: None,
                 keepouts: Vec::new(),
+                ..Default::default()
             });
         }
         project2.validate()?;

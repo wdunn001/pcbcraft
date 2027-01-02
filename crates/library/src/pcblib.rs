@@ -979,6 +979,7 @@ pub fn read_pcblib(bytes: &[u8], options: &PcbLibOptions) -> Result<Vec<PcbLibFo
                 paste_margin: paste,
                 // Keepout shapes are not read; the notes above count them.
                 keepouts: Vec::new(),
+                ..Default::default()
             }),
             box_body: None,
             source: None,

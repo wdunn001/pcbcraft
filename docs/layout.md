@@ -122,7 +122,17 @@ A footprint may carry its own keepout area, such as the space around the antenna
 - The autorouter export writes the area for the copper layers it covers. An area that only stops pours or pads is left out, because the file has no word for it.
 - The board file and the footprint file keep the area.
 - Not acted on yet: the rule that keeps other parts out is stored and exported, but only their pads are checked. Automatic routing and part placement in the program do not steer around the area, so run the check after them.
-- An area with curved sides, and copper drawn in a footprint as a zone, are still refused when the part is placed.
+- The area may have curved sides.
+
+## Copper zones that come with a footprint
+
+A footprint may carry a copper zone, such as a shield or a heat spreader under the part. It is placed with the part and moves, turns and flips with it.
+
+- The zone is poured on the net of the same name on the board. Without such a net it has no net and keeps clear of all other copper.
+- The pour keeps clear of copper of other nets, keepouts and the board edge. Pads and vias of its own net join it directly, without thermal spokes.
+- A zone drawn on the board gives way to it. Where two footprint zones of different nets overlap, the smaller one keeps the copper.
+- The design rules check, the Gerber and ODB++ files and the fiber laser files use the same pour. The board file and the footprint file keep the outline.
+- Not done yet: the board canvas, the 3D view, the CAM view and the board preview drawings (PDF, SVG, PNG and DXF) do not show the zone. Its own clearance, priority, minimum thickness and thermal settings are not read.
 
 ## pad.add, pad.edit and pad.remove
 

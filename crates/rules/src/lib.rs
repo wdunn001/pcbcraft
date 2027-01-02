@@ -304,9 +304,11 @@ fn zone_pieces(
     project: &Project,
     zone: &pcbcraft_doc::CopperZone,
 ) -> Result<Vec<ZonePiece>, String> {
-    let fill = pcbcraft_doc::zone_fill(project, zone)?;
-    Ok(fill
-        .pieces
+    Ok(fill_pieces(&pcbcraft_doc::zone_fill(project, zone)?))
+}
+/// The pieces of a computed fill in the form the checks use.
+fn fill_pieces(fill: &pcbcraft_doc::ZoneFill) -> Vec<ZonePiece> {
+    fill.pieces
         .iter()
         .filter_map(|piece| {
             let mut rings = piece.iter();
@@ -314,7 +316,7 @@ fn zone_pieces(
             let anchor = outer.first().copied().unwrap_or_default();
             Some((outer, rings.cloned().collect(), anchor))
         })
-        .collect())
+        .collect()
 }
 fn push_on_copper_layers(project: &Project, item: Copper, out: &mut Vec<Copper>) {
     for layer in project.copper_layers() {
@@ -658,6 +660,46 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
                 hole: None,
                 cutouts,
             });
+        }
+    }
+    for layer in project.copper_layers() {
+        // The same fill that is plotted; the bare outline when it refuses.
+        let zones: Vec<(Id, Id, Vec<ZonePiece>)> =
+            match pcbcraft_doc::footprint_zone_fills(project, layer) {
+                Ok(fills) => fills
+                    .iter()
+                    .map(|fill| (fill.zone, fill.net, fill_pieces(fill)))
+                    .collect(),
+                Err(_) => pcbcraft_doc::footprint_copper_shapes(project)
+                    .iter()
+                    .filter(|shape| shape.filled && shape.layers.contains(&layer))
+                    .filter_map(|shape| {
+                        let ring = pcbcraft_doc::outline_ring(&shape.outline)?;
+                        let first = ring.first().copied()?;
+                        Some((shape.id, shape.net, vec![(ring, Vec::new(), first)]))
+                    })
+                    .collect(),
+            };
+        for (id, net, pieces) in zones {
+            for (outline, cutouts, first) in pieces {
+                result.push(Copper {
+                    id,
+                    net,
+                    start: first,
+                    end: first,
+                    radius: 0.0,
+                    contact_radius: 0.0,
+                    conservative: false,
+                    outline: Some(outline),
+                    outline_error: 0.0,
+                    layer,
+                    pad: false,
+                    clearance: None,
+                    bridge: None,
+                    hole: None,
+                    cutouts,
+                });
+            }
         }
     }
     result
@@ -7835,6 +7877,7 @@ mod tests {
                         mask_margin: None,
                         paste_margin: None,
                         keepouts: Vec::new(),
+                        ..Default::default()
                     }),
                     box_body: Default::default(),
                     source: None,
