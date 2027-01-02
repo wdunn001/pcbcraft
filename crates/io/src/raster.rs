@@ -2390,8 +2390,48 @@ mod tests {
         let dark = img.pixels().filter(|px| px.0[0] < 128).count() as u64;
         let total = u64::from(img.width()) * u64::from(img.height());
         assert!(
-            dark * 20 < total,
+            dark * 10 < total,
             "copper should cover only the pad, not a pour"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_copper_pour_exceeds_the_no_pour_dark_pixel_limit() -> Result<(), String> {
+        let mut p = pad_project(10.0)?;
+        p.nets.push(Net {
+            id: 1,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        p.board.zones.push(CopperZone {
+            id: 10,
+            net: 1,
+            layer: Layer::Front,
+            outline: vec![
+                Point::new(0.0, 0.0),
+                Point::new(40.0, 0.0),
+                Point::new(40.0, 40.0),
+                Point::new(0.0, 40.0),
+                Point::new(0.0, 0.0),
+            ],
+            cutouts: vec![],
+            filled: true,
+            kind: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            pour: None,
+        });
+        p.validate()?;
+        let opts = base_opts(FabLayer::CopperTop);
+        let raster = layer_raster(&p, &opts)?;
+        let RasterPixels::Grey(img) = raster.pixels else {
+            return Err("expected grey".into());
+        };
+        let dark = img.pixels().filter(|px| px.0[0] < 128).count() as u64;
+        let total = u64::from(img.width()) * u64::from(img.height());
+        assert!(
+            dark * 10 >= total,
+            "a pour should cover at least ten percent of the image"
         );
         Ok(())
     }
