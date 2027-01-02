@@ -421,11 +421,16 @@ static LAYOUT: LayoutWorkspace = LayoutWorkspace;
 static MANUFACTURE: ManufactureWorkspace = ManufactureWorkspace;
 static ANALYZE: AnalyzeWorkspace = AnalyzeWorkspace;
 
-/// Bring a saved layout up to date: the Files left aside no longer has the Layers or Library
-/// tabs, so a saved layout that points at one of them shows the project files tree.
+/// Bring saved region layouts up to date after tab lists change.
+///
+/// Files: the left aside no longer lists Layers or Library, so a saved left tab
+/// outside the current Files tabs shows the project files tree.
+///
+/// Manufacture: a saved bottom tab that Manufacture no longer shows resets to
+/// the workspace default bottom tab.
 ///
 /// # Rules
-/// - Only the Files layout changes; other workspaces keep what they saved.
+/// - Only Files and Manufacture layouts change; other workspaces keep what they saved.
 pub(crate) fn migrate_layouts(layouts: &mut std::collections::BTreeMap<String, RegionLayout>) {
     if let Some(layout) = layouts.get_mut(FILES.id())
         && !FILES_TABS.iter().any(|t| t.id == layout.left_tab)
@@ -1110,5 +1115,73 @@ mod tests {
         );
         migrate_layouts(&mut layouts);
         assert_eq!(layouts["manufacture"].bottom_tab, "output");
+    }
+
+    mod migrate_layouts_doc {
+        fn production_source() -> &'static str {
+            let all = include_str!("workspace.rs");
+            match all.split_once("\n#[cfg(test)]") {
+                Some((before, _)) => before,
+                None => all,
+            }
+        }
+
+        fn migrate_layouts_doc_comment() -> Result<String, String> {
+            let src = production_source();
+            let marker = "pub(crate) fn migrate_layouts";
+            let Some(idx) = src.find(marker) else {
+                return Err(format!("{marker} missing from workspace.rs"));
+            };
+            let head = &src[..idx];
+            let mut doc_lines = Vec::new();
+            for line in head.lines().rev() {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("///") {
+                    doc_lines.push(rest.trim_start());
+                } else if trimmed.is_empty() {
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            doc_lines.reverse();
+            Ok(doc_lines.join("\n"))
+        }
+
+        #[test]
+        fn migrate_layouts_doc_mentions_files_left_tab_migration() -> Result<(), String> {
+            let doc = migrate_layouts_doc_comment()?;
+            if doc.contains("Files") && doc.contains("left") && doc.contains("project files tree") {
+                Ok(())
+            } else {
+                Err(format!("doc must describe Files left tab migration: {doc}"))
+            }
+        }
+
+        #[test]
+        fn migrate_layouts_doc_mentions_manufacture_bottom_tab_migration() -> Result<(), String> {
+            let doc = migrate_layouts_doc_comment()?;
+            if doc.contains("Manufacture") && doc.contains("bottom tab") && doc.contains("default")
+            {
+                Ok(())
+            } else {
+                Err(format!(
+                    "doc must describe Manufacture bottom tab migration: {doc}"
+                ))
+            }
+        }
+
+        #[test]
+        fn migrate_layouts_doc_rule_limits_changes_to_files_and_manufacture() -> Result<(), String>
+        {
+            let doc = migrate_layouts_doc_comment()?;
+            if doc.contains("Files and Manufacture") && doc.contains("other workspaces") {
+                Ok(())
+            } else {
+                Err(format!(
+                    "doc rule must name Files and Manufacture as the only layouts that change: {doc}"
+                ))
+            }
+        }
     }
 }

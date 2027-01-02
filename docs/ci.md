@@ -57,7 +57,8 @@ A skipped job does not fail it.
 | 3 | Build (Linux x86_64) | `cargo build --release --locked -p pcbcraft -p pcbcraft-cli` | The desktop app and CLI link. Runs on `main`, in the merge queue and on manual dispatch. Uploads `linux-x86_64` |
 | 3 | Build (Windows x86_64) | `cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p pcbcraft -p pcbcraft-cli` | Cross-compiled on a Linux runner. Runs on `main`, in the merge queue and on manual dispatch, after the unit tests pass. Uploads `windows-x86_64` |
 | 4 | E2E shard 1, 2 | `cargo xtask e2e --shard k/n` | The `ui-egui` `a_newcomer_*` stories and the walk of every page, with cargo-nextest (see below) |
-| 4 | E2E | `cargo xtask e2e --gate` | Every shard passed, slow E2E tests within half of their nextest caps, and the control coverage gate over their logs |
+| 4 | E2E | `cargo xtask e2e --gate` | Every shard passed, every required slow E2E test ran, and the control coverage gate over their logs. A test over its time budget is a warning |
+| - | Time limits | `cargo xtask time-limits` | Every test step within its time limit. Not on pull requests, not part of CI result, and it does not fail the run |
 | - | Site | the `npm run` checks in `site/` | Contrast, features, changelog reader, docs map, Astro check, build, links, content security policy, and a browser accessibility check |
 | - | CI result | none | The single required check |
 
@@ -159,6 +160,29 @@ cache key follows. Any workflow that runs trunk should restore the same cache.
 checkout (`../solidcraft`, or the path in `SOLIDCRAFT_DIR`) and prints a warning
 when they differ. It skips the comparison quietly when that checkout is absent.
 
+## Time limits do not block
+
+Hosted runners differ in speed, so a wall-clock limit can fail good code. No time
+limit blocks a merge:
+
+- A test notes a step over its limit with `pcbcraft_clock::time_limit`. The test
+  passes. The test job prints one warning per step, on pull requests and on `main`.
+- The E2E gate warns about a page walk or configuration proof test over its budget
+  of 90 or 120 seconds (`xtask/src/e2e_budget.rs`). It still fails when a
+  required one did not run.
+- The job **Time limits** (`cargo xtask time-limits`) reads what the test jobs
+  left and fails on every overrun. It runs on `main`, the merge queue and manual
+  dispatch. It is not part of **CI result**, and `continue-on-error` keeps the
+  run's conclusion unchanged. A red Time limits job is a speed report to follow up.
+  It does not run on pull requests, where any failed check holds a merge back.
+- A hung test is still stopped, and fails, after ten minutes
+  (`terminate-after` in `.config/nextest.toml`; the routing benchmarks have
+  fifteen). Waits for a worker or another program inside a test also still fail.
+- `cargo xtask bench` and `cargo xtask board3d-bench` fail on their limits.
+
+Write a new limit with `time_limit`, never as an assertion. Whether the code did
+the right thing stays an assertion.
+
 ## Changelog and release notes
 
 Every pull request adds exactly one change file under `.changes/`, named after its branch (format in `.changes/README.md`). The step "Require a change file" in the Lint job runs `cargo xtask changeset require` on pull requests. It fails a pull request that changes the app, the engine or the site and adds none. It also fails when a change file the pull request adds does not parse. A pull request carrying the `docs-only` label is exempt, as is one that changes documentation only.
@@ -254,9 +278,9 @@ change pass; add the missing test.
 ## The e2e gate
 
 `cargo xtask e2e` is the local twin of the `E2E stories and control coverage`
-job. After the shards run, the gate reads their JUnit reports and fails when a
-slow walk or configuration proof test took more than half of its nextest slow
-timeout (issue #2504). A control id is its kind plus its label with digits folded to `#`
+job. After the shards run, the gate reads their JUnit reports. It fails when a
+required walk or configuration proof test did not run, and warns when one took
+longer than its time budget (see [Time limits do not block](#time-limits-do-not-block)). A control id is its kind plus its label with digits folded to `#`
 (`button:Add pad`), or `icon:<id>` for tool-strip icons. The stories log the
 controls they press or type into; a walk of every page logs the controls it
 paints and hovers each one for a tooltip. A control must show a tooltip and be
