@@ -21,6 +21,11 @@ const PART_DESCRIPTION: &str = "0603 resistor";
 const SERVER_PART_NUMBER: &str = "3";
 const PLACE_DIALOG: &str = "distributor-place";
 
+/// Full search URL the recorded client accepts (`search_dock` queries `10k`).
+fn expected_inventree_search_url() -> String {
+    format!("{EXAMPLE_BASE}/api/part/?search=10k&limit=25")
+}
+
 struct Recorded {
     body: Vec<u8>,
     urls: Mutex<Vec<String>>,
@@ -44,7 +49,7 @@ impl HttpClient for Recorded {
         if let Ok(mut seen) = self.urls.lock() {
             seen.push(request.url.clone());
         }
-        let expected = format!("{EXAMPLE_BASE}/api/part/?search=10k&limit=25");
+        let expected = expected_inventree_search_url();
         if request.url != expected {
             return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
         }
@@ -181,6 +186,20 @@ fn a_newcomer_reads_preview_and_source_in_the_inventree_place_dialog() -> Result
 }
 
 #[test]
+fn the_inventree_search_url_is_built_in_one_place() -> Result<(), String> {
+    let source = include_str!("inventree.rs");
+    let format_calls = source
+        .matches("format!(\"{EXAMPLE_BASE}/api/part/?search=10k&limit=25\")")
+        .count();
+    if format_calls != 1 {
+        return Err(format!(
+            "the expected InvenTree search URL must be built once, found {format_calls} format! calls"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn story_assertion_messages_match_what_they_check() -> Result<(), String> {
     let source = include_str!("inventree.rs");
     // The leading line break keeps the search from finding this literal instead of the story.
@@ -256,7 +275,7 @@ fn a_newcomer_places_inventree_part_and_checks_design() -> Result<(), String> {
         "the dialog closes after a successful place"
     );
     let urls = http.urls.lock().map_err(|e| e.to_string())?;
-    let expected = format!("{EXAMPLE_BASE}/api/part/?search=10k&limit=25");
+    let expected = expected_inventree_search_url();
     assert_eq!(
         urls.len(),
         1,
