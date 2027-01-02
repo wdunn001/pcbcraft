@@ -1851,4 +1851,56 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("issue 3562 changeset should pass check: {e}"))?;
         Ok(())
     }
+
+    const CUR_ISSUE_1891_SLUG: &str = "cur-issue-1891";
+    const CUR_ISSUE_1891_SUMMARY: &str = "DC simulation docs and the topology check now document parallel and self connected inductor refusals that were already enforced.";
+
+    fn load_cur_issue_1891_changeset(root: &Path) -> Result<Changeset, String> {
+        let path = find_changeset_file(root, CUR_ISSUE_1891_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_1891_SLUG, &text).map_err(|e| format!("parse issue 1891 changeset: {e}"))
+    }
+
+    #[test]
+    fn change_summary_says_inductor_refusals_are_documented() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_1891_changeset(&root)?;
+        if c.summary != CUR_ISSUE_1891_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_1891_SUMMARY:?}, got {:?} (issue #3597)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["document", "parallel", "self connected"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 1891 summary must say inductor refusals are documented ({needle:?}, issue #3597)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_summary_does_not_suggest_topology_check_changed() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_1891_changeset(&root)?;
+        let lower = c.summary.to_ascii_lowercase();
+        for forbidden in ["now refuse", "newly", "added to the"] {
+            if lower.contains(forbidden) {
+                return Err(format!(
+                    "issue 1891 summary must not imply the topology check changed ({forbidden:?}, issue #3597)"
+                ));
+            }
+        }
+        if !lower.contains("already enforced") {
+            return Err(
+                "issue 1891 summary must say refusal behavior was already enforced (issue #3597)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
