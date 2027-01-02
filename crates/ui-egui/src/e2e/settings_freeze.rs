@@ -24,8 +24,8 @@ fn ms(start: &pcbcraft_clock::Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
 
-/// The most one step may take, in milliseconds.
-const STEP_BUDGET_MS: f64 = 6000.0;
+/// The most one step should take.
+const STEP_BUDGET: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// One measured step: the setting, the command time and the slowest next frame.
 struct Row {
@@ -510,7 +510,7 @@ fn measure() -> Result<Vec<Row>, String> {
 #[test]
 fn every_project_setting_answers_within_a_frame_budget() -> Result<(), String> {
     let rows = measure()?;
-    let mut slow = Vec::new();
+    let mut wrong = Vec::new();
     println!("setting | command ms | frame ms");
     for row in &rows {
         println!(
@@ -524,20 +524,22 @@ fn every_project_setting_answers_within_a_frame_budget() -> Result<(), String> {
             row.exact,
             if row.refused { " (refused)" } else { "" }
         );
-        if row.command > STEP_BUDGET_MS || row.frame > STEP_BUDGET_MS {
-            slow.push(format!("{} took too long", row.setting));
-        }
+        pcbcraft_clock::time_limit(
+            &row.setting,
+            std::time::Duration::from_secs_f64(row.command.max(row.frame) / 1000.0),
+            STEP_BUDGET,
+        );
         if row.on_frame > 0 {
-            slow.push(format!("{} ran the board checks on the frame", row.setting));
+            wrong.push(format!("{} ran the board checks on the frame", row.setting));
         }
         if !row.exact {
-            slow.push(format!(
+            wrong.push(format!(
                 "{} shows findings that differ from a full run",
                 row.setting
             ));
         }
     }
-    assert!(slow.is_empty(), "{slow:?}");
+    assert!(wrong.is_empty(), "{wrong:?}");
     Ok(())
 }
 

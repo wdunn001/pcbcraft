@@ -129,7 +129,7 @@ fn cancel_while_the_server_is_slow_ends_the_turn_as_cancelled() -> Result<(), St
     let t = pcbcraft_clock::instant_now();
     b.cancel();
     let events = run_until(&mut b, ended)?;
-    assert!(t.elapsed() < Duration::from_secs(2));
+    pcbcraft_clock::time_limit("cancelling the turn", t.elapsed(), Duration::from_secs(2));
     assert!(matches!(events.last(), Some(Event::TurnEnded { reason }) if reason == "cancelled"));
     Ok(())
 }
@@ -195,7 +195,7 @@ fn a_slow_server_hits_the_request_timeout() -> Result<(), String> {
     let t = pcbcraft_clock::instant_now();
     let err = plain_request(&req).err().ok_or("expected a timeout")?;
     assert!(err.contains("timed out"), "{err}");
-    assert!(t.elapsed() < Duration::from_secs(3));
+    pcbcraft_clock::time_limit("the request timeout", t.elapsed(), Duration::from_secs(3));
     Ok(())
 }
 

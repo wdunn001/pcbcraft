@@ -18,7 +18,7 @@ fn part_services_section(text: &str) -> Result<&str, String> {
         .split(PART_SERVICES_HEADING)
         .nth(1)
         .ok_or_else(|| "part services section missing from library-tab.md".to_string())?;
-    match after.find("\n##") {
+    match after.find("\n## ") {
         Some(pos) => Ok(after[..pos].trim_end()),
         None => Ok(after.trim_end()),
     }
@@ -60,6 +60,37 @@ fn assert_ultra_librarian_terms_link_and_interface(row: &str) -> Result<(), Stri
         );
     }
     Ok(())
+}
+
+#[test]
+fn subsection_heading_does_not_end_part_services_section() -> Result<(), String> {
+    let text = "\
+## Part services
+### Subsection
+| A | b |
+## Next
+| C | d |
+";
+    let section = part_services_section(text)?;
+    assert!(section.contains("### Subsection"));
+    assert!(section.contains("| A | b |"));
+    assert!(!section.contains("## Next"));
+    assert!(!section.contains("| C | d |"));
+    Ok(())
+}
+
+#[test]
+fn ultra_librarian_row_found_with_subsection_before_table() -> Result<(), String> {
+    let text = "\
+## Part services
+### Notes
+| Other | x | unrelated |
+| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) shows the end user agreement; downloads need an account. No public interface is documented. \
+## Next
+| C | d |
+";
+    let row = ultra_librarian_row(text)?;
+    assert_ultra_librarian_terms_link_and_interface(row)
 }
 
 #[test]

@@ -230,7 +230,11 @@ fn an_agent_sees_the_window_as_she_does() -> Result<(), String> {
         out.textures_delta.clear();
     }
     let replies = working.join().map_err(|_| "the agent's thread failed")??;
-    assert!(started.elapsed() < std::time::Duration::from_secs(6));
+    pcbcraft_clock::time_limit(
+        "saying the window is minimised",
+        started.elapsed(),
+        std::time::Duration::from_secs(6),
+    );
     assert_eq!(replies[0]["result"]["isError"], true);
     assert!(replies[0].to_string().contains("minimised"));
     drop(app);
