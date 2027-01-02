@@ -57,6 +57,7 @@ mod silk_line;
 mod stub;
 pub mod testpoint;
 mod thermal_imbalance;
+pub use thermal_imbalance::{ThermalImbalanceBench, thermal_imbalance_bench};
 pub mod toolpath_gap;
 mod track_radius;
 mod via_current;
