@@ -1326,7 +1326,30 @@ summary: The library layout change file now ends with a newline.
     }
 
     const CUR_ISSUE_2024_SLUG: &str = "cur-issue-2024";
-    const CUR_ISSUE_2024_SUMMARY: &str = "After upgrade, part search reaches a distributor with a stored key even when the online switch was off before.";
+    const CUR_ISSUE_2024_SUMMARY: &str = "After upgrade, part search reaches a distributor with a stored key when Open library was off before; turning it off hides only the open library.";
+    const OPEN_LIBRARY_SWITCH_CATALOG_KEY: &str = "libws.sources.row.online";
+
+    fn open_library_switch_label_from_catalog() -> Result<String, String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = root.join("crates/text/strings/en.json");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let map: BTreeMap<String, String> =
+            serde_json::from_str(&text).map_err(|e| format!("parse en.json: {e}"))?;
+        map.get(OPEN_LIBRARY_SWITCH_CATALOG_KEY)
+            .cloned()
+            .ok_or_else(|| format!("en.json missing {OPEN_LIBRARY_SWITCH_CATALOG_KEY}"))
+    }
+
+    fn read_cur_issue_2024_changeset() -> Result<(String, Changeset), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2024_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2024_SLUG, &text)
+            .map_err(|e| format!("parse issue 2024 changeset: {e}"))?;
+        Ok((text, c))
+    }
 
     const CUR_ISSUE_1833_SLUG: &str = "cur-issue-1833";
     const CUR_ISSUE_1833_SUMMARY: &str =
@@ -1432,13 +1455,47 @@ summary: The library layout change file now ends with a newline.
     }
 
     #[test]
+    fn release_note_summary_uses_open_library_switch_label() -> Result<(), String> {
+        let label = open_library_switch_label_from_catalog()?;
+        let (_, c) = read_cur_issue_2024_changeset()?;
+        if !c.summary.contains(&label) {
+            return Err(format!(
+                "issue 2024 summary must name the switch using catalog label {label:?}, got {:?} (issue #3530)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        if lower.contains("online switch") {
+            return Err("issue 2024 summary must not say online switch (issue #3530)".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn release_note_summary_does_not_claim_offline_allows_distributor_requests()
+    -> Result<(), String> {
+        let label = open_library_switch_label_from_catalog()?;
+        let (_, c) = read_cur_issue_2024_changeset()?;
+        let off_before_clause = format!("{label} was off before");
+        if !c.summary.contains(&off_before_clause) {
+            return Err(format!(
+                "issue 2024 summary must name the catalog switch in the off-before clause ({off_before_clause:?}, got {:?}, issue #3530)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        if lower.contains("online switch was off") {
+            return Err(
+                "issue 2024 summary must not describe off-before with online switch (issue #3530)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn cur_issue_2024_changeset_notes_distributor_search_after_upgrade() -> Result<(), String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let path = find_changeset_file(&root, CUR_ISSUE_2024_SLUG)?;
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        let c = parse(CUR_ISSUE_2024_SLUG, &text)
-            .map_err(|e| format!("parse issue 2024 changeset: {e}"))?;
+        let (text, c) = read_cur_issue_2024_changeset()?;
         if !c.user_visible {
             return Err("issue 2024 changeset must be user_visible for release notes".into());
         }
