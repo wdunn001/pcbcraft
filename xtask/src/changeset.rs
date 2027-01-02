@@ -1767,8 +1767,7 @@ summary: The library layout change file now ends with a newline.
         let path = find_changeset_file(root, CUR_ISSUE_1891_SLUG)?;
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        parse(CUR_ISSUE_1891_SLUG, &text)
-            .map_err(|e| format!("parse issue 1891 changeset: {e}"))
+        parse(CUR_ISSUE_1891_SLUG, &text).map_err(|e| format!("parse issue 1891 changeset: {e}"))
     }
 
     #[test]
