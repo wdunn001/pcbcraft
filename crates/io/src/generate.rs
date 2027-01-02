@@ -2444,18 +2444,55 @@ mod generate_tests {
     }
 
     #[test]
-    fn each_snapmaker_refusal_test_uses_unique_expected_wording() -> Result<(), String> {
-        let needles = [
-            ("isolation", ISOLATION_OUTSIDE_WORK_AREA),
-            ("outline", OUTLINE_EXCEEDS_WORK_AREA),
-            ("drill finalize", "work area of profile"),
-        ];
-        for (i, (name_a, needle_a)) in needles.iter().enumerate() {
-            for (name_b, needle_b) in needles.iter().skip(i + 1) {
-                if needle_a == needle_b {
-                    return Err(format!("{name_a} and {name_b} share the same needle"));
-                }
-            }
+    fn each_snapmaker_work_area_refusal_matches_only_its_own_matcher() -> Result<(), String> {
+        let iso = snapmaker_isolation_path_outside_work_area_err()?;
+        let drill = snapmaker_drill_hole_outside_work_area_err()?;
+        let outline = snapmaker_outline_board_larger_than_work_area_err()?;
+
+        if !snapmaker_isolation_work_area_refusal(&iso) {
+            return Err(format!(
+                "isolation refusal must match isolation matcher: {iso}"
+            ));
+        }
+        if snapmaker_drill_work_area_refusal(&iso) {
+            return Err(format!(
+                "isolation refusal must not match drill matcher: {iso}"
+            ));
+        }
+        if snapmaker_outline_work_area_refusal(&iso) {
+            return Err(format!(
+                "isolation refusal must not match outline matcher: {iso}"
+            ));
+        }
+
+        if !snapmaker_drill_work_area_refusal(&drill) {
+            return Err(format!("drill refusal must match drill matcher: {drill}"));
+        }
+        if snapmaker_isolation_work_area_refusal(&drill) {
+            return Err(format!(
+                "drill refusal must not match isolation matcher: {drill}"
+            ));
+        }
+        if snapmaker_outline_work_area_refusal(&drill) {
+            return Err(format!(
+                "drill refusal must not match outline matcher: {drill}"
+            ));
+        }
+
+        if !snapmaker_outline_work_area_refusal(&outline) {
+            return Err(format!(
+                "outline refusal must match outline matcher: {outline}"
+            ));
+        }
+        if snapmaker_isolation_work_area_refusal(&outline) {
+            return Err(format!(
+                "outline refusal must not match isolation matcher: {outline}"
+            ));
+        }
+        if snapmaker_drill_work_area_refusal(&outline) {
+            return Err(format!(
+                "outline refusal must not match drill matcher: {outline}"
+            ));
         }
         Ok(())
     }
