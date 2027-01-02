@@ -439,7 +439,7 @@ impl<'a> Reader<'a> {
         let slot_turn = f64_at(extra, at + 5).unwrap_or(0.0);
         let offset = Point::new(
             i32_at(extra, at + 13).map_or(0.0, raw_mm),
-            -i32_at(extra, at + 13 + PAD_LAYERS * 4).map_or(0.0, raw_mm),
+            tidy(-i32_at(extra, at + 13 + PAD_LAYERS * 4).map_or(0.0, raw_mm)),
         );
         let rounded = at + 13 + PAD_LAYERS * 8;
         let mut corner = 0.0;
@@ -1083,6 +1083,57 @@ mod tests {
         assert_eq!(joined.pad.polygon.len(), 4);
         assert_eq!(joined.mask, Some(0.05));
         assert_eq!(r.notes.len(), 1, "{:?}", r.notes);
+        Ok(())
+    }
+
+    fn mm_raw(mm: f64) -> i32 {
+        (mm / RAW_MM).round() as i32
+    }
+
+    fn write_i32_at(buf: &mut [u8], at: usize, value: i32) {
+        buf[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn write_f64_at(buf: &mut [u8], at: usize, value: f64) {
+        buf[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn read_one_pad_drill_offset(x_mm: f64, y_up_mm: f64) -> Result<Point, String> {
+        let at = PAD_MID_LAYERS * 9 + 1;
+        let mut b = vec![0u8; 103];
+        let mut extra = vec![0u8; at + 13 + PAD_LAYERS * 8 + 2];
+        b[0] = LAYER_TOP;
+        write_i32_at(&mut b, 21, mm_raw(1.6));
+        write_i32_at(&mut b, 25, mm_raw(1.6));
+        write_i32_at(&mut b, 45, mm_raw(0.8));
+        write_f64_at(&mut b, 52, 0.0);
+        b[60] = 1;
+        write_i32_at(&mut extra, at + 13, mm_raw(x_mm));
+        write_i32_at(&mut extra, at + 13 + PAD_LAYERS * 4, mm_raw(y_up_mm));
+        let mechanical = BTreeMap::new();
+        let mut r = Reader::new(&mechanical);
+        r.pad(1, "1", &b, &extra).map_err(|e| e.to_string())?;
+        r.pads
+            .first()
+            .and_then(|p| p.pad.drill.as_ref())
+            .map(|d| d.offset)
+            .ok_or_else(|| "expected one drilled pad".into())
+    }
+
+    #[test]
+    fn zero_drill_offset_y_is_positive_not_negative_zero() -> Result<(), String> {
+        let offset = read_one_pad_drill_offset(0.0, 0.0)?;
+        assert_eq!(offset.x, 0.0);
+        assert_eq!(offset.y.to_bits(), 0.0f64.to_bits());
+        assert!(offset.y.signum() >= 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn non_zero_drill_offset_keeps_value_and_direction() -> Result<(), String> {
+        let offset = read_one_pad_drill_offset(0.1, 0.2)?;
+        assert!((offset.x - 0.1).abs() < 1e-6, "x was {}", offset.x);
+        assert!((offset.y - (-0.2)).abs() < 1e-6, "y was {}", offset.y);
         Ok(())
     }
 }
