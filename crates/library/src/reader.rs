@@ -1015,9 +1015,6 @@ fn pad_chamfer(
     Ok(Some(PadChamfer { ratio, corners }))
 }
 
-/// A custom pad is supported when its primitives are exactly one filled,
-/// zero-width polygon that contains the pad's anchor. Its copper is then that
-/// polygon alone. Anything else is recorded as unsupported.
 /// The keepout area a footprint `zone` node states.
 ///
 /// # Rules
@@ -1088,6 +1085,9 @@ fn footprint_keepout(node: &Node) -> Result<Option<crate::FootprintKeepout>, Err
     }))
 }
 
+/// A custom pad is supported when its primitives are exactly one filled,
+/// zero-width polygon that contains the pad's anchor. Its copper is then that
+/// polygon alone. Anything else is recorded as unsupported.
 fn custom_pad_polygon(
     pad: &Node,
     anchor: Point,

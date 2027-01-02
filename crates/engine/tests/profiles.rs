@@ -1137,3 +1137,35 @@ fn profile_read_loads_a_user_file_from_the_session_folder() -> Result<(), Error>
     let _ = std::fs::remove_dir_all(&base);
     Ok(())
 }
+
+#[test]
+fn profile_apply_doc_says_suffix_matching_without_net_list() {
+    let spec = pcbcraft_engine::commands()
+        .into_iter()
+        .find(|c| c.id == "rules.profile_apply");
+    assert!(spec.is_some(), "rules.profile_apply should be listed");
+    let desc = spec.map(|c| c.description).unwrap_or("");
+    assert!(
+        desc.contains("Without a net list")
+            && desc.contains("ends with _ plus")
+            && desc.contains("profile class net name"),
+        "rules.profile_apply description should document suffix net matching: {desc}"
+    );
+}
+
+#[test]
+fn nets_override_doc_says_list_limits_matching() {
+    let all = pcbcraft_engine::commands();
+    let phrase = "limit matching and assignment to only the nets named in this list";
+    for id in ["rules.profile_apply", "rules.profile_read"] {
+        let spec = all.iter().find(|c| c.id == id);
+        assert!(spec.is_some(), "{id} should be listed");
+        let desc = spec
+            .and_then(|c| c.input_schema["properties"]["nets_override"]["description"].as_str())
+            .unwrap_or("");
+        assert!(
+            desc == phrase,
+            "{id} nets_override description should limit matching to the list: {desc}"
+        );
+    }
+}

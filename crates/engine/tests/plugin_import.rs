@@ -1,8 +1,9 @@
-//! Default import plugin proposed changes apply as one bounded batch.
+//! Engine import path and the test import plugin share the SDK contract checks.
 use pcbcraft_doc::Project;
 use pcbcraft_engine::{Error, Session};
 use pcbcraft_plugin_sdk::{
-    ImportOutcome, ImportPlugin, ImportResultItem, PluginImportKind, PluginManifest, ProposedChange,
+    ImportOutcome, ImportPlugin, ImportResultItem, PluginImportKind, PluginManifest,
+    ProposedChange, check_import_plugin,
 };
 
 static TEST_MANIFEST: PluginManifest = PluginManifest {
@@ -77,6 +78,11 @@ impl ImportPlugin for TestImportPlugin {
             value: text.into(),
         }]))
     }
+}
+
+#[test]
+fn test_import_plugin_passes_contract() -> Result<(), String> {
+    check_import_plugin(&TestImportPlugin, &Project::default())
 }
 
 #[test]

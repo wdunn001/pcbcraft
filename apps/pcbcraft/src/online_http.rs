@@ -26,7 +26,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Hosts the open library source reads from.
-pub const OPEN_LIBRARY_HOSTS: &[&str] = &["gitlab.com", "raw.githubusercontent.com"];
+pub const OPEN_LIBRARY_HOSTS: &[&str] =
+    &["gitlab.com", "api.github.com", "raw.githubusercontent.com"];
 /// Most redirects followed for one call.
 pub const MAX_REDIRECTS: usize = 3;
 
@@ -550,7 +551,11 @@ mod tests {
         let started = pcbcraft_clock::instant_now();
         let err = fetcher.get(&url(&server, "/a")).err();
         assert!(matches!(err, Some(FetchError::Failed(_))), "{err:?}");
-        assert!(started.elapsed() < Duration::from_secs(3));
+        pcbcraft_clock::time_limit(
+            "the silent host timeout",
+            started.elapsed(),
+            Duration::from_secs(3),
+        );
         Ok(())
     }
 

@@ -12,13 +12,12 @@
 //! - crates/engine/src/online.rs
 //! - `library.place_online`
 
+use pcbcraft_library::binary_library::is_binary_library;
 use pcbcraft_library::cad::{CadKind, CadRef, CadSource};
 use pcbcraft_library::online_import::{
-    footprint_ref_from_field, generic_symbol_for, import_footprint_only, import_part,
+    generic_symbol_for, import_footprint_only, import_part, pin_every_pad, read_footprint_file,
 };
 use pcbcraft_library::open_library::FOOTPRINT_SKU_PREFIX;
-use pcbcraft_library::open_library::OpenLibrarySource;
-use pcbcraft_library::read_footprint;
 use pcbcraft_library::symbol_inherit::read_symbol_with_parents;
 use serde_json::Value;
 use serde_json::json;
@@ -33,7 +32,7 @@ use serde_json::json;
 /// # Do not
 /// - Write to the project; the caller runs `library.place_online` with the result.
 pub(crate) fn import_open(
-    source: &OpenLibrarySource,
+    source: &dyn CadSource,
     sku: &str,
     fetch_3d: bool,
 ) -> Result<Value, String> {
@@ -45,7 +44,10 @@ pub(crate) fn import_open(
         .ok_or_else(|| "this part has no library path to open".to_owned())?;
     let symbol = CadRef::new(CadKind::Symbol, library, name).map_err(|e| e.to_string())?;
     let (definition, _) = read_symbol_with_parents(source, &symbol).map_err(|e| e.to_string())?;
-    let footprint = footprint_ref_from_field(&definition.footprint);
+    // A library that did not answer is an error to retry, not a part without a footprint.
+    let footprint = source
+        .footprint_of(&definition)
+        .map_err(|e| e.to_string())?;
     let model = footprint
         .as_ref()
         .and_then(|f| CadRef::new(CadKind::Model, &f.library, &f.name).ok());
@@ -72,17 +74,20 @@ pub(crate) fn import_open(
 ///
 /// # Rules
 /// - Goes through the source's cache; a missing footprint is not an error.
+/// - A library that did not answer is an error, so the card does not say that the part has no
+///   footprint.
+/// - The symbol gets the same plain pins as in [`import_part`], so the card can tell that the
+///   project already holds the part.
 ///
 /// # Do not
 /// - Fetch a 3D model; that happens only when the part is placed.
-pub(crate) fn peek_open(source: &OpenLibrarySource, sku: &str) -> Result<Value, String> {
+pub(crate) fn peek_open(source: &dyn CadSource, sku: &str) -> Result<Value, String> {
     if let Some(rest) = sku.strip_prefix(FOOTPRINT_SKU_PREFIX) {
         let footprint = footprint_cad_ref(rest)?;
         let file = source
             .fetch_footprint(&footprint)
             .map_err(|e| e.to_string())?;
-        let def =
-            read_footprint(file.text().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let def = read_footprint_file(source, &file).map_err(|e| e.to_string())?;
         let symbol = generic_symbol_for(&def).map_err(|e| e.to_string())?;
         return Ok(json!({"symbol": symbol, "footprint": def}));
     }
@@ -90,11 +95,19 @@ pub(crate) fn peek_open(source: &OpenLibrarySource, sku: &str) -> Result<Value, 
         .split_once('/')
         .ok_or_else(|| "this part has no library path to open".to_owned())?;
     let symbol = CadRef::new(CadKind::Symbol, library, name).map_err(|e| e.to_string())?;
-    let (def, _) = read_symbol_with_parents(source, &symbol).map_err(|e| e.to_string())?;
-    let footprint = footprint_ref_from_field(&def.footprint).and_then(|f| {
+    let (mut def, _) = read_symbol_with_parents(source, &symbol).map_err(|e| e.to_string())?;
+    let linked = source.footprint_of(&def).map_err(|e| e.to_string())?;
+    let footprint = linked.and_then(|f| {
         let file = source.fetch_footprint(&f).ok()?;
-        read_footprint(file.text().ok()?).ok()
+        let found = read_footprint_file(source, &file).ok()?;
+        if is_binary_library(&file.bytes) {
+            pin_every_pad(&mut def, &found).ok()?;
+        }
+        Some(found)
     });
+    if let Some(found) = footprint.as_ref().filter(|_| def.footprint.is_empty()) {
+        def.footprint = found.name.clone();
+    }
     Ok(json!({"symbol": def, "footprint": footprint}))
 }
 
@@ -112,11 +125,7 @@ fn footprint_cad_ref(rest: &str) -> Result<CadRef, String> {
 ///
 /// # Do not
 /// - Write to the project; the caller runs `library.place_online` with the result.
-fn import_footprint(
-    source: &OpenLibrarySource,
-    rest: &str,
-    fetch_3d: bool,
-) -> Result<Value, String> {
+fn import_footprint(source: &dyn CadSource, rest: &str, fetch_3d: bool) -> Result<Value, String> {
     let footprint = footprint_cad_ref(rest)?;
     let model = CadRef::new(CadKind::Model, &footprint.library, &footprint.name).ok();
     let mut last = String::new();

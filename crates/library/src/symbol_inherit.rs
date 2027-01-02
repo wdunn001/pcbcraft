@@ -11,11 +11,15 @@
 //! - When a file holds one symbol, the name on the card may differ from the name in
 //!   the file; the reader follows the definition in the file.
 //!
+//! - A `.SchLib` file holds whole symbols, so it has no parents to follow.
+//!
 //! # Dependencies
 //! - crates/library/src/cad.rs (the source and its file type)
 //! - crates/library/src/reader.rs (the symbol reader that resolves `extends`)
 //! - crates/library/src/sexpr.rs (finds symbol spans)
+use crate::binary_library::{is_binary_library, pick, say_left_out};
 use crate::cad::{CadKind, CadRef, CadSource, Provenance};
+use crate::schlib::read_schlib;
 use crate::sexpr;
 use crate::sources::SourceError;
 use crate::{SymbolDefinition, read_symbols};
@@ -92,6 +96,19 @@ pub fn read_symbol_with_parents(
 ) -> Result<(SymbolDefinition, Vec<Provenance>), SourceError> {
     let first = source.fetch_symbol(symbol)?;
     let mut provenance = vec![first.provenance.clone()];
+    if is_binary_library(&first.bytes) {
+        let read = read_schlib(&first.bytes)
+            .map_err(|e| invalid(format!("the symbol file could not be read: {e}")))?;
+        let names: Vec<&str> = read.iter().map(|s| s.definition.name.as_str()).collect();
+        let at = pick(&names, &symbol.name)?;
+        let mut def = read
+            .into_iter()
+            .nth(at)
+            .ok_or_else(|| SourceError::NotFound(symbol.name.clone()))?;
+        def.definition.name = symbol.name.clone();
+        say_left_out(&mut def.definition.description, &def.notes);
+        return Ok((def.definition, provenance));
+    }
     let mut outermost = first.text()?.to_owned();
     let mut pieces: Vec<String> = Vec::new();
     let mut text = outermost.clone();

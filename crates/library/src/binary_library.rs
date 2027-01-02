@@ -15,6 +15,7 @@
 //! - Guess at a value the file does not state; leave it out and add a note.
 use crate::Error;
 use crate::compound::{COMPOUND_MAGIC, u32_at};
+use crate::sources::SourceError;
 use std::collections::BTreeMap;
 use std::io::Read;
 
@@ -186,6 +187,12 @@ pub(crate) fn tidy(v: f64) -> f64 {
     if r == 0.0 { 0.0 } else { r }
 }
 
+/// Millimetres from one integer raw coordinate (1/10000 mil) in a binary library file.
+pub(crate) fn raw_mm(raw: i32) -> f64 {
+    let mm = f64::from(raw) * RAW_MM;
+    tidy((mm * 1e6).round() / 1e6)
+}
+
 /// One definition read from a binary library file, with what did not come across.
 ///
 /// # Rules
@@ -203,6 +210,32 @@ pub struct WithNotes<T> {
     pub definition: T,
     /// What was left out or simplified, in plain words.
     pub notes: Vec<String>,
+}
+
+/// Which of the parts in a file is the one called `name`. A file that holds a single part
+/// is that part, whatever it calls itself.
+pub(crate) fn pick(names: &[&str], name: &str) -> Result<usize, SourceError> {
+    match names.iter().position(|n| n.eq_ignore_ascii_case(name)) {
+        Some(at) => Ok(at),
+        None if names.len() == 1 => Ok(0),
+        None => Err(SourceError::NotFound(name.to_owned())),
+    }
+}
+
+/// Most bytes of a description, so a long list of notes cannot make a part unusable.
+const MAX_DESCRIPTION: usize = 900;
+
+/// Add what was left out to a part's description, where a person reading the part sees it.
+pub(crate) fn say_left_out(description: &mut String, notes: &[String]) {
+    for note in notes {
+        if description.len() + note.len() >= MAX_DESCRIPTION {
+            return;
+        }
+        if !description.is_empty() {
+            description.push(' ');
+        }
+        description.push_str(note);
+    }
 }
 
 #[cfg(test)]
