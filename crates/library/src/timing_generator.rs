@@ -1315,13 +1315,49 @@ mod tests {
     }
 
     #[test]
-    fn plate_x_is_not_duplicated_between_symbol_and_test() -> Result<(), String> {
+    fn hc49_crystal_plate_lines_sit_at_crystal_plate_x() -> Result<(), String> {
         let symbol = sample_hc49_crystal_symbol()?;
         for (x, _, _) in crystal_plate_vertical_lines(&symbol)? {
             assert!(
                 (x.abs() - CRYSTAL_PLATE_X).abs() < 1e-9,
                 "plate line x {x} must match CRYSTAL_PLATE_X"
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn plate_test_name_matches_crystal_plate_x_behavior_or_test_is_gone() -> Result<(), String> {
+        const SRC: &str = include_str!("timing_generator.rs");
+        if SRC.contains("plate_x_is_not_duplicated_between_symbol_and_test") {
+            return Err("misleading plate duplication test name must be removed or renamed".into());
+        }
+        if !SRC.contains("hc49_crystal_plate_lines_sit_at_crystal_plate_x") {
+            return Err("expected HC-49 plate line alignment test".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn no_test_name_claims_duplicate_plate_without_failing_assertion() -> Result<(), String> {
+        const SRC: &str = include_str!("timing_generator.rs");
+        for line in SRC.lines() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with("fn ") {
+                continue;
+            }
+            let Some(rest) = trimmed.strip_prefix("fn ") else {
+                continue;
+            };
+            let Some(name) = rest.split('(').next() else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("duplicate") && lower.contains("plate") {
+                return Err(format!(
+                    "test {name} must not claim duplicate plate detection without a failing assertion"
+                ));
+            }
         }
         Ok(())
     }
