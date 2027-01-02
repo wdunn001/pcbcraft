@@ -11,7 +11,7 @@
 //! # Do not
 //! - Keep a hand-edited list of ADR paths; glob the directory instead.
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const DOCS_DIR: &str = "docs";
 const DOCS_INDEX: &str = "docs/README.md";
@@ -126,6 +126,7 @@ fn markdown_link_targets(text: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
 
     fn temp_repo(adrs: &[&str], index_body: &str) -> Result<PathBuf, String> {
         let dir =
@@ -159,11 +160,10 @@ mod tests {
             &["docs/adr-0001-a.md", "docs/adr-0002-b.md"],
             "| [a](adr-0001-a.md) |\n",
         )?;
-        let err = check(&root).unwrap_err();
-        if err.contains("docs/adr-0002-b.md") {
-            Ok(())
-        } else {
-            Err(format!("expected missing ADR name, got {err}"))
+        match check(&root) {
+            Err(err) if err.contains("docs/adr-0002-b.md") => Ok(()),
+            Err(err) => Err(format!("expected missing ADR name, got {err}")),
+            Ok(()) => Err("expected check to fail".into()),
         }
     }
 
