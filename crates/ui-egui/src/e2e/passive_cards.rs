@@ -332,6 +332,18 @@ fn a_newcomer_types_an_inductor_rating_picks_package_and_decade_places_on_the_bo
     settle(&ctx, &mut app);
     assert_eq!(app.project.components.len(), parts + 1, "{}", app.message);
     assert_eq!(app.project.board.footprints.len(), feet + 1);
+    app.project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name == made.footprint.name)
+        .ok_or("the generated footprint joined the project library")?;
+    app.project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == made.mpn)
+        .ok_or("the generated symbol joined the project library")?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(placed.value, "2.2 uH");
     let field = placed
@@ -343,5 +355,21 @@ fn a_newcomer_types_an_inductor_rating_picks_package_and_decade_places_on_the_bo
     undo(&mut app)?;
     assert_eq!(app.project.components.len(), parts);
     assert_eq!(app.project.board.footprints.len(), feet);
+    assert!(
+        !app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == made.footprint.name),
+        "the generated footprint goes with the placement"
+    );
+    assert!(
+        !app.project
+            .library
+            .symbols
+            .iter()
+            .any(|s| s.name == made.mpn),
+        "the generated symbol goes with the placement"
+    );
     Ok(())
 }
