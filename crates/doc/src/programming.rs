@@ -455,29 +455,14 @@ mod tests {
         load_firmware_context(project)
     }
 
-    #[test]
-    fn a_partial_loading_interface_is_not_reachable() -> Result<(), String> {
-        let mut project = firmware_fixture()?;
-        project.components[0].pins.push(Pin {
-            number: "PA13".into(),
-            name: "PA13".into(),
-            offset: Point::default(),
-            net: Some(12),
-            electrical_type: "bidirectional".into(),
-            direction: None,
-            unit: 1,
-            appearances: Default::default(),
-        });
-        project.components[0].pins.push(Pin {
-            number: "PA14".into(),
-            name: "PA14".into(),
-            offset: Point::default(),
-            net: Some(13),
-            electrical_type: "bidirectional".into(),
-            direction: None,
-            unit: 1,
-            appearances: Default::default(),
-        });
+    fn assign_swd_pin_nets(project: &mut Project) -> Result<(), String> {
+        for pin in &mut project.components[0].pins {
+            if pin.number == "PA13" || pin.name == "PA13" {
+                pin.net = Some(12);
+            } else if pin.number == "PA14" || pin.name == "PA14" {
+                pin.net = Some(13);
+            }
+        }
         project.nets.push(Net {
             id: 12,
             name: "SWDIO".into(),
@@ -488,6 +473,13 @@ mod tests {
             name: "SWCLK".into(),
             ..Net::default()
         });
+        Ok(())
+    }
+
+    #[test]
+    fn a_partial_loading_interface_is_not_reachable() -> Result<(), String> {
+        let mut project = firmware_fixture()?;
+        assign_swd_pin_nets(&mut project)?;
         project.components.push(Component {
             id: 2,
             reference: "J1".into(),
@@ -541,36 +533,7 @@ mod tests {
     #[test]
     fn a_complete_loading_interface_is_reachable() -> Result<(), String> {
         let mut project = firmware_fixture()?;
-        project.components[0].pins.push(Pin {
-            number: "PA13".into(),
-            name: "PA13".into(),
-            offset: Point::default(),
-            net: Some(12),
-            electrical_type: "bidirectional".into(),
-            direction: None,
-            unit: 1,
-            appearances: Default::default(),
-        });
-        project.components[0].pins.push(Pin {
-            number: "PA14".into(),
-            name: "PA14".into(),
-            offset: Point::default(),
-            net: Some(13),
-            electrical_type: "bidirectional".into(),
-            direction: None,
-            unit: 1,
-            appearances: Default::default(),
-        });
-        project.nets.push(Net {
-            id: 12,
-            name: "SWDIO".into(),
-            ..Net::default()
-        });
-        project.nets.push(Net {
-            id: 13,
-            name: "SWCLK".into(),
-            ..Net::default()
-        });
+        assign_swd_pin_nets(&mut project)?;
         project.components.push(Component {
             id: 2,
             reference: "J1".into(),
