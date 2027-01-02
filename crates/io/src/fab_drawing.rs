@@ -1455,7 +1455,11 @@ mod tests {
             lines
                 .iter()
                 .any(|line| line_matches_segment(line, want_a, want_b, tol)),
-            "SVG must draw the slot between ({want_a.x:.3}, {want_a.y:.3}) and ({want_b.x:.3}, {want_b.y:.3})"
+            "SVG must draw the slot between ({0:.3}, {1:.3}) and ({2:.3}, {3:.3})",
+            want_a.x,
+            want_a.y,
+            want_b.x,
+            want_b.y
         );
         Ok(())
     }
