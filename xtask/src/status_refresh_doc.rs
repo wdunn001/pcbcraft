@@ -248,7 +248,7 @@ fn strip_comments(text: &str) -> String {
                 while i < chars.len() {
                     out.push(chars[i]);
                     if chars[i] == '"' && (1..=hashes).all(|h| chars.get(i + h) == Some(&'#')) {
-                        for h in 0..hashes {
+                        for h in 1..=hashes {
                             out.push(chars[i + h]);
                         }
                         i += hashes + 1;
@@ -606,6 +606,31 @@ fn other_helper() {{
             "Status data section must say the deploy CI query is outside --refresh"
         );
         Ok(())
+    }
+
+    #[test]
+    fn raw_string_with_no_hash_markers_is_unchanged() {
+        let src = r#"let s = r"a";"#;
+        assert_eq!(strip_comments(src), src);
+    }
+
+    #[test]
+    fn raw_string_with_one_hash_marker_is_unchanged() {
+        let src = "let s = r#\"a\"#;";
+        assert_eq!(strip_comments(src), src);
+    }
+
+    #[test]
+    fn raw_string_with_two_hash_markers_is_unchanged() {
+        let src = "let s = r##\"a\"##;";
+        assert_eq!(strip_comments(src), src);
+    }
+
+    #[test]
+    fn line_comment_after_raw_string_is_stripped() {
+        let src = "let s = r#\"a\"#; // trailing";
+        let want = "let s = r#\"a\"#; ";
+        assert_eq!(strip_comments(src), want);
     }
 
     #[test]
