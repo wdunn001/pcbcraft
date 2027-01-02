@@ -420,7 +420,7 @@ struct ApprovalCard<'a> {
 
 /// The review card for a waiting change, or its collapsed line once answered.
 fn approval(ui: &mut egui::Ui, card: &ApprovalCard<'_>, view: &View) -> Option<Pressed> {
-    let ApprovalCard {
+    let &ApprovalCard {
         id,
         title,
         detail,
