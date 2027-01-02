@@ -10,7 +10,7 @@
 //! - Crosstalk multiplies by `1 + coupling_percent / 40` when the message names one.
 //! - Electrically long nets multiply by `routed_mm / limit_mm` capped at 3.
 //! - Length skew multiplies by `1 + skew_mm / 10`.
-//! - Switching-loop score is the bounding-box area in mm² when above the limit.
+//! - Switching-loop score is warning severity times area over the limit, capped at 3.
 //! - `measurement_needed` is true for coupling, loop area and cable-filter estimates.
 //!
 //! # Dependencies
@@ -108,6 +108,11 @@ fn skew_mm(message: &str) -> Option<f64> {
     let part = message.split(" differ by ").nth(1)?;
     let num = part.split(" mm").next()?.trim();
     num.parse().ok()
+}
+
+fn switching_loop_score(area_mm2: f64) -> f64 {
+    let ratio = (area_mm2 / SWITCHING_LOOP_LIMIT_MM2).clamp(1.0, 3.0);
+    severity_base("warning") * ratio
 }
 
 fn score_finding(finding: &Finding) -> f64 {
@@ -285,7 +290,7 @@ fn switching_loop_estimates(project: &Project) -> Vec<EmcRisk> {
         }
         out.push(EmcRisk {
             kind: "switching_loop",
-            score: area,
+            score: switching_loop_score(area),
             measurement_needed: true,
             message: format!(
                 "{} switching loop estimate {:.1} mm² (VIN, SW and GND within {:.0} mm)",
@@ -652,9 +657,40 @@ mod tests {
             .collect();
         assert_eq!(loops.len(), 1, "expected one switching loop risk");
         assert!(
-            loops[0].score > SWITCHING_LOOP_LIMIT_MM2,
-            "score should reflect area"
+            loops[0].score > severity_base("warning"),
+            "weighted score should sit on the shared severity scale"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_larger_switching_loop_scores_at_least_as_high_as_a_smaller_one() -> Result<(), String> {
+        let small = switching_loop_score(60.0);
+        let large = switching_loop_score(600.0);
+        if large < small {
+            return Err(format!(
+                "larger loop should score at least as high: {large} vs {small}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_very_large_loop_does_not_outrank_every_error_level_finding() -> Result<(), String> {
+        let loop_score = switching_loop_score(10_000.0);
+        let error_long = score_finding(&Finding {
+            code: "net_electrically_long",
+            severity: "error".into(),
+            message: "CLK routed 300.0 mm, longer than 100.0 mm for rise".into(),
+            objects: vec![1],
+            hint: None,
+            markers: Default::default(),
+        });
+        if error_long <= loop_score {
+            return Err(format!(
+                "an error-level long-net score should beat a capped loop estimate: {error_long} vs {loop_score}"
+            ));
+        }
         Ok(())
     }
 

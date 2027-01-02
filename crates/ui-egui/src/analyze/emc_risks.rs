@@ -4,6 +4,7 @@
 //!
 //! # Rules
 //! - Rows are sorted by score in the rules crate; the UI does not re-rank.
+//! - Caption formula text in `crates/text/strings/en.json` matches `crates/rules/src/emc.rs`.
 //! - Each row states whether a measurement is needed to confirm the estimate.
 //!
 //! # Dependencies
