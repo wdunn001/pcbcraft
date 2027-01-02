@@ -77,8 +77,9 @@ fn module_project() -> Result<Project, String> {
 
 fn violator_project(at: Point, body: FootprintBoxBody, pad_x: f64) -> Result<Project, String> {
     let mut p = module_project()?;
+    const NET: u64 = 100;
     p.nets.push(Net {
-        id: 1,
+        id: NET,
         name: "SIG".into(),
         ..Default::default()
     });
@@ -103,8 +104,8 @@ fn violator_project(at: Point, body: FootprintBoxBody, pad_x: f64) -> Result<Pro
     };
     let mut component =
         component_template("resistor", 2, "R1".into(), at).ok_or("component template")?;
-    component.pins[0].net = Some(1);
-    component.pins[1].net = Some(1);
+    component.pins[0].net = Some(NET);
+    component.pins[1].net = Some(NET);
     component.library_footprint = Some(LibraryFootprint {
         library: "test".into(),
         definition: def.clone(),
@@ -117,7 +118,7 @@ fn violator_project(at: Point, body: FootprintBoxBody, pad_x: f64) -> Result<Pro
             number: pad.number.clone(),
             offset: pad.position,
             diameter: 0.6,
-            net: Some(1),
+            net: Some(NET),
             castellated: None,
             geometry: Some(pad.clone()),
         })
