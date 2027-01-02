@@ -339,6 +339,7 @@ fn status_button_bounds(out: &egui::FullOutput, label: &str) -> Option<egui::Rec
 /// Full strip bounds for the panel header titled `title` under a gallery caption.
 ///
 /// Why: aside tabs can share the title; pick the labelled header below the caption, not a tab.
+/// Label widgets store their text in `value()`; the inner title node is narrower than the strip.
 fn panel_header_bounds_under_caption(
     out: &egui::FullOutput,
     caption: &str,
@@ -351,7 +352,10 @@ fn panel_header_bounds_under_caption(
         .nodes
         .iter()
         .filter_map(|(_, node)| {
-            if node.label() != Some(title) || node.role() == Role::Tab {
+            if node.role() == Role::Tab {
+                return None;
+            }
+            if node.label().or_else(|| node.value()) != Some(title) {
                 return None;
             }
             let rect = accesskit_bounds(node)?;
@@ -360,7 +364,7 @@ fn panel_header_bounds_under_caption(
             }
             Some(rect)
         })
-        .min_by(|a, b| a.min.y.total_cmp(&b.min.y))
+        .max_by(|a, b| a.width().total_cmp(&b.width()))
 }
 
 fn has_status_items_sized_and_muted(out: &egui::FullOutput, t: &Tokens) -> bool {
