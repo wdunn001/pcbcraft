@@ -1029,8 +1029,9 @@ mod tests {
 
     #[test]
     fn comparison_test_handles_crlf_line_endings() -> Result<(), String> {
-        let raw_lf = read_fixture("wrapped_vendor.step")?;
-        let raw_crlf = raw_lf.replace("\n", "\r\n");
+        let raw = read_fixture("wrapped_vendor.step")?;
+        let raw_lf = raw.replace("\r\n", "\n").replace('\r', "\n");
+        let raw_crlf = raw_lf.replace('\n', "\r\n");
         let compact = "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',#137);";
         let collapsed = wrapped_solid_on_one_line(&raw_crlf);
         assert!(

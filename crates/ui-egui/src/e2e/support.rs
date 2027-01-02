@@ -1168,17 +1168,26 @@ pub(crate) fn interactive_rects(ctx: &egui::Context, app: &mut App) -> Vec<(Stri
     out
 }
 
-/// Make the tall-screen mode last for one scope, even when a story bails out.
-pub(crate) struct TallScope;
+/// Turn tall-screen mode on for one scope and put the previous flag back on drop.
+///
+/// Nested scopes stack: dropping an inner scope leaves tall mode on when an outer
+/// scope is still active.
+pub(crate) struct TallScope {
+    restore: bool,
+}
 impl TallScope {
     pub(crate) fn enter() -> Self {
-        TALL_SCREEN.with(|tall| tall.set(true));
-        Self
+        let restore = TALL_SCREEN.with(|tall| {
+            let was = tall.get();
+            tall.set(true);
+            was
+        });
+        Self { restore }
     }
 }
 impl Drop for TallScope {
     fn drop(&mut self) {
-        TALL_SCREEN.with(|tall| tall.set(false));
+        TALL_SCREEN.with(|tall| tall.set(self.restore));
     }
 }
 
@@ -1566,7 +1575,10 @@ pub(crate) fn paints_text_tall(
     paints_text(ctx, app, needle)
 }
 
-/// Like [`paints_text_tall`], but matching text must lie inside `dialog_id`.
+/// Like [`paints_text_tall`], but only counts text whose centre lies inside the
+/// `dialog_id` area and inside the shape clip rectangle.
+/// Matching is by position, not paint layer: background text in the same rectangle also matches.
+/// Callers should pass a `needle` that background content behind the dialog cannot also paint there.
 pub(crate) fn paints_text_in_dialog(
     ctx: &egui::Context,
     app: &mut App,
@@ -2336,6 +2348,87 @@ pub(crate) fn real_settings_names() -> Result<Option<Vec<String>>, String> {
     }
     names.sort();
     Ok(Some(names))
+}
+
+#[test]
+fn nested_tall_scopes_restore_outer_mode_after_inner_drop() {
+    TALL_SCREEN.with(|t| t.set(false));
+    let _outer = TallScope::enter();
+    {
+        let _inner = TallScope::enter();
+        assert!(TALL_SCREEN.with(std::cell::Cell::get));
+    }
+    assert!(
+        TALL_SCREEN.with(std::cell::Cell::get),
+        "dropping the inner scope should leave tall mode on for the outer scope"
+    );
+}
+
+#[test]
+fn nested_tall_scopes_turn_tall_off_after_outer_drop() {
+    TALL_SCREEN.with(|t| t.set(false));
+    {
+        let outer = TallScope::enter();
+        {
+            let _inner = TallScope::enter();
+        }
+        assert!(TALL_SCREEN.with(std::cell::Cell::get));
+        drop(outer);
+    }
+    assert!(
+        !TALL_SCREEN.with(std::cell::Cell::get),
+        "dropping the outer scope should turn tall mode off"
+    );
+}
+
+#[cfg(test)]
+mod paints_text_in_dialog_doc {
+    fn rustdoc() -> Result<String, String> {
+        let source = include_str!("support.rs");
+        let marker = "pub(crate) fn paints_text_in_dialog";
+        let fn_pos = source
+            .find(marker)
+            .ok_or_else(|| format!("missing {marker}"))?;
+        let before_fn = &source[..fn_pos];
+        let mut lines: Vec<&str> = Vec::new();
+        for line in before_fn.lines().rev() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("///") {
+                lines.push(trimmed);
+            } else if trimmed.is_empty() {
+                continue;
+            } else {
+                break;
+            }
+        }
+        if lines.is_empty() {
+            return Err("paints_text_in_dialog should have a rustdoc block".into());
+        }
+        lines.reverse();
+        Ok(lines.join("\n"))
+    }
+
+    #[test]
+    fn doc_says_match_is_by_position_not_paint_layer() -> Result<(), String> {
+        let doc = rustdoc()?;
+        assert!(
+            doc.contains("position")
+                && doc.contains("paint layer")
+                && doc.contains("not paint layer"),
+            "the rustdoc should say matching is by position, not paint layer: {doc}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn doc_says_callers_pass_text_background_cannot_also_show() -> Result<(), String> {
+        let doc = rustdoc()?;
+        assert!(
+            doc.contains("Callers") && doc.contains("background"),
+            "the rustdoc should tell callers to pass text the background cannot also paint: {doc}"
+        );
+        Ok(())
+    }
 }
 
 /// Recents and other host files stay in each test's own folder and never touch

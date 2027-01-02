@@ -60,13 +60,39 @@ fn assert_size(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Res
 
 const TOL: f64 = 0.001;
 
-/// Through-hole DIP row spacing from Microchip C04-018B, used on TI P package drawings.
+const SELF_SRC: &str = include_str!("builtin_part_opamp.rs");
+
+/// Through-hole DIP land checks match the TI P package drawing and N package drawing cited on built-in parts; land values are derived.
 fn assert_dip_land_params(land: &LandPattern) -> Result<(), String> {
     assert!((land.pitch_mm - 2.54).abs() < TOL, "DIP pitch");
     assert!((land.span_mm - 7.62).abs() < TOL, "DIP row span");
     assert!((land.pad_width_mm - 1.6).abs() < TOL, "DIP pad width");
     assert!((land.drill_mm - 0.8).abs() < TOL, "DIP drill");
     Ok(())
+}
+
+fn assert_dip_land_params_doc_comment() -> Result<String, String> {
+    const FN: &str = "fn assert_dip_land_params";
+    let start = SELF_SRC
+        .find(FN)
+        .ok_or("builtin_part_opamp.rs is missing assert_dip_land_params")?;
+    let before = &SELF_SRC[..start];
+    let mut lines = Vec::new();
+    for line in before.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("///") else {
+            break;
+        };
+        lines.push(rest.trim());
+    }
+    lines.reverse();
+    if lines.is_empty() {
+        return Err("assert_dip_land_params must have a doc comment".into());
+    }
+    Ok(lines.join(" "))
 }
 
 /// Gull-wing SOIC land from TI D0008A and D0014A at 1.27 mm pitch.
@@ -173,6 +199,34 @@ const LM324: &str = "OUT1 IN1- IN1+ VCC IN2+ IN2- OUT2 OUT3 IN3- IN3+ GND IN4+ I
 
 // SLOS080W, pin configuration, page 8.
 const TL074: &str = "OUT1 IN1- IN1+ V+ IN2+ IN2- OUT2 OUT3 IN3- IN3+ V- IN4+ IN4- OUT4";
+
+#[test]
+fn comment_names_ti_p_and_n_package_drawings() -> Result<(), String> {
+    let comment = assert_dip_land_params_doc_comment()?;
+    let lower = comment.to_ascii_lowercase();
+    if !lower.contains("p package drawing") || !lower.contains("n package drawing") {
+        return Err("comment must name the TI P and N package drawings".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn comment_states_dip_land_values_are_derived() -> Result<(), String> {
+    let comment = assert_dip_land_params_doc_comment()?;
+    if !comment.to_ascii_lowercase().contains("derived") {
+        return Err("comment must say DIP land values are derived".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn comment_does_not_reference_c04_018b() -> Result<(), String> {
+    let comment = assert_dip_land_params_doc_comment()?;
+    if comment.to_ascii_uppercase().contains("C04-018B") {
+        return Err("comment must not cite Microchip C04-018B".into());
+    }
+    Ok(())
+}
 
 #[test]
 fn lm311_pins_match_snosbj1e_on_every_package() -> Result<(), String> {

@@ -899,6 +899,46 @@ mod tests {
         )
     }
 
+    const CUR_ISSUE_1417_SLUG: &str = "cur-issue-1417";
+    const CUR_ISSUE_1417_BODY_BEFORE_NEWLINE: &str = "\
+---
+type: chore
+area: ci
+issues: [1417]
+user_visible: false
+docs: n/a: trailing newline only on an existing change file
+summary: The library layout change file now ends with a newline.
+---";
+
+    #[test]
+    fn cur_issue_1417_md_ends_with_exactly_one_newline() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1417_SLUG)?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        assert_changeset_ends_with_exactly_one_newline(
+            &bytes,
+            &path.display().to_string(),
+            "issue #2475",
+        )
+    }
+
+    #[test]
+    fn cur_issue_1417_md_text_is_otherwise_unchanged() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1417_SLUG)?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let body = bytes
+            .strip_suffix(b"\n")
+            .ok_or_else(|| format!("{} must end with newline (issue #2475)", path.display()))?;
+        if body != CUR_ISSUE_1417_BODY_BEFORE_NEWLINE.as_bytes() {
+            return Err(format!(
+                "{} body changed besides the trailing newline (issue #2475)",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
     const LAYER_CHANGE_NOTE_SLUG: &str = "cur-issue-2182";
     const LAYER_CHANGE_NOTE_SUMMARY: &str = "The English layer change title is still Layer change; other languages can show a translated title from the check.layer_change catalog entry.";
 
@@ -1019,6 +1059,7 @@ mod tests {
     const MAIN_GUIDE_REFRESH_SUMMARY: &str = "Command and checks references cover interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
 
     const PLUGIN_EXPORT_SLUG: &str = "cur-issue-1181";
+    const PLUGIN_EXPORT_TOOLTIP_SLUG: &str = "cur-issue-2715";
     const REDUCED_MOTION_TEST_SLUG: &str = "cur-issue-1295";
 
     #[test]
@@ -1104,16 +1145,49 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn plugin_export_tooltip_change_note_has_area_ui() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PLUGIN_EXPORT_TOOLTIP_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PLUGIN_EXPORT_TOOLTIP_SLUG, &text)
+            .map_err(|e| format!("parse plugin export tooltip changeset: {e}"))?;
+        if c.area != "ui" {
+            return Err(format!(
+                "plugin export tooltip changeset must use area ui, not {:?} (issue #3111)",
+                c.area
+            ));
+        }
+        if c.issues != [2715] {
+            return Err(format!(
+                "plugin export tooltip changeset must stay on issue 2715, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
     const PIC_R2_SLUG: &str = "cur-issue-992-r2";
     const PIC_FEATURE_SLUG: &str = "cur-issue-992";
     const PIC_R2_CHANGESET: &str = ".changes/cur-issue-992-r2.md";
-    const PIC_R2_NA_DOCS: &str =
-        "docs: n/a: tests only, the PIC parts and their documentation are already in the app";
-    const PIC_R2_SUMMARY: &str =
-        "Tests now check built-in PIC pinouts, pad layout, fabrication outline, and MCU category.";
+    const PIC_FEATURE_DOC_PATHS: &str = "[crates/library/data/parts/SCHEMA.md, crates/library/src/builtin_part/mod.rs, crates/ui-egui/src/library_dock_part.rs]";
 
-    #[test]
-    fn cur_issue_992_r2_changeset_is_a_test_note_not_a_second_pic_feature() -> Result<(), String> {
+    fn with_frontmatter_field(text: &str, key: &str, value: &str) -> String {
+        let prefix = format!("{key}:");
+        text.lines()
+            .map(|line| {
+                if line.starts_with(&prefix) {
+                    format!("{key}: {value}")
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn read_pic_r2_and_feature_changesets() -> Result<(String, Changeset, Changeset), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let r2_path = find_changeset_file(&root, PIC_R2_SLUG)?;
         let feature_path = find_changeset_file(&root, PIC_FEATURE_SLUG)?;
@@ -1125,6 +1199,13 @@ mod tests {
             .map_err(|e| format!("parse {PIC_R2_SLUG} changeset: {e}"))?;
         let feature = parse(PIC_FEATURE_SLUG, &feature_text)
             .map_err(|e| format!("parse {PIC_FEATURE_SLUG} changeset: {e}"))?;
+        Ok((r2_text, r2, feature))
+    }
+
+    fn pic_r2_changeset_must_be_test_note(
+        r2: &Changeset,
+        feature: &Changeset,
+    ) -> Result<(), String> {
         if r2.summary == feature.summary {
             return Err(
                 "cur-issue-992-r2 must not repeat cur-issue-992 summary (issue #2105)".into(),
@@ -1139,33 +1220,75 @@ mod tests {
         if r2.user_visible {
             return Err("cur-issue-992-r2 must keep user_visible false (issue #2105)".into());
         }
-        if !r2_text.contains(PIC_R2_NA_DOCS) {
-            return Err(format!(
-                "changeset at {} must keep {PIC_R2_NA_DOCS:?} (issue #2105)",
-                r2_path.display()
-            ));
+        if !r2.docs.is_empty() || r2.docs_reason.is_none() {
+            return Err(
+                "cur-issue-992-r2 must use docs n/a with a reason, not a file list (issue #2105)"
+                    .into(),
+            );
         }
-        if r2.summary != PIC_R2_SUMMARY {
-            return Err(format!(
-                "expected summary {PIC_R2_SUMMARY:?}, got {:?} (issue #2105)",
-                r2.summary
-            ));
-        }
+        Ok(())
+    }
+
+    fn pic_r2_check_passes_for_text(r2_text: &str) -> Result<(), String> {
         let pr = files(&[
             PIC_R2_CHANGESET,
             "crates/library/tests/builtin_part_pic.rs",
             "crates/ui-egui/src/library_dock_part.rs",
         ]);
-        let good = r2_text.clone();
+        let good = r2_text.to_string();
         let read_good = move |p: &str| (p == PIC_R2_CHANGESET).then(|| good.clone());
         check(&pr, &[], &read_good)
+    }
+
+    #[test]
+    fn cur_issue_992_r2_changeset_is_a_test_note_not_a_second_pic_feature() -> Result<(), String> {
+        let (r2_text, r2, feature) = read_pic_r2_and_feature_changesets()?;
+        pic_r2_changeset_must_be_test_note(&r2, &feature)?;
+        pic_r2_check_passes_for_text(&r2_text)
             .map_err(|e| format!("on-disk {PIC_R2_CHANGESET} should pass check: {e}"))?;
-        let stale_docs = r2_text.replace(
-            PIC_R2_NA_DOCS,
-            "docs: [crates/library/data/parts/SCHEMA.md, crates/library/src/builtin_part/mod.rs, crates/ui-egui/src/library_dock_part.rs]",
-        );
-        let read_stale = move |p: &str| (p == PIC_R2_CHANGESET).then(|| stale_docs.clone());
-        if check(&pr, &[], &read_stale).is_ok() {
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_992_r2_fails_when_type_is_not_test() -> Result<(), String> {
+        let (r2_text, _, feature) = read_pic_r2_and_feature_changesets()?;
+        let bad = with_frontmatter_field(&r2_text, "type", "chore");
+        let r2 = parse(PIC_R2_SLUG, &bad).map_err(|e| format!("parse mutated changeset: {e}"))?;
+        if pic_r2_changeset_must_be_test_note(&r2, &feature).is_ok() {
+            return Err("type chore should fail pic r2 structural rules".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_992_r2_fails_when_user_visible_is_true() -> Result<(), String> {
+        let (r2_text, _, feature) = read_pic_r2_and_feature_changesets()?;
+        let bad = with_frontmatter_field(&r2_text, "user_visible", "true");
+        let r2 = parse(PIC_R2_SLUG, &bad).map_err(|e| format!("parse mutated changeset: {e}"))?;
+        if pic_r2_changeset_must_be_test_note(&r2, &feature).is_ok() {
+            return Err("user_visible true should fail pic r2 structural rules".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_992_r2_fails_when_summary_repeats_cur_issue_992() -> Result<(), String> {
+        let (r2_text, _, feature) = read_pic_r2_and_feature_changesets()?;
+        let bad = with_frontmatter_field(&r2_text, "summary", &feature.summary);
+        let r2 = parse(PIC_R2_SLUG, &bad).map_err(|e| format!("parse mutated changeset: {e}"))?;
+        if pic_r2_changeset_must_be_test_note(&r2, &feature).is_ok() {
+            return Err("duplicate feature summary should fail pic r2 structural rules".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_992_r2_fails_when_docs_lists_files_not_in_simulated_file_list()
+    -> Result<(), String> {
+        let (r2_text, r2, feature) = read_pic_r2_and_feature_changesets()?;
+        pic_r2_changeset_must_be_test_note(&r2, &feature)?;
+        let stale = with_frontmatter_field(&r2_text, "docs", PIC_FEATURE_DOC_PATHS);
+        if pic_r2_check_passes_for_text(&stale).is_ok() {
             return Err(format!(
                 "restored feature docs list on {PIC_R2_CHANGESET} should fail check (issue #2105)"
             ));
@@ -1204,6 +1327,61 @@ mod tests {
 
     const CUR_ISSUE_2024_SLUG: &str = "cur-issue-2024";
     const CUR_ISSUE_2024_SUMMARY: &str = "After upgrade, part search reaches a distributor with a stored key even when the online switch was off before.";
+
+    const CUR_ISSUE_1833_SLUG: &str = "cur-issue-1833";
+    const CUR_ISSUE_1833_SUMMARY: &str =
+        "Built-in library rows no longer claim Active lifecycle without a cited part field.";
+    const CUR_ISSUE_1833_NA_DOCS: &str =
+        "docs: n/a: listing field only, no user-facing copy change";
+
+    const CUR_ISSUE_2574_SLUG: &str = "cur-issue-2574";
+    const CUR_ISSUE_2574_CHANGESET: &str = ".changes/cur-issue-2574.md";
+
+    #[test]
+    fn user_visible_is_true_in_cur_issue_1833() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1833_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1833_SLUG, &text)
+            .map_err(|e| format!("parse issue 1833 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 1833 changeset must be user_visible for release notes (issue #2574)".into(),
+            );
+        }
+        if c.summary != CUR_ISSUE_1833_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_1833_SUMMARY:?}, got {:?} (issue #2574)",
+                c.summary
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_and_docs_still_pass_change_file_checks() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1833_SLUG)?;
+        let text_1833 =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !text_1833.contains(CUR_ISSUE_1833_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_1833_NA_DOCS:?} (issue #2574)",
+                path.display()
+            ));
+        }
+        parse(CUR_ISSUE_1833_SLUG, &text_1833)
+            .map_err(|e| format!("parse issue 1833 changeset: {e}"))?;
+        let path_2574 = find_changeset_file(&root, CUR_ISSUE_2574_SLUG)?;
+        let text_2574 = std::fs::read_to_string(&path_2574)
+            .map_err(|e| format!("read {}: {e}", path_2574.display()))?;
+        let pr = files(&[CUR_ISSUE_2574_CHANGESET, "xtask/src/changeset.rs"]);
+        let read_2574 = |p: &str| (p == CUR_ISSUE_2574_CHANGESET).then(|| text_2574.clone());
+        check(&pr, &[], &read_2574)
+            .map_err(|e| format!("issue 2574 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 
     const CUR_ISSUE_2032_SLUG: &str = "cur-issue-2032";
     const CUR_ISSUE_2032_SUMMARY: &str =
@@ -1363,6 +1541,84 @@ mod tests {
         let read = |p: &str| (p == CUR_ISSUE_1385_CHANGESET).then(|| text.clone());
         check(&pr, &[], &read)
             .map_err(|e| format!("on-disk {CUR_ISSUE_1385_CHANGESET} should pass check: {e}"))?;
+        Ok(())
+    }
+
+    const CUR_ISSUE_1381_SLUG: &str = "cur-issue-1381";
+    const CUR_ISSUE_1381_CHANGESET: &str = ".changes/cur-issue-1381.md";
+    const CUR_ISSUE_1381_SUMMARY: &str = "Library card tooltips no longer show while the pointer is over the star, open, add, or place buttons.";
+    const CUR_ISSUE_1381_NA_DOCS: &str =
+        "behaviour already shipped; this pull request only corrects the release note";
+
+    #[test]
+    fn change_note_is_marked_user_visible() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1381_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1381_SLUG, &text)
+            .map_err(|e| format!("parse issue 1381 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err("issue 1381 changeset must be user_visible (issue #2603)".into());
+        }
+        if c.issues != [1381] {
+            return Err(format!(
+                "issue 1381 changeset must list issue 1381, not {:?} (issue #2603)",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_says_tooltip_hidden_over_card_icon_buttons() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1381_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1381_SLUG, &text)
+            .map_err(|e| format!("parse issue 1381 changeset: {e}"))?;
+        if c.summary != CUR_ISSUE_1381_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_1381_SUMMARY:?}, got {:?} (issue #2603)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["tooltip", "star", "open", "add", "place"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 1381 summary must mention card icon tooltip behaviour ({needle:?}, issue #2603)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_note_checks_pass() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1381_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1381_SLUG, &text)
+            .map_err(|e| format!("parse issue 1381 changeset: {e}"))?;
+        if c.docs_reason.as_deref() != Some(CUR_ISSUE_1381_NA_DOCS) {
+            return Err(format!(
+                "issue 1381 docs must be n/a with {CUR_ISSUE_1381_NA_DOCS:?}, got {:?} (issue #2603)",
+                c.docs_reason
+            ));
+        }
+        let pr = files(&[CUR_ISSUE_1381_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| {
+            if p == CUR_ISSUE_1381_CHANGESET {
+                Some(text.clone())
+            } else {
+                None
+            }
+        };
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 1381 changeset should pass check: {e}"))?;
         Ok(())
     }
 }

@@ -26,7 +26,7 @@ The menus are {{ui:menu.file}}, {{ui:menu.edit}}, {{ui:menu.view}} and {{ui:menu
 - The left panel holds {{ui:library.browser.tab_layers}}, a tree of everything on the drawing, and {{ui:docks.workbench_tabs.library}}.
 - The right panel holds {{ui:tree.menu.properties}} for what you selected.
 - The tool bar above the drawing holds the drawing tools.
-- The bottom sheet holds {{ui:sheet.tab_findings}}, {{ui:checks.pin_matrix.type.output}}, {{ui:analyze.fw.console}}, {{ui:machines.parts}} and {{ui:sheet.tab_simulation}}.
+- The bottom sheet holds {{ui:sheet.tab_findings}} and {{ui:checks.pin_matrix.type.output}} in {{ui:docks.workbench_tabs.manufacture}}; the other workspaces also show {{ui:analyze.fw.console}}, {{ui:machines.parts}} and {{ui:sheet.tab_simulation}} there.
 - The bottom right corner counts errors and warnings and shows the zoom.
 - {{ui:menu.view}}, then {{ui:menu.view.reset_layout}}, puts the side and bottom panels back to how they started.
 

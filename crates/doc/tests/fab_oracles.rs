@@ -117,3 +117,21 @@ fn courtyard_excess_survives_save_and_load() -> T {
     assert!(!bad.valid());
     Ok(())
 }
+
+#[test]
+fn mounting_hardware_position_tolerance_survives_save_and_load() -> T {
+    let rules = FabRules {
+        mounting_hardware_position_tolerance: Some(0.5),
+        ..FabRules::default()
+    };
+    assert!(rules.valid());
+    let text = serde_json::to_string(&rules).map_err(|e| e.to_string())?;
+    let back: FabRules = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    assert_eq!(back.mounting_hardware_position_tolerance, Some(0.5));
+    let bad = FabRules {
+        mounting_hardware_position_tolerance: Some(100.1),
+        ..FabRules::default()
+    };
+    assert!(!bad.valid());
+    Ok(())
+}

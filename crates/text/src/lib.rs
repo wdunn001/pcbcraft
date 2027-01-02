@@ -1644,6 +1644,86 @@ mod tests {
     }
 
     #[test]
+    fn all_four_catalogs_define_switch_the_route_layer_between() {
+        const KEY: &str = "shortcut.switch_the_route_layer_between";
+        for (name, blob) in [
+            ("de.txt", GERMAN_DE),
+            ("es.txt", SPANISH_ES),
+            ("fr.txt", FRENCH_FR),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let defined = parse(blob).0.iter().any(|(k, _)| k == KEY);
+            assert!(defined, "{name} should define {KEY}");
+        }
+    }
+
+    #[test]
+    fn all_four_catalogs_define_shift_arrows_and_move_ten_grid_steps_shortcuts() {
+        for key in [
+            "shortcut.keys.shift_arrows",
+            "shortcut.move_the_keyboard_cursor_ten",
+        ] {
+            for (name, blob) in [
+                ("de.txt", GERMAN_DE),
+                ("es.txt", SPANISH_ES),
+                ("fr.txt", FRENCH_FR),
+                ("pt-BR.txt", PORTUGUESE_PT_BR),
+            ] {
+                let defined = parse(blob).0.iter().any(|(k, _)| k == key);
+                assert!(defined, "{name} should define {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn footer_tip_in_four_locales_mentions_shift_arrows_and_ten_grid_steps() {
+        for (locale, blob) in [
+            ("de", GERMAN_DE),
+            ("es", SPANISH_ES),
+            ("fr", FRENCH_FR),
+            ("pt-BR", PORTUGUESE_PT_BR),
+        ] {
+            let catalog = Catalog::english().with_language(locale, blob);
+            let shift = catalog.get("shortcut.keys.shift_arrows");
+            let tip = catalog.get("board.footer.key_cursor_xy_mm.tip");
+            assert!(
+                tip.contains(&shift),
+                "{locale} footer tip should name shift+arrows like {shift}: {tip}"
+            );
+            let lower = tip.to_lowercase();
+            let mentions_ten = ["zehn", "diez", "dix", "dez"]
+                .iter()
+                .any(|word| lower.contains(word));
+            assert!(
+                mentions_ten,
+                "{locale} footer tip should mention ten grid steps: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn japanese_keyboard_cursor_footer_tip_names_shift_arrows() {
+        let tip = Catalog::english()
+            .with_language("ja", JAPANESE_JA)
+            .get("board.footer.key_cursor_xy_mm.tip");
+        assert!(
+            tip.contains("Shift") && tip.contains("矢印"),
+            "ja.txt board.footer.key_cursor_xy_mm.tip should name Shift+arrows: {tip}"
+        );
+    }
+
+    #[test]
+    fn japanese_keyboard_cursor_footer_tip_says_ten_grid_steps_per_press() {
+        let tip = Catalog::english()
+            .with_language("ja", JAPANESE_JA)
+            .get("board.footer.key_cursor_xy_mm.tip");
+        assert!(
+            tip.contains("10") && tip.contains("グリッド"),
+            "ja.txt board.footer.key_cursor_xy_mm.tip should say each press moves ten grid steps: {tip}"
+        );
+    }
+
+    #[test]
     fn de_es_and_fr_start_layer_tip_matches_english_micro_meaning() {
         const KEY: &str = "board.via_span.start_layer.tip";
         let english = lookup(KEY, &[]);
@@ -4306,6 +4386,65 @@ fn inspector(ui: &mut egui::Ui) {
         if !tip.contains("conexiones") || !tip.contains("claves") {
             return Err(format!(
                 "prefs.reset.tip in es should say saved connections and keys stay: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn retry_tip_french_uses_formal_vous_throughout() -> Result<(), String> {
+        let tip = Catalog::english()
+            .with_language("fr", FRENCH_FR)
+            .get("agents.access.retry.tip");
+        if !tip.starts_with("Réessayez") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should start with formal Réessayez: {tip}"
+            ));
+        }
+        if tip.contains("Réessaie") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should not use informal Réessaie: {tip}"
+            ));
+        }
+        if !tip.contains("Vous pouvez") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should keep formal Vous pouvez: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn retry_tip_french_keeps_same_meaning_as_english() -> Result<(), String> {
+        let english = Catalog::english().get("agents.access.retry.tip");
+        let tip = Catalog::english()
+            .with_language("fr", FRENCH_FR)
+            .get("agents.access.retry.tip");
+        if english
+            != "Try once more to open the channel. You can also turn Let AI agents connect off and on."
+        {
+            return Err(format!(
+                "agents.access.retry.tip in en changed from the intended meaning: {english}"
+            ));
+        }
+        if !tip.contains("ouvrir le canal") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should say try opening the channel again: {tip}"
+            ));
+        }
+        if !tip.contains("une fois") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should say once more: {tip}"
+            ));
+        }
+        if !tip.contains("désactiver puis réactiver") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should say turn the setting off and on: {tip}"
+            ));
+        }
+        if !tip.contains("« Autoriser les agents IA à se connecter »") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should quote the allow preference label: {tip}"
             ));
         }
         Ok(())
