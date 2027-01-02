@@ -70,6 +70,11 @@ const PRESET_FAB_KEYS: &[&str] = &[
     "max_aspect_ratio",
     "plating_allowance",
     "courtyard_excess",
+    "arcs",
+    "remove_unused_inner_pads",
+    "solder",
+    "source_url",
+    "retrieved",
 ];
 
 /// True when `command` changes board rules, a net class or a check severity override.
@@ -241,6 +246,27 @@ fn fab_field(rules: Option<&FabRules>, key: &str) -> String {
         "max_aspect_ratio" => rules.max_aspect_ratio,
         "plating_allowance" => rules.plating_allowance,
         "courtyard_excess" => rules.courtyard_excess,
+        "arcs" => {
+            return rules
+                .arcs
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "not set".into());
+        }
+        "remove_unused_inner_pads" => {
+            return rules
+                .remove_unused_inner_pads
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "not set".into());
+        }
+        "solder" => {
+            return rules.solder.clone().unwrap_or_else(|| "not set".into());
+        }
+        "source_url" => {
+            return rules.source_url.clone().unwrap_or_else(|| "not set".into());
+        }
+        "retrieved" => {
+            return rules.retrieved.clone().unwrap_or_else(|| "not set".into());
+        }
         _ => None,
     };
     if key == "max_aspect_ratio" {
@@ -979,7 +1005,7 @@ fn value_label(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pcbcraft_doc::{NetClass, Project};
+    use pcbcraft_doc::{FabRules, NetClass, Project, fab_preset};
     use serde_json::json;
 
     fn board_with_class() -> (Project, u64) {
@@ -1148,6 +1174,161 @@ mod tests {
             lines.len() > 1,
             "preset preview should name changing fab limits: {lines:?}"
         );
+    }
+
+    /// Every [`FabRules`] field set explicitly so a new field breaks compilation until this test is updated.
+    fn fab_rules_with_every_field_set() -> FabRules {
+        FabRules {
+            min_track: Some(0.011),
+            min_space: Some(0.022),
+            min_drill: Some(0.033),
+            min_npth: Some(0.044),
+            min_ring_via: Some(0.055),
+            min_ring_pth: Some(0.066),
+            hole_to_hole_via: Some(0.077),
+            hole_to_hole_pad: Some(0.088),
+            hole_to_copper_via: Some(0.099),
+            hole_to_copper_pth: Some(0.012),
+            hole_to_copper_npth: Some(0.021),
+            mounting_hardware_position_tolerance: Some(0.032),
+            edge_routed: Some(0.043),
+            edge_vscore: Some(0.054),
+            silk_line: Some(0.065),
+            silk_text_height: Some(0.076),
+            silk_to_pad: Some(0.087),
+            mask_dam: Some(0.098),
+            max_aspect_ratio: Some(5.0),
+            plating_allowance: Some(0.013),
+            courtyard_excess: Some(0.024),
+            preset: Some("custom-distinct".into()),
+            source_url: Some("https://example.test/old-rules".into()),
+            retrieved: Some("1999-01-01".into()),
+            solder: Some("distinct-alloy".into()),
+            arcs: Some(false),
+            remove_unused_inner_pads: Some(true),
+        }
+    }
+
+    fn preset_apply_fab_field_keys() -> Result<Vec<String>, String> {
+        let value =
+            serde_json::to_value(fab_rules_with_every_field_set()).map_err(|e| e.to_string())?;
+        let object = value.as_object().ok_or("FabRules as object")?;
+        Ok(object
+            .keys()
+            .filter(|key| key.as_str() != "preset")
+            .cloned()
+            .collect())
+    }
+
+    fn fab_rules_as_json(rules: Option<&FabRules>) -> Result<Value, String> {
+        match rules {
+            Some(r) => serde_json::to_value(r).map_err(|e| e.to_string()),
+            None => Ok(json!({})),
+        }
+    }
+
+    fn assert_preset_apply_preview_matches_rules(
+        project: &Project,
+        preset_name: &str,
+    ) -> Result<(), String> {
+        let preset = fab_preset(preset_name).ok_or("known preset")?;
+        let old_json = fab_rules_as_json(project.board.rules.as_ref())?;
+        let new_json = fab_rules_as_json(Some(&preset.rules))?;
+        let lines = preview_lines(project, "rules.preset_apply", &json!({"name": preset_name}));
+        for key in preset_apply_fab_field_keys()? {
+            let prefix = format!("{key}:");
+            let changed = old_json.get(&key) != new_json.get(&key);
+            if changed {
+                assert!(
+                    lines.iter().any(|l| l.starts_with(&prefix)),
+                    "changed {key} ({:?} -> {:?}) missing from preset preview: {lines:?}",
+                    old_json.get(&key),
+                    new_json.get(&key),
+                );
+            } else {
+                assert!(
+                    !lines.iter().any(|l| l.starts_with(&prefix)),
+                    "unchanged {key} should not appear in preset preview: {lines:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn assert_every_fab_field_listed_in_preset_apply_preview(
+        project: &Project,
+        preset_name: &str,
+    ) -> Result<(), String> {
+        let lines = preview_lines(project, "rules.preset_apply", &json!({"name": preset_name}));
+        for key in preset_apply_fab_field_keys()? {
+            let prefix = format!("{key}:");
+            assert!(
+                lines.iter().any(|l| l.starts_with(&prefix)),
+                "distinct {key} should appear in preset preview: {lines:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_changed_fabrication_setting_has_old_and_new_in_preset_apply_preview()
+    -> Result<(), String> {
+        let project = Project::default();
+        let lines = preview_lines(
+            &project,
+            "rules.preset_apply",
+            &json!({"name": "JLCPCB 1-2L"}),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("arcs:") && l.contains("true")),
+            "non-numeric arcs change should appear in preview: {lines:?}"
+        );
+        assert_preset_apply_preview_matches_rules(&project, "JLCPCB 1-2L")?;
+        Ok(())
+    }
+
+    #[test]
+    fn unchanged_fabrication_settings_are_not_listed_in_preset_apply_preview() -> Result<(), String>
+    {
+        let preset = fab_preset("JLCPCB 1-2L").ok_or("known preset")?;
+        let mut project = Project::default();
+        project.board.rules = Some(FabRules {
+            min_track: preset.rules.min_track,
+            min_space: preset.rules.min_space,
+            min_drill: preset.rules.min_drill,
+            arcs: Some(false),
+            preset: Some("custom".into()),
+            ..FabRules::default()
+        });
+        let lines = preview_lines(
+            &project,
+            "rules.preset_apply",
+            &json!({"name": "JLCPCB 1-2L"}),
+        );
+        assert!(
+            !lines.iter().any(|l| l.starts_with("min_track:")),
+            "matching min_track should be omitted: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.starts_with("arcs:")),
+            "changed arcs should be listed: {lines:?}"
+        );
+        assert_preset_apply_preview_matches_rules(&project, "JLCPCB 1-2L")?;
+        Ok(())
+    }
+
+    #[test]
+    fn changed_fabrication_setting_missing_from_preview_causes_test_failure() -> Result<(), String>
+    {
+        let old_rules = fab_rules_with_every_field_set();
+        for name in pcbcraft_doc::FAB_PRESET_NAMES {
+            let mut project = Project::default();
+            project.board.rules = Some(old_rules.clone());
+            assert_every_fab_field_listed_in_preset_apply_preview(&project, name)?;
+        }
+        Ok(())
     }
 
     #[test]
