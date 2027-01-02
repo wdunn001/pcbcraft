@@ -3,11 +3,11 @@
  "family": {
   "value": "dual_lead",
   "words": "SOIC",
-  "page": 54
+  "page": 3
  },
  "pin_count": {
   "value": 8,
-  "page": 54
+  "page": 3
  },
  "package": {
   "pitch": {

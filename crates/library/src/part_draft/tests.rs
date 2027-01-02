@@ -80,6 +80,9 @@ fn datasheet_pages(draft: &PartDraft) -> Vec<String> {
     for pin in &draft.pins {
         stamp_heading(&mut pages, pin.page, "Pin Configuration and Functions");
     }
+    stamp_heading(&mut pages, draft.package.family.page, "Package outline");
+    stamp_heading(&mut pages, draft.package.pin_count.page, "Package outline");
+    stamp_heading(&mut pages, draft.package.sides.page, "Package outline");
     for field in F::PACKAGE {
         stamp_heading(&mut pages, draft.field(field).page, "Package outline");
     }
@@ -390,9 +393,37 @@ fn written_answers_fill_in_four_parts_that_pass_the_checks() -> Outcome {
         let pins_sent = question(Topic::Pins, &draft, &pages).pages;
         take_reply(Topic::Pins, pins, &pins_sent, &mut draft).map_err(|e| e.to_string())?;
         let package_sent = question(Topic::Package, &draft, &pages).pages;
+        for page in [
+            wanted.package.family.page,
+            wanted.package.pin_count.page,
+            wanted.package.sides.page,
+        ] {
+            if let Some(p) = page {
+                assert!(
+                    package_sent.contains(&p),
+                    "{} package question must send page {p}",
+                    wanted.mpn
+                );
+            }
+        }
         take_reply(Topic::Package, package, &package_sent, &mut draft)
             .map_err(|e| e.to_string())?;
         assert_eq!(draft.pins, wanted.pins, "{}", wanted.mpn);
+        assert_eq!(
+            draft.package.family.page, wanted.package.family.page,
+            "{} family page",
+            wanted.mpn
+        );
+        assert_eq!(
+            draft.package.pin_count.page, wanted.package.pin_count.page,
+            "{} pin_count page",
+            wanted.mpn
+        );
+        assert_eq!(
+            draft.package.sides.page, wanted.package.sides.page,
+            "{} sides page",
+            wanted.mpn
+        );
         for field in F::PACKAGE.into_iter().chain(F::LAND) {
             assert_eq!(
                 draft.field(field).value,

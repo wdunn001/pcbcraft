@@ -4,11 +4,11 @@
  "family": {
   "value": "module",
   "words": "module",
-  "page": 43
+  "page": 11
  },
  "pin_count": {
   "value": 38,
-  "page": 43
+  "page": 11
  },
  "sides": {
   "value": [
@@ -17,7 +17,7 @@
    14,
    0
   ],
-  "page": 43
+  "page": 10
  },
  "package": {
   "pitch": {

@@ -4,11 +4,11 @@
  "family": {
   "value": "quad_flat",
   "words": "VQFN",
-  "page": 40
+  "page": 3
  },
  "pin_count": {
   "value": 16,
-  "page": 40
+  "page": 3
  },
  "package": {
   "pitch": {
