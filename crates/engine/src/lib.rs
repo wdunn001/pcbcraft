@@ -10631,7 +10631,11 @@ fn class_via_size(p: &Project, net: Id) -> Result<(f64, f64), Error> {
     let drill = class
         .and_then(|c| c.via_drill)
         .filter(|d| d.is_finite() && *d >= 0.0)
-        .unwrap_or(default_drill);
+        .unwrap_or(if default_drill < diameter {
+            default_drill
+        } else {
+            0.0
+        });
     if drill >= diameter {
         return Err(Error::Invalid(
             "via drill must be smaller than its pad".into(),
@@ -20659,21 +20663,33 @@ fn run_command_part_13(
             if !a.position.valid() {
                 return Err(Error::Invalid("via position is out of range".into()));
             }
-            let class = p.net_class(a.net);
-            let diameter = a
-                .diameter
-                .or_else(|| class.and_then(|c| c.via_diameter))
-                .or_else(|| p.rivet_via_size().map(|(diameter, _)| diameter))
-                .ok_or_else(|| {
-                    Error::Invalid(
-                        "give a via diameter or classify the net with a default via size".into(),
-                    )
-                })?;
-            let drill = a
-                .drill
-                .or_else(|| class.and_then(|c| c.via_drill))
-                .or_else(|| p.rivet_via_size().map(|(_, drill)| drill))
-                .unwrap_or(0.0);
+            let (diameter, drill) = match (a.diameter, a.drill) {
+                (Some(diameter), Some(drill)) => (diameter, drill),
+                (None, None) => class_via_size(p, a.net)?,
+                (Some(diameter), None) => {
+                    let class = p.net_class(a.net);
+                    let drill = class
+                        .and_then(|c| c.via_drill)
+                        .filter(|d| d.is_finite() && *d >= 0.0)
+                        .or_else(|| p.rivet_via_size().map(|(_, drill)| drill))
+                        .unwrap_or(0.0);
+                    (diameter, drill)
+                }
+                (None, Some(drill)) => {
+                    let class = p.net_class(a.net);
+                    let diameter = class
+                        .and_then(|c| c.via_diameter)
+                        .filter(|d| d.is_finite() && *d > 0.0 && *d <= 100.0)
+                        .or_else(|| p.rivet_via_size().map(|(diameter, _)| diameter))
+                        .ok_or_else(|| {
+                            Error::Invalid(
+                                "give a via diameter or classify the net with a default via size"
+                                    .into(),
+                            )
+                        })?;
+                    (diameter, drill)
+                }
+            };
             if !diameter.is_finite() || diameter <= 0.0 || diameter > 100.0 {
                 return Err(Error::Invalid("via diameter must be within 0–100mm".into()));
             }
@@ -50623,6 +50639,158 @@ mod tests {
         )?;
         let via = s.project.board.vias.last().ok_or_else(missing)?;
         assert_eq!((via.diameter, via.drill), (1.8, 0.95));
+        Ok(())
+    }
+
+    fn laser_galvo_profile_with_picked_rivet(
+        id: &str,
+        via_rivet: &str,
+        rivet: pcbcraft_doc::ViaRivet,
+    ) -> Result<Value, Error> {
+        let mut profile = pcbcraft_io::blank_machine("laser_galvo", id, "Laser with rivets")
+            .map_err(Error::Invalid)?;
+        profile.laser.via_rivet = Some(via_rivet.into());
+        profile.laser.rivet = vec![rivet];
+        profile.validate().map_err(Error::Invalid)?;
+        serde_json::to_value(&profile).map_err(|e| Error::Invalid(e.to_string()))
+    }
+
+    #[test]
+    fn adding_a_laser_profile_does_not_resize_new_vias_on_a_plated_board() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        assert_eq!(
+            s.project.board.layer_connection.method,
+            pcbcraft_doc::LayerConnectionMethod::Plated
+        );
+        let profile = laser_galvo_profile_with_picked_rivet(
+            "laser-rivet-m09",
+            "M0.9x2.5",
+            pcbcraft_doc::ViaRivet {
+                name: "M0.9x2.5".into(),
+                barrel_mm: 0.9,
+                length_mm: 2.5,
+                head_mm: None,
+                pad_mm: Some(1.8),
+            },
+        )?;
+        s.execute("machine.add", json!({"profile": profile}), None)?;
+        assert_eq!(
+            s.project.board.layer_connection.method,
+            pcbcraft_doc::LayerConnectionMethod::Plated,
+            "a laser rivet inventory must not switch a plated board to rivets"
+        );
+        let net = s.project.nets.first().map(|n| n.id).ok_or_else(missing)?;
+        s.execute(
+            "via.place",
+            json!({"net": net, "position": {"x": 7.0, "y": 7.0}}),
+            None,
+        )?;
+        let via = s.project.board.vias.last().ok_or_else(missing)?;
+        assert_eq!((via.diameter, via.drill), (0.8, 0.4));
+        Ok(())
+    }
+
+    #[test]
+    fn adding_a_laser_profile_does_not_resize_new_vias_for_a_different_picked_rivet()
+    -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "board.layer_connection.set",
+            json!({
+                "method": "rivet",
+                "via_rivet": "M1.2x3.0",
+                "rivet": [
+                    {
+                        "name": "M0.9x2.5",
+                        "barrel_mm": 0.9,
+                        "length_mm": 2.5,
+                        "pad_mm": 1.8
+                    },
+                    {
+                        "name": "M1.2x3.0",
+                        "barrel_mm": 1.2,
+                        "length_mm": 3.0,
+                        "pad_mm": 2.4
+                    }
+                ]
+            }),
+            None,
+        )?;
+        let profile = laser_galvo_profile_with_picked_rivet(
+            "laser-rivet-m09-alt",
+            "M0.9x2.5",
+            pcbcraft_doc::ViaRivet {
+                name: "M0.9x2.5".into(),
+                barrel_mm: 0.9,
+                length_mm: 2.5,
+                head_mm: None,
+                pad_mm: Some(1.8),
+            },
+        )?;
+        s.execute("machine.add", json!({"profile": profile}), None)?;
+        assert_eq!(
+            s.project.board.layer_connection.via_rivet.as_deref(),
+            Some("M1.2x3.0"),
+            "the board pick must stay when a laser carries a different rivet"
+        );
+        let net = s.project.nets.first().map(|n| n.id).ok_or_else(missing)?;
+        s.execute(
+            "via.place",
+            json!({"net": net, "position": {"x": 8.0, "y": 8.0}}),
+            None,
+        )?;
+        let via = s.project.board.vias.last().ok_or_else(missing)?;
+        assert_eq!((via.diameter, via.drill), (2.4, 1.25));
+        Ok(())
+    }
+
+    #[test]
+    fn via_place_keeps_explicit_sizes_when_net_class_drill_is_missing() -> Result<(), Error> {
+        let mut s = Session::default();
+        let net = s.execute("net.create", json!({"name":"SIG"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let class = s.execute(
+            "netclass.add",
+            json!({"name":"tight","clearance":0.15,"width":0.2,"nets":[]}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "netclass.set",
+            json!({"class": class, "via_diameter": 0.35}),
+            None,
+        )?;
+        s.execute("netclass.assign", json!({"net": net, "class": class}), None)?;
+        s.execute(
+            "via.place",
+            json!({
+                "net": net,
+                "position": {"x": 3.0, "y": 3.0},
+                "diameter": 0.6,
+                "drill": 0.3
+            }),
+            None,
+        )?;
+        let via = s.project.board.vias.last().ok_or_else(missing)?;
+        assert_eq!((via.diameter, via.drill), (0.6, 0.3));
+        Ok(())
+    }
+
+    #[test]
+    fn via_place_defaults_drill_to_zero_when_only_diameter_is_given() -> Result<(), Error> {
+        let mut s = Session::default();
+        let net = s.execute("net.create", json!({"name":"PWR"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "via.place",
+            json!({"net": net, "position": {"x": 4.0, "y": 4.0}, "diameter": 0.4}),
+            None,
+        )?;
+        let via = s.project.board.vias.last().ok_or_else(missing)?;
+        assert_eq!((via.diameter, via.drill), (0.4, 0.0));
         Ok(())
     }
 

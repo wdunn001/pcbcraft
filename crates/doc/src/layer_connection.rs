@@ -86,12 +86,18 @@ impl LayerConnection {
         laser.rivet_flare_mm = None;
     }
 
-    /// Copies rivet settings off a laser section during migration.
-    pub fn absorb_laser_section(&mut self, laser: &LaserSection) {
+    /// Copies rivet settings off a laser section during migration or `machine.add`.
+    ///
+    /// When `promote_to_rivet_method` is false, a plated board keeps that method and
+    /// only the inventory is copied; via sizing still follows plated defaults until
+    /// the person picks rivets on the board rules.
+    pub fn absorb_laser_section(&mut self, laser: &LaserSection, promote_to_rivet_method: bool) {
         if laser.via_rivet.is_none() && laser.rivet.is_empty() {
             return;
         }
-        self.method = LayerConnectionMethod::Rivet;
+        if promote_to_rivet_method {
+            self.method = LayerConnectionMethod::Rivet;
+        }
         self.rivet = laser.rivet.clone();
         self.via_rivet = laser.via_rivet.clone();
         self.rivet_clearance_mm = laser.rivet_clearance_mm;
@@ -284,7 +290,9 @@ impl crate::Project {
                     .find(|m| m.kind == "laser_galvo" && !m.laser.rivet.is_empty())
             });
         if let Some(m) = source {
-            self.board.layer_connection.absorb_laser_section(&m.laser);
+            self.board
+                .layer_connection
+                .absorb_laser_section(&m.laser, true);
         }
         for m in &mut self.machine_profiles {
             if m.kind == "laser_galvo" {
@@ -385,7 +393,7 @@ mod migration_tests {
             ..LaserSection::default()
         };
         let mut board = LayerConnection::default();
-        board.absorb_laser_section(&laser);
+        board.absorb_laser_section(&laser, true);
         assert_eq!(board.method, LayerConnectionMethod::Rivet);
         assert_eq!(board.rivet_via_size(), Some((1.8, 0.95)));
         let mut copy = laser.clone();

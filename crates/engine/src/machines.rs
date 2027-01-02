@@ -239,7 +239,7 @@ pub(crate) fn run_add(config: &UserConfig, p: &mut Project, a: AddParams) -> Res
 /// - `preset` and `profile` keep their id; `based_on` and `kind` get a free id made from the name.
 /// - When the board's `layer_connection` is empty, a laser's rivet settings move onto the board and
 ///   are cleared from the project copy. The result includes `board_rivets_applied: true` when that
-///   happened.
+///   happened. Plated boards stay plated until board rules pick rivets.
 /// - When the board already has connection data, rivets stay on the project laser and the result
 ///   includes `board_rivets_applied: false`; the board is not changed.
 /// - The person's folder is written before rivets are stripped so library files stay complete.
@@ -311,7 +311,7 @@ pub(crate) fn add(
     {
         p.board
             .layer_connection
-            .absorb_laser_section(&profile.laser);
+            .absorb_laser_section(&profile.laser, false);
         board_rivets_applied = true;
     }
     profile.validate().map_err(Error::Invalid)?;
