@@ -857,6 +857,16 @@ fn part_record_matches_search(query: &str, part: &pcbcraft_library::Part) -> boo
         || finds(query, &part.category)
 }
 
+#[cfg(test)]
+/// Filter used before `ranked`; omits category to prove the live filter needs it.
+fn part_record_matches_search_without_category(query: &str, part: &pcbcraft_library::Part) -> bool {
+    query.is_empty()
+        || finds(query, &part.mpn)
+        || finds(query, &part.manufacturer)
+        || finds(query, &part.symbol)
+        || finds(query, &part.footprint)
+}
+
 /// The listing category name the library's own table gives this text.
 fn view_tab_bucket(tab: Tab) -> usize {
     match tab {
@@ -4613,7 +4623,7 @@ mod footprint_preview_corner {
 
 #[cfg(test)]
 mod part_record_filter_tests {
-    use super::part_record_matches_search;
+    use super::{part_record_matches_search, part_record_matches_search_without_category};
     use pcbcraft_library::{
         FootprintSource, MpnSource, PackageFamily, PackageKey, Part, Verification,
     };
@@ -4663,15 +4673,6 @@ mod part_record_filter_tests {
             attribution: vec![],
             import_warnings: vec![],
         }
-    }
-
-    /// Filter used before `ranked`; omits category to prove the live filter needs it.
-    fn part_record_matches_search_without_category(query: &str, part: &Part) -> bool {
-        query.is_empty()
-            || super::finds(query, &part.mpn)
-            || super::finds(query, &part.manufacturer)
-            || super::finds(query, &part.symbol)
-            || super::finds(query, &part.footprint)
     }
 
     #[test]
