@@ -1523,11 +1523,16 @@ fn import_library_files_lists_import_part_model_command() -> Result<(), String> 
 #[test]
 fn site_data_checks_pass_after_features_yaml_change() -> Result<(), String> {
     let root = workspace();
-    let status_path = root.join(OUT_PATH);
-    let text = std::fs::read_to_string(&status_path)
-        .map_err(|e| format!("{}: {e}", status_path.display()))?;
-    let doc: Value =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", status_path.display()))?;
+    let mut snap = snapshot();
+    apply_git_evidence(&root, &mut snap)?;
+    let features = std::fs::read_to_string(root.join(FEATURES_PATH))
+        .map_err(|e| format!("{FEATURES_PATH}: {e}"))?;
+    let roadmap =
+        std::fs::read_to_string(root.join("ROADMAP.md")).map_err(|e| format!("ROADMAP.md: {e}"))?;
+    let mut doc = generate(&snap, &features, &roadmap, &scan_tests(&root), false)?;
+    if let Some(source) = doc.get_mut("source").and_then(Value::as_object_mut) {
+        source.insert("recorded_fixture".into(), json!(true));
+    }
     super::check_doc(&root, &doc)?;
     super::check_joins(&root, &doc)?;
     Ok(())
