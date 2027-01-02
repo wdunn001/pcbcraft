@@ -168,3 +168,44 @@ pub fn label_spot(p: &Project, l: &Label, view: View) -> LabelSpot {
     }
     own
 }
+
+/// Axis-aligned bounds for overlap audit of one net label at a fixed zoom.
+///
+/// Height uses a fixed 12 px font at `audit_zoom_px_per_mm`. Horizontal pin
+/// labels take width from [`LabelSpot::at`] to [`LabelSpot::end`]; vertical pin
+/// labels use character count and the canvas net-name letter size at that zoom.
+pub fn label_audit_rect(
+    text: &str,
+    spot: LabelSpot,
+    audit_zoom_px_per_mm: f64,
+) -> (f64, f64, f64, f64) {
+    const AUDIT_FONT_PX: f64 = 12.0;
+    let px = audit_zoom_px_per_mm.max(f64::EPSILON);
+    let h = AUDIT_FONT_PX * 1.2 / px;
+    let letter = net_name_letter_mm(audit_zoom_px_per_mm);
+    let width_from_audit_font =
+        |t: &str| t.chars().count() as f64 * CHAR_WIDTH * AUDIT_FONT_PX / px;
+    let w = match spot.anchor {
+        Anchor::LeftBottom | Anchor::RightBottom => {
+            if spot.at.distance(spot.end) > 1e-6 {
+                spot.at.distance(spot.end)
+            } else {
+                width_from_audit_font(text)
+            }
+        }
+        Anchor::CenterTop | Anchor::CenterBottom => {
+            if spot.at.distance(spot.end) > 1e-6 {
+                text.chars().count() as f64 * CHAR_WIDTH * letter
+            } else {
+                width_from_audit_font(text)
+            }
+        }
+    };
+    let (x, y) = (spot.at.x, spot.at.y);
+    match spot.anchor {
+        Anchor::CenterBottom => (x - w / 2.0, y - h, x + w / 2.0, y),
+        Anchor::LeftBottom => (x, y - h, x + w, y),
+        Anchor::RightBottom => (x - w, y - h, x, y),
+        Anchor::CenterTop => (x - w / 2.0, y, x + w / 2.0, y + h),
+    }
+}

@@ -840,21 +840,12 @@ fn text_box(text: &str, font: f64, x: f64, y: f64, vertical: char) -> Rect {
 
 /// Text box for a net label in the audit, matching canvas anchor rules.
 fn net_label_audit_rect(text: &str, spot: pcbcraft_doc::schematic_label::LabelSpot) -> Rect {
-    const FONT: f64 = 12.0;
-    let h = FONT * 1.2 / PX;
-    let w = if spot.at.distance(spot.end) > 1e-6 {
-        spot.at.distance(spot.end)
-    } else {
-        text.chars().count() as f64 * 0.6 * FONT / PX
-    };
-    let (x, y) = (spot.at.x, spot.at.y);
-    use pcbcraft_doc::schematic_label::Anchor as A;
-    match spot.anchor {
-        A::CenterBottom => (x - w / 2.0, y - h, x + w / 2.0, y),
-        A::LeftBottom => (x, y - h, x + w, y),
-        A::RightBottom => (x - w, y - h, x, y),
-        A::CenterTop => (x - w / 2.0, y, x + w / 2.0, y + h),
-    }
+    pcbcraft_doc::schematic_label::label_audit_rect(text, spot, PX)
+}
+
+/// Net name from a collect text key for a schematic `label` object.
+fn label_collect_net_name(key: &str) -> Option<&str> {
+    key.strip_prefix("label ")?.split(" id ").next()
 }
 
 /// Audit rectangle for one net label on a page. Used by showcase tests.
@@ -1330,9 +1321,9 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
                 continue;
             }
             for (nb, b) in &c.symbols {
-                let supply_dup = na.starts_with("label ")
-                    && nb.starts_with("supply symbol ")
-                    && na.strip_prefix("label ") == nb.strip_prefix("supply symbol ");
+                let supply_dup = label_collect_net_name(na)
+                    .zip(nb.strip_prefix("supply symbol "))
+                    .is_some_and(|(label, supply)| label == supply);
                 if hit(tight, *b) && !supply_dup {
                     out.push(at(&format!("{na} overlaps {nb} near {}", spot_text(*a))));
                 }
@@ -1344,8 +1335,8 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
                 }
             }
             for (net, s0, s1) in &c.segments {
-                let names_wire =
-                    *na == format!("label {net}") || *na == format!("{net} wire label");
+                let names_wire = label_collect_net_name(na).is_some_and(|n| n == net.as_str())
+                    || *na == format!("{net} wire label");
                 if cuts((*s0, *s1), tight) && !names_wire {
                     out.push(at(&format!("{na} sits on a wire of {net}")));
                 }
