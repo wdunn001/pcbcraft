@@ -739,13 +739,47 @@ impl App {
         }
     }
 
-    /// Centre the layout view on a board point in millimetres.
-    pub(crate) fn focus_board_place(&mut self, x: f64, y: f64) {
+    /// Egui memory key for a board place jump from Manufacture gap warnings.
+    pub(crate) fn board_place_focus_id() -> egui::Id {
+        egui::Id::new("board-place-focus")
+    }
+
+    /// Centre the layout view on a board point in millimetres and mark it on the canvas.
+    pub(crate) fn focus_board_place(&mut self, ctx: &egui::Context, x: f64, y: f64) {
         self.change_tab(Tab::Pcb);
-        self.pcb.center = Point::new(x, y);
+        let at = Point::new(x, y);
+        self.pcb.center = at;
         if self.pcb.zoom < 12.0 {
             self.pcb.zoom = 12.0;
         }
+        ctx.data_mut(|d| d.insert_temp(Self::board_place_focus_id(), at));
+    }
+
+    /// Crosshair at the board place last opened from a Manufacture gap warning.
+    pub(crate) fn paint_board_place_focus(
+        &self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        camera: super::Camera,
+    ) {
+        if self.tab != Tab::Pcb {
+            return;
+        }
+        let Some(at) = ctx.data(|d| d.get_temp::<Point>(Self::board_place_focus_id())) else {
+            return;
+        };
+        let p = camera.screen(at, rect);
+        let size = 6.0;
+        let stroke = egui::Stroke::new(2.0, self.accent());
+        painter.line_segment(
+            [p + egui::vec2(-size, -size), p + egui::vec2(size, size)],
+            stroke,
+        );
+        painter.line_segment(
+            [p + egui::vec2(-size, size), p + egui::vec2(size, -size)],
+            stroke,
+        );
     }
 
     fn cnc_isolation_params(machine: &MachineProfile, tool: &MillTool) -> Value {
@@ -989,7 +1023,7 @@ impl App {
                     if resp.clicked()
                         && let Some([x, y]) = place
                     {
-                        self.focus_board_place(x, y);
+                        self.focus_board_place(ui.ctx(), x, y);
                         self.message = message.to_owned();
                     }
                 }
