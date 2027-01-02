@@ -1710,7 +1710,7 @@ mod tests {
             "en.json {KEY} should name the micro depth rule: {english}"
         );
         for (tag, blob, needle) in [
-            ("de", GERMAN_DE, "nicht tiefer als sein Loch breit"),
+            ("de", GERMAN_DE, "nicht tiefer ist, als sein Loch breit"),
             ("es", SPANISH_ES, "no más honda que ancha"),
             ("fr", FRENCH_FR, "pas plus profond que large"),
         ] {
@@ -1720,6 +1720,18 @@ mod tests {
                 "{tag}.txt {KEY} should match the English micro depth rule: {tip}"
             );
         }
+    }
+
+    #[test]
+    fn german_start_layer_tip_uses_grammatical_relative_pronoun() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        let tip = Catalog::english().with_language("de", GERMAN_DE).get(KEY);
+        assert!(
+            tip.contains(
+                "Ein flaches, das nicht tiefer ist, als sein Loch breit ist, ist ein Mikro-Via"
+            ),
+            "de.txt {KEY} should use the relative pronoun in the micro-via sentence: {tip}"
+        );
     }
 
     #[test]
