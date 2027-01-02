@@ -73,7 +73,8 @@ fn place_resistor(
     at: Point,
     rot: f64,
 ) -> Result<Component, String> {
-    let mut c = component_template("resistor", 1, reference.into(), at).ok_or("template")?;
+    let id = p.components.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    let mut c = component_template("resistor", id, reference.into(), at).ok_or("template")?;
     c.rotation = rot;
     p.components.push(c.clone());
     Ok(c)

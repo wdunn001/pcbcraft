@@ -870,6 +870,23 @@ pub(crate) fn audit_net_label_rect(
     Some(net_label_audit_rect_for_label(p, l))
 }
 
+/// Label rectangle as [`collect`] reports it for one label id.
+#[cfg(test)]
+pub(crate) fn audit_net_label_rect_by_id(
+    p: &pcbcraft_doc::Project,
+    page: u64,
+    label_id: u64,
+) -> Option<Rect> {
+    let l = p.labels.iter().find(|l| l.id == label_id)?;
+    let name = p.net_name(l.net);
+    let key = format!("label {name} id {label_id}");
+    collect(p, page)
+        .texts
+        .into_iter()
+        .find(|(k, _)| k == &key)
+        .map(|(_, r)| r)
+}
+
 #[cfg(test)]
 pub(crate) fn net_label_audit_rect_for_label(
     p: &pcbcraft_doc::Project,
@@ -1017,8 +1034,10 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
         match l.kind.as_str() {
             "label" => {
                 let spot = pcbcraft_doc::schematic_label::label_spot(p, l, AUDIT_VIEW);
-                out.texts
-                    .push((format!("label {name}"), net_label_audit_rect(name, spot)));
+                out.texts.push((
+                    format!("label {name} id {}", l.id),
+                    net_label_audit_rect(name, spot),
+                ));
             }
             "power" => {
                 if name.starts_with("GND") {

@@ -998,8 +998,8 @@ mod tests {
             let expected = schematic::net_label_audit_rect_for_label(p, l);
             let name = p.net_name(l.net);
             let page = p.schematic_label_page(l);
-            let from_collect = schematic::audit_net_label_rect(p, page, name)
-                .ok_or_else(|| format!("collect should list label {name}"))?;
+            let from_collect = schematic::audit_net_label_rect_by_id(p, page, l.id)
+                .ok_or_else(|| format!("collect should list label {name} id {}", l.id))?;
             assert!(
                 rects_close(expected, from_collect),
                 "label {name} audit box should match label_spot: {expected:?} vs {from_collect:?}"
