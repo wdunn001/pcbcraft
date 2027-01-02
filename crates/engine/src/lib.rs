@@ -10631,12 +10631,10 @@ fn class_via_size(p: &Project, net: Id) -> Result<(f64, f64), Error> {
     let drill = class
         .and_then(|c| c.via_drill)
         .filter(|d| d.is_finite() && *d >= 0.0)
-        .unwrap_or_else(|| {
-            if default_drill < diameter {
-                default_drill
-            } else {
-                0.0
-            }
+        .unwrap_or(if default_drill < diameter {
+            default_drill
+        } else {
+            0.0
         });
     if drill >= diameter {
         return Err(Error::Invalid(
