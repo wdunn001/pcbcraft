@@ -1031,6 +1031,8 @@ fn pad_places(land: Node<'_, '_>) -> Result<Vec<Point>, String> {
 
 /// Whether a `Pad-or-HoleStatus` row marks its pad as left out of the land pattern.
 /// Status may be child elements, direct text in the row, or attributes on the row.
+/// A known status name as an attribute applies only when the value is empty or `true`;
+/// `false` leaves status unset for that attribute.
 fn pad_marked_absent(status: Node<'_, '_>) -> Result<bool, String> {
     const ABSENT: &[&str] = &["Missing", "Deleted"];
     const PRESENT: &[&str] = &["Excluded", "Associated"];
@@ -1082,7 +1084,15 @@ fn pad_marked_absent(status: Node<'_, '_>) -> Result<bool, String> {
         }
         let value = attr.value().trim();
         if ABSENT.contains(&name) || PRESENT.contains(&name) {
-            apply_token(name)?;
+            if value.is_empty() || value.eq_ignore_ascii_case("true") {
+                apply_token(name)?;
+            } else if value.eq_ignore_ascii_case("false") {
+                continue;
+            } else {
+                return Err(format!(
+                    "the pad status attribute {name}=\"{value}\" is not read yet."
+                ));
+            }
         } else if !value.is_empty() {
             apply_token(value)?;
         } else {

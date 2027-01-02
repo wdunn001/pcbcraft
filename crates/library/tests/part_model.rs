@@ -658,6 +658,13 @@ fn pad_or_hole_status_as_attribute_applies_or_fails_with_plain_reason() -> Resul
         "{missing}"
     );
 
+    let not_deleted = front_array_with_pad_or_hole_status(
+        "<Pad-or-HoleStatus Deleted=\"false\"><Center><x>0</x><y>-1300</y></Center></Pad-or-HoleStatus>",
+    );
+    let part = read_part_model(&not_deleted)?;
+    assert_eq!(part.footprints.len(), 1);
+    assert_eq!(part.footprints[0].pads.len(), 5);
+
     let value = front_array_with_pad_or_hole_status(
         "<Pad-or-HoleStatus status=\"Deleted\"><Center><x>0</x><y>-1300</y></Center></Pad-or-HoleStatus>",
     );
