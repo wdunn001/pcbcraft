@@ -1799,6 +1799,95 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_1836_SLUG: &str = "cur-issue-1836";
+    const CUR_ISSUE_1836_CHANGESET: &str = ".changes/cur-issue-1836.md";
+    const CUR_ISSUE_1836_HEADER_SOURCE: &str = "crates/ui-egui/src/library_dock_header.rs";
+    const CUR_ISSUE_1836_NA_DOCS: &str = "header pin map clear on row change is UI source only";
+
+    #[test]
+    fn docs_line_names_real_documentation_or_na_with_reason() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1836_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1836_SLUG, &text)
+            .map_err(|e| format!("parse issue 1836 changeset: {e}"))?;
+        if !c.docs.is_empty() {
+            return Err(format!(
+                "issue 1836 docs list must be empty, not {:?} (issue #2593)",
+                c.docs
+            ));
+        }
+        let Some(reason) = c.docs_reason.as_deref() else {
+            return Err("issue 1836 must use docs: n/a with a reason (issue #2593)".into());
+        };
+        if reason.chars().count() < MIN_REASON {
+            return Err(format!(
+                "issue 1836 docs n/a reason needs at least {MIN_REASON} characters (issue #2593)"
+            ));
+        }
+        if reason != CUR_ISSUE_1836_NA_DOCS {
+            return Err(format!(
+                "expected docs n/a reason {CUR_ISSUE_1836_NA_DOCS:?}, got {reason:?} (issue #2593)"
+            ));
+        }
+        if text.contains(CUR_ISSUE_1836_HEADER_SOURCE) {
+            return Err(format!(
+                "issue 1836 changeset must not list {CUR_ISSUE_1836_HEADER_SOURCE} as documentation (issue #2593)"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_list_still_parses_cur_issue_1836() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1836_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1836_SLUG, &text)
+            .map_err(|e| format!("parse issue 1836 changeset: {e}"))?;
+        if c.issues != [1836] {
+            return Err(format!(
+                "issue 1836 changeset must list issue 1836, not {:?} (issue #2593)",
+                c.issues
+            ));
+        }
+        if !c.docs.is_empty() {
+            return Err(format!(
+                "issue 1836 docs list must be empty, not {:?} (issue #2593)",
+                c.docs
+            ));
+        }
+        if c.docs_reason.is_none() {
+            return Err("issue 1836 must use docs: n/a with a reason (issue #2593)".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_check_accepts_fixed_docs_line() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1836_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let pr = files(&[CUR_ISSUE_1836_CHANGESET, CUR_ISSUE_1836_HEADER_SOURCE]);
+        let read_good = |p: &str| (p == CUR_ISSUE_1836_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read_good)
+            .map_err(|e| format!("on-disk {CUR_ISSUE_1836_CHANGESET} should pass check: {e}"))?;
+        let stale_docs = text.replace(
+            &format!("docs: n/a: {CUR_ISSUE_1836_NA_DOCS}"),
+            &format!("docs: [{CUR_ISSUE_1836_HEADER_SOURCE}]"),
+        );
+        let read_stale = move |p: &str| (p == CUR_ISSUE_1836_CHANGESET).then(|| stale_docs.clone());
+        if check(&pr, &[], &read_stale).is_ok() {
+            return Err(format!(
+                "ui source on the docs line of {CUR_ISSUE_1836_CHANGESET} should fail check (issue #2593)"
+            ));
+        }
+        Ok(())
+    }
+
     const CUR_ISSUE_1381_SLUG: &str = "cur-issue-1381";
     const CUR_ISSUE_1381_CHANGESET: &str = ".changes/cur-issue-1381.md";
     const CUR_ISSUE_1381_SUMMARY: &str = "Library card tooltips no longer show while the pointer is over the star, open, add, or place buttons.";
