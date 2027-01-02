@@ -66,8 +66,8 @@ pub(crate) fn ina180() -> Result<PartDraft, String> {
     serde_json::from_str(INA180).map_err(|e| e.to_string())
 }
 
-/// A datasheet that prints every value of `draft` on the page it names.
-pub(crate) fn sheet_for(draft: &PartDraft) -> Result<Vec<u8>, String> {
+/// A datasheet that prints every value of `draft` on the page it names, using `circuit_json` for circuit lines.
+pub(crate) fn sheet_with(draft: &PartDraft, circuit_json: &str) -> Result<Vec<u8>, String> {
     let mut pages = vec![String::new(); draft.sheet.pages as usize];
     let mut put = |page: Option<u32>, line: String| {
         if let Some(text) = page.and_then(|p| pages.get_mut(p as usize - 1)) {
@@ -89,7 +89,7 @@ pub(crate) fn sheet_for(draft: &PartDraft) -> Result<Vec<u8>, String> {
             put(fact.page, format!("{}: {size}", field.label()));
         }
     }
-    let circuit = circuit_fixture_value(CIRCUIT_REPLY)?;
+    let circuit = circuit_fixture_value(circuit_json)?;
     for row in circuit["parts"].as_array().into_iter().flatten() {
         let page = row["page"].as_u64().and_then(|p| u32::try_from(p).ok());
         put(page, row["quote"].as_str().unwrap_or_default().to_owned());
@@ -113,6 +113,11 @@ pub(crate) fn sheet_for(draft: &PartDraft) -> Result<Vec<u8>, String> {
         }
     }
     Ok(pcbcraft_datasheet::fixtures::text_pages(&pages))
+}
+
+/// A datasheet that prints every value of `draft` on the page it names.
+pub(crate) fn sheet_for(draft: &PartDraft) -> Result<Vec<u8>, String> {
+    sheet_with(draft, CIRCUIT_REPLY)
 }
 
 /// The sample design with the distributor's row on screen.
@@ -245,7 +250,7 @@ fn assert_placed_body_size_mm_matches_datasheet(
 
 #[test]
 fn invalid_circuit_fixture_json_fails_at_parse_with_fixture_name() -> Result<(), String> {
-    let err = circuit_fixture_value("{ not json")
+    let err = sheet_with(&ina180()?, "{ not json")
         .err()
         .ok_or("invalid JSON should fail at parse")?;
     assert!(
@@ -261,7 +266,7 @@ fn invalid_circuit_fixture_json_fails_at_parse_with_fixture_name() -> Result<(),
 
 #[test]
 fn circuit_fixture_without_parts_array_fails_with_fixture_name() -> Result<(), String> {
-    let err = circuit_fixture_value(r#"{"name": "only inputs"}"#)
+    let err = sheet_with(&ina180()?, r#"{"name": "only inputs"}"#)
         .err()
         .ok_or("a fixture with no parts array should fail")?;
     assert!(
