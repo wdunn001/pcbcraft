@@ -246,7 +246,15 @@ fn a_still_pointer_with_a_ghost_asks_for_no_more_repaints_than_without() -> Resu
 #[test]
 fn a_newcomer_sees_scissors_under_the_cutout_pointer() -> Result<(), String> {
     use crate::cutout_edit::CutoutKind;
-    for kind in [CutoutKind::Rectangle, CutoutKind::Circle] {
+    for kind in [
+        CutoutKind::Rectangle,
+        CutoutKind::Circle,
+        CutoutKind::Rounded,
+        CutoutKind::Ellipse,
+        CutoutKind::Ell,
+        CutoutKind::Chamfered,
+        CutoutKind::Polygon,
+    ] {
         let (mut app, ctx) = sample(Tab::Pcb);
         tap_strip(&ctx, &mut app, "button:Cutout")?;
         app.cutout_ui.kind = kind;
