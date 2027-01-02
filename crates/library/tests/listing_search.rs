@@ -248,9 +248,9 @@ fn a_prefix_of_a_maker_name_word_still_gets_maker_rank() {
 #[test]
 fn maker_only_search_ranks_matching_maker_above_non_matches() {
     let mixed = vec![
-        stamp("ZZ-9", ListingSource::Distributor, "Shop", "Other Corp"),
+        stamp("AA-1", ListingSource::Distributor, "Shop", "Other Corp"),
         stamp(
-            "AA-1",
+            "ZZ-9",
             ListingSource::Distributor,
             "Shop",
             "Example Components",
@@ -258,7 +258,7 @@ fn maker_only_search_ranks_matching_maker_above_non_matches() {
     ];
     let hits = merge("Example Components", NOW, mixed);
     assert_eq!(hits.len(), 2);
-    assert_eq!(hits[0].listing.mpn, "AA-1");
+    assert_eq!(hits[0].listing.mpn, "ZZ-9");
     assert_eq!(hits[0].rank, Rank::Maker);
     assert_eq!(hits[1].rank, Rank::Other);
 }
