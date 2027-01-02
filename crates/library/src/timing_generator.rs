@@ -1349,14 +1349,8 @@ mod tests {
     }
 
     #[test]
-    fn hc49_symbol_pins_touch_the_crystal_plates_passes_with_current_symbol() -> Result<(), String>
-    {
-        assert_hc49_pin_stems_touch_plate_graphics(&sample_hc49_crystal_symbol()?)
-    }
-
-    #[test]
     fn hc49_symbol_pins_touch_the_crystal_plates() -> Result<(), String> {
-        hc49_symbol_pins_touch_the_crystal_plates_passes_with_current_symbol()
+        assert_hc49_pin_stems_touch_plate_graphics(&sample_hc49_crystal_symbol()?)
     }
 
     #[test]
