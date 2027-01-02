@@ -10,6 +10,8 @@
 //! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
 use super::support::*;
+use pcbcraft_geom::Point;
+use std::path::Path;
 
 #[test]
 fn a_newcomer_puts_a_pin_on_a_connection_and_takes_it_back_off() -> Result<(), String> {
@@ -1035,8 +1037,73 @@ fn a_newcomer_sets_a_net_public_again_and_it_joins_by_name() -> Result<(), Strin
     Ok(())
 }
 
-#[test]
-fn a_newcomer_opens_an_older_design_and_nothing_changes() -> Result<(), String> {
+type OlderNetCounts = (&'static str, usize, usize);
+
+fn pins_on_net(p: &pcbcraft_doc::Project, name: &str) -> usize {
+    let Some(id) = p.nets.iter().find(|n| n.name == name).map(|n| n.id) else {
+        return 0;
+    };
+    p.components
+        .iter()
+        .flat_map(|c| c.pins.iter())
+        .filter(|pin| pin.net == Some(id))
+        .count()
+}
+
+fn wires_on_net(p: &pcbcraft_doc::Project, name: &str) -> usize {
+    let Some(id) = p.nets.iter().find(|n| n.name == name).map(|n| n.id) else {
+        return 0;
+    };
+    p.wires.iter().filter(|w| w.net == id).count()
+}
+
+fn drawn_wire_joins_two_pins_on_net(
+    p: &pcbcraft_doc::Project,
+    wire: &pcbcraft_doc::DrawnWire,
+    net: pcbcraft_doc::Id,
+    from: (pcbcraft_doc::Id, &str),
+    to: (pcbcraft_doc::Id, &str),
+) -> Result<(), String> {
+    if wire.net != Some(net) {
+        return Err("the drawn wire should stay on the net that joins the two pins".into());
+    }
+    let pin_a = p
+        .component(from.0)
+        .and_then(|c| c.pin_position(from.1))
+        .ok_or_else(|| format!("pin {} should exist on the first component", from.1))?;
+    let pin_b = p
+        .component(to.0)
+        .and_then(|c| c.pin_position(to.1))
+        .ok_or_else(|| format!("pin {} should exist on the second component", to.1))?;
+    let first = wire
+        .points
+        .first()
+        .copied()
+        .ok_or("a drawn wire needs at least one point")?;
+    let last = wire
+        .points
+        .last()
+        .copied()
+        .ok_or("a drawn wire needs at least one point")?;
+    let snap = 0.01;
+    let touches_a = first.distance(pin_a) <= snap || last.distance(pin_a) <= snap;
+    let touches_b = first.distance(pin_b) <= snap || last.distance(pin_b) <= snap;
+    if !(touches_a && touches_b) {
+        return Err("the drawn wire should join the two pins on the net".into());
+    }
+    Ok(())
+}
+
+/// Build the legacy schematic file and record the VCC drawn wire for open-story checks.
+fn older_design_open_fixture() -> Result<
+    (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        pcbcraft_doc::DrawnWire,
+        Vec<OlderNetCounts>,
+    ),
+    String,
+> {
     let mut build_session = pcbcraft_engine::Session::default();
     let add_resistor = |s: &mut pcbcraft_engine::Session,
                         reference: &str,
@@ -1099,32 +1166,55 @@ fn a_newcomer_opens_an_older_design_and_nothing_changes() -> Result<(), String> 
             None,
         )
         .map_err(|e| e.to_string())?;
-    let pins_on = |p: &pcbcraft_doc::Project, name: &str| -> usize {
-        let Some(id) = p.nets.iter().find(|n| n.name == name).map(|n| n.id) else {
-            return 0;
-        };
-        p.components
-            .iter()
-            .flat_map(|c| c.pins.iter())
-            .filter(|pin| pin.net == Some(id))
-            .count()
-    };
-    let wires_on = |p: &pcbcraft_doc::Project, name: &str| -> usize {
-        let Some(id) = p.nets.iter().find(|n| n.name == name).map(|n| n.id) else {
-            return 0;
-        };
-        p.wires.iter().filter(|w| w.net == id).count()
-    };
-    let expected = [
+    let pin_vcc_a = build_session
+        .project
+        .component(r1)
+        .and_then(|c| c.pin_position("1"))
+        .ok_or("R1 pin 1 should exist")?;
+    let pin_vcc_b = build_session
+        .project
+        .component(r2)
+        .and_then(|c| c.pin_position("1"))
+        .ok_or("R2 pin 1 should exist")?;
+    let vcc_points = vec![pin_vcc_a, Point::new(pin_vcc_b.x, pin_vcc_a.y), pin_vcc_b];
+    build_session
+        .execute(
+            "wire.place",
+            json!({
+                "points": vcc_points,
+                "pins": [
+                    {"component": r1, "pin": "1"},
+                    {"component": r2, "pin": "1"},
+                ],
+                "net": vcc
+            }),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    let drawn_vcc = build_session
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.net == Some(vcc))
+        .cloned()
+        .ok_or("the older design fixture should have a drawn wire on VCC")?;
+    drawn_wire_joins_two_pins_on_net(
+        &build_session.project,
+        &drawn_vcc,
+        vcc,
+        (r1, "1"),
+        (r2, "1"),
+    )?;
+    let expected = vec![
         (
             "VCC",
-            pins_on(&build_session.project, "VCC"),
-            wires_on(&build_session.project, "VCC"),
+            pins_on_net(&build_session.project, "VCC"),
+            wires_on_net(&build_session.project, "VCC"),
         ),
         (
             "SIG",
-            pins_on(&build_session.project, "SIG"),
-            wires_on(&build_session.project, "SIG"),
+            pins_on_net(&build_session.project, "SIG"),
+            wires_on_net(&build_session.project, "SIG"),
         ),
     ];
     assert_eq!(expected[0], ("VCC", 2, 1));
@@ -1142,8 +1232,15 @@ fn a_newcomer_opens_an_older_design_and_nothing_changes() -> Result<(), String> 
     let path = dir.path().join("legacy.pcbcraft");
     let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
-    let loaded = pcbcraft_io::load_for_open(&path)?;
+    Ok((dir, path, drawn_vcc, expected))
+}
 
+fn assert_older_design_open_preserves_drawn_wire(
+    path: &Path,
+    expected_drawn: &pcbcraft_doc::DrawnWire,
+    expected: &[OlderNetCounts],
+) -> Result<(), String> {
+    let loaded = pcbcraft_io::load_for_open(path)?;
     let mut session = pcbcraft_engine::Session::default();
     session
         .open_project(loaded)
@@ -1155,15 +1252,107 @@ fn a_newcomer_opens_an_older_design_and_nothing_changes() -> Result<(), String> 
     );
     for (name, pin_count, wire_count) in expected {
         assert_eq!(
-            pins_on(&session.project, name),
-            pin_count,
+            pins_on_net(&session.project, name),
+            *pin_count,
             "pin connections on {name} survive opening an older design"
         );
         assert_eq!(
-            wires_on(&session.project, name),
-            wire_count,
+            wires_on_net(&session.project, name),
+            *wire_count,
             "wire connections on {name} survive opening an older design"
         );
     }
+    let after = session
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == expected_drawn.id)
+        .ok_or_else(|| "the drawn wire on VCC should survive opening an older design".to_owned())?;
+    assert_eq!(
+        after.net, expected_drawn.net,
+        "the opened drawn wire should stay on the same net"
+    );
+    assert_eq!(
+        after.points, expected_drawn.points,
+        "the opened drawn wire should keep every vertex from before open"
+    );
     Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_an_older_design_fixture_has_drawn_wire_on_net() -> Result<(), String> {
+    let (_dir, _path, drawn, _expected) = older_design_open_fixture()?;
+    assert!(
+        !drawn.points.is_empty(),
+        "the fixture drawn wire should have vertices"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_an_older_design_preserves_drawn_wire_after_open() -> Result<(), String> {
+    let (_dir, path, drawn, expected) = older_design_open_fixture()?;
+    assert_older_design_open_preserves_drawn_wire(&path, &drawn, &expected)
+}
+
+#[test]
+fn a_newcomer_opens_an_older_design_rejects_drawn_wire_point_change() -> Result<(), String> {
+    let (dir, path, drawn, expected) = older_design_open_fixture()?;
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    let wires = value
+        .get_mut("drawn_wires")
+        .and_then(|v| v.as_array_mut())
+        .ok_or("fixture should list drawn_wires")?;
+    let wire = wires
+        .iter_mut()
+        .find(|w| w.get("id").and_then(|id| id.as_u64()) == Some(drawn.id))
+        .ok_or("fixture should include the VCC drawn wire")?;
+    if let Some(points) = wire.get_mut("points").and_then(|p| p.as_array_mut()) {
+        let first = points
+            .first_mut()
+            .and_then(|p| p.as_object_mut())
+            .ok_or("fixture drawn wire should list point coordinates")?;
+        let x = first
+            .get("x")
+            .and_then(|v| v.as_f64())
+            .ok_or("fixture drawn wire should store x coordinates")?;
+        first.insert("x".into(), json!(x + 1.0));
+    }
+    let tampered = dir.path().join("tampered.pcbcraft");
+    std::fs::write(
+        &tampered,
+        serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    match assert_older_design_open_preserves_drawn_wire(&tampered, &drawn, &expected) {
+        Ok(()) => Err("opening should fail when a drawn wire point changed in the file".into()),
+        Err(_) => Ok(()),
+    }
+}
+
+#[test]
+fn a_newcomer_opens_an_older_design_rejects_removed_drawn_wire() -> Result<(), String> {
+    let (dir, path, drawn, expected) = older_design_open_fixture()?;
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    value["drawn_wires"] = json!([]);
+    let stripped = dir.path().join("stripped.pcbcraft");
+    std::fs::write(
+        &stripped,
+        serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    match assert_older_design_open_preserves_drawn_wire(&stripped, &drawn, &expected) {
+        Ok(()) => Err("opening should fail when the drawn wire was removed from the file".into()),
+        Err(_) => Ok(()),
+    }
+}
+
+#[test]
+fn a_newcomer_opens_an_older_design_and_nothing_changes() -> Result<(), String> {
+    let (_dir, path, drawn, expected) = older_design_open_fixture()?;
+    assert_older_design_open_preserves_drawn_wire(&path, &drawn, &expected)
 }
