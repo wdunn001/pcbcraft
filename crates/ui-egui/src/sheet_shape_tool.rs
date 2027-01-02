@@ -96,6 +96,10 @@ impl App {
 
     /// Handle a click while the sheet shape tool is armed.
     ///
+    /// On the second click the engine command `graphic.add` runs. A line or
+    /// rectangle sends two points. A circle sends one point and passes the
+    /// radius as `width`.
+    ///
     /// # Rules
     /// - The first click stores the snapped start point.
     /// - The second click places the shape and clears the start.
