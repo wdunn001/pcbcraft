@@ -29,6 +29,15 @@ const FRENCH_FR: &str = include_str!("../strings/fr.txt");
 /// The Japanese catalog, shipped in every build.
 const JAPANESE_JA: &str = include_str!("../strings/ja.txt");
 /// The Brazilian Portuguese catalog, shipped in every build.
+///
+/// # Rules
+/// - Use the loanword `footprint` for PCB footprints, library footprints,
+///   and pads on the board.
+/// - Use `encapsulamento` for the component package, symbol package artwork,
+///   variant package swap, and datasheet package dimensions.
+///
+/// # Dependencies
+/// - crates/text/strings/pt-BR.txt
 const PORTUGUESE_PT_BR: &str = include_str!("../strings/pt-BR.txt");
 #[cfg(feature = "fixture")]
 const FIXTURE_FR: &str = include_str!("../strings/fixture-fr.txt");
@@ -2085,6 +2094,92 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn footprint_vs_encapsulamento_rule_is_documented() -> Result<(), String> {
+        let src = include_str!("lib.rs");
+        let marker = "const PORTUGUESE_PT_BR";
+        let idx = src
+            .find(marker)
+            .ok_or_else(|| "lib.rs should declare PORTUGUESE_PT_BR".to_string())?;
+        let before = src[..idx].trim_end();
+        let mut doc_lines: Vec<&str> = Vec::new();
+        for line in before.lines().rev() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("///") {
+                doc_lines.push(trimmed);
+            } else if trimmed.is_empty() && doc_lines.is_empty() {
+                continue;
+            } else {
+                break;
+            }
+        }
+        doc_lines.reverse();
+        let doc = doc_lines.join("\n");
+        if !doc.contains("Use the loanword `footprint`") {
+            return Err("pt-BR catalog doc should say when to use footprint".into());
+        }
+        if !doc.contains("Use `encapsulamento`") {
+            return Err("pt-BR catalog doc should say when to use encapsulamento".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pt_br_strings_use_footprint_for_footprint_concept() {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        for key in [
+            "board.inspector.footprint_name",
+            "board.inspector.footprint_unassigned",
+        ] {
+            let value = portuguese.get(key);
+            assert!(
+                value.to_lowercase().contains("footprint"),
+                "pt-BR.txt key {key} should name a footprint: {value}"
+            );
+            assert!(
+                !value.to_lowercase().contains("encapsulamento"),
+                "pt-BR.txt key {key} is footprint UI and should not use encapsulamento: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn pt_br_package_strings_still_use_encapsulamento() {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        assert_eq!(
+            portuguese.get("board.inspector.footprint_starter_package"),
+            "Footprint: encapsulamento inicial"
+        );
+        assert_eq!(
+            portuguese.get("props.footprint_starter"),
+            "Encapsulamento inicial"
+        );
+        assert!(
+            portuguese
+                .get("board.layers_tab.package_artwork")
+                .contains("encapsulamento"),
+            "package_artwork should name the symbol package"
+        );
+        assert!(
+            portuguese
+                .get("board.tool_hint.lmb_place_the_symbol_package")
+                .contains("encapsulamento"),
+            "symbol package placement hint should use encapsulamento"
+        );
+        assert!(
+            portuguese
+                .get("docks.builds_tab.swap_package")
+                .contains("encapsulamento"),
+            "build variant package swap should use encapsulamento"
+        );
+        assert!(
+            portuguese
+                .get("library.library_editor.suggested_footprint.tip")
+                .contains("encapsulamento"),
+            "suggested package name tip should use encapsulamento"
+        );
     }
 
     #[test]
