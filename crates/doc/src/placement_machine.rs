@@ -501,11 +501,7 @@ fn nozzle_problems(pp: &PickPlaceSection, plan: &mut PlacementPlan) {
 }
 
 fn assign_feeders(pp: &PickPlaceSection, plan: &mut PlacementPlan) {
-    // A profile that lists no feeder banks says nothing about them, so there is
-    // no shortage to report and no number to check.
-    if pp.feeders.is_empty() {
-        return;
-    }
+    let banks_configured = !pp.feeders.is_empty();
     let in_bank = |n: u32| pp.feeders.iter().any(|b| n >= b.first && n <= b.last);
     let mut used: BTreeSet<u32> = pp.feeder_map.iter().map(|r| r.feeder_no).collect();
     for part in plan.parts.iter().filter(|q| !q.skip) {
@@ -529,6 +525,9 @@ fn assign_feeders(pp: &PickPlaceSection, plan: &mut PlacementPlan) {
             .find(|r| r.footprint == key.1 && (r.comment.is_empty() || r.comment == key.0))
         {
             assigned.insert(key, row.feeder_no);
+            continue;
+        }
+        if !banks_configured {
             continue;
         }
         let name = if is_chip(&key.1) { "tape" } else { "flexible" };
@@ -559,7 +558,7 @@ fn assign_feeders(pp: &PickPlaceSection, plan: &mut PlacementPlan) {
             part.feeder = assigned
                 .get(&(part.comment.clone(), part.package.clone()))
                 .copied();
-        } else if let Some(n) = part.feeder.filter(|n| !in_bank(*n)) {
+        } else if banks_configured && let Some(n) = part.feeder.filter(|n| !in_bank(*n)) {
             bad.push(PlanProblem {
                 code: "placement_feeders",
                 message: format!(
@@ -571,6 +570,9 @@ fn assign_feeders(pp: &PickPlaceSection, plan: &mut PlacementPlan) {
         }
     }
     plan.problems.extend(bad);
+    if !banks_configured {
+        return;
+    }
     for (bank, components) in full {
         let (first, last) = pp
             .feeders
