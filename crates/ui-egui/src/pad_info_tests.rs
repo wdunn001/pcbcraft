@@ -447,12 +447,18 @@ fn drilled_pad_silk_label_fails_when_outside_pad_or_drill_outline() -> Result<()
     let outside_pad = Rect::from_min_max(Pos2::new(31.0, 13.0), Pos2::new(35.0, 17.0));
     let outside_drill = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(13.0, 17.0));
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], &[drill.clone()], "ok").is_ok(),
+        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], std::slice::from_ref(&drill), "ok")
+            .is_ok(),
         "a label inside pad and drill should pass"
     );
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[outside_pad], &[pad], &[drill.clone()], "bad pad")
-            .is_err(),
+        assert_drilled_pad_silk_labels_fit(
+            &[outside_pad],
+            &[pad],
+            std::slice::from_ref(&drill),
+            "bad pad",
+        )
+        .is_err(),
         "a label outside the pad must fail"
     );
     assert!(
@@ -499,7 +505,13 @@ fn round_drill_label_corners_use_circle_or_outline_with_stated_tolerance() -> Re
     };
     let inside = Rect::from_center_size(Pos2::new(50.0, 50.0), egui::Vec2::splat(20.0));
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], &[drill.clone()], "inside").is_ok(),
+        assert_drilled_pad_silk_labels_fit(
+            &[inside],
+            &[pad],
+            std::slice::from_ref(&drill),
+            "inside",
+        )
+        .is_ok(),
         "corners on the circle still pass within {LABEL_DRILL_TOLERANCE_PX} px"
     );
     let on_edge = Rect::from_min_max(Pos2::new(68.0, 48.0), Pos2::new(71.0, 52.0));
@@ -534,20 +546,26 @@ fn label_corner_inside_bbox_but_outside_round_drill_beyond_tolerance_fails() -> 
 fn non_round_drill_label_corners_use_real_outline() -> Result<(), String> {
     let pad = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
     let slot = DrillHit::Outline(vec![
-        Pos2::new(40.0, 45.0),
-        Pos2::new(60.0, 45.0),
-        Pos2::new(60.0, 55.0),
-        Pos2::new(40.0, 55.0),
+        Pos2::new(40.0, 49.0),
+        Pos2::new(60.0, 49.0),
+        Pos2::new(60.0, 51.0),
+        Pos2::new(40.0, 51.0),
     ]);
-    let inside = Rect::from_center_size(Pos2::new(50.0, 50.0), egui::Vec2::new(8.0, 4.0));
-    let in_bbox_only = Rect::from_min_max(Pos2::new(38.0, 43.0), Pos2::new(42.0, 47.0));
+    let inside = Rect::from_center_size(Pos2::new(50.0, 50.0), egui::Vec2::new(10.0, 1.0));
+    let straddles = Rect::from_min_max(Pos2::new(45.0, 47.0), Pos2::new(55.0, 49.0));
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], &[slot.clone()], "inside").is_ok(),
+        assert_drilled_pad_silk_labels_fit(
+            &[inside],
+            &[pad],
+            std::slice::from_ref(&slot),
+            "inside",
+        )
+        .is_ok(),
         "a label inside the slot outline passes"
     );
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[in_bbox_only], &[pad], &[slot], "corner").is_err(),
-        "a corner inside the bounding box but outside the slot must fail"
+        assert_drilled_pad_silk_labels_fit(&[straddles], &[pad], &[slot], "corner").is_err(),
+        "a label that crosses the slot edge must fail"
     );
     Ok(())
 }
