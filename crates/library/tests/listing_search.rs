@@ -265,14 +265,19 @@ fn maker_only_search_ranks_matching_maker_above_non_matches() {
 
 #[test]
 fn exact_part_number_still_ranks_first_when_maker_also_matches() {
+    // Both makers match the query; only the LM358 row also has an exact MPN.
+    // This fails if `rank_of` checks maker before exact part number.
+    let maker = "LM358 Labs";
     let mixed = vec![
-        stamp("LM358", ListingSource::Distributor, "Shop", "TI"),
-        stamp("NE555", ListingSource::Distributor, "Shop", "TI"),
+        stamp("LM358", ListingSource::Distributor, "Shop", maker),
+        stamp("NE555", ListingSource::Distributor, "Shop", maker),
     ];
     let hits = merge("LM358", NOW, mixed);
+    assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].listing.mpn, "LM358");
     assert_eq!(hits[0].rank, Rank::ExactMpn);
-    assert_eq!(hits[1].rank, Rank::Other);
+    assert_eq!(hits[1].listing.mpn, "NE555");
+    assert_eq!(hits[1].rank, Rank::Maker);
 }
 
 #[test]
