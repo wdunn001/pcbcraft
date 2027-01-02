@@ -476,10 +476,10 @@ mod cancel_tests {
         ),
         String,
     > {
+        use rustls::pki_types::pem::PemObject;
         use rustls::pki_types::{CertificateDer, PrivateKeyDer};
         use rustls::server::ServerConnection;
         use std::sync::Once;
-        use ureq::tls::{Certificate, KeyKind, PrivateKey};
 
         static CRYPTO: Once = Once::new();
         CRYPTO.call_once(|| {
@@ -487,15 +487,12 @@ mod cancel_tests {
         });
 
         let (cert_pem, key_pem) = localhost_tls_pem()?;
-        let cert = Certificate::from_pem(&cert_pem).map_err(|e| e.to_string())?;
-        let key = PrivateKey::from_pem(&key_pem).map_err(|e| e.to_string())?;
-        let chain = vec![CertificateDer::from(cert.der().to_vec())];
-        let key_der = match key.kind() {
-            KeyKind::Pkcs8 => PrivateKeyDer::Pkcs8(key.der().to_vec().into()),
-            KeyKind::Sec1 => PrivateKeyDer::Sec1(key.der().to_vec().into()),
-            KeyKind::Pkcs1 => PrivateKeyDer::Pkcs1(key.der().to_vec().into()),
-        };
-        let config = rustls::ServerConfig::builder()
+        let chain = vec![CertificateDer::from_pem_slice(&cert_pem).map_err(|e| e.to_string())?];
+        let key_der = PrivateKeyDer::from_pem_slice(&key_pem).map_err(|e| e.to_string())?;
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
             .with_no_client_auth()
             .with_single_cert(chain, key_der)
             .map_err(|e| e.to_string())?;
