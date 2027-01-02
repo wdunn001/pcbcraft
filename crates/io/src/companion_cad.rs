@@ -2450,6 +2450,36 @@ mod tests {
     }
 
     #[test]
+    fn working_directory_is_restored_when_a_companion_cad_test_body_panics_after_chdir() -> Check {
+        let _cwd_guard = WORKING_DIRECTORY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let saved = std::env::current_dir().map_err(|e| e.to_string())?;
+        let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = with_working_directory(temp.path(), || {
+                let here = std::env::current_dir().map_err(|e| e.to_string())?;
+                if here == saved {
+                    return Err(
+                        "working directory should differ inside with_working_directory".into(),
+                    );
+                }
+                panic!("simulated panic after chdir");
+            });
+        }));
+        assert!(
+            caught.is_err(),
+            "the panic inside with_working_directory must be observed"
+        );
+        let after = std::env::current_dir().map_err(|e| e.to_string())?;
+        assert_eq!(
+            after, saved,
+            "working directory must be restored when the test body panics"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn relocated_save_copies_referenced_sidecars_when_previous_path_is_a_bare_filename() -> Check {
         let _cwd_guard = WORKING_DIRECTORY_TEST_LOCK
             .lock()
