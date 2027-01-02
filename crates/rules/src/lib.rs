@@ -1131,29 +1131,32 @@ pub(crate) fn point_to_copper(item: &Copper, point: Point) -> f64 {
 ///
 /// # Rules
 /// - Zero when copper lies in the opening or the two edges meet.
-/// - Solid fills sample the opening ring; pours with knock-outs measure edge gaps only.
+/// - Solid fills take the minimum of edge gaps and opening-ring samples; pours with knock-outs use edge gaps only.
 fn region_opening_distance(outline: &[Point], holes: &[Vec<Point>], cut: &Cutout) -> f64 {
+    let edge_min = region_edges(outline, holes)
+        .map(|(a, b)| cut.segment_gap(a, b))
+        .fold(f64::INFINITY, f64::min);
+    // Pours with knock-outs measure edge gaps only. Solid fills also sample the opening
+    // ring when copper spans the void, and take the tighter of the two paths.
+    if !holes.is_empty() {
+        return edge_min;
+    }
     let ring = cut.ring(CUTOUT_CHORD_ERROR);
     let on_copper = |p: Point| inside(p, outline) && !holes.iter().any(|hole| inside(p, hole));
-    // With pour knock-outs, clearance is measured from copper edges to the opening.
-    // Sampling ring vertices only works for solid fills where the zone still spans the void.
-    if holes.is_empty() {
-        if ring.iter().any(|p| on_copper(*p)) {
-            return 0.0;
-        }
-        let n = ring.len();
-        for i in 0..n {
-            let a = ring[i];
-            let b = ring[(i + 1) % n];
-            let mid = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
-            if on_copper(mid) {
-                return 0.0;
-            }
+    let mut sample = edge_min;
+    if ring.iter().any(|p| on_copper(*p)) {
+        sample = sample.min(0.0);
+    }
+    let n = ring.len();
+    for i in 0..n {
+        let a = ring[i];
+        let b = ring[(i + 1) % n];
+        let mid = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        if on_copper(mid) {
+            sample = sample.min(0.0);
         }
     }
-    region_edges(outline, holes)
-        .map(|(a, b)| cut.segment_gap(a, b))
-        .fold(f64::INFINITY, f64::min)
+    sample
 }
 fn root(parent: &[usize], mut node: usize) -> usize {
     for _ in 0..parent.len() {
