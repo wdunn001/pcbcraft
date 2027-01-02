@@ -334,7 +334,12 @@ fn a_newcomer_gets_the_clean_up_actions_once_a_net_is_picked() -> Result<(), Str
         .map(|n| n.id)
         .ok_or("the practice board has a net")?;
     app.select_subject(crate::selection::Selection::Net(net));
-    row_is(&ctx, &mut app, &COPPER)?;
+    let copper_with_net_actions: Vec<&str> = COPPER
+        .iter()
+        .copied()
+        .filter(|tool| *tool != "tool-probe")
+        .collect();
+    row_is(&ctx, &mut app, &copper_with_net_actions)?;
     assert!(
         on_row(&ctx, &mut app, "tool-cleanup"),
         "a picked net brings the clean-up action to the row"
