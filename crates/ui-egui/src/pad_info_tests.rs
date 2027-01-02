@@ -182,7 +182,7 @@ fn words(list: &[&str]) -> Vec<String> {
 #[test]
 fn a_long_pad_is_read_along_its_long_side_at_any_turn() -> Result<(), String> {
     for degrees in [0.0, 30.0, 90.0, 180.0, 270.0] {
-        let room = PadBox::of(&bar(40.0, 10.0, degrees)).ok_or("no box")?;
+        let room = PadBox::of(&bar(40.0, 10.0, degrees), false).ok_or("no box")?;
         assert!(
             (room.long - 40.0).abs() < 0.1,
             "long side at {degrees}: {room:?}"
@@ -202,8 +202,9 @@ fn a_long_pad_is_read_along_its_long_side_at_any_turn() -> Result<(), String> {
 #[test]
 fn a_pad_shows_as_much_as_fits_and_nothing_when_too_small() -> Result<(), String> {
     let parts = words(&["12", "UART_TX", "3V3"]);
-    let fit =
-        |w: f32, h: f32| PadBox::of(&bar(w, h, 0.0)).and_then(|r| Fit::choose(&parts, r, 48.0));
+    let fit = |w: f32, h: f32| {
+        PadBox::of(&bar(w, h, 0.0), false).and_then(|r| Fit::choose(&parts, r, 48.0))
+    };
     assert_eq!(
         fit(120.0, 90.0).ok_or("big")?.lines,
         parts,
@@ -227,7 +228,7 @@ fn a_pad_shows_as_much_as_fits_and_nothing_when_too_small() -> Result<(), String
 #[test]
 fn stacked_lines_read_number_first_on_level_and_upright_pads() -> Result<(), String> {
     for degrees in [0.0, 90.0] {
-        let room = PadBox::of(&bar(120.0, 90.0, degrees)).ok_or("no box")?;
+        let room = PadBox::of(&bar(120.0, 90.0, degrees), false).ok_or("no box")?;
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |root| {
             egui::CentralPanel::default().show(root, |ui| {
@@ -529,7 +530,7 @@ fn label_corner_inside_bbox_but_outside_round_drill_beyond_tolerance_fails() -> 
         center: Pos2::new(50.0, 50.0),
         radius_px: 10.0,
     };
-    let bbox_corner = Rect::from_min_max(Pos2::new(59.0, 48.0), Pos2::new(63.0, 52.0));
+    let bbox_corner = Rect::from_min_max(Pos2::new(55.5, 55.5), Pos2::new(59.5, 59.5));
     assert!(
         Rect::from_center_size(Pos2::new(50.0, 50.0), egui::Vec2::splat(20.0))
             .contains_rect(bbox_corner),
@@ -552,7 +553,7 @@ fn non_round_drill_label_corners_use_real_outline() -> Result<(), String> {
         Pos2::new(40.0, 51.0),
     ]);
     let inside = Rect::from_center_size(Pos2::new(50.0, 50.0), egui::Vec2::new(10.0, 1.0));
-    let straddles = Rect::from_min_max(Pos2::new(45.0, 47.0), Pos2::new(55.0, 49.0));
+    let straddles = Rect::from_min_max(Pos2::new(45.0, 45.0), Pos2::new(55.0, 47.0));
     assert!(
         assert_drilled_pad_silk_labels_fit(
             &[inside],

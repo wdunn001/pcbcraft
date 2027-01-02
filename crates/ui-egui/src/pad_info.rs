@@ -123,7 +123,10 @@ pub(crate) struct PadBox {
 impl PadBox {
     /// The smallest rectangle round a screen outline, with its long side as the
     /// reading direction. Text reads left to right, or bottom to top.
-    pub(crate) fn of(outline: &[Pos2]) -> Option<Self> {
+    ///
+    /// When `circular` is true and the outline is nearly square, the usable size
+    /// is the inscribed square of the circle, not its bounding box.
+    pub(crate) fn of(outline: &[Pos2], circular: bool) -> Option<Self> {
         let first = *outline.first()?;
         let span = |axis: Vec2| {
             outline.iter().fold((f32::MAX, f32::MIN), |(low, high), p| {
@@ -171,10 +174,10 @@ impl PadBox {
         if best.along.x < -0.01 || (best.along.x < 0.01 && best.along.y > 0.0) {
             best.along = -best.along;
         }
-        // Rounded ends and corners take room that text cannot use. A circle
-        // only fits an inscribed square, so do not use its bounding box side.
+        // Rounded ends and corners take room that text cannot use. A round
+        // outline only fits an inscribed square; other shapes keep main sizing.
         if outline.len() > 6 {
-            if best.long < best.short * 1.15 {
+            if circular && best.long < best.short * 1.15 {
                 let d = best.long.min(best.short);
                 let inscribe = std::f32::consts::FRAC_1_SQRT_2;
                 best.long = d * inscribe;
