@@ -818,6 +818,15 @@ mod tests {
             }
             for params in &kinds {
                 let through = json!({"command": name, "params": params});
+                if !is_file_tool(name) {
+                    let direct_edit = edits_design(name, params);
+                    let via_edit = edits_design("execute", &through);
+                    if direct_edit != via_edit {
+                        return Err(format!(
+                            "{name} {params}: edits_design direct {direct_edit}, execute {via_edit}"
+                        ));
+                    }
+                }
                 for mode in Mode::ALL {
                     let direct = request(name, params, mode, 0, &[]);
                     let via_execute = request("execute", &through, mode, 0, &[]);
