@@ -187,11 +187,6 @@ fn at_view_center(app: &App) -> Point {
     canvas::snap(app.schematic.center)
 }
 
-#[test]
-fn the_distinctive_view_center_is_not_the_default_placement_point() {
-    assert_ne!(distinctive_view_center(), Point::default());
-}
-
 fn placed_at(app: &App, at: Point) -> Result<(), String> {
     let part = app.project.components.last().ok_or("nothing was placed")?;
     assert!(
@@ -277,6 +272,11 @@ fn a_newcomer_places_a_distributor_part_from_its_menu_at_the_view_center() -> Re
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
     let before = app.project.components.len();
+    assert_ne!(
+        canvas::snap(distinctive_view_center()),
+        at_view_center(&app),
+        "the distinctive center must differ from the schematic view before the story moves it"
+    );
     app.schematic.center = distinctive_view_center();
     let expected = at_view_center(&app);
     place_from_card_menu(&ctx, &mut app, "SAMPLE-R10K")?;
@@ -316,6 +316,11 @@ fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
     let before = app.project.components.len();
+    assert_ne!(
+        canvas::snap(distinctive_view_center()),
+        at_view_center(&app),
+        "the distinctive center must differ from the schematic view before the story moves it"
+    );
     app.schematic.center = distinctive_view_center();
     let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
     let expected = at_view_center(&app);
