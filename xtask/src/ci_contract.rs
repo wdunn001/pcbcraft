@@ -232,7 +232,8 @@ fn guide_manifest_image_sizes(root: &Path) -> Result<(), String> {
         let expected = format!("{width} x {height}");
         if size != expected {
             return Err(format!(
-                "{GUIDE_MANIFEST}: {id} lists {size}, {path.display()} is {expected}"
+                "{GUIDE_MANIFEST}: {id} lists {size}, {} is {expected}",
+                path.display()
             ));
         }
     }
