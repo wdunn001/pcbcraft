@@ -9,27 +9,82 @@ fn pad_number_in_silk_text(text: &str, pad_numbers: &[String]) -> Option<String>
         .cloned()
 }
 
+/// How far a stacked name or net line may sit from its pad number line on screen.
+const SILK_STACK_PAIR_PX: f32 = 48.0;
+
+fn pin_for_silk_detail_line(
+    text: &str,
+    center: Pos2,
+    pins: &[PinInfo],
+    number_anchors: &[(Pos2, String)],
+) -> Result<String, String> {
+    let by_name: Vec<_> = pins
+        .iter()
+        .filter(|p| !p.name.is_empty() && p.name == text)
+        .collect();
+    if by_name.len() == 1 {
+        return Ok(by_name[0].number.clone());
+    }
+    let by_net: Vec<_> = pins
+        .iter()
+        .filter(|p| p.net.as_deref() == Some(text) && !text.is_empty())
+        .collect();
+    if by_net.len() == 1 {
+        return Ok(by_net[0].number.clone());
+    }
+    let mut best: Option<(f32, String)> = None;
+    for (anchor, pin) in number_anchors {
+        let dist = center.distance(*anchor);
+        if dist <= SILK_STACK_PAIR_PX
+            && best.as_ref().is_none_or(|(best_dist, _)| dist < *best_dist)
+        {
+            best = Some((dist, pin.clone()));
+        }
+    }
+    best.map(|(_, pin)| pin)
+        .ok_or_else(|| format!("silk line {text:?} is not tied to a pin (at {center:?})"))
+}
+
 fn silk_labeled_rects(
     shapes: &[egui::epaint::ClippedShape],
     silk: Color32,
     pad_numbers: &[String],
     words: &[String],
-) -> Vec<(Rect, String)> {
-    shapes
+    pins: &[PinInfo],
+) -> Result<Vec<(Rect, String)>, String> {
+    let silk_matches_word = |text: &str| {
+        words
+            .iter()
+            .any(|w| text.split_whitespace().any(|part| part == w))
+    };
+    let mut candidates: Vec<(Rect, String, Pos2)> = shapes
         .iter()
         .filter_map(|s| match &s.shape {
             egui::Shape::Text(t)
-                if t.fallback_color == silk
-                    && words
-                        .iter()
-                        .any(|w| t.galley.text().split_whitespace().any(|part| part == w)) =>
+                if t.fallback_color == silk && silk_matches_word(t.galley.text()) =>
             {
-                let pin = pad_number_in_silk_text(t.galley.text(), pad_numbers)?;
-                Some((s.shape.visual_bounding_rect(), pin))
+                let rect = s.shape.visual_bounding_rect();
+                Some((rect, t.galley.text().to_owned(), rect.center()))
             }
             _ => None,
         })
-        .collect()
+        .collect();
+    let mut labels = Vec::with_capacity(candidates.len());
+    let mut number_anchors: Vec<(Pos2, String)> = Vec::new();
+    candidates.retain(|(rect, text, center)| {
+        if let Some(pin) = pad_number_in_silk_text(text, pad_numbers) {
+            number_anchors.push((*center, pin.clone()));
+            labels.push((*rect, pin));
+            false
+        } else {
+            true
+        }
+    });
+    for (rect, text, center) in candidates {
+        let pin = pin_for_silk_detail_line(&text, center, pins, &number_anchors)?;
+        labels.push((rect, pin));
+    }
+    Ok(labels)
 }
 
 fn assert_drilled_pad_silk_labels_fit(
@@ -339,6 +394,13 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
         .map(|p| p.number.clone())
         .filter(|n| !n.is_empty())
         .collect();
+    let header_component = project
+        .components
+        .iter()
+        .find(|c| c.id == header)
+        .ok_or("no header component")?;
+    let pins = pin_rows(&project, header_component);
+    let pin_count = pins.len();
     let silk = app.art().silk;
     let screen = Rect::from_min_max(Pos2::ZERO, Pos2::new(900.0, 900.0));
     let mut most = 0;
@@ -360,7 +422,8 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
                 });
                 output.textures_delta.clear();
                 let geoms = footprint_pad_screen_geoms(&footprint, camera, screen);
-                let labels = silk_labeled_rects(&output.shapes, silk, &pad_numbers, &strings);
+                let labels =
+                    silk_labeled_rects(&output.shapes, silk, &pad_numbers, &strings, &pins)?;
                 let at = format!("zoom {zoom}, {turns} turns, mirrored {mirror}");
                 assert_drilled_pad_silk_labels_fit(&labels, &geoms, &at)?;
                 most = most.max(labels.len());
@@ -368,8 +431,8 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
         }
     }
     assert!(
-        most >= 7,
-        "zoomed in, every header pin carries a silk label: {most}"
+        most >= pin_count * 2,
+        "zoomed in, header pins carry number, name and net lines: {most}"
     );
     Ok(())
 }
@@ -408,6 +471,71 @@ fn label_must_fit_named_pad_and_its_drill() -> Result<(), String> {
         assert_drilled_pad_silk_labels_fit(&[(outside_drill, "1".to_owned())], &geoms, "bad drill")
             .is_err(),
         "a label outside the named pad drill must fail"
+    );
+    Ok(())
+}
+
+#[test]
+fn silk_name_line_collected_on_wrong_pad_fails_fit() -> Result<(), String> {
+    let silk = Color32::from_gray(200);
+    let pad_numbers = words(&["1", "2"]);
+    let pins = vec![
+        PinInfo {
+            number: "1".to_owned(),
+            name: "SCL".to_owned(),
+            net: Some("+3V3".to_owned()),
+            electrical_type: String::new(),
+        },
+        PinInfo {
+            number: "2".to_owned(),
+            name: "SDA".to_owned(),
+            net: Some("+3V3".to_owned()),
+            electrical_type: String::new(),
+        },
+    ];
+    let pad1 = PadBox::of(&bar(40.0, 40.0, 0.0)).ok_or("pad1")?;
+    let pad2 = PadBox::of(&bar(40.0, 40.0, 0.0)).ok_or("pad2")?;
+    let pad2 = PadBox {
+        center: pad2.center + vec2(120.0, 0.0),
+        ..pad2
+    };
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |root| {
+        egui::CentralPanel::default().show(root, |ui| {
+            paint_pad_labels(
+                ui.painter(),
+                vec![
+                    PadLabel {
+                        room: pad1,
+                        parts: words(&["1"]),
+                        color: silk,
+                        near: true,
+                    },
+                    PadLabel {
+                        room: pad2,
+                        parts: words(&["SCL"]),
+                        color: silk,
+                        near: true,
+                    },
+                ],
+                40.0,
+            );
+        });
+    });
+    output.textures_delta.clear();
+    let words_all = words(&["1", "SCL", "SDA", "+3V3"]);
+    let labels = silk_labeled_rects(&output.shapes, silk, &pad_numbers, &words_all, &pins)?;
+    let pad1_rect = Rect::from_center_size(pad1.center, vec2(40.0, 40.0));
+    let pad2_rect = Rect::from_center_size(pad2.center, vec2(40.0, 40.0));
+    let drill1 = pad1_rect.shrink(8.0);
+    let drill2 = pad2_rect.shrink(8.0);
+    let geoms = vec![
+        ("1".to_owned(), pad1_rect, drill1),
+        ("2".to_owned(), pad2_rect, drill2),
+    ];
+    assert!(
+        assert_drilled_pad_silk_labels_fit(&labels, &geoms, "wrong pad").is_err(),
+        "a name line painted on pad 2 but tied to pin 1 must fail the fit check"
     );
     Ok(())
 }
