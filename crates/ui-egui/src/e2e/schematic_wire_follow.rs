@@ -863,9 +863,13 @@ fn a_newcomer_group_move_with_a_loose_wire_and_an_attached_wire_selected_togethe
     let after_b = app.project.component(b).ok_or("part b")?.position;
     assert!(
         (after_a.x - pos_a.x - dx).abs() < 1e-9 && (after_b.x - pos_b.x - dx).abs() < 1e-9,
-        "both wired parts should move: {:?} {:?}",
-        after_a,
-        after_b
+        "both wired parts should move by {dx} in x: part a {pos_a:?} -> {after_a:?}, part b \
+         {pos_b:?} -> {after_b:?}"
+    );
+    assert!(
+        (after_a.y - pos_a.y).abs() < 1e-9 && (after_b.y - pos_b.y).abs() < 1e-9,
+        "both wired parts should keep y after a horizontal move: part a {pos_a:?} -> \
+         {after_a:?}, part b {pos_b:?} -> {after_b:?}"
     );
     let attached_after = app
         .project
