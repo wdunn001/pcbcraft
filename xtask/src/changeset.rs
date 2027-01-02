@@ -1101,8 +1101,47 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    fn package_gerber_date_summary_clause_segments(summary: &str) -> (Option<&str>, Option<&str>) {
+        let mut package_clause: Option<&str> = None;
+        let mut paste_clause: Option<&str> = None;
+        for segment in summary.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let lower = segment.to_ascii_lowercase();
+            if lower.contains("paste") || lower.contains("stencil") {
+                paste_clause = Some(segment);
+            } else if lower.contains("gerber") {
+                package_clause = Some(segment);
+            }
+        }
+        (package_clause, paste_clause)
+    }
+
+    fn package_gerber_date_summary_clause_negates_fixed_creation(lower: &str) -> bool {
+        if lower.contains("no longer") {
+            return true;
+        }
+        if lower.contains("not use") && lower.contains("fixed") {
+            return true;
+        }
+        if lower.contains("do not") && (lower.contains("fixed") || lower.contains("pinned")) {
+            return true;
+        }
+        lower.contains("without")
+            && (lower.contains("fixed") || lower.contains("pinned") || lower.contains("creation"))
+    }
+
     fn package_gerber_date_summary_states_fixed_creation_date(summary: &str) -> Result<(), String> {
-        let lower = summary.to_ascii_lowercase();
+        let (package_clause, _) = package_gerber_date_summary_clause_segments(summary);
+        let Some(clause) = package_clause else {
+            return Err(
+                "package Gerber date summary must state fabrication package Gerbers use a fixed date (issue #1968)".into(),
+            );
+        };
+        let lower = clause.to_ascii_lowercase();
+        if package_gerber_date_summary_clause_negates_fixed_creation(&lower) {
+            return Err(
+                "package Gerber date summary must state fabrication package Gerbers use a fixed date (issue #1968)".into(),
+            );
+        }
         let pinned_or_fixed = lower.contains("fixed") || lower.contains("pinned");
         let states_date = lower.contains("date") || lower.contains("creation");
         if !pinned_or_fixed || !states_date {
@@ -1114,7 +1153,13 @@ summary: The library layout change file now ends with a newline.
     }
 
     fn package_gerber_date_summary_states_paste_export_time(summary: &str) -> Result<(), String> {
-        let lower = summary.to_ascii_lowercase();
+        let (_, paste_clause) = package_gerber_date_summary_clause_segments(summary);
+        let Some(clause) = paste_clause else {
+            return Err(
+                "package Gerber date summary must note stencil paste Gerbers keep the export time (issue #1968)".into(),
+            );
+        };
+        let lower = clause.to_ascii_lowercase();
         let paste = lower.contains("paste") || lower.contains("stencil");
         let export = lower.contains("export") || lower.contains("time");
         if !paste || !export {
@@ -1187,6 +1232,36 @@ summary: The library layout change file now ends with a newline.
             return Err("summary without paste export time should fail the paste check".into());
         }
         Ok(())
+    }
+
+    #[test]
+    fn negated_fixed_creation_date_summary_fails_combined_check() -> Result<(), String> {
+        let bad = "Fabrication package Gerber files no longer use a fixed creation date; stencil paste Gerbers still carry the export time.";
+        if package_gerber_date_changeset_summary_ok(bad).is_ok() {
+            return Err(
+                "negated fixed creation date summary should fail the combined meaning check".into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn swapped_package_and_stencil_paste_summary_fails_combined_check() -> Result<(), String> {
+        let bad = "Fabrication package Gerber files still carry the export time; stencil paste Gerbers use a fixed creation date.";
+        if package_gerber_date_changeset_summary_ok(bad).is_ok() {
+            return Err(
+                "swapped package and stencil paste summary should fail the combined meaning check"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn current_package_gerber_date_change_note_still_passes_combined_check() -> Result<(), String> {
+        package_gerber_date_changeset_summary_ok(
+            "Fabrication package Gerber files use a fixed creation date; stencil paste Gerbers still carry the export time.",
+        )
     }
 
     #[test]
