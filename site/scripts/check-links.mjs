@@ -708,6 +708,54 @@ test('encoded_root_absolute_link_to_existing_file_passes', () => {
   );
 });
 
+test('non_root_base_passes_encoded_relative_link_to_existing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'foo.html'), '<a href="has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'has space.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('non_root_base_passes_encoded_root_absolute_link_to_existing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'assets'), { recursive: true });
+      writeFileSync(join(distDir, 'assets', 'index.html'), '<a href="/pcbcraft/assets/has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'assets', 'has space.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('non_root_base_reports_encoded_link_to_missing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'foo.html'), '<a href="missing%20page.html">bad</a>');
+    },
+    (distDir) => {
+      const fooHtml = join(distDir, 'foo.html');
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(fooHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /missing%20page\.html/);
+      assert.match(problems[0], /not found in dist/);
+    },
+  );
+});
+
 test('malformed_percent_sequence_reports_problem_without_crashing', () => {
   withLinkFixture(
     (distDir) => {
