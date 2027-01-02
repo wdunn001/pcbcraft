@@ -62,6 +62,8 @@ pub(crate) struct EyeState {
     loaded_channel: Option<EyeChannelSync>,
     /// Stored bit rate last copied into `bit_rate_mbps`.
     applied_stored_bit_rate_hz: Option<Option<f64>>,
+    /// Project path when `loaded_channel` last matched the open design.
+    synced_design_path: Option<String>,
 }
 
 /// Routed pair geometry the eye page last pulled from the open design.
@@ -102,6 +104,7 @@ impl Default for EyeState {
             source_pair_name: None,
             loaded_channel: None,
             applied_stored_bit_rate_hz: None,
+            synced_design_path: None,
         }
     }
 }
@@ -154,6 +157,10 @@ impl App {
 
     /// Copy stored bit rate and routed pair dimensions from the open project into the page.
     pub(super) fn ensure_eye_synced(&mut self) {
+        if self.analyze.eye.synced_design_path.as_deref() != Some(self.path.as_str()) {
+            self.analyze.eye.loaded_channel = None;
+            self.analyze.eye.synced_design_path = Some(self.path.clone());
+        }
         let stored = &self.project.eye_diagram;
         if self.analyze.eye.applied_stored_bit_rate_hz != Some(stored.bit_rate_hz) {
             let bit_rate_hz = stored.bit_rate_hz.unwrap_or(EYE_PANEL_DEFAULT_BIT_RATE_HZ);
@@ -193,6 +200,9 @@ impl App {
                 self.analyze.eye.dielectric_mm = channel.dielectric_mm;
                 self.analyze.eye.source_pair_name = Some(channel.pair_name);
             } else {
+                self.analyze.eye.channel_length_mm = EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM;
+                self.analyze.eye.trace_width_mm = EYE_PANEL_DEFAULT_TRACE_WIDTH_MM;
+                self.analyze.eye.dielectric_mm = EYE_PANEL_DEFAULT_DIELECTRIC_MM;
                 self.analyze.eye.source_pair_name = None;
             }
             self.analyze.eye.loaded_channel = Some(sync_now);
