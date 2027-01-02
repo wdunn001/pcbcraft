@@ -340,8 +340,57 @@ fn a_newcomer_types_an_inductor_rating_picks_package_and_decade_places_on_the_bo
         .find(|f| f.key == "Current rating")
         .ok_or("current rating field was stored")?;
     assert_eq!(field.value, "2 A");
+    let linked = placed
+        .library_footprint
+        .as_ref()
+        .ok_or("the placed part keeps its library footprint")?;
+    assert_eq!(
+        linked.definition.name, made.footprint.name,
+        "the board placement uses the generated 0805 footprint from the form"
+    );
+    assert!(
+        app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == made.footprint.name),
+        "the generated footprint joined the project library"
+    );
+    assert!(
+        app.project
+            .board
+            .footprints
+            .iter()
+            .any(|f| f.component == placed.id),
+        "the placed part has a footprint instance on the board"
+    );
     undo(&mut app)?;
     assert_eq!(app.project.components.len(), parts);
     assert_eq!(app.project.board.footprints.len(), feet);
+    Ok(())
+}
+
+#[test]
+fn inductor_board_story_rejects_a_footprint_name_from_another_package_size() -> Result<(), String> {
+    let made_0805 = generate_inductor(
+        ESeries::E24,
+        2.2e-6,
+        "0805",
+        5,
+        "2 A",
+        InductorPinout::Pin1AtPad1,
+    )?;
+    let made_0603 = generate_inductor(
+        ESeries::E24,
+        2.2e-6,
+        "0603",
+        5,
+        "2 A",
+        InductorPinout::Pin1AtPad1,
+    )?;
+    assert_ne!(
+        made_0805.footprint.name, made_0603.footprint.name,
+        "the board story name check would fail if another package size were placed"
+    );
     Ok(())
 }

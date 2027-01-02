@@ -1218,12 +1218,13 @@ mod tests {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let path = dir.path().to_string_lossy().into_owned();
         let start = pcbcraft_clock::instant_now();
-        let _rx = start_open_folder_in_file_manager(&path)?;
+        let rx = start_open_folder_in_file_manager(&path)?;
         let elapsed = start.elapsed();
         assert!(
-            elapsed < Duration::from_secs(2),
-            "start_open_folder_in_file_manager took {elapsed:?}; it must not wait on the file manager"
+            matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
+            "start_open_folder_in_file_manager must not wait on the file manager"
         );
+        pcbcraft_clock::time_limit("starting the file manager", elapsed, Duration::from_secs(2));
         SLOW_FILE_MANAGER.store(false, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }

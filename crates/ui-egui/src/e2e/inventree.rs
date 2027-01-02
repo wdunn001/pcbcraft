@@ -197,6 +197,18 @@ fn story_assertion_messages_match_what_they_check() -> Result<(), String> {
             "the InvenTree place dialog story must not claim file import depends on server drawing state in an assertion message".into(),
         );
     }
+    if !story.contains("draft.part.description, PART_DESCRIPTION") {
+        return Err(
+            "the InvenTree place dialog story must keep the draft description check".into(),
+        );
+    }
+    const PAINT_DESCRIPTION: &str =
+        "paints_text_in_dialog(&ctx, &mut app, PART_DESCRIPTION, PLACE_DIALOG)";
+    if !story.contains(PAINT_DESCRIPTION) {
+        return Err(
+            "the InvenTree place dialog story must paint-check PART_DESCRIPTION in the place dialog".into(),
+        );
+    }
     Ok(())
 }
 
