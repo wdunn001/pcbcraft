@@ -1,4 +1,7 @@
 //! Pin and pad checks for built-in USB connectors and serial bridge parts.
+
+const SELF_SRC: &str = include_str!("builtin_part_usb.rs");
+
 use pcbcraft_geom::Point;
 use pcbcraft_library::{
     FindingSeverity, FootprintPad, GeneratedBuiltinPart, auto_fill, builtin_ids, catalog_listings,
@@ -275,6 +278,70 @@ fn slot(i: usize, n: usize, pitch: f64) -> f64 {
     (i as f64 - (n as f64 - 1.0) / 2.0) * pitch
 }
 
+/// Row span from derived gull-wing lands in `crates/library/data/parts/SCHEMA.md`.
+fn schema_gull_wing_row_span_mm(
+    e_largest_mm: f64,
+    e_smallest_mm: f64,
+    foot_length_max_mm: f64,
+) -> f64 {
+    let outer = e_largest_mm + 0.7;
+    let inner = e_smallest_mm - 2.0 * foot_length_max_mm - 0.1;
+    (outer + inner) / 2.0
+}
+
+/// Doc comment on the land test `test_fn`, newest `///` lines first in the returned string.
+fn land_test_doc_comment(test_fn: &str) -> Result<String, String> {
+    let needle = format!("fn {test_fn}");
+    let start = SELF_SRC
+        .find(&needle)
+        .ok_or_else(|| format!("builtin_part_usb.rs is missing {test_fn}"))?;
+    let before = &SELF_SRC[..start];
+    let mut lines = Vec::new();
+    for line in before.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("///") {
+            lines.push(rest.trim());
+            continue;
+        }
+        if trimmed.starts_with("#[") {
+            continue;
+        }
+        break;
+    }
+    lines.reverse();
+    if lines.is_empty() {
+        return Err(format!("{test_fn} must have a doc comment"));
+    }
+    Ok(lines.join(" "))
+}
+
+fn comment_lists_gull_wing_fields(
+    comment: &str,
+    e_largest_mm: f64,
+    e_smallest_mm: f64,
+    l_max_mm: f64,
+    pitch_mm: f64,
+) -> Result<(), String> {
+    let lower = comment.to_ascii_lowercase();
+    for token in [
+        format!("{e_largest_mm:.2} mm"),
+        format!("{e_smallest_mm:.2} mm"),
+        format!("{l_max_mm:.2} mm"),
+        format!("{pitch_mm:.2} mm"),
+        "largest lead span".to_string(),
+        "smallest lead span".to_string(),
+        "schema.md".to_string(),
+    ] {
+        if !lower.contains(&token.to_ascii_lowercase()) {
+            return Err(format!("comment must mention {token}, got {comment}"));
+        }
+    }
+    Ok(())
+}
+
 // DS_FT232R Table 3.4, page 8.
 const FT232RL_SSOP28: &str = "TXD DTR# RTS# VCCIO RXD RI# GND NC DSR# DCD# CTS# CBUS4 CBUS2 \
     CBUS3 USBDP USBDM 3V3OUT GND RESET# VCC GND CBUS1 CBUS0 NC AGND TEST OSCI OSCO";
@@ -284,11 +351,18 @@ fn ft232rl_pins_match_table_3_4_on_page_8() -> Result<(), String> {
     assert_pinout("ft232rl", "ssop28", FT232RL_SSOP28)
 }
 
-/// Figure 9.1 SSOP-28 package outline drives the derived row span on page 31.
+/// Figure 9.1 SSOP-28 on page 31 (datasheet revision FT000053-2.16). Derived gull-wing row span per `crates/library/data/parts/SCHEMA.md`.
+/// Figure 9.1 table: E overall including leads 7.65 min, 7.80 nom, 7.90 max mm; L 0.55 min, 0.75 nom, 0.95 max mm; e pitch 0.65 mm BSC.
+/// SCHEMA uses largest lead span E max 7.90 mm, smallest lead span E min 7.65 mm, and L max 0.95 mm.
+/// SCHEMA outer land edge to edge: E max + 0.7 mm = 8.60 mm.
+/// SCHEMA inner land edge to edge: E min - 2 * L max - 0.1 mm = 5.65 mm.
+/// Row span (pad centre to pad centre): (8.60 + 5.65) / 2 = 7.125 mm (`span_mm` in the part file).
+/// SCHEMA land length (outer minus inner) / 2 = 1.475 mm (`pad_length_mm` in the part file).
+/// Pad width 0.38 mm at 0.65 mm pitch; SCHEMA pad width 0.6 mm applies at 1.27 mm pitch only.
 #[test]
 fn ft232rl_ssop28_land_matches_the_derived_0_65_mm_pitch_pattern() -> Result<(), String> {
     let part = make("ft232rl", "ssop28")?;
-    let off = 7.8 / 2.0;
+    let off = 7.125 / 2.0;
     let pin1_y = slot(0, 14, 0.65);
     let at1 = pad_named(&part, "1")?.position;
     assert!(
@@ -303,7 +377,7 @@ fn ft232rl_ssop28_land_matches_the_derived_0_65_mm_pitch_pattern() -> Result<(),
         at28
     );
     let size = pad_named(&part, "1")?.size;
-    assert_eq!((size.x, size.y), (1.0, 0.38));
+    assert_eq!((size.x, size.y), (1.475, 0.38));
     Ok(())
 }
 
@@ -315,7 +389,15 @@ fn ch340g_pins_match_the_sop16_table_on_page_4() -> Result<(), String> {
     assert_pinout("ch340g", "sop16", CH340G_SOP16)
 }
 
-/// Package SOP-16 drawing on page 3 with derived 1.27 mm pitch lands.
+/// Package SOP-16 on page 3. Derived gull-wing row span per `crates/library/data/parts/SCHEMA.md`.
+/// Drawing fields: largest lead span 6.00 mm, smallest lead span 6.00 mm (nominal figure), L max 0.90 mm, e pitch 1.27 mm.
+/// SCHEMA outer land edge to edge: E max + 0.7 mm = 6.70 mm.
+/// SCHEMA inner land edge to edge: E min - 2 * L max - 0.1 mm = 4.10 mm.
+/// Row span (pad centre to pad centre): (6.70 + 4.10) / 2 = 5.40 mm (`span_mm` in the part file).
+/// SCHEMA land length (outer minus inner) / 2 = 1.30 mm.
+/// Pad length 1.50 mm adds 0.10 mm at the toe and 0.10 mm at the heel for solder fillet on L max 0.90 mm feet because the drawing gives no recommended land.
+/// The 1.50 mm length matches the library narrow SOIC derived pattern (C04-2057A land 1.55 mm at the same 5.4 mm row span).
+/// Copper outer edge to edge 6.90 mm and inner 3.90 mm for those pads; pad width 0.60 mm follows SCHEMA at 1.27 mm pitch.
 #[test]
 fn ch340g_sop16_land_matches_the_derived_soic_style_pattern() -> Result<(), String> {
     let part = make("ch340g", "sop16")?;
@@ -329,6 +411,92 @@ fn ch340g_sop16_land_matches_the_derived_soic_style_pattern() -> Result<(), Stri
     );
     let size = pad_named(&part, "1")?.size;
     assert_eq!((size.x, size.y), (1.5, 0.6));
+    Ok(())
+}
+
+#[test]
+fn ch340g_comment_lists_drawing_dimensions_for_row_span() -> Result<(), String> {
+    comment_lists_gull_wing_fields(
+        &land_test_doc_comment("ch340g_sop16_land_matches_the_derived_soic_style_pattern")?,
+        6.00,
+        6.00,
+        0.90,
+        1.27,
+    )
+}
+
+#[test]
+fn ch340g_comment_shows_arithmetic_for_5_4_mm_row_span() -> Result<(), String> {
+    let comment =
+        land_test_doc_comment("ch340g_sop16_land_matches_the_derived_soic_style_pattern")?;
+    for phrase in [
+        "6.70", "4.10", "5.40 mm", "/ 2", "0.7 mm", "0.1 mm", "6.90", "3.90",
+    ] {
+        if !comment.contains(phrase) {
+            return Err(format!("comment must show row span arithmetic ({phrase})"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ft232rl_comment_lists_drawing_dimensions_for_row_span() -> Result<(), String> {
+    comment_lists_gull_wing_fields(
+        &land_test_doc_comment("ft232rl_ssop28_land_matches_the_derived_0_65_mm_pitch_pattern")?,
+        7.90,
+        7.65,
+        0.95,
+        0.65,
+    )
+}
+
+#[test]
+fn ft232rl_comment_shows_arithmetic_for_7_125_mm_row_span() -> Result<(), String> {
+    let comment =
+        land_test_doc_comment("ft232rl_ssop28_land_matches_the_derived_0_65_mm_pitch_pattern")?;
+    for phrase in [
+        "8.60", "5.65", "7.125 mm", "/ 2", "0.7 mm", "0.1 mm", "1.475",
+    ] {
+        if !comment.contains(phrase) {
+            return Err(format!("comment must show row span arithmetic ({phrase})"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn row_span_expectation_matches_schema_or_comment_explains_deviation() -> Result<(), String> {
+    const TOL: f64 = 0.001;
+    let ch_span = schema_gull_wing_row_span_mm(6.00, 6.00, 0.90);
+    if (ch_span - 5.4).abs() > TOL {
+        return Err(format!("CH340G SCHEMA span {ch_span}, expected 5.4 mm"));
+    }
+    let ch_comment =
+        land_test_doc_comment("ch340g_sop16_land_matches_the_derived_soic_style_pattern")?;
+    let ch_lower = ch_comment.to_ascii_lowercase();
+    if !ch_lower.contains("toe") || !ch_lower.contains("heel") {
+        return Err("CH340G comment must explain longer pad at toe and heel".into());
+    }
+    if !ch_lower.contains("no recommended land") {
+        return Err("CH340G comment must say why the pad is longer than SCHEMA".into());
+    }
+    let ft_span = schema_gull_wing_row_span_mm(7.90, 7.65, 0.95);
+    if (ft_span - 7.125).abs() > TOL {
+        return Err(format!("FT232RL SCHEMA span {ft_span}, expected 7.125 mm"));
+    }
+    let ft_comment =
+        land_test_doc_comment("ft232rl_ssop28_land_matches_the_derived_0_65_mm_pitch_pattern")?;
+    if !ft_comment.contains("1.27 mm pitch only") {
+        return Err(
+            "FT232RL comment must note SCHEMA pad width applies at 1.27 mm pitch only".into(),
+        );
+    }
+    if !ft_comment.contains("7.65 min") || !ft_comment.contains("7.90 max") {
+        return Err("FT232RL comment must quote Figure 9.1 E min and max from the table".into());
+    }
+    if !ft_comment.contains("1.475 mm (`pad_length_mm`") {
+        return Err("FT232RL comment must tie pad length to SCHEMA land length".into());
+    }
     Ok(())
 }
 
