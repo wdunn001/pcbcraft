@@ -813,7 +813,7 @@ mod tests {
             .accesskit_update
             .iter()
             .flat_map(|u| u.nodes.iter())
-            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
             .collect()
     }
 
