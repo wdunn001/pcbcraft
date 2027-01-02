@@ -78,9 +78,10 @@ fn assert_opens_before_index(body: &str, assert_start: usize, index: usize) -> b
 }
 
 fn paint_order_call_index(body: &str) -> Result<usize, String> {
-    body.find(PAINT_ORDER_NEEDLE).ok_or(
-        "nested zone cutout test must call even_odd_host_painted_before_inner_pour inside assert!",
-    )
+    body.find(PAINT_ORDER_NEEDLE).ok_or_else(|| {
+        "nested zone cutout test must call even_odd_host_painted_before_inner_pour inside assert!"
+            .to_string()
+    })
 }
 
 fn paint_order_helper_result_must_be_asserted(body: &str) -> Result<(), String> {
