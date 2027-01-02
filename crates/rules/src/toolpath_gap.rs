@@ -24,6 +24,12 @@
 use super::{Finding, FindingMarkers};
 use pcbcraft_geom::segment_distance;
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[cfg(test)]
+static CANDIDATE_CELL_ENTRY_EXAMINES: AtomicUsize = AtomicUsize::new(0);
+
 /// Reference to one segment of a toolpath.
 ///
 /// # Rules
@@ -57,7 +63,6 @@ struct SegmentGrid {
     rows: usize,
     cells: Vec<Vec<usize>>,
     wide: Vec<usize>,
-    near: Vec<Vec<usize>>,
 }
 
 impl SegmentGrid {
@@ -89,7 +94,6 @@ impl SegmentGrid {
             rows,
             cells: vec![Vec::new(); cols * rows],
             wide: Vec::new(),
-            near: vec![Vec::new(); segments.len()],
         };
         for (index, segment) in segments.iter().enumerate() {
             let (segment_low, segment_high) = segment_span(segment);
@@ -97,7 +101,6 @@ impl SegmentGrid {
             let grown_high = [segment_high[0] + margin, segment_high[1] + margin];
             grid.insert(index, grown_low, grown_high);
         }
-        grid.collect_neighbours();
         grid
     }
 
@@ -126,44 +129,58 @@ impl SegmentGrid {
         }
     }
 
-    fn collect_neighbours(&mut self) {
-        for bucket in &self.cells {
-            for (at, &item) in bucket.iter().enumerate() {
-                for &other in &bucket[at + 1..] {
-                    if let Some(list) = self.near.get_mut(item) {
-                        list.push(other);
-                    }
-                    if let Some(list) = self.near.get_mut(other) {
-                        list.push(item);
-                    }
-                }
-            }
-        }
-        let wide = self.wide.clone();
-        for &item in &wide {
-            for other in 0..self.near.len() {
-                if other == item {
-                    continue;
-                }
-                if let Some(list) = self.near.get_mut(item) {
-                    list.push(other);
-                }
-                if let Some(list) = self.near.get_mut(other) {
-                    list.push(item);
-                }
-            }
-        }
-        for list in &mut self.near {
-            list.sort_unstable();
-            list.dedup();
-        }
+    fn is_wide(&self, index: usize) -> bool {
+        self.wide.contains(&index)
     }
 
-    fn pair_count(&self) -> usize {
-        self.near
-            .iter()
-            .enumerate()
-            .map(|(item, list)| list.iter().filter(|other| **other > item).count())
+    /// Spatial neighbour indices for one segment, only `other > item` and different `path_id`.
+    fn candidates_for_segment(
+        &self,
+        item: usize,
+        margin: f64,
+        segments: &[ToolpathSegmentRef],
+    ) -> Vec<usize> {
+        let path_id = segments[item].path_id;
+        let mut candidates = Vec::new();
+        if self.is_wide(item) {
+            for (other, segment) in segments.iter().enumerate().skip(item + 1) {
+                if segment.path_id != path_id {
+                    candidates.push(other);
+                }
+            }
+            return candidates;
+        }
+        let segment = &segments[item];
+        let (segment_low, segment_high) = segment_span(segment);
+        let grown_low = [segment_low[0] - margin, segment_low[1] - margin];
+        let grown_high = [segment_high[0] + margin, segment_high[1] + margin];
+        let (first, last) = (self.column(grown_low[0]), self.column(grown_high[0]));
+        let (bottom, top) = (self.row(grown_low[1]), self.row(grown_high[1]));
+        for y in bottom..=top {
+            for x in first..=last {
+                for &other in &self.cells[y * self.cols + x] {
+                    #[cfg(test)]
+                    CANDIDATE_CELL_ENTRY_EXAMINES.fetch_add(1, Ordering::SeqCst);
+                    if other <= item || segments[other].path_id == path_id {
+                        continue;
+                    }
+                    candidates.push(other);
+                }
+            }
+        }
+        for &wide_item in &self.wide {
+            if wide_item > item && segments[wide_item].path_id != path_id {
+                candidates.push(wide_item);
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        candidates
+    }
+
+    fn pair_count(&self, segments: &[ToolpathSegmentRef], margin: f64) -> usize {
+        (0..segments.len())
+            .map(|item| self.candidates_for_segment(item, margin, segments).len())
             .sum()
     }
 }
@@ -199,7 +216,7 @@ pub fn toolpath_gap_pair_candidates(
         0.0
     };
     let grid = SegmentGrid::new(segments, margin);
-    (grid.pair_count(), segments.len())
+    (grid.pair_count(segments, margin), segments.len())
 }
 
 /// Find toolpath gaps that are too small for the tool and clearance.
@@ -229,15 +246,16 @@ pub fn toolpath_gap_findings(
     let grid = SegmentGrid::new(segments, margin);
     let mut result = vec![];
 
+    #[cfg(test)]
+    CANDIDATE_CELL_ENTRY_EXAMINES.store(0, Ordering::SeqCst);
+
     for (i, a) in segments.iter().enumerate() {
-        for &j in &grid.near[i] {
-            if j <= i {
-                continue;
-            }
+        if result.len() >= 50 {
+            break;
+        }
+        let candidates = grid.candidates_for_segment(i, margin, segments);
+        for j in candidates {
             let b = &segments[j];
-            if a.path_id == b.path_id {
-                continue;
-            }
             let dist = segment_distance(
                 pcbcraft_geom::Point::new(a.from[0], a.from[1]),
                 pcbcraft_geom::Point::new(a.to[0], a.to[1]),
@@ -274,6 +292,7 @@ pub fn toolpath_gap_findings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     fn seg(from: [f64; 2], to: [f64; 2], id: u32) -> ToolpathSegmentRef {
         ToolpathSegmentRef {
@@ -371,14 +390,19 @@ mod tests {
     /// The grid never skips a pair the exact gap test would report.
     #[test]
     fn spatial_index_finds_the_same_gaps_as_a_full_scan() -> Result<(), String> {
+        grid_check_still_matches_full_scan()
+    }
+
+    #[test]
+    fn grid_check_still_matches_full_scan() -> Result<(), String> {
         for seed in 1..=32 {
             let segments = scatter_toolpaths(seed, 200);
             let minimum = 0.6;
             let grid = SegmentGrid::new(&segments, minimum);
             let mut reported = std::collections::BTreeSet::new();
-            for (i, list) in grid.near.iter().enumerate() {
-                for &j in list {
-                    reported.insert((i.min(j), i.max(j)));
+            for i in 0..segments.len() {
+                for j in grid.candidates_for_segment(i, minimum, &segments) {
+                    reported.insert((i, j));
                 }
             }
             for (i, a) in segments.iter().enumerate() {
@@ -404,6 +428,74 @@ mod tests {
             assert_eq!(found, scan.min(50), "seed {seed}");
         }
         Ok(())
+    }
+
+    /// If `SegmentGrid` gains a stored neighbour list per segment, this stops compiling.
+    fn assert_grid_has_no_stored_neighbour_lists(grid: SegmentGrid) {
+        let SegmentGrid {
+            cell: _,
+            min: _,
+            cols: _,
+            rows: _,
+            cells: _,
+            wide: _,
+        } = grid;
+    }
+
+    #[test]
+    fn neighbours_gathered_one_segment_at_a_time_not_all_pairs_in_memory() {
+        let segments = dense_isolation_ring_segments(800);
+        let margin = 0.6;
+        assert_grid_has_no_stored_neighbour_lists(SegmentGrid::new(&segments, margin));
+        let grid = SegmentGrid::new(&segments, margin);
+        let mut total = 0usize;
+        for i in 0..segments.len() {
+            total += grid.candidates_for_segment(i, margin, &segments).len();
+        }
+        let (indexed, count) = toolpath_gap_pair_candidates(&segments, margin);
+        assert_eq!(total, indexed);
+        assert!(count > 100);
+    }
+
+    #[test]
+    fn same_path_segment_pairs_are_never_stored() {
+        let segments = scatter_toolpaths(11, 120);
+        let margin = 0.6;
+        let grid = SegmentGrid::new(&segments, margin);
+        for i in 0..segments.len() {
+            let path_id = segments[i].path_id;
+            for j in grid.candidates_for_segment(i, margin, &segments) {
+                assert_ne!(
+                    segments[j].path_id, path_id,
+                    "segment {i} and {j} share path_id {path_id}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gathering_stops_once_fifty_findings_reached() {
+        let mut segments = Vec::new();
+        for index in 0..120u32 {
+            let y = (index as f64) * 0.08;
+            segments.push(seg([0.0, y], [40.0, y], index + 1));
+        }
+        assert!(segments.len() >= 80);
+        let margin = 0.6;
+        CANDIDATE_CELL_ENTRY_EXAMINES.store(0, Ordering::SeqCst);
+        let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
+        assert_eq!(findings.len(), 50);
+        let capped_examines = CANDIDATE_CELL_ENTRY_EXAMINES.load(Ordering::SeqCst);
+        CANDIDATE_CELL_ENTRY_EXAMINES.store(0, Ordering::SeqCst);
+        let grid = SegmentGrid::new(&segments, margin);
+        for i in 0..segments.len() {
+            grid.candidates_for_segment(i, margin, &segments);
+        }
+        let full_examines = CANDIDATE_CELL_ENTRY_EXAMINES.load(Ordering::SeqCst);
+        assert!(
+            capped_examines * 4 < full_examines,
+            "capped findings run examined {capped_examines} cell entries, full gather examined {full_examines}"
+        );
     }
 
     #[test]
