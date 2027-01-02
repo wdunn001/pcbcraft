@@ -51,8 +51,8 @@ fn near(a: egui::Pos2, b: egui::Pos2) -> bool {
 /// Labels sit a few pixels from the mark; this is wider than geometry `near`.
 const LABEL_NEAR_MARK_PX: f32 = 16.0;
 
-fn label_near_mark(text: egui::Pos2, mark: egui::Pos2) -> bool {
-    text.distance(mark) <= LABEL_NEAR_MARK_PX
+fn label_near_mark(text_pos: egui::Pos2, text_size: egui::Vec2, mark: egui::Pos2) -> bool {
+    egui::Rect::from_min_size(text_pos, text_size).distance_to_pos(mark) <= LABEL_NEAR_MARK_PX
 }
 
 fn segment_matches(segments: &[[egui::Pos2; 2]], from: egui::Pos2, to: egui::Pos2) -> bool {
@@ -124,7 +124,7 @@ fn canvas_contains_text_near_mark(
             if let egui::Shape::Text(text) = shape
                 && text.galley.text().contains(needle)
                 && board.contains(text.pos)
-                && label_near_mark(text.pos, mark)
+                && label_near_mark(text.pos, text.galley.size(), mark)
             {
                 hit = true;
             }
