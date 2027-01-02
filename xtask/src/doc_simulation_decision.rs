@@ -292,6 +292,23 @@ mod tests {
     }
 
     #[test]
+    fn removing_bsim3_acceptance_phrase_from_section_10_reports_terms_error() -> Result<(), String>
+    {
+        let body =
+            sample_section_ten_pins().replace("accepts the UC Berkeley terms of use of BSIM3", "");
+        let text = sample_adr_with_section_ten(&body);
+        let errs = check_text(&text);
+        if errs
+            .iter()
+            .any(|e| e.contains("expected UC Berkeley BSIM3 terms acceptance"))
+        {
+            Ok(())
+        } else {
+            Err(format!("expected BSIM3 terms error, got {errs:?}"))
+        }
+    }
+
+    #[test]
     fn a_newcomer_is_told_when_the_supersession_note_is_missing() -> Result<(), String> {
         let text = sample_adr_with_section_ten(sample_section_ten_pins()).replace(
             "## 1. Decision\n\nSuperseded by section 10.",
