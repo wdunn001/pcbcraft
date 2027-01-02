@@ -755,6 +755,21 @@ fn accept_uses_single_height_in_part_record_and_body_when_only_one_is_given() ->
 }
 
 #[test]
+fn accept_uses_maximum_height_in_part_record_and_body_when_only_maximum_is_given() -> Outcome {
+    let mut draft = read(INA180)?;
+    draft.package.height.value = Some(Span {
+        min: None,
+        nom: None,
+        max: Some(1.75),
+    });
+    let (record, body) = accepted_heights(&draft)?;
+    assert_eq!(record, 1.75);
+    assert_eq!(body, 1.75);
+    assert_eq!(record, body);
+    Ok(())
+}
+
+#[test]
 fn accept_checks_part_record_height_and_body_height_for_typical_and_maximum_draft() -> Outcome {
     let mut draft = read(INA180)?;
     draft.package.height.value = Some(Span {
