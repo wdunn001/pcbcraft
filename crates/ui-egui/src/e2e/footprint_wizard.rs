@@ -47,7 +47,12 @@ fn a_newcomer_builds_tantalum_footprint_through_the_wizard() -> Result<(), Strin
     app.refresh();
     let ctx = egui::Context::default();
     authoring::tests::tap(&ctx, &mut app, "Generate footprint")?;
-    app.library.editor.wizard.family = "tantalum_molded";
+    choose_combo_option(
+        &ctx,
+        &mut app,
+        "combobox:Package family",
+        "Moulded tantalum",
+    )?;
     app.library.editor.wizard.name = "TANT_CASE_B".into();
     app.library.editor.wizard.body_length = 3.5;
     app.library.editor.wizard.body_width = 2.8;
