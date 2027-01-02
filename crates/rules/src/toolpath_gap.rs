@@ -45,13 +45,170 @@ pub struct ToolpathSegmentRef {
     pub path_id: u32,
 }
 
+/// Segments whose grown box covers more than this many cells are compared with
+/// every other segment instead of being listed in each cell.
+const WIDE_ITEM_CELLS: usize = 4096;
+
+/// Uniform grid for segment pairs that could violate the minimum gap.
+struct SegmentGrid {
+    cell: f64,
+    min: [f64; 2],
+    cols: usize,
+    rows: usize,
+    cells: Vec<Vec<usize>>,
+    wide: Vec<usize>,
+    near: Vec<Vec<usize>>,
+}
+
+impl SegmentGrid {
+    fn new(segments: &[ToolpathSegmentRef], margin: f64) -> SegmentGrid {
+        let mut low = [f64::INFINITY, f64::INFINITY];
+        let mut high = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for segment in segments {
+            let (segment_low, segment_high) = segment_span(segment);
+            low[0] = low[0].min(segment_low[0]);
+            low[1] = low[1].min(segment_low[1]);
+            high[0] = high[0].max(segment_high[0]);
+            high[1] = high[1].max(segment_high[1]);
+        }
+        if !low[0].is_finite()
+            || !high[0].is_finite()
+            || !low[1].is_finite()
+            || !high[1].is_finite()
+        {
+            low = [0.0, 0.0];
+            high = [0.0, 0.0];
+        }
+        let cell = (2.0 * margin).max(1.0);
+        let cols = ((((high[0] - low[0]) / cell).ceil() as usize) + 1).clamp(1, 4096);
+        let rows = ((((high[1] - low[1]) / cell).ceil() as usize) + 1).clamp(1, 4096);
+        let mut grid = SegmentGrid {
+            cell,
+            min: low,
+            cols,
+            rows,
+            cells: vec![Vec::new(); cols * rows],
+            wide: Vec::new(),
+            near: vec![Vec::new(); segments.len()],
+        };
+        for (index, segment) in segments.iter().enumerate() {
+            let (segment_low, segment_high) = segment_span(segment);
+            let grown_low = [segment_low[0] - margin, segment_low[1] - margin];
+            let grown_high = [segment_high[0] + margin, segment_high[1] + margin];
+            grid.insert(index, grown_low, grown_high);
+        }
+        grid.collect_neighbours();
+        grid
+    }
+
+    fn column(&self, x: f64) -> usize {
+        let width = self.cols.saturating_sub(1) as f64;
+        (((x - self.min[0]) / self.cell).floor()).clamp(0.0, width) as usize
+    }
+
+    fn row(&self, y: f64) -> usize {
+        let height = self.rows.saturating_sub(1) as f64;
+        (((y - self.min[1]) / self.cell).floor()).clamp(0.0, height) as usize
+    }
+
+    fn insert(&mut self, index: usize, low: [f64; 2], high: [f64; 2]) {
+        let (first, last) = (self.column(low[0]), self.column(high[0]));
+        let (bottom, top) = (self.row(low[1]), self.row(high[1]));
+        let count = (last - first + 1).saturating_mul(top - bottom + 1);
+        if count > WIDE_ITEM_CELLS {
+            self.wide.push(index);
+            return;
+        }
+        for y in bottom..=top {
+            for x in first..=last {
+                self.cells[y * self.cols + x].push(index);
+            }
+        }
+    }
+
+    fn collect_neighbours(&mut self) {
+        for bucket in &self.cells {
+            for (at, &item) in bucket.iter().enumerate() {
+                for &other in &bucket[at + 1..] {
+                    if let Some(list) = self.near.get_mut(item) {
+                        list.push(other);
+                    }
+                    if let Some(list) = self.near.get_mut(other) {
+                        list.push(item);
+                    }
+                }
+            }
+        }
+        let wide = self.wide.clone();
+        for &item in &wide {
+            for other in 0..self.near.len() {
+                if other == item {
+                    continue;
+                }
+                if let Some(list) = self.near.get_mut(item) {
+                    list.push(other);
+                }
+                if let Some(list) = self.near.get_mut(other) {
+                    list.push(item);
+                }
+            }
+        }
+        for list in &mut self.near {
+            list.sort_unstable();
+            list.dedup();
+        }
+    }
+
+    fn pair_count(&self) -> usize {
+        self.near
+            .iter()
+            .enumerate()
+            .map(|(item, list)| list.iter().filter(|other| **other > item).count())
+            .sum()
+    }
+}
+
+fn segment_span(segment: &ToolpathSegmentRef) -> ([f64; 2], [f64; 2]) {
+    (
+        [
+            segment.from[0].min(segment.to[0]),
+            segment.from[1].min(segment.to[1]),
+        ],
+        [
+            segment.from[0].max(segment.to[0]),
+            segment.from[1].max(segment.to[1]),
+        ],
+    )
+}
+
+/// How many segment pairs the spatial index hands to the exact gap test.
+///
+/// `spatial_index_on_a_dense_board_does_not_compare_every_pair` checks pair count on
+/// large boards; `toolpath_gap_findings_on_a_dense_large_board_finishes_within_its_budget`
+/// times the full check on the same style of layout.
+pub fn toolpath_gap_pair_candidates(
+    segments: &[ToolpathSegmentRef],
+    minimum_gap_mm: f64,
+) -> (usize, usize) {
+    if segments.is_empty() {
+        return (0, 0);
+    }
+    let margin = if minimum_gap_mm.is_finite() {
+        minimum_gap_mm.max(0.0)
+    } else {
+        0.0
+    };
+    let grid = SegmentGrid::new(segments, margin);
+    (grid.pair_count(), segments.len())
+}
+
 /// Find toolpath gaps that are too small for the tool and clearance.
 ///
 /// # Rules
 /// - Severity is "warning"; code is "toolpath_gap".
 /// - Returns empty when no segments are too close.
 /// - Returns at most 50 findings.
-/// - If more than 4000 segments are passed, returns one finding indicating the cap.
+/// - Uses a spatial index so large boards are checked without comparing every pair.
 ///
 /// # Dependencies
 /// - crates/geom/src/lib.rs (`segment_distance`)
@@ -63,25 +220,21 @@ pub fn toolpath_gap_findings(
     tool_diameter_mm: f64,
     clearance_mm: f64,
 ) -> Vec<Finding> {
-    if segments.len() > 4000 {
-        return vec![Finding {
-            code: "toolpath_gap",
-            severity: "warning".to_owned(),
-            message: format!(
-                "Too many segments to check toolpath gaps ({}); pass at most 4000",
-                segments.len()
-            ),
-            objects: vec![],
-            hint: Some("Split the toolpath into smaller batches.".into()),
-            markers: FindingMarkers::default(),
-        }];
-    }
-
     let minimum = tool_diameter_mm + clearance_mm;
+    let margin = if minimum.is_finite() {
+        minimum.max(0.0)
+    } else {
+        0.0
+    };
+    let grid = SegmentGrid::new(segments, margin);
     let mut result = vec![];
 
     for (i, a) in segments.iter().enumerate() {
-        for b in segments.iter().skip(i + 1) {
+        for &j in &grid.near[i] {
+            if j <= i {
+                continue;
+            }
+            let b = &segments[j];
             if a.path_id == b.path_id {
                 continue;
             }
@@ -173,5 +326,152 @@ mod tests {
         let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].code, "toolpath_gap");
+    }
+
+    fn scatter_toolpaths(seed: u64, count: usize) -> Vec<ToolpathSegmentRef> {
+        let mut state = seed | 1;
+        let mut next = |limit: f64| -> f64 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) as f64 / (u32::MAX as f64)) * limit
+        };
+        let mut segments = Vec::with_capacity(count);
+        for index in 0..count {
+            let path_id = 1 + (index % 17) as u32;
+            let start = [next(180.0), next(120.0)];
+            let along = next(8.0) + 0.5;
+            let end = [start[0] + along, start[1] + next(4.0) - 2.0];
+            segments.push(seg(start, end, path_id));
+        }
+        segments
+    }
+
+    fn full_scan_count(segments: &[ToolpathSegmentRef], minimum: f64) -> usize {
+        let mut hits = 0;
+        for (i, a) in segments.iter().enumerate() {
+            for b in segments.iter().skip(i + 1) {
+                if a.path_id == b.path_id {
+                    continue;
+                }
+                let dist = segment_distance(
+                    pcbcraft_geom::Point::new(a.from[0], a.from[1]),
+                    pcbcraft_geom::Point::new(a.to[0], a.to[1]),
+                    pcbcraft_geom::Point::new(b.from[0], b.from[1]),
+                    pcbcraft_geom::Point::new(b.to[0], b.to[1]),
+                );
+                if dist < minimum - 1e-6 {
+                    hits += 1;
+                }
+            }
+        }
+        hits
+    }
+
+    /// The grid never skips a pair the exact gap test would report.
+    #[test]
+    fn spatial_index_finds_the_same_gaps_as_a_full_scan() -> Result<(), String> {
+        for seed in 1..=32 {
+            let segments = scatter_toolpaths(seed, 200);
+            let minimum = 0.6;
+            let grid = SegmentGrid::new(&segments, minimum);
+            let mut reported = std::collections::BTreeSet::new();
+            for (i, list) in grid.near.iter().enumerate() {
+                for &j in list {
+                    reported.insert((i.min(j), i.max(j)));
+                }
+            }
+            for (i, a) in segments.iter().enumerate() {
+                for (j, b) in segments.iter().enumerate().skip(i + 1) {
+                    if a.path_id == b.path_id {
+                        continue;
+                    }
+                    let dist = segment_distance(
+                        pcbcraft_geom::Point::new(a.from[0], a.from[1]),
+                        pcbcraft_geom::Point::new(a.to[0], a.to[1]),
+                        pcbcraft_geom::Point::new(b.from[0], b.from[1]),
+                        pcbcraft_geom::Point::new(b.to[0], b.to[1]),
+                    );
+                    if dist < minimum - 1e-6 && !reported.contains(&(i, j)) {
+                        return Err(format!(
+                            "seed {seed}: the grid skipped segments {i} and {j}"
+                        ));
+                    }
+                }
+            }
+            let found = toolpath_gap_findings(&segments, 0.5, 0.1).len();
+            let scan = full_scan_count(&segments, minimum);
+            assert_eq!(found, scan.min(50), "seed {seed}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn more_than_four_thousand_segments_still_finds_a_gap() {
+        let mut segments = scatter_toolpaths(99, 5000);
+        segments.push(seg([0.0, 0.0], [200.0, 0.0], 100));
+        segments.push(seg([0.0, 0.35], [200.0, 0.35], 101));
+        let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
+        assert!(!findings.is_empty());
+        assert!(
+            findings
+                .iter()
+                .all(|f| !f.message.contains("Too many segments")),
+            "{findings:?}"
+        );
+    }
+
+    /// Short segments on a coarse grid, like dense isolation rings on a large board.
+    fn dense_isolation_ring_segments(count: usize) -> Vec<ToolpathSegmentRef> {
+        let mut segments = Vec::with_capacity(count);
+        for id in 0..count as u32 {
+            let x = (id % 80) as f64 * 4.0;
+            let y = (id / 80) as f64 * 4.0;
+            segments.push(seg(
+                [x, y],
+                [x + 2.5, y + 0.2 * (id % 3) as f64],
+                1 + id % 11,
+            ));
+        }
+        segments
+    }
+
+    #[test]
+    fn spatial_index_on_a_dense_board_does_not_compare_every_pair() {
+        let segments = dense_isolation_ring_segments(5000);
+        let minimum = 0.6;
+        let (asked, count) = toolpath_gap_pair_candidates(&segments, minimum);
+        let every_pair = count * (count - 1) / 2;
+        assert!(
+            asked * 20 < every_pair,
+            "the grid asks about {asked} of {every_pair} pairs"
+        );
+    }
+
+    #[test]
+    fn toolpath_gap_findings_on_a_dense_large_board_finishes_within_its_budget()
+    -> Result<(), String> {
+        const SEGMENTS: usize = 6000;
+        const LIMIT_MS: u128 = 15_000;
+        let segments = dense_isolation_ring_segments(SEGMENTS);
+        assert!(segments.len() > 4000);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "host-only timing guard for issue 2254"
+        )]
+        let started = std::time::Instant::now();
+        let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
+        let elapsed_ms = started.elapsed().as_millis();
+        assert!(
+            findings.len() < 50,
+            "the bench board should stay under the fifty-finding cap, got {}",
+            findings.len()
+        );
+        if elapsed_ms > LIMIT_MS {
+            return Err(format!(
+                "toolpath_gap_findings on {SEGMENTS} segments took {elapsed_ms} ms, above the {LIMIT_MS} ms gate"
+            ));
+        }
+        Ok(())
     }
 }

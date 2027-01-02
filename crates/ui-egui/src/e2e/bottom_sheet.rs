@@ -290,6 +290,61 @@ fn a_newcomer_sees_output_progress_while_fabrication_files_are_written() -> Resu
 }
 
 #[test]
+fn a_newcomer_keeps_the_first_fabrication_run_when_they_start_again() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let (first_ids, dir) = sheet_output_run_fixtures(&mut app, "keep-first", 8)?;
+    app.begin_sheet_output_run(first_ids.clone(), dir.clone());
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let run = app
+        .sheet
+        .output_run
+        .as_ref()
+        .ok_or("the first run should be active")?;
+    assert_eq!(
+        run.total(),
+        9,
+        "the first batch counts every stale artifact"
+    );
+    assert_eq!(
+        run.done(),
+        1,
+        "one file should have been written on the first frame"
+    );
+    app.begin_sheet_output_run(vec![first_ids[0]], app.make_directory());
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        frame_paints(&output, "still being written"),
+        "the Output tab names the first run after a refused second start"
+    );
+    let run = app
+        .sheet
+        .output_run
+        .as_ref()
+        .ok_or("the first run should still be active")?;
+    assert_eq!(
+        run.total(),
+        9,
+        "the second start must not replace the batch size"
+    );
+    assert_eq!(
+        run.done(),
+        2,
+        "the first run should keep writing after a refused second start"
+    );
+    assert_eq!(
+        run.ids(),
+        first_ids.as_slice(),
+        "the second start must not swap artifact ids"
+    );
+    assert_eq!(
+        run.directory(),
+        dir.as_str(),
+        "the second start must not change the folder"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_cancels_fabrication_output_from_the_sheet() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     let (ids, dir) = sheet_output_run_fixtures(&mut app, "cancel", 11)?;
@@ -406,6 +461,52 @@ fn a_newcomer_clicks_a_finding_row_and_selects_its_copper() -> Result<(), String
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(app.tab, Tab::Pcb, "the finding opens the board");
     assert!(app.selected.is_some(), "the row picks copper on the canvas");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_the_make_folder_path_when_open_folder_finds_no_directory() -> Result<(), String>
+{
+    let (_ctx, mut app) = pcb_app();
+    let missing = std::env::temp_dir().join(format!(
+        "pcbcraft-open-folder-missing-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&missing);
+    app.make_dir = missing.to_string_lossy().into_owned();
+    app.open_sheet(SheetTab::Output);
+    app.open_make_folder();
+    assert!(
+        app.message.contains(&app.make_dir),
+        "Open folder should name the configured path, got {}",
+        app.message
+    );
+    assert!(
+        !app.message.contains("Project settings"),
+        "Open folder should not ask for settings when a path is set, got {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_the_make_folder_without_freezing_the_window() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let folder = std::env::temp_dir().join(format!("pcbcraft-open-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    app.make_dir = folder.to_string_lossy().into_owned();
+    app.open_sheet(SheetTab::Output);
+    settle(&ctx, &mut app);
+    let start = pcbcraft_clock::instant_now();
+    authoring::tests::tap(&ctx, &mut app, "Open folder")?;
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(ms < 2000.0, "Open folder took {ms:.0} ms on the UI thread");
+    settle(&ctx, &mut app);
+    assert!(
+        app.message.contains("Opened the make folder"),
+        "the status line says the folder opened: {}",
+        app.message
+    );
     Ok(())
 }
 

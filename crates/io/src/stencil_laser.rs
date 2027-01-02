@@ -26,7 +26,7 @@ pub fn laser_board_cut_svg(p: &Project, options: &LaserBoardCutOptions) -> Resul
     let rings = board_cut_rings(p, options.kerf_offset_mm)?;
     let (width_mm, height_mm, min) = page_size(p, options.margin_mm)?;
     let mut svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width_mm}mm\" height=\"{height_mm}mm\" viewBox=\"0 0 {width_mm} {height_mm}\">\n  <g id=\"board-cut\">\n"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width_mm}mm\" height=\"{height_mm}mm\" viewBox=\"0 0 {width_mm} {height_mm}\">\n  <g id=\"board-cut\" transform=\"translate(0,{height_mm}) scale(1,-1)\">\n"
     );
     for ring in rings {
         svg.push_str("    ");

@@ -5,8 +5,10 @@
 //! them; the file still carries the header, and the export says why.
 //!
 //! # Dependencies
-//! - crates/engine/src/lib.rs for `placement_yy1.export`
-//! - crates/engine/src/lib.rs for `machine.add`
+//! - crates/engine/src/lib.rs
+//! - `placement_yy1.export`
+//! - crates/engine/src/lib.rs
+//! - `machine.add`
 //! - crates/io/tests/fixtures/neoden/
 
 use pcbcraft_engine::Session;

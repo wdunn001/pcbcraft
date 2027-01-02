@@ -12,6 +12,8 @@
 use std::path::Path;
 
 const ADR: &str = "docs/adr-0002-co-simulation-protocol.md";
+const FRAME_FIELDS_SENTENCE: &str =
+    "JSON objects carry a `type`, `version` and `seq` field for identification and ordering";
 
 /// Each pin is a transport or frame option line with its verdict, not a loose word elsewhere in the ADR.
 const OPTION_BULLETS: &[(&str, &str)] = &[
@@ -76,10 +78,8 @@ fn check_text(text: &str) -> Vec<String> {
     }
     need(
         &mut errors,
-        (text.contains("type") || text.contains("`type`"))
-            && (text.contains("version") || text.contains("`version`"))
-            && (text.contains("seq") || text.contains("sequence")),
-        "expected JSON frame fields type, version and sequence number",
+        text.contains(FRAME_FIELDS_SENTENCE),
+        "expected JSON frame fields sentence naming type, version and seq",
     );
     need(
         &mut errors,
@@ -126,7 +126,7 @@ mod tests {
          - **JSON text frames.** Chosen.\n\
          - **Binary frames (protobuf or flat buffers).** Rejected.\n\
          - **WebSocket data channels with structured messages.** Rejected.\n\
-         type version seq sequence\n\
+         JSON objects carry a `type`, `version` and `seq` field for identification and ordering\n\
          semantic versioning major version minor version\n\
          never ships or starts separate small program\n\
          No code editing happens in PCBCraft\n\
@@ -207,6 +207,21 @@ mod tests {
             Ok(())
         } else {
             Err(format!("expected Accepted status error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn prose_type_version_without_field_sentence_fails() -> Result<(), String> {
+        let mut sample = sample_adr_pins().replace(FRAME_FIELDS_SENTENCE, "");
+        sample
+            .push_str("Text frames carry JSON objects with a type, version and sequence number.\n");
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("type, version and seq")) {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected frame fields sentence error for prose-only mention, got {errs:?}"
+            ))
         }
     }
 }

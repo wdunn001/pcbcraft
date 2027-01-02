@@ -6,7 +6,7 @@
 //! - Tagged releases are created with `gh release create --draft`; nightly packages reuse `build-dist.yml`.
 //! - `ci/standalone-test-packages.txt` lists the same names as [`crate::ci_select::STANDALONE_TEST_PACKAGES`].
 //! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
-//! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy`; comment lines do not count.
+//! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
 //! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
 //!
 //! # Dependencies
@@ -56,6 +56,7 @@ pub fn check(root: &Path) -> Result<(), String> {
     nightly_screenshots(&nightly_yml)?;
     draft_tag_release(&release_yml)?;
     local_toolchain_lists_clippy(root)?;
+    local_toolchain_lists_rustfmt(root)?;
     standalone_test_packages_file(root)?;
     site_screenshot_doc(&ci_doc)?;
     guide_test_paths_in_changes(&ci_yml)?;
@@ -211,14 +212,6 @@ fn nightly_screenshots(nightly_yml: &str) -> Result<(), String> {
     }
 }
 
-/// True when the toolchain `components` array lists the Clippy rustup component.
-fn toolchain_text_lists_clippy(toolchain: &str) -> bool {
-    let Some(array_text) = toolchain_components_array_text(toolchain) else {
-        return false;
-    };
-    components_array_lists_clippy(&array_text)
-}
-
 fn active_line(line: &str) -> &str {
     line.split('#').next().unwrap_or(line)
 }
@@ -250,6 +243,20 @@ fn bracket_depth_delta(fragment: &str) -> i32 {
     depth
 }
 
+fn tom_table_name(active: &str) -> Option<&str> {
+    let s = active.trim();
+    if !s.starts_with('[') || !s.ends_with(']') {
+        return None;
+    }
+    let inner = s[1..s.len() - 1].trim();
+    let name = if inner.starts_with('[') && inner.ends_with(']') {
+        inner[1..inner.len() - 1].trim()
+    } else {
+        inner
+    };
+    Some(name)
+}
+
 fn line_assigns_components(active: &str) -> Option<&str> {
     let key = "components";
     let bytes = active.as_bytes();
@@ -268,13 +275,38 @@ fn line_assigns_components(active: &str) -> Option<&str> {
     None
 }
 
+/// True when a line above every table header assigns the toolchain table or its components.
+///
+/// Covers `toolchain = { components = [...] }` and `toolchain.components = [...]`.
+fn root_line_assigns_toolchain(active: &str) -> bool {
+    active
+        .split_once('=')
+        .is_some_and(|(key, _)| matches!(key.trim(), "toolchain" | "toolchain.components"))
+}
+
+/// The text of the `components` array that belongs to the `toolchain` table.
+///
+/// Arrays under any other table, header or inline, are skipped (issue 3083).
 fn toolchain_components_array_text(toolchain: &str) -> Option<String> {
+    let mut table: Option<&str> = None;
     let mut collecting = false;
     let mut depth = 0i32;
     let mut buf = String::new();
     for line in toolchain.lines() {
         let active = active_line(line).trim();
         if active.is_empty() {
+            continue;
+        }
+        if let Some(name) = tom_table_name(active) {
+            table = Some(name);
+            collecting = false;
+            continue;
+        }
+        let in_toolchain = match table {
+            Some(name) => name == "toolchain",
+            None => collecting || root_line_assigns_toolchain(active),
+        };
+        if !in_toolchain {
             continue;
         }
         if !collecting {
@@ -339,7 +371,7 @@ fn balanced_components_array(text: &str) -> Option<&str> {
     None
 }
 
-fn components_array_lists_clippy(array_text: &str) -> bool {
+fn components_array_lists_component(array_text: &str, component: &str) -> bool {
     let Some(literal) = balanced_components_array(array_text) else {
         return false;
     };
@@ -352,7 +384,7 @@ fn components_array_lists_clippy(array_text: &str) -> bool {
                 .trim_end_matches(']')
                 .trim()
                 .trim_matches(&['"', '\''][..]);
-            if token == "clippy" {
+            if token == component {
                 return true;
             }
         }
@@ -360,22 +392,62 @@ fn components_array_lists_clippy(array_text: &str) -> bool {
     false
 }
 
+fn components_array_lists_clippy(array_text: &str) -> bool {
+    components_array_lists_component(array_text, "clippy")
+}
+
+/// True when the toolchain `components` array lists the Clippy rustup component.
+fn toolchain_text_lists_clippy(toolchain: &str) -> bool {
+    let Some(array_text) = toolchain_components_array_text(toolchain) else {
+        return false;
+    };
+    components_array_lists_clippy(&array_text)
+}
+
+/// True when the toolchain `components` array lists the named rustup component.
+fn toolchain_text_lists_component(toolchain: &str, component: &str) -> bool {
+    if component == "clippy" {
+        toolchain_text_lists_clippy(toolchain)
+    } else {
+        let Some(array_text) = toolchain_components_array_text(toolchain) else {
+            return false;
+        };
+        components_array_lists_component(&array_text, component)
+    }
+}
+
 /// `rust-toolchain.toml` must list Clippy when CI installs it and docs say locals get the same lints.
 fn local_toolchain_lists_clippy(root: &Path) -> Result<(), String> {
+    local_toolchain_lists_component(root, "clippy", "Clippy", "clippy", "lints")
+}
+
+/// `rust-toolchain.toml` must list rustfmt when CI installs it and docs say locals run the same format checks.
+fn local_toolchain_lists_rustfmt(root: &Path) -> Result<(), String> {
+    local_toolchain_lists_component(root, "rustfmt", "rustfmt", "rustfmt", "format checks")
+}
+
+fn local_toolchain_lists_component(
+    root: &Path,
+    component: &str,
+    doc_needle_a: &str,
+    doc_needle_b: &str,
+    purpose: &str,
+) -> Result<(), String> {
     let ci_yml = read(root, GATE_WORKFLOW)?;
-    if !ci_yml.contains("components: clippy") {
+    let ci_marker = format!("components: {component}");
+    if !ci_yml.contains(&ci_marker) {
         return Ok(());
     }
     let ci_doc = read(root, CI_DOC)?;
-    if !ci_doc.contains("Clippy") && !ci_doc.contains("clippy") {
+    if !ci_doc.contains(doc_needle_a) && !ci_doc.contains(doc_needle_b) {
         return Ok(());
     }
     let toolchain = read(root, LOCAL_TOOLCHAIN)?;
-    if toolchain_text_lists_clippy(&toolchain) {
+    if toolchain_text_lists_component(&toolchain, component) {
         Ok(())
     } else {
         Err(format!(
-            "{LOCAL_TOOLCHAIN} must list components that include clippy so rustup matches CI (docs/ci.md and {GATE_WORKFLOW})"
+            "{LOCAL_TOOLCHAIN} must list components that include {component} so rustup matches CI {purpose} (docs/ci.md and {GATE_WORKFLOW})"
         ))
     }
 }
@@ -469,6 +541,31 @@ mod tests {
     }
 
     #[test]
+    fn refuses_clippy_only_in_components_under_another_table() {
+        let text = concat!(
+            "[package]\n",
+            "components = [\"clippy\"]\n",
+            "\n",
+            "[toolchain]\n",
+            "channel = \"1.99.1\"\n",
+        );
+        assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn accepts_clippy_listed_under_toolchain_components() {
+        let text = concat!(
+            "[package]\n",
+            "components = [\"rustc\"]\n",
+            "\n",
+            "[toolchain]\n",
+            "channel = \"1.99.1\"\n",
+            "components = [\"clippy\"]\n",
+        );
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
     fn accepts_single_line_components_including_clippy() {
         let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
         assert!(toolchain_text_lists_clippy(text));
@@ -521,6 +618,21 @@ mod tests {
     }
 
     #[test]
+    fn refuses_clippy_only_in_an_inline_table_that_is_not_toolchain() {
+        let text = concat!(
+            "package = { components = [\"clippy\"] }\n",
+            "toolchain = { components = [\"rustfmt\"] }\n",
+        );
+        assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn accepts_multiline_dotted_toolchain_components_including_clippy() {
+        let text = "toolchain.components = [\n  \"rustfmt\",\n  \"clippy\",\n]\n";
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
     fn accepts_multiline_components_including_clippy() {
         let text =
             "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\n  \"rustfmt\",\n  \"clippy\",\n]\n";
@@ -533,6 +645,30 @@ mod tests {
         let commented = "[toolchain]\nchannel = \"1.99.1\"\n# components = [\"clippy\"]\n";
         assert!(!toolchain_text_lists_clippy(without));
         assert!(!toolchain_text_lists_clippy(commented));
+    }
+
+    #[test]
+    fn local_toolchain_must_list_rustfmt_when_docs_and_ci_do() -> Result<(), String> {
+        let root = fixture_root();
+        local_toolchain_lists_rustfmt(&root)
+    }
+
+    #[test]
+    fn toolchain_text_detects_rustfmt_component() {
+        let with = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"rustfmt\"]\n";
+        let without = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
+        let commented = "[toolchain]\nchannel = \"1.99.1\"\n# components = [\"rustfmt\"]\n";
+        let single_quoted = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = ['rustfmt']\n";
+        assert!(toolchain_text_lists_component(with, "rustfmt"));
+        assert!(toolchain_text_lists_component(single_quoted, "rustfmt"));
+        assert!(!toolchain_text_lists_component(without, "rustfmt"));
+        assert!(!toolchain_text_lists_component(commented, "rustfmt"));
+    }
+
+    #[test]
+    fn inline_toolchain_with_rustfmt_as_last_component_is_accepted() {
+        let text = "toolchain = { components = [\"clippy\", \"rustfmt\"] }\n";
+        assert!(toolchain_text_lists_component(text, "rustfmt"));
     }
 
     #[test]

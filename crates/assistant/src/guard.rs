@@ -66,6 +66,7 @@ mod tests {
                     body: None,
                     timeout_s: 1,
                     stream_out: None,
+                    cancel: None,
                 });
             }
             assert_eq!(

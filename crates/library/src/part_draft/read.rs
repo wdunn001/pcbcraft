@@ -169,7 +169,10 @@ pub fn pick_pages(topic: Topic, draft: &PartDraft, pages: &[String]) -> Vec<u32>
     let mut picked = Vec::new();
     let mut bytes = 0;
     let mut take = |i: usize, picked: &mut Vec<usize>| {
-        let size = pages.get(i).map_or(usize::MAX, String::len);
+        // The page after the last one does not exist.
+        let Some(size) = pages.get(i).map(String::len) else {
+            return;
+        };
         if picked.len() < MAX_PAGES && !picked.contains(&i) && bytes + size <= MAX_TEXT_BYTES {
             bytes += size;
             picked.push(i);
@@ -354,7 +357,22 @@ fn balanced_object_end(reply: &str, start: usize) -> Option<usize> {
     None
 }
 
-/// Parse the first JSON object in `text`, trying each `{` that starts a balanced span.
+/// True when `{` at `open_brace` is followed by optional space and a quoted key.
+fn object_opens_like_json(text: &str, open_brace: usize) -> bool {
+    let Some(rest) = text.get(open_brace + 1..) else {
+        return false;
+    };
+    matches!(rest.chars().find(|ch| !ch.is_whitespace()), Some('"'))
+}
+
+/// Parse the first JSON object in `text`, trying each `{` as its start, up to a bounded number.
+///
+/// A balanced span that does not parse and opens like JSON is one broken form and is skipped whole.
+/// Otherwise only that `{` is skipped. An unclosed `{` that opens like JSON, or that starts the
+/// text, means the answer was cut off.
+///
+/// The closing brace is looked for only in those two cases, so stray braces in prose do not each
+/// cost a scan of the rest of the text.
 fn json_object_in(text: &str) -> Option<Value> {
     let mut from = 0;
     let mut attempts = 0;
@@ -364,19 +382,31 @@ fn json_object_in(text: &str) -> Option<Value> {
         };
         let start = from + rel;
         attempts += 1;
-        let Some(value) = parse_object_at(text, start) else {
-            from = start.saturating_add(1);
-            continue;
-        };
-        return Some(value);
+        if let Some(value) = parse_object_at(text, start) {
+            return Some(value);
+        }
+        let opens_like_json = object_opens_like_json(text, start);
+        from = start + 1;
+        if opens_like_json || start == 0 {
+            let end = balanced_object_end(text, start)?;
+            if opens_like_json {
+                from = end + 1;
+            }
+        }
     }
     None
 }
 
+/// The JSON object that starts at `start`, whatever text follows it.
+///
+/// # Rules
+/// - The parser stops at the first byte that is not JSON, so a stray `{` does not cost a scan of
+///   the whole reply.
 fn parse_object_at(text: &str, start: usize) -> Option<Value> {
-    let end = balanced_object_end(text, start)?;
-    let body = text.get(start..=end)?;
-    let value = serde_json::from_str::<Value>(body).ok()?;
+    let value = serde_json::Deserializer::from_str(text.get(start..)?)
+        .into_iter::<Value>()
+        .next()?
+        .ok()?;
     value.is_object().then_some(value)
 }
 

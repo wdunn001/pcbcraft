@@ -6,7 +6,8 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit/select.rs (`select`)
-//! - crates/engine/src/lib.rs for `variant.set_dnp`
+//! - crates/engine/src/lib.rs
+//! - `variant.set_dnp`
 //! - crates/text/strings/en.json for parts_table.variant.*
 //! - crates/text/strings/en.json for parts_table.dnp.*
 //!

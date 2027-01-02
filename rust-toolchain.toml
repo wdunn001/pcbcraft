@@ -1,5 +1,5 @@
-# The Rust version CI uses, so rustup picks the same compiler and Clippy for a local build.
+# The Rust version CI uses, so rustup picks the same compiler, formatter and Clippy for a local build.
 # Change it together with .github/actions/rust-setup (docs/ci.md lists the other places).
 [toolchain]
 channel = "1.99.1"
-components = ["clippy"]
+components = ["clippy", "rustfmt"]

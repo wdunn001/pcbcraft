@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One hit from a knowledge search, for the transcript and the model.
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +177,20 @@ pub struct HttpRequest {
     pub timeout_s: u64,
     /// When set, the host sends the reply body here in parts and returns an empty body.
     pub stream_out: Option<std::sync::mpsc::Sender<Result<HttpStreamPart, String>>>,
+    /// When set, a true value stops the transport and counts as a user cancel.
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+/// Plain error when [`HttpRequest::cancel`] was set during the request.
+pub const USER_CANCELLED: &str = "cancelled by the user";
+
+impl HttpRequest {
+    /// True when the caller asked to stop before the transport finishes.
+    pub fn user_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|watch| watch.load(Ordering::Relaxed))
+    }
 }
 
 /// An HTTP reply: status, lowercased header names, and body.

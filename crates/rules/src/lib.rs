@@ -24,9 +24,14 @@ mod companion;
 pub mod compliance;
 mod courtyard;
 mod decoupling;
-pub use decoupling::is_ground_name;
+pub use decoupling::{
+    DECOUPLING_TABLE_NO_RETURN_MM, DecouplingTableRow, decoupling_table, is_ground_name,
+};
+pub use edit_preview::{is_rules_edit_command, preview_lines, preview_text};
 mod diffpair_impedance;
 mod drill;
+mod edit_preview;
+mod emc;
 mod extremes;
 mod eye_diagram;
 mod finding_markers;
@@ -51,6 +56,7 @@ mod silk;
 mod silk_line;
 mod stub;
 pub mod testpoint;
+mod thermal_imbalance;
 pub mod toolpath_gap;
 mod track_radius;
 mod via_current;
@@ -74,13 +80,14 @@ pub use compliance::{
 };
 
 pub use courtyard::{CourtyardPair, courtyard_pairs};
+pub use emc::{EmcRisk, emc_risks};
 pub use extremes::{smallest_copper_gap, smallest_mask_web};
 pub use eye_diagram::{
     EYE_PANEL_DEFAULT_BIT_RATE_HZ, EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
     EYE_PANEL_DEFAULT_DIELECTRIC_MM, EYE_PANEL_DEFAULT_PRBS_ORDER,
-    EYE_PANEL_DEFAULT_TRACE_WIDTH_MM, EyeDensity, EyeEstimateInput, EyeEstimateOutput, EyeMask,
-    eye_estimate, eye_input_from_controls, eye_input_from_default_panel,
-    usb_high_speed_teaching_mask,
+    EYE_PANEL_DEFAULT_TRACE_WIDTH_MM, EyeDensity, EyeDesignChannel, EyeEstimateInput,
+    EyeEstimateOutput, EyeMask, eye_design_channel, eye_estimate, eye_input_from_controls,
+    eye_input_from_default_panel, usb_high_speed_teaching_mask,
 };
 /// Optional overlay points on signal-integrity [`Finding`] values.
 pub use finding_markers::FindingMarkers;
@@ -153,6 +160,7 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("notch_feature", "error"),
     ("pour_fill", "error"),
     ("thermal_starved", "warning"),
+    ("thermal_imbalance", "warning"),
     ("zone_unconnected", "info"),
     ("zone_island", "warning"),
     ("panel_too_large_for_assembler", "error"),
@@ -207,6 +215,7 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("testpoint_expected_reading", "warning"),
     ("testpoint_reading", "warning"),
     ("peripheral_instance_conflict", "error"),
+    ("peripheral_loading_unreachable", "warning"),
     ("missing_companion", "warning"),
     ("companion_value", "error"),
     ("companion_far", "warning"),
@@ -259,6 +268,31 @@ struct Hole {
     start: Point,
     end: Point,
     radius: f64,
+}
+
+/// Drill-sized barrel copper on a layer that omitted the land: geometry lives
+/// in `hole`, while `start` and `end` stay at the pad centre.
+fn drill_barrel_hole(item: &Copper) -> Option<&Hole> {
+    let hole = item.hole.as_ref()?;
+    if !item.pad || item.outline.is_some() {
+        return None;
+    }
+    if item.start.distance(item.end) > 1e-6 {
+        return None;
+    }
+    if (item.radius - hole.radius).abs() > 1e-6 || (item.contact_radius - hole.radius).abs() > 1e-6
+    {
+        return None;
+    }
+    Some(hole)
+}
+
+pub(crate) fn copper_segment(item: &Copper) -> (Point, Point) {
+    if let Some(hole) = drill_barrel_hole(item) {
+        (hole.start, hole.end)
+    } else {
+        (item.start, item.end)
+    }
 }
 
 /// Filled copper of one zone as (outer ring, holes, anchor). A zone whose fill
@@ -395,8 +429,6 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
                         if h.radius > 0.0 {
                             let mut barrel = item.clone();
                             barrel.layer = layer;
-                            barrel.start = h.start;
-                            barrel.end = h.end;
                             barrel.radius = h.radius;
                             barrel.contact_radius = h.radius;
                             barrel.conservative = false;
@@ -470,6 +502,34 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
         }
     }
     for v in &project.board.vias {
+        if let Some(spec) = project.effective_backdrill(v) {
+            let back_drill_radius = spec.diameter / 2.0;
+            for layer in project.backdrilled_layers(v, &spec) {
+                // Netless like a mechanical hole: connectivity, anchoring and stub
+                // landing must ignore the drilled barrel; only clearance uses it.
+                result.push(Copper {
+                    id: v.id,
+                    net: 0,
+                    start: v.position,
+                    end: v.position,
+                    radius: back_drill_radius,
+                    contact_radius: back_drill_radius,
+                    conservative: false,
+                    outline: None,
+                    outline_error: 0.0,
+                    layer,
+                    pad: false,
+                    clearance: None,
+                    bridge: None,
+                    hole: Some(Hole {
+                        start: v.position,
+                        end: v.position,
+                        radius: back_drill_radius,
+                    }),
+                    cutouts: vec![],
+                });
+            }
+        }
         let hole = (v.drill > 0.0).then(|| Hole {
             start: v.position,
             end: v.position,
@@ -496,30 +556,10 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
         // no land, matching pour and Gerber export.
         for layer in project.via_span_layers(v) {
             let conducts = project.via_conducting_layers(v).contains(&layer);
-            if !conducts {
-                if let Some(spec) = project.effective_backdrill(v) {
-                    let radius = spec.diameter / 2.0;
-                    if radius > 0.0 {
-                        let keepout = Copper {
-                            id: v.id,
-                            net: v.net,
-                            start: v.position,
-                            end: v.position,
-                            radius,
-                            contact_radius: radius,
-                            conservative: false,
-                            outline: None,
-                            outline_error: 0.0,
-                            layer,
-                            pad: false,
-                            clearance: None,
-                            bridge: None,
-                            hole: None,
-                            cutouts: vec![],
-                        };
-                        result.push(keepout);
-                    }
-                }
+            if project
+                .via_backdrill_hole_radius_on_layer(v, layer)
+                .is_some()
+            {
                 continue;
             }
             if project.remove_unused_inner_pads_enabled()
@@ -530,7 +570,6 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
                     v.position,
                     v.diameter / 2.0,
                     layer,
-                    pcbcraft_doc::fill::PlatedConnectKind::Via,
                 )
             {
                 if let Some(h) = item.hole.as_ref()
@@ -649,7 +688,8 @@ pub fn obstacles(project: &Project, layer: Layer) -> Vec<Obstacle> {
         .into_iter()
         .filter(|c| c.layer == layer)
         .map(|c| {
-            let at = Point::new((c.start.x + c.end.x) / 2.0, (c.start.y + c.end.y) / 2.0);
+            let (start, end) = copper_segment(&c);
+            let at = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
             let straight = project
                 .board
                 .tracks
@@ -657,7 +697,7 @@ pub fn obstacles(project: &Project, layer: Layer) -> Vec<Obstacle> {
                 .any(|t| t.id == c.id && t.arc.is_none());
             let (points, radius, is_track) = match c.outline {
                 Some(points) => (points, c.outline_error, false),
-                None => (vec![c.start, c.end], c.radius, straight),
+                None => (vec![start, end], c.radius, straight),
             };
             Obstacle {
                 id: c.id,
@@ -681,7 +721,8 @@ fn hole_contains(hole: &Hole, other: &Copper) -> bool {
     } else {
         other.contact_radius
     };
-    [other.start, other.end]
+    let (start, end) = copper_segment(other);
+    [start, end]
         .into_iter()
         .all(|point| point_segment(point, hole.start, hole.end) + radius < hole.radius - 1e-6)
 }
@@ -690,7 +731,8 @@ fn overlapping(a: &Copper, b: &Copper) -> bool {
     // real overlap, which capsule distance alone cannot see. Zone cutouts
     // remove the contact where the touching point falls inside one.
     let segment_in = |points: &[Point], seg: &Copper| {
-        [seg.start, seg.end]
+        let (start, end) = copper_segment(seg);
+        [start, end]
             .into_iter()
             .any(|p| inside(p, points) && !a.cutouts.iter().any(|c| inside(p, c)))
     };
@@ -704,9 +746,12 @@ fn overlapping(a: &Copper, b: &Copper) -> bool {
             whole(a_points, b_points) || whole(b_points, a_points)
         }
         (Some(a_points), None) => segment_in(a_points, b),
-        (None, Some(b_points)) => [a.start, a.end]
-            .into_iter()
-            .any(|p| inside(p, b_points) && !b.cutouts.iter().any(|c| inside(p, c))),
+        (None, Some(b_points)) => {
+            let (start, end) = copper_segment(a);
+            [start, end]
+                .into_iter()
+                .any(|p| inside(p, b_points) && !b.cutouts.iter().any(|c| inside(p, c)))
+        }
         (None, None) => false,
     }
 }
@@ -738,8 +783,9 @@ fn widest_clearance(project: &Project, items: &[Copper]) -> f64 {
 
 /// The box around one copper item's own geometry, before any growth.
 fn span(item: &Copper) -> (Point, Point) {
-    let mut low = Point::new(item.start.x.min(item.end.x), item.start.y.min(item.end.y));
-    let mut high = Point::new(item.start.x.max(item.end.x), item.start.y.max(item.end.y));
+    let (start, end) = copper_segment(item);
+    let mut low = Point::new(start.x.min(end.x), start.y.min(end.y));
+    let mut high = Point::new(start.x.max(end.x), start.y.max(end.y));
     for point in item.outline.iter().flatten() {
         low = Point::new(low.x.min(point.x), low.y.min(point.y));
         high = Point::new(high.x.max(point.x), high.y.max(point.y));
@@ -907,8 +953,11 @@ fn touching(a: &Copper, b: &Copper) -> bool {
         return true;
     }
     a.layer == b.layer
-        && segment_distance(a.start, a.end, b.start, b.end) - a.contact_radius - b.contact_radius
-            <= 1e-6
+        && {
+            let (a_start, a_end) = copper_segment(a);
+            let (b_start, b_end) = copper_segment(b);
+            segment_distance(a_start, a_end, b_start, b_end) - a.contact_radius - b.contact_radius
+        } <= 1e-6
         && !a.hole.as_ref().is_some_and(|hole| hole_contains(hole, b))
         && !b.hole.as_ref().is_some_and(|hole| hole_contains(hole, a))
 }
@@ -938,12 +987,18 @@ pub(crate) fn gap(a: &Copper, b: &Copper) -> f64 {
             distance - a.outline_error - b.outline_error
         }
         (Some(points), None) => {
-            polygon_segment(points, b.start, b.end) - b.radius - a.outline_error
+            let (start, end) = copper_segment(b);
+            polygon_segment(points, start, end) - b.radius - a.outline_error
         }
         (None, Some(points)) => {
-            polygon_segment(points, a.start, a.end) - a.radius - b.outline_error
+            let (start, end) = copper_segment(a);
+            polygon_segment(points, start, end) - a.radius - b.outline_error
         }
-        (None, None) => segment_distance(a.start, a.end, b.start, b.end) - a.radius - b.radius,
+        (None, None) => {
+            let (a_start, a_end) = copper_segment(a);
+            let (b_start, b_end) = copper_segment(b);
+            segment_distance(a_start, a_end, b_start, b_end) - a.radius - b.radius
+        }
     }
 }
 /// The edges of a ring, the one from its last point back to its first included.
@@ -969,9 +1024,10 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
     // Copper that starts inside a knockout can only meet the pour at the edge of
     // that knockout, so the other rings need no measuring. Copper that reaches
     // out of the knockout crosses that same edge.
+    let (start, end) = copper_segment(other);
     let first = match &other.outline {
         Some(points) => points.first().copied(),
-        None => Some(other.start),
+        None => Some(start),
     };
     let around = first
         .and_then(|p| pour.cutouts.iter().find(|hole| in_ring(p, hole)))
@@ -997,15 +1053,12 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
         })
     };
     let Some(points) = &other.outline else {
-        let middle = Point::new(
-            (other.start.x + other.end.x) / 2.0,
-            (other.start.y + other.end.y) / 2.0,
-        );
-        let met = around.is_none() && [other.start, middle, other.end].into_iter().any(on_copper);
+        let middle = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
+        let met = around.is_none() && [start, middle, end].into_iter().any(on_copper);
         let centre = if met {
             0.0
         } else {
-            nearest(other.start, other.end, f64::INFINITY)
+            nearest(start, end, f64::INFINITY)
         };
         return centre - other.radius - pour.outline_error;
     };
@@ -1066,7 +1119,10 @@ fn region_point_distance(outline: &[Point], holes: &[Vec<Point>], point: Point) 
 pub(crate) fn point_to_copper(item: &Copper, point: Point) -> f64 {
     match &item.outline {
         Some(points) => region_point_distance(points, &item.cutouts, point) - item.outline_error,
-        None => point_segment(point, item.start, item.end) - item.contact_radius,
+        None => {
+            let (start, end) = copper_segment(item);
+            point_segment(point, start, end) - item.contact_radius
+        }
     }
 }
 /// Distance from a copper region with knock-out holes to a shaped cut-out.
@@ -1371,7 +1427,10 @@ fn airwires_from(items: &[Copper]) -> Vec<Airwire> {
 ///   anchor and the endpoint are already the same piece of copper.
 pub fn layer_anchor(project: &Project, at: Point, net: Id, layer: Layer) -> Option<Point> {
     let items = copper(project);
-    let near = |c: &Copper| segment_distance(at, at, c.start, c.end) - c.contact_radius <= 1e-6;
+    let near = |c: &Copper| {
+        let (start, end) = copper_segment(c);
+        segment_distance(at, at, start, end) - c.contact_radius <= 1e-6
+    };
     let mine = items
         .iter()
         .enumerate()
@@ -1919,7 +1978,10 @@ fn copper_outside_edge_overshoot(board: &Board, a: &Copper) -> f64 {
     };
     let points: Vec<Point> = match &a.outline {
         Some(outline) => outline.clone(),
-        None => vec![a.start, a.end],
+        None => {
+            let (start, end) = copper_segment(a);
+            vec![start, end]
+        }
     };
     let mut max_out: f64 = 0.0;
     for p in points {
@@ -1944,7 +2006,8 @@ fn copper_board_edge_threshold(board: &Board, a: &Copper) -> f64 {
             .fold(f64::INFINITY, f64::min)
             - a.outline_error
     } else {
-        board_edge_distance(board, a.start, a.end) - a.radius
+        let (start, end) = copper_segment(a);
+        board_edge_distance(board, start, end) - a.radius
     }
 }
 
@@ -2206,6 +2269,41 @@ fn panel_findings(project: &Project) -> Vec<Finding> {
     result
 }
 
+/// The via whose back-drill hole is `copper`, if that item is the hole on `layer`.
+fn backdrill_hole_via<'a>(project: &'a Project, copper: &Copper) -> Option<&'a Via> {
+    if copper.start.distance(copper.end) > 1e-6 {
+        return None;
+    }
+    let via = project.board.vias.iter().find(|v| v.id == copper.id)?;
+    project.via_backdrill_hole_radius_on_layer(via, copper.layer)?;
+    Some(via)
+}
+
+/// Required clearance between two copper items, including back-drill holes.
+fn copper_pair_clearance(project: &Project, a: &Copper, b: &Copper) -> f64 {
+    let mid = |c: &Copper| {
+        let (start, end) = copper_segment(c);
+        Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0)
+    };
+    let footprint_clearance = a.clearance.unwrap_or(0.0).max(b.clearance.unwrap_or(0.0));
+    let default = || {
+        project
+            .required_clearance_at(a.net, b.net, mid(a), mid(b), a.layer, b.layer)
+            .max(footprint_clearance)
+    };
+    let via = backdrill_hole_via(project, a).or_else(|| backdrill_hole_via(project, b));
+    let Some(via) = via else {
+        return default();
+    };
+    let other = if a.id == via.id { b } else { a };
+    let required = if other.outline.is_some() {
+        project.backdrill_hole_pour_clearance(other.net, via, mid(other), a.layer)
+    } else {
+        project.backdrill_hole_rule_clearance(other.net, via, mid(other), a.layer)
+    };
+    required.max(footprint_clearance)
+}
+
 /// True when `item` is the back-drill routing keep-out on a drilled-out layer.
 fn is_backdrill_keepout(project: &Project, item: &Copper) -> bool {
     if item.pad || item.bridge.is_some() || item.outline.is_some() {
@@ -2259,14 +2357,10 @@ fn copper_findings(
                 continue;
             }
             if (a.net != b.net || a.net == 0) && a.layer == b.layer {
-                let mid = |c: &Copper| {
-                    Point::new((c.start.x + c.end.x) / 2.0, (c.start.y + c.end.y) / 2.0)
-                };
-                let required = project
-                    .required_clearance_at(a.net, b.net, mid(a), mid(b), a.layer, b.layer)
-                    .max(a.clearance.unwrap_or(0.0))
-                    .max(b.clearance.unwrap_or(0.0));
-                if segment_distance(a.start, a.end, b.start, b.end) - a.radius - b.radius > required
+                let required = copper_pair_clearance(project, a, b);
+                let (a_start, a_end) = copper_segment(a);
+                let (b_start, b_end) = copper_segment(b);
+                if segment_distance(a_start, a_end, b_start, b_end) - a.radius - b.radius > required
                 {
                     continue;
                 }
@@ -2319,7 +2413,10 @@ fn copper_findings(
                 (Some(points), None) => {
                     region_opening_distance(points, &a.cutouts, cut) - a.outline_error
                 }
-                (None, _) => cut.segment_gap(a.start, a.end) - a.radius,
+                (None, _) => {
+                    let (start, end) = copper_segment(a);
+                    cut.segment_gap(start, end) - a.radius
+                }
             };
             if clearance + 1e-6 < board.clearance {
                 result.push(Finding {
@@ -3236,6 +3333,7 @@ pub fn drc(project: &Project) -> Vec<Finding> {
     result.extend(parallel_crosstalk::parallel_crosstalk_findings(project));
     result.extend(impedance_target::impedance_target_findings(project));
     result.extend(return_path::return_path_findings(project));
+    result.extend(thermal_imbalance::thermal_imbalance_findings(project));
     result.retain(|f| {
         !project.rule_disabled(f.code)
             && !project.rule_excluded(f.code, &f.objects)
@@ -5456,6 +5554,92 @@ mod tests {
     }
 
     #[test]
+    fn two_tracks_on_a_drilled_layer_stay_separate_across_a_back_drill_hole() -> Result<(), String>
+    {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 1,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        for i in 0..6u8 {
+            p.board.layer_records.push(LayerRecord {
+                name: format!("L{}", i + 1),
+                kind: "copper".into(),
+                thickness: 0.035,
+                ..Default::default()
+            });
+            if i + 1 < 6 {
+                p.board.layer_records.push(LayerRecord {
+                    name: format!("D{}", i + 1),
+                    kind: "prepreg".into(),
+                    thickness: 0.2,
+                    ..Default::default()
+                });
+            }
+        }
+        let via_id = 40;
+        p.board.vias.push(Via {
+            id: via_id,
+            net: 1,
+            position: Point::new(12.0, 10.0),
+            diameter: 1.4,
+            drill: 0.4,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: Some(BackDrill {
+                from: BackDrillFrom::Bottom,
+                must_not_cut: Layer::from_index(2)?,
+                max_stub: 0.5,
+                diameter: 0.5,
+            }),
+            preserved: Default::default(),
+        });
+        let drilled = Layer::from_index(4)?;
+        let west = 41;
+        let east = 42;
+        p.board.tracks.push(Track {
+            id: west,
+            net: 1,
+            start: Point::new(11.0, 10.0),
+            end: Point::new(11.84, 10.0),
+            width: 0.25,
+            layer: drilled,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.tracks.push(Track {
+            id: east,
+            net: 1,
+            start: Point::new(12.16, 10.0),
+            end: Point::new(13.0, 10.0),
+            width: 0.25,
+            layer: drilled,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.validate()?;
+        let items = copper(&p);
+        let parents = copper_components(&items);
+        let west_i = items
+            .iter()
+            .position(|c| c.id == west)
+            .ok_or("west track missing")?;
+        let east_i = items
+            .iter()
+            .position(|c| c.id == east)
+            .ok_or("east track missing")?;
+        assert_ne!(
+            root(&parents, west_i),
+            root(&parents, east_i),
+            "track ends must not join through the netless hole"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_track_on_any_copper_layer_of_four_touches_plated_through_hole_pads() -> Result<(), String>
     {
         for index in 0..4u8 {
@@ -7214,6 +7398,14 @@ mod tests {
         });
         p.validate()?;
         let items = copper(&p);
+        let back_drill = items
+            .iter()
+            .find(|c| c.id == via_id && c.layer == plane)
+            .ok_or("back-drill rule copper missing on the drilled layer")?;
+        assert!(
+            (back_drill.radius - 0.25).abs() < 1e-6,
+            "back-drill obstacle uses the back-drill diameter"
+        );
         assert!(
             !items
                 .iter()
@@ -7379,6 +7571,160 @@ mod tests {
                     && f.objects.contains(&track_id)
             }),
             "clearance should see the slotted barrel on the inner layer: {findings:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn offset_and_slotted_drills_keep_the_pad_centre_as_the_reported_point() -> Result<(), String> {
+        fn place_offset_pad(p: &mut Project, id: Id, at: Point, offset: Point, slot_y: f64) {
+            let mut pad_geom = thru_hole_pad_geometry();
+            if slot_y > 0.0 {
+                pad_geom.size = Point::new(3.0, 3.0);
+                if let Some(drill) = pad_geom.drill.as_mut() {
+                    drill.size = Point::new(1.0, slot_y);
+                    drill.offset = offset;
+                }
+            } else if offset.x.abs() + offset.y.abs() > 1e-9 {
+                pad_geom.size = Point::new(2.2, 2.2);
+                if let Some(drill) = pad_geom.drill.as_mut() {
+                    drill.offset = offset;
+                }
+            }
+            let land = pad_geom.size.x.max(pad_geom.size.y);
+            let part_id = id;
+            if let Some(mut c) = component_template("resistor", part_id, format!("R{id}"), at) {
+                c.pins.truncate(1);
+                for pin in &mut c.pins {
+                    pin.net = Some(1);
+                }
+                c.library_footprint = Some(LibraryFootprint {
+                    library: "test".into(),
+                    definition: FootprintDefinition {
+                        name: "TH".into(),
+                        pads: vec![pad_geom.clone()],
+                        ..Default::default()
+                    },
+                });
+                p.components.push(c);
+            }
+            p.board.footprints.push(Footprint {
+                id: id + 10,
+                component: part_id,
+                position: at,
+                rotation: 0.0,
+                locked: None,
+                side: None,
+                pads: vec![Pad {
+                    number: "1".into(),
+                    offset: Point::default(),
+                    diameter: land,
+                    net: Some(1),
+                    castellated: None,
+                    geometry: Some(pad_geom),
+                }],
+                preserved: Default::default(),
+            });
+        }
+        let mut p = six_layer_project();
+        let offset = Point::new(0.5, 0.0);
+        place_offset_pad(&mut p, 10, Point::new(12.0, 10.0), offset, 0.0);
+        place_offset_pad(&mut p, 11, Point::new(32.0, 10.0), Point::default(), 2.4);
+        p.validate()?;
+        let inner = Layer::from_index(2).map_err(|e| e.to_string())?;
+        let items = copper(&p);
+        let pad_centre = |fp: Id| -> Result<Point, String> {
+            let f = p
+                .board
+                .footprints
+                .iter()
+                .find(|f| f.id == fp)
+                .ok_or("footprint missing")?;
+            let pad = f.pads.first().ok_or("pad missing")?;
+            Ok(f.pad_world_position(pad))
+        };
+        for fp in [20_u64, 21] {
+            let centre = pad_centre(fp)?;
+            let barrel = items
+                .iter()
+                .find(|c| c.id == fp && c.pad && c.layer == inner)
+                .ok_or("inner barrel copper missing")?;
+            assert!(
+                barrel.start.distance(centre) < 1e-6 && barrel.end.distance(centre) < 1e-6,
+                "barrel anchor should sit on the pad centre"
+            );
+            if let Some(hole) = barrel.hole.as_ref() {
+                assert!(
+                    hole.start.distance(centre) > 1e-3 || hole.end.distance(centre) > 1e-3,
+                    "drill geometry should not collapse to the pad centre"
+                );
+            }
+        }
+        // A pour knockout 3 mm square around the slotted pad. The slot ends at
+        // y = 11.2 and the knockout at y = 11.5, so the gap is 0.3 mm. A
+        // drill-sized disc at the pad centre would read 1.0 mm.
+        let slotted = items
+            .iter()
+            .find(|c| c.id == 21 && c.pad && c.layer == inner)
+            .ok_or("slotted barrel copper missing")?;
+        let square = |half: f64| {
+            vec![
+                Point::new(32.0 - half, 10.0 - half),
+                Point::new(32.0 + half, 10.0 - half),
+                Point::new(32.0 + half, 10.0 + half),
+                Point::new(32.0 - half, 10.0 + half),
+                Point::new(32.0 - half, 10.0 - half),
+            ]
+        };
+        let pour = Copper {
+            id: 90,
+            net: 2,
+            radius: 0.0,
+            contact_radius: 0.0,
+            outline: Some(square(8.0)),
+            pad: false,
+            bridge: None,
+            hole: None,
+            cutouts: vec![square(1.5)],
+            ..slotted.clone()
+        };
+        assert!(
+            (gap(&pour, slotted) - 0.3).abs() < 1e-6,
+            "the gap to a pour knockout is measured from the slot end"
+        );
+        let wires = airwires(&p);
+        assert_eq!(
+            wires.len(),
+            1,
+            "two pads on one net should need one airwire"
+        );
+        let centre_a = pad_centre(20)?;
+        let centre_b = pad_centre(21)?;
+        assert!(
+            wires[0].from.distance(centre_a) < 1e-6 && wires[0].to.distance(centre_b) < 1e-6,
+            "airwire ends should meet at pad centres, not drill centres"
+        );
+        let ask = pad_centre(20)?;
+        assert_eq!(
+            layer_anchor(&p, ask, 1, inner),
+            Some(ask),
+            "layer anchor at the pad centre should find the inner barrel"
+        );
+        // The slot runs from y = 8.8 to y = 11.2, so this point is on its barrel
+        // but outside a drill-sized disc at the pad centre.
+        let slot_end = Point::new(32.0, 11.0);
+        assert_eq!(
+            layer_anchor(&p, slot_end, 1, inner),
+            Some(slot_end),
+            "a point on the slot end already has barrel copper on the inner layer"
+        );
+        let offset_barrel = obstacles(&p, inner)
+            .into_iter()
+            .find(|o| o.id == 20)
+            .ok_or("offset barrel obstacle missing")?;
+        assert!(
+            offset_barrel.at.distance(Point::new(12.5, 10.0)) < 1e-6,
+            "clearance is asked at the middle of the drill, as in the clearance check"
         );
         Ok(())
     }
