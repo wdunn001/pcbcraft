@@ -1235,6 +1235,26 @@ mod tests {
     }
 
     #[test]
+    fn pull_up_targets_use_board_net_names_for_prefixed_i2c_lines() -> Result<(), String> {
+        let text = include_str!("../../engine/profiles/i2c.toml");
+        let doc = interface_profile_from_toml(text)?;
+        let scope = vec!["I2C_SDA".to_owned(), "I2C_SCL".to_owned()];
+        let board = vec![
+            "I2C_SDA".to_owned(),
+            "I2C_SCL".to_owned(),
+            "SDA".to_owned(),
+            "SCL".to_owned(),
+        ];
+        let targets = companion_target_nets("pull_up", &doc, &scope, &board);
+        assert_eq!(
+            targets,
+            vec!["I2C_SCL".to_owned(), "I2C_SDA".to_owned()],
+            "one pull up target per scoped prefixed line, not bare bus legs: {targets:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn termination_targets_use_one_pair_key_for_canh_and_canl() -> Result<(), String> {
         let text = include_str!("../../engine/profiles/can.toml");
         let doc = interface_profile_from_toml(text)?;
