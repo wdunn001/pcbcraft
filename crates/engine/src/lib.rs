@@ -26518,8 +26518,9 @@ fn run_command_part_23(
             Ok(json!({"covering":p.board.via_covering_default}))
         }
         "board.layer_connection.set" => {
-            let next: pcbcraft_doc::LayerConnection = parse(params)?;
+            let mut next: pcbcraft_doc::LayerConnection = parse(params)?;
             next.validate().map_err(Error::Invalid)?;
+            next.record_user_choice();
             p.board.layer_connection = next;
             Ok(serde_json::to_value(&p.board.layer_connection)
                 .map_err(|e| Error::Invalid(e.to_string()))?)
