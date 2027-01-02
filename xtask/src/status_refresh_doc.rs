@@ -180,9 +180,9 @@ pub fn fetch_snapshot_requests_are_documented(status_data_rs: &str) -> Vec<Strin
     let kinds = request_kinds_in_fetch_snapshot(&body);
     let mut out = Vec::new();
     for kind in kinds {
-        if !REFRESH_PATH_DOC_ROWS
+        if !REFRESH_PATH_NEEDLES
             .iter()
-            .any(|row| is_same_request(kind, row.path_needle))
+            .any(|needle| is_same_request(kind, needle))
         {
             out.push(format!(
                 "{STATUS_DATA_RS} `fetch_snapshot` uses `{kind}` with no entry in REFRESH_PATH_NEEDLES; update {CI_DOC} and this module"
