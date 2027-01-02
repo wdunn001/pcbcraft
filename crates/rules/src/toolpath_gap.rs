@@ -436,6 +436,60 @@ mod tests {
         segments
     }
 
+    /// Deliberate sub-minimum gaps used by the dense-board timing test.
+    ///
+    /// Each entry is two segments on different `path_id`s and the finding centre
+    /// the check should report (same formula as `toolpath_gap_findings`).
+    const TIMING_BOARD_KNOWN_GAPS: [([f64; 2], [f64; 2], u32, [f64; 2], [f64; 2], u32, [f64; 2]);
+        3] = [
+        (
+            [10.0, 5.0],
+            [40.0, 5.0],
+            200,
+            [10.0, 5.35],
+            [40.0, 5.35],
+            201,
+            [25.0, 5.175],
+        ),
+        (
+            [120.0, 20.0],
+            [150.0, 20.0],
+            202,
+            [120.0, 20.35],
+            [150.0, 20.35],
+            203,
+            [135.0, 20.175],
+        ),
+        (
+            [60.0, 41.0],
+            [110.0, 41.0],
+            204,
+            [60.0, 41.35],
+            [110.0, 41.35],
+            205,
+            [85.0, 41.175],
+        ),
+    ];
+
+    fn timing_board_segments(count: usize) -> Vec<ToolpathSegmentRef> {
+        let mut segments = dense_isolation_ring_segments(count);
+        for &(from_a, to_a, id_a, from_b, to_b, id_b, _) in &TIMING_BOARD_KNOWN_GAPS {
+            segments.push(seg(from_a, to_a, id_a));
+            segments.push(seg(from_b, to_b, id_b));
+        }
+        segments
+    }
+
+    fn finding_covers_gap(findings: &[Finding], centre: [f64; 2]) -> bool {
+        const TOL_MM: f64 = 0.02;
+        findings.iter().any(|finding| {
+            finding.code == "toolpath_gap"
+                && finding.markers.place_mm.is_some_and(|place| {
+                    (place[0] - centre[0]).abs() < TOL_MM && (place[1] - centre[1]).abs() < TOL_MM
+                })
+        })
+    }
+
     #[test]
     fn spatial_index_on_a_dense_board_does_not_compare_every_pair() {
         let segments = dense_isolation_ring_segments(5000);
@@ -452,9 +506,21 @@ mod tests {
     fn toolpath_gap_findings_on_a_dense_large_board_finishes_within_its_budget()
     -> Result<(), String> {
         const SEGMENTS: usize = 6000;
-        const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
-        let segments = dense_isolation_ring_segments(SEGMENTS);
+        // Indexed check on CI; brute-force pairwise on this board is far slower.
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+        let segments = timing_board_segments(SEGMENTS);
         assert!(segments.len() > 4000);
+        let minimum = 0.6;
+        let (asked, count) = toolpath_gap_pair_candidates(&segments, minimum);
+        let every_pair = count * (count - 1) / 2;
+        assert!(
+            asked * 20 < every_pair,
+            "the timing board must use the spatial index, not every pair"
+        );
+        assert!(
+            every_pair > 2_000_000,
+            "brute-force pairwise on this board should exceed a {LIMIT:?} wall clock on CI"
+        );
         #[expect(
             clippy::disallowed_methods,
             reason = "host-only timing guard for issue 2254"
@@ -462,6 +528,28 @@ mod tests {
         let started = std::time::Instant::now();
         let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
         pcbcraft_clock::time_limit("the dense board gap findings", started.elapsed(), LIMIT);
+        assert!(
+            findings.len() >= TIMING_BOARD_KNOWN_GAPS.len(),
+            "expected at least one finding per known gap, got {:?}",
+            findings
+        );
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding.code == "toolpath_gap"
+                    && !finding.message.contains("Too many")),
+            "findings must be real gaps, not refusal rows: {:?}",
+            findings
+        );
+        for &(_, _, _, _, _, _, centre) in &TIMING_BOARD_KNOWN_GAPS {
+            assert!(
+                finding_covers_gap(&findings, centre),
+                "missing documented gap near {:.2}, {:.2} mm in {:?}",
+                centre[0],
+                centre[1],
+                findings
+            );
+        }
         assert!(
             findings.len() < 50,
             "the bench board should stay under the fifty-finding cap, got {}",
