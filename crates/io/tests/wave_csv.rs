@@ -59,6 +59,21 @@ fn assert_waves_match(want: &WaveSet, got: &WaveSet) -> Result<(), String> {
 }
 
 #[test]
+fn write_wave_csv_refuses_mismatched_sample_counts() -> Result<(), String> {
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed("a", "V", vec![0.0, 1e-3], vec![0.0, 1.0])?)?;
+    waves.push(Waveform::listed("b", "V", vec![0.0], vec![0.0])?)?;
+    let why = write_wave_csv(&waves)
+        .err()
+        .ok_or("mismatched lengths were written")?;
+    if why == "waveforms do not share one time axis" {
+        Ok(())
+    } else {
+        Err(why)
+    }
+}
+
+#[test]
 fn csv_golden_two_series() -> Result<(), String> {
     let waves = set(&[0.0, 1e-3], &[0.0, 5.0], &[0.0, -5e-3])?;
     assert_eq!(
