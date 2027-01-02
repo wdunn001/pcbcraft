@@ -206,9 +206,13 @@ impl App {
 
 #[cfg(test)]
 mod tooltip_copy_tests {
+    fn via_start_layer_tip() -> String {
+        pcbcraft_text::lookup("board.via_span.start_layer.tip", &[])
+    }
+
     #[test]
     fn via_start_layer_tip_explains_micro_via_in_plain_words() -> Result<(), String> {
-        let tip = pcbcraft_text::lookup("board.via_span.start_layer.tip", &[]);
+        let tip = via_start_layer_tip();
         if !tip.contains("upper copper layer") {
             return Err("via start-layer tip should name copper".to_string());
         }
@@ -217,15 +221,35 @@ mod tooltip_copy_tests {
                 "via start-layer tip should not call micro a laser-drilled blind".to_string(),
             );
         }
-        if !tip.contains("no deeper than its hole is wide") {
-            return Err(
-                "via start-layer tip should say a micro via is shallow and no deeper than its hole is wide"
-                    .to_string(),
-            );
-        }
         if !tip.contains("Through joins both outer layers") {
             return Err(
                 "via start-layer tip should explain through, blind and buried spans".to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn english_micro_via_tooltip_states_0_25_mm_depth_limit() -> Result<(), String> {
+        let tip = via_start_layer_tip();
+        if !tip.contains("0.25") || !tip.contains("mm") {
+            return Err(
+                "via start-layer tip should state micro vias are at most 0.25 mm deep".to_string(),
+            );
+        }
+        if !tip.contains("at most 0.25 mm deep") {
+            return Err("via start-layer tip should say micro is at most 0.25 mm deep".to_string());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn english_micro_via_tooltip_still_states_depth_not_wider_than_hole() -> Result<(), String> {
+        let tip = via_start_layer_tip();
+        if !tip.contains("no deeper than its hole is wide") {
+            return Err(
+                "via start-layer tip should say micro depth is no more than the hole width"
+                    .to_string(),
             );
         }
         Ok(())

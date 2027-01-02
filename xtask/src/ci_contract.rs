@@ -8,6 +8,7 @@
 //! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
 //! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
+//! - `docs/ci.md` must document `docs/shots/guide.scenes` for user guide pictures and must not name `guide-shots.json`.
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -59,6 +60,7 @@ pub fn check(root: &Path) -> Result<(), String> {
     local_toolchain_lists_rustfmt(root)?;
     standalone_test_packages_file(root)?;
     site_screenshot_doc(&ci_doc)?;
+    guide_screenshot_doc(&ci_doc)?;
     guide_test_paths_in_changes(&ci_yml)?;
 
     println!(
@@ -197,6 +199,23 @@ fn site_screenshot_doc(ci_doc: &str) -> Result<(), String> {
             "{CI_DOC} must document the site screenshot flow (`{RESHOOT}`)"
         ))
     }
+}
+
+/// The CI doc must describe guide pictures through `guide.scenes`, not the removed crop catalog.
+fn guide_screenshot_doc(ci_doc: &str) -> Result<(), String> {
+    const SCENES: &str = "docs/shots/guide.scenes";
+    const OLD: &str = "guide-shots.json";
+    if !ci_doc.contains(SCENES) {
+        return Err(format!(
+            "{CI_DOC} must document user guide pictures (`{SCENES}`)"
+        ));
+    }
+    if ci_doc.contains(OLD) {
+        return Err(format!(
+            "{CI_DOC} must not document `{OLD}` as the guide picture flow"
+        ));
+    }
+    Ok(())
 }
 
 fn nightly_screenshots(nightly_yml: &str) -> Result<(), String> {
@@ -681,6 +700,14 @@ mod tests {
     fn site_screenshot_doc_requires_reshoot_script() {
         assert!(site_screenshot_doc("Run site/scripts/reshoot.sh after npm ci.\n").is_ok());
         assert!(site_screenshot_doc("xvfb-run cargo xtask screenshots\n").is_err());
+    }
+
+    #[test]
+    fn guide_screenshot_doc_requires_guide_scenes_not_guide_shots_json() {
+        let ok = "User guide images come from docs/shots/guide.scenes via shots::docs.\n";
+        assert!(guide_screenshot_doc(ok).is_ok());
+        assert!(guide_screenshot_doc("See site/src/data/guide-shots.json.\n").is_err());
+        assert!(guide_screenshot_doc("Only reshoot.sh builds site images.\n").is_err());
     }
 
     #[test]

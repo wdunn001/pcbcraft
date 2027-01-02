@@ -1,5 +1,10 @@
 //! Solder paste stencil package: paste Gerbers, a laser cut path, and a manifest
 //! with area-ratio warnings.
+//!
+//! # Rules
+//! - `stencil_files` names cut SVGs with [`STENCIL_CUT_FILE_NAME`].
+//! - Export packages name stencil cuts from each package record template in
+//!   `crates/io/src/export_package.rs`, not `STENCIL_CUT_FILE_NAME`.
 
 use crate::gerber::gerber_paste_stencil;
 use pcbcraft_doc::{Footprint, Layer, Pad, Project};
@@ -12,6 +17,8 @@ use std::collections::BTreeMap;
 pub const DEFAULT_MIN_AREA_RATIO: f64 = 0.66;
 /// Default stencil foil thickness used when settings omit one.
 pub const DEFAULT_STENCIL_THICKNESS_MM: f64 = 0.12;
+/// Relative cut SVG name inside a [`stencil_files`] package; `{side}` is `top` or `bottom`.
+pub const STENCIL_CUT_FILE_NAME: &str = "stencil-cut-{side}.svg";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,10 +31,6 @@ pub struct StencilOptions {
     pub thickness_mm: f64,
     #[serde(default = "default_true")]
     pub cut_file: bool,
-    /// Relative name for each cut SVG; `{side}` is `top` or `bottom`. No path
-    /// separators, no outer spaces, and not `.` or `..`.
-    #[serde(default = "default_cut_file_name")]
-    pub cut_file_name: String,
 }
 
 fn default_thickness() -> f64 {
@@ -36,10 +39,6 @@ fn default_thickness() -> f64 {
 
 fn default_true() -> bool {
     true
-}
-
-fn default_cut_file_name() -> String {
-    "stencil-cut-{side}.svg".into()
 }
 
 /// Names `stencil_files` always writes besides cut SVGs.
@@ -53,7 +52,6 @@ impl Default for StencilOptions {
             reduction_pct: 0.0,
             thickness_mm: DEFAULT_STENCIL_THICKNESS_MM,
             cut_file: true,
-            cut_file_name: default_cut_file_name(),
         }
     }
 }
@@ -124,8 +122,16 @@ pub fn validate_stencil_options(o: &StencilOptions) -> Result<(), String> {
     if !(0.02..=0.5).contains(&o.thickness_mm) || !o.thickness_mm.is_finite() {
         return Err("stencil thickness must be 0.02 to 0.5 mm".into());
     }
-    let name = validated_stencil_cut_file_name(&o.cut_file_name)?;
-    if o.cut_file {
+    validate_stencil_cut_name_pattern(STENCIL_CUT_FILE_NAME, o.cut_file)
+}
+
+/// Refuse cut SVG names that are unsafe or collide with other files in a stencil package.
+///
+/// # Rules
+/// - Collisions count only when `cut_file` is on, because no cut SVG is written otherwise.
+fn validate_stencil_cut_name_pattern(pattern: &str, cut_file: bool) -> Result<(), String> {
+    let name = validated_stencil_cut_file_name(pattern)?;
+    if cut_file {
         for layer in [Layer::Front, Layer::Back] {
             let resolved = stencil_cut_relative_name(name, layer);
             if stencil_cut_resolved_name_collides_with_package_file(&resolved) {
@@ -454,6 +460,9 @@ pub fn stencil_manifest_text(
 }
 
 /// All files in a stencil package keyed by relative name.
+///
+/// # Rules
+/// - Cut SVG keys use [`STENCIL_CUT_FILE_NAME`], not export package records.
 pub fn stencil_files(
     p: &Project,
     options: &StencilOptions,
@@ -499,8 +508,7 @@ pub fn stencil_cut_files(
         if rings.is_empty() {
             continue;
         }
-        let pattern = validated_stencil_cut_file_name(&options.cut_file_name)?;
-        let name = stencil_cut_relative_name(pattern, layer);
+        let name = stencil_cut_relative_name(STENCIL_CUT_FILE_NAME, layer);
         if out.iter().any(|f| f.name == name) {
             return Err(format!(
                 "stencil cut file name {name} is shared by more than one side; put {{side}} in the name"
@@ -605,6 +613,18 @@ mod stencil_tests {
 
     /// The offset of a pad counts once and the part's rotation counts too:
     /// a 1.2 by 0.8 pad, 2 mm right of a part turned a quarter.
+    #[test]
+    fn saved_stencil_settings_reject_removed_cut_file_name() -> Result<(), String> {
+        let settings = serde_json::json!({"cut_file_name": "x-{side}.svg"});
+        if stencil_options_from_settings(&settings).is_ok() {
+            return Err(
+                "legacy stencil cut_file_name settings must be refused after the field was removed"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn stencil_kerf_must_stay_between_zero_and_half_a_millimetre() -> Result<(), String> {
         const MSG: &str = "stencil kerf must be 0 to 0.5 mm";
@@ -817,17 +837,13 @@ mod stencil_tests {
 
     #[test]
     fn stencil_cut_file_name_refuses_parent_segment_and_outer_spaces() -> Result<(), String> {
-        let base = StencilOptions::default();
         for bad in ["..", ".", " stencil.svg", "stencil.svg "] {
-            let opts = StencilOptions {
-                cut_file_name: bad.into(),
-                ..base.clone()
-            };
-            let refused = validate_stencil_options(&opts);
-            if !refused.is_err() {
-                return Err(format!(
-                    "cut_file_name {bad:?} must be refused, got {refused:?}"
-                ));
+            for cut_file in [true, false] {
+                if validate_stencil_cut_name_pattern(bad, cut_file).is_ok() {
+                    return Err(format!(
+                        "stencil cut file name {bad:?} must be refused with cut_file {cut_file}"
+                    ));
+                }
             }
         }
         Ok(())
@@ -841,12 +857,7 @@ mod stencil_tests {
             "manifest.json",
             "paste-{side}.gbr",
         ] {
-            let opts = StencilOptions {
-                cut_file: false,
-                cut_file_name: colliding.into(),
-                ..StencilOptions::default()
-            };
-            validate_stencil_options(&opts).map_err(|err| {
+            validate_stencil_cut_name_pattern(colliding, false).map_err(|err| {
                 format!("cut_file false must allow colliding name {colliding:?}, got {err}")
             })?;
         }
@@ -861,12 +872,7 @@ mod stencil_tests {
             "manifest.json",
             "paste-{side}.gbr",
         ] {
-            let opts = StencilOptions {
-                cut_file: true,
-                cut_file_name: colliding.into(),
-                ..StencilOptions::default()
-            };
-            let err = match validate_stencil_options(&opts) {
+            let err = match validate_stencil_cut_name_pattern(colliding, true) {
                 Err(message) => message,
                 Ok(()) => {
                     return Err(format!(
@@ -883,11 +889,7 @@ mod stencil_tests {
     }
 
     fn assert_refuses_stencil_cut_name_for_package_collision(bad: &str) -> Result<(), String> {
-        let opts = StencilOptions {
-            cut_file_name: bad.into(),
-            ..StencilOptions::default()
-        };
-        let err = match validate_stencil_options(&opts) {
+        let err = match validate_stencil_cut_name_pattern(bad, true) {
             Err(message) => message,
             Ok(()) => {
                 return Err(format!(
@@ -921,32 +923,6 @@ mod stencil_tests {
     #[test]
     fn refuses_cut_name_after_side_placeholder_replaced_with_wrong_case() -> Result<(), String> {
         assert_refuses_stencil_cut_name_for_package_collision("Paste-{side}.GBR")
-    }
-
-    #[test]
-    fn duplicate_stencil_cut_names_error() -> Result<(), String> {
-        let mut p = Project::default();
-        let at = Point::new(10.0, 20.0);
-        p.board.footprints = vec![
-            smd_footprint(3, 1, at, None),
-            smd_footprint(4, 2, at, Some(Layer::Back)),
-        ];
-        p.components = vec![smd_component(1, "U1"), smd_component(2, "U2")];
-        crate::test_support::embed_pad_geometry(&mut p);
-        p.validate()?;
-        let opts = StencilOptions {
-            cut_file_name: "stencil.svg".into(),
-            ..StencilOptions::default()
-        };
-        let err = match stencil_cut_files(&p, &opts) {
-            Err(message) => message,
-            Ok(_) => return Err("expected duplicate stencil cut name error".into()),
-        };
-        assert!(
-            err.contains("stencil.svg") && err.contains("{side}"),
-            "duplicate cut name is reported clearly: {err}"
-        );
-        Ok(())
     }
 
     #[test]

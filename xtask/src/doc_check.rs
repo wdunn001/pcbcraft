@@ -38,6 +38,7 @@ const SOURCES_RS: &str = "crates/library/src/sources.rs";
 const BACKEND_RS: &str = "crates/assistant/src/backend.rs";
 const SHOT_CATALOG_RS: &str = "crates/ui-egui/src/shots/site_catalog.rs";
 const E2E_SESSION_RS: &str = "crates/ui-egui/src/e2e_session.rs";
+const USER_CONFIG_RS: &str = "crates/engine/src/user_config.rs";
 const ROOT_DOC_LINK_FILES: [&str; 3] = ["CONTRIBUTING.md", "README.md", "AGENTS.md"];
 
 /// A run of consecutive lines with the same doc prefix (`///` or `//!`), prefix removed.
@@ -1087,12 +1088,59 @@ pub fn check_doc_standard_markdown(
     errors
 }
 
+/// True when the shot catalog calls into `e2e_session` via a crate path or a `use` import.
+fn shot_catalog_text_uses_e2e_session(text: &str) -> bool {
+    if text.contains("crate::e2e_session::") {
+        return true;
+    }
+    text.contains("use crate::e2e_session") && text.contains("e2e_session::")
+}
+
+/// True when a Rust file imports another in-repo crate module (not `std`, `core`, or `alloc`).
+fn module_uses_other_repo_crates(text: &str) -> bool {
+    text.lines().any(|line| {
+        let t = line.trim();
+        let Some(rest) = t.strip_prefix("use ") else {
+            return false;
+        };
+        let head = rest.split([',', '{', ':']).next().unwrap_or(rest).trim();
+        head.starts_with("crate::") || head.starts_with("super::") || head.starts_with("pcbcraft_")
+    })
+}
+
+/// The user config module documents importers, not upstream files; its header stays without `# Dependencies` until it gains crate imports.
+fn check_user_config_dependencies(rel: &str, text: &str) -> Vec<String> {
+    if rel != USER_CONFIG_RS {
+        return Vec::new();
+    }
+    if module_uses_other_repo_crates(text) {
+        return Vec::new();
+    }
+    let blocks = parse_blocks(text);
+    let Some(header) = blocks.first() else {
+        return Vec::new();
+    };
+    let deps = sections(header)
+        .into_iter()
+        .find(|s| s.name == "Dependencies");
+    let Some(section) = deps else {
+        return Vec::new();
+    };
+    if section.items.is_empty() {
+        return Vec::new();
+    }
+    let line_no = section.items[0].0;
+    vec![format!(
+        "docs-check: {rel}:{line_no}: file header # Dependencies must list only upstream files or be absent when this module has no crate imports"
+    )]
+}
+
 /// The shot catalog file header must list `e2e_session.rs` when `app_for` calls `private_config`.
 fn check_shot_catalog_e2e_session_dependency(rel: &str, text: &str) -> Vec<String> {
     if rel != SHOT_CATALOG_RS {
         return Vec::new();
     }
-    if !text.contains("crate::e2e_session::") {
+    if !shot_catalog_text_uses_e2e_session(text) {
         return Vec::new();
     }
     let blocks = parse_blocks(text);
@@ -1132,6 +1180,7 @@ fn per_file_doc_check_errors(
     let blocks = parse_blocks(text);
     let mut errors = Vec::new();
     errors.extend(check_paths(rel, &blocks, exists, command_ids));
+    errors.extend(check_user_config_dependencies(rel, text));
     errors.extend(check_shot_catalog_e2e_session_dependency(rel, text));
     errors
 }
@@ -2238,6 +2287,33 @@ mod tests {
     }
 
     #[test]
+    fn user_config_dependencies_list_only_upstream_or_absent() -> Result<(), String> {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = std::fs::read_to_string(root.join(USER_CONFIG_RS))
+            .map_err(|e| format!("{USER_CONFIG_RS}: {e}"))?;
+        let bad = check_user_config_dependencies(USER_CONFIG_RS, &text);
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(bad.join("\n"))
+        }
+    }
+
+    #[test]
+    fn user_config_header_lists_callers_as_dependencies() {
+        let body = "|//! Host settings.\n|//!\n|//! # Dependencies\n|//! - crates/mcp/src/agent_setup.rs\n\
+            |use std::path::PathBuf;\n";
+        let bad = check_user_config_dependencies(USER_CONFIG_RS, &fx(body));
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains(USER_CONFIG_RS));
+    }
+
+    #[test]
+    fn cargo_xtask_docs_check_passes() -> Result<(), String> {
+        run(&[])
+    }
+
+    #[test]
     fn a_newcomer_sees_e2e_session_in_the_shot_catalog_header() -> Result<(), String> {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         let text = std::fs::read_to_string(root.join(SHOT_CATALOG_RS))
@@ -2251,12 +2327,49 @@ mod tests {
     }
 
     #[test]
-    fn a_newcomer_is_told_when_the_shot_catalog_header_omits_e2e_session() {
+    fn shot_catalog_missing_e2e_session_dep_with_crate_path_still_reports_error() {
         let body = "|//! Headless renders.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
             |fn app_for() { let _ = crate::e2e_session::private_config(\"x\"); }\n";
         let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(body));
         assert_eq!(bad.len(), 1);
         assert!(bad[0].contains(E2E_SESSION_RS));
+    }
+
+    #[test]
+    fn shot_catalog_missing_e2e_session_dep_with_use_import_reports_error() {
+        let body = "|//! Headless renders.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
+            |use crate::e2e_session;\n|fn app_for() { let _ = e2e_session::private_config(\"x\"); }\n";
+        let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(body));
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains(E2E_SESSION_RS));
+    }
+
+    #[test]
+    fn shot_catalog_e2e_session_dependency_both_import_styles() {
+        let dep = format!("|//! - {E2E_SESSION_RS}\n");
+        for body in [
+            "|//! Headless.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
+                |fn app_for() { let _ = crate::e2e_session::private_config(\"x\"); }\n",
+            "|//! Headless.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
+                |use crate::e2e_session;\n|fn app_for() { let _ = e2e_session::private_config(\"x\"); }\n",
+        ] {
+            let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(body));
+            assert_eq!(bad.len(), 1, "{body}");
+            assert!(bad[0].contains(E2E_SESSION_RS));
+        }
+        for body in [
+            format!(
+                "|//! Headless.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n{dep}\
+                |fn app_for() {{ let _ = crate::e2e_session::private_config(\"x\"); }}\n"
+            ),
+            format!(
+                "|//! Headless.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n{dep}\
+                |use crate::e2e_session;\n|fn app_for() {{ let _ = e2e_session::private_config(\"x\"); }}\n"
+            ),
+        ] {
+            let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(&body));
+            assert!(bad.is_empty(), "{body}");
+        }
     }
 
     /// The `fn` identifier on a line, if the line declares a function.

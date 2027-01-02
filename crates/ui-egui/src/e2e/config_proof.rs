@@ -1,8 +1,8 @@
 //! Replays story modules against sentinel configuration folders on disk.
 //!
 //! Each test spawns a child that runs only its filters, so hosted CI stays under
-//! half of its nextest slow timeout. The three suite tests cover the story modules
-//! the old single test named.
+//! half of its nextest slow timeout. The three suite tests and the two library tests
+//! cover the story modules the old single test named.
 //!
 //! # Rules
 //! - A test session has no folder. Stories must not write the real config, cache or data folders.
@@ -132,12 +132,14 @@ fn the_ui_suite_leaves_the_real_configuration_folder_untouched_datasheet_online_
     )
 }
 
-/// Target under 90 s on hosted runners.
+/// Library tab stories alone. Target under 120 s on hosted runners.
 #[test]
 fn the_library_stories_leave_the_real_configuration_folder_untouched() -> Result<(), String> {
-    stories_leave_the_real_folders_untouched(
-        "library",
-        &["e2e::library::", "e2e::library_dock"],
-        20,
-    )
+    stories_leave_the_real_folders_untouched("library", &["e2e::library::"], 20)
+}
+
+/// Library dock stories alone. Target under 90 s on hosted runners.
+#[test]
+fn the_library_dock_stories_leave_the_real_configuration_folder_untouched() -> Result<(), String> {
+    stories_leave_the_real_folders_untouched("library-dock", &["e2e::library_dock::"], 20)
 }

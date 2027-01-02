@@ -174,9 +174,12 @@ pub fn model_extension_supported(path: &str) -> bool {
         "gltf" | "glb" | "wrl" | "vrml" | "step" | "stp" | "solidcraft"
     )
 }
+/// The file name ending in lower case. The online cache keeps a file as `Name.step/<hash>`, so
+/// a file with no ending takes the one of its folder.
 fn extension(path: &str) -> String {
-    Path::new(path)
-        .extension()
+    let path = Path::new(path);
+    path.extension()
+        .or_else(|| path.parent()?.extension())
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
@@ -488,6 +491,13 @@ mod tests {
 
     type Check = Result<(), String>;
     const WEDGE: &[u8] = include_bytes!("../tests/fixtures/wedge.gltf");
+
+    #[test]
+    fn a_cached_file_without_an_ending_takes_its_folders() -> Check {
+        load_model("online/models/wedge.gltf/0a1b2c3d", WEDGE).map_err(|e| e.to_string())?;
+        assert!(load_model("online/models/0a1b2c3d", WEDGE).is_err());
+        Ok(())
+    }
 
     #[test]
     fn gltf_triangle_loads_in_millimetres() -> Check {

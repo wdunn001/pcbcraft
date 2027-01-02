@@ -434,8 +434,10 @@ impl CadFile {
 /// - Add a network method to the default implementations.
 /// - Put keys or account data in a reference or provenance.
 /// # Implementations
+/// - crates/library/src/celestial.rs
 /// - crates/library/src/common.rs
 /// - crates/library/src/open_library.rs
+/// - crates/ui-egui/src/e2e/celestial.rs
 pub trait CadSource: Send + Sync {
     /// Short stable identifier used in cache keys and notices.
     fn id(&self) -> &str;
@@ -459,6 +461,25 @@ pub trait CadSource: Send + Sync {
     /// footprint's 3D model reference at the saved copy.
     fn cached_path(&self, _cad_ref: &CadRef) -> Option<std::path::PathBuf> {
         None
+    }
+
+    /// The footprint that belongs to a symbol, when the source's own files say so.
+    ///
+    /// # Rules
+    /// - A source that could not answer returns the error. `None` means there is no footprint.
+    fn footprint_of(
+        &self,
+        symbol: &crate::SymbolDefinition,
+    ) -> Result<Option<CadRef>, SourceError> {
+        Ok(crate::online_import::footprint_ref_from_field(
+            &symbol.footprint,
+        ))
+    }
+
+    /// What this source uses the numbered mechanical layers of `.PcbLib` files for, where
+    /// the files themselves do not say.
+    fn mechanical_layers(&self) -> &'static [(u32, &'static str)] {
+        &[]
     }
 
     /// Fetch a symbol library file.

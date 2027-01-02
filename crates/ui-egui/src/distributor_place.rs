@@ -1306,7 +1306,9 @@ impl App {
             let asked = sku.clone();
             draft.note.clear();
             draft.fetching = Some((
-                spawn_read(ui.ctx(), move || import_open(&source, &asked, fetch_3d)),
+                spawn_read(ui.ctx(), move || {
+                    import_open(source.as_ref(), &asked, fetch_3d)
+                }),
                 sku,
             ));
         }

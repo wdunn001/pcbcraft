@@ -2641,20 +2641,20 @@ pub fn commands() -> Vec<CommandSpec> {
                     "id":{"type":"string","minLength":1,"maxLength":64,"description":"built-in or library profile id"},
                     "path":{"type":"string","minLength":1,"maxLength":4096,"description":"path to profile TOML"},
                     "text":{"type":"string","minLength":1,"description":"profile TOML as text"},
-                    "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"limit matched classes and pairs to these net names"}
+                    "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"limit matching and assignment to only the nets named in this list"}
                 }),
                 &[],
             ),
         ),
         (
             "rules.profile_apply",
-            "Apply a built-in profile by id or a profile TOML file from disk; optional dry run returns the plan without changing the design",
+            "Apply a built-in profile by id or a profile TOML file from disk; optional dry run returns the plan without changing the design. Without a net list, each profile class net name matches every board net whose name ends with _ plus that name",
             schema(
                 json!({
                     "id":{"type":"string","minLength":1,"maxLength":64,"description":"built-in profile id"},
                     "path":{"type":"string","minLength":1,"maxLength":4096,"description":"path to profile TOML"},
                     "text":{"type":"string","minLength":1,"description":"profile TOML as text"},
-                    "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"only assign nets in this list"},
+                    "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"limit matching and assignment to only the nets named in this list"},
                     "dry_run":{"type":"boolean","default":false},
                     "limits":{"type":"object","description":"optional bus limit edits applied with the profile",
                         "properties":{
@@ -23176,6 +23176,7 @@ fn run_command_part_17(
         "rules.profile_list" => Ok(profiles::profile_list(p, config)),
         "rules.profile_read" => profiles::profile_read(p, config, params).map_err(Error::Invalid),
         // rules.profile_apply: applies one interface rule profile by id or path.
+        // Without nets_override, each class net name matches board nets ending in _ plus that name.
         "rules.profile_apply" => {
             profiles::profile_apply(p, next, config, params).map_err(Error::Invalid)
         }

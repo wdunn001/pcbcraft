@@ -9,14 +9,17 @@
 //!
 //! # Dependencies
 //! - crates/library/src/open_library.rs
+//! - crates/library/src/celestial.rs
 //! - crates/library/src/cad_cache.rs
 //! - crates/library/src/sources.rs
 //! - crates/library/src/web_transport.rs
 //! - crates/ui-egui/src/distributors.rs
 use super::*;
+use crate::library_workspace::sources::CELESTIAL_KEY;
 use pcbcraft_library::cad::CadSource;
 use pcbcraft_library::cad_cache::{CacheStats, CadCache};
-use pcbcraft_library::open_library::{CardScope, FetchError, Fetcher, OpenLibrarySource};
+use pcbcraft_library::celestial::{self, CelestialSource};
+use pcbcraft_library::open_library::{self, CardScope, FetchError, Fetcher, OpenLibrarySource};
 use pcbcraft_library::sources::{PartResult, PartSource, merge_distributor_fields, part_match_key};
 use pcbcraft_library::web_transport::WebTransport;
 use std::collections::BTreeMap;
@@ -42,10 +45,63 @@ impl Fetcher for CacheOnly {
     }
 }
 
+/// One transport for every online library, so they share its pace and its Offline switch.
+struct Shared(Arc<dyn Fetcher>);
+
+/// Contract: crates/library/src/open_library.rs
+impl Fetcher for Shared {
+    fn get(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        self.0.get(url)
+    }
+}
+
+/// What a search was asked for, so a changed switch asks again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Asked {
+    scope: CardScope,
+    open: bool,
+    celestial: bool,
+}
+
+/// Whether a card comes from an online library whose files can be read, not from a shop.
+pub(super) fn is_library_card(part: &PartResult) -> bool {
+    part.source == open_library::SOURCE_NAME || part.source == celestial::SOURCE_NAME
+}
+
+/// The cards of every library asked, and why a library gave none. An error only when all failed.
+///
+/// # Rules
+/// - A library that fails is named, and the other's cards still show.
+fn search_libraries(
+    open: Option<&OpenLibrarySource>,
+    celestial: Option<&CelestialSource>,
+    scope: CardScope,
+    query: &str,
+) -> Result<Value, String> {
+    let answers = [
+        open.map(|s| s.search_cards(scope, query)),
+        celestial.map(|s| s.search_cards(scope, query)),
+    ];
+    let asked = answers.iter().flatten().count();
+    let mut parts: Vec<PartResult> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for answer in answers.into_iter().flatten() {
+        match answer {
+            Ok(cards) => parts.extend(cards),
+            Err(e) => failed.push(e.to_string()),
+        }
+    }
+    let failed_text = failed.join(" ");
+    if asked > 0 && failed.len() == asked {
+        return Err(failed_text);
+    }
+    Ok(json!({"parts": parts, "failed": failed_text}))
+}
+
 /// An online search running on a worker.
 struct Search {
     query: String,
-    scope: CardScope,
+    asked: Asked,
     rx: Receiver<Result<Value, String>>,
     /// Set by the worker when the browser transport left a request unanswered during this search.
     partial: Arc<AtomicBool>,
@@ -69,6 +125,8 @@ struct StockJoin {
 /// Online part search state: transport, search request and results.
 pub(super) struct PartSources {
     source: Option<Arc<OpenLibrarySource>>,
+    /// The Celestial library over the same transport; asked only once switched on.
+    celestial: Option<Arc<CelestialSource>>,
     /// Set by the desktop app so the Offline toggle can stop all requests.
     offline: Option<Arc<AtomicBool>>,
     /// The browser transport, when this is the web build.
@@ -77,7 +135,9 @@ pub(super) struct PartSources {
     search: Option<Search>,
     answer: Option<(String, Result<Vec<PartResult>, String>)>,
     /// What the last answer was asked for, so switching Symbols and Footprints asks again.
-    answer_scope: Option<CardScope>,
+    answer_for: Option<Asked>,
+    /// Why one of several libraries gave nothing for the last answer.
+    answer_failed: String,
     stock: StockJoin,
     notice: String,
 }
@@ -98,6 +158,24 @@ impl PartSources {
     /// The open source, when it is switched on.
     pub(super) fn open(&self) -> Option<Arc<OpenLibrarySource>> {
         self.source.clone()
+    }
+    /// The first card of the last answer that came from the library called `name`.
+    #[cfg(test)]
+    pub(super) fn source_for_test(&self, name: &str) -> Option<PartResult> {
+        let (_, parts) = self.answer.as_ref()?;
+        parts
+            .as_ref()
+            .ok()?
+            .iter()
+            .find(|p| p.source == name)
+            .cloned()
+    }
+    /// The online library a card came from.
+    pub(super) fn library_of(&self, part: &PartResult) -> Option<Arc<dyn CadSource>> {
+        if part.source == celestial::SOURCE_NAME {
+            return self.celestial.clone().map(|s| s as Arc<dyn CadSource>);
+        }
+        self.source.clone().map(|s| s as Arc<dyn CadSource>)
     }
 }
 
@@ -181,12 +259,25 @@ impl App {
     /// - crates/library/src/sources.rs
     pub(super) fn online_parts(&mut self, ui: &mut egui::Ui) -> Vec<(PartResult, String)> {
         let mut parts = self.distributor_parts(ui);
-        if !self.dock.hide_online {
+        if !self.dock.hide_online || self.celestial_on() {
             parts.extend(self.open_parts(ui));
         }
         parts
     }
-    /// The open library's share of [`App::online_parts`].
+    /// One line that offers the Celestial library while it is off, with its terms on hover.
+    fn offer_celestial(&mut self, ui: &mut egui::Ui) {
+        if self.celestial_on() {
+            return;
+        }
+        if ui
+            .button(t!("library.dock.turn_on_celestial"))
+            .on_hover_text(t!("libws.sources.row.celestial.tip"))
+            .clicked()
+        {
+            self.library_source_set(CELESTIAL_KEY, true);
+        }
+    }
+    /// The online libraries' share of [`App::online_parts`].
     fn open_parts(&mut self, ui: &mut egui::Ui) -> Vec<(PartResult, String)> {
         let muted = self.muted();
         let note = |ui: &mut egui::Ui, text: &str| {
@@ -227,6 +318,16 @@ impl App {
             let Some(source) = self.part_sources.source.clone() else {
                 return Vec::new();
             };
+            let celestial = self
+                .part_sources
+                .celestial
+                .clone()
+                .filter(|_| self.celestial_on());
+            let wanted = Asked {
+                scope,
+                open: !self.dock.hide_online,
+                celestial: celestial.is_some(),
+            };
             // Collect a finished search, then start the next one when the box changed.
             if let Some(search) = self.part_sources.search.take() {
                 match search.rx.try_recv() {
@@ -235,11 +336,15 @@ impl App {
                         ui.ctx().request_repaint();
                     }
                     Ok(result) => {
-                        let parts = result.and_then(|v| {
-                            serde_json::from_value::<Vec<PartResult>>(v).map_err(|e| e.to_string())
+                        let mut failed = String::new();
+                        let parts = result.and_then(|mut v| {
+                            failed = v["failed"].as_str().unwrap_or_default().to_owned();
+                            serde_json::from_value::<Vec<PartResult>>(v["parts"].take())
+                                .map_err(|e| e.to_string())
                         });
                         self.part_sources.answer = Some((search.query, parts));
-                        self.part_sources.answer_scope = Some(search.scope);
+                        self.part_sources.answer_for = Some(search.asked);
+                        self.part_sources.answer_failed = failed;
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => {
                         self.part_sources.search = Some(search);
@@ -247,7 +352,7 @@ impl App {
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
                 }
             }
-            let answered = self.part_sources.answer_scope == Some(scope)
+            let answered = self.part_sources.answer_for == Some(wanted)
                 && self
                     .part_sources
                     .answer
@@ -259,10 +364,8 @@ impl App {
                 let (flag, web) = (partial.clone(), self.part_sources.web.clone());
                 let reply = library_dock::spawn_read(ui.ctx(), move || {
                     let before = web.as_ref().map(|w| w.pending_served());
-                    let out = worker
-                        .search_cards(scope, &asked)
-                        .map_err(|e| e.to_string())
-                        .and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()));
+                    let open = wanted.open.then_some(worker.as_ref());
+                    let out = search_libraries(open, celestial.as_deref(), scope, &asked);
                     if before != web.as_ref().map(|w| w.pending_served()) {
                         flag.store(true, Ordering::SeqCst);
                     }
@@ -270,7 +373,7 @@ impl App {
                 });
                 self.part_sources.search = Some(Search {
                     query: query.clone(),
-                    scope,
+                    asked: wanted,
                     rx: reply,
                     partial,
                 });
@@ -291,12 +394,19 @@ impl App {
             };
             ui.label(crate::fonts::caption(line).color(muted))
                 .on_hover_text(t!("library.dock.cache_line.tip"));
-            let name = PartSource::name(source.as_ref()).to_owned();
-            let credit = format!(
-                "{}. {}",
-                source.license().name,
-                CadSource::attribution(source.as_ref()).text
-            );
+            self.offer_celestial(ui);
+            if !self.part_sources.answer_failed.is_empty() {
+                note(ui, &self.part_sources.answer_failed);
+            }
+            let name = match (wanted.open, wanted.celestial) {
+                (false, true) => celestial::SOURCE_NAME.to_owned(),
+                (true, true) => format!(
+                    "{}, {}",
+                    PartSource::name(source.as_ref()),
+                    celestial::SOURCE_NAME
+                ),
+                _ => PartSource::name(source.as_ref()).to_owned(),
+            };
             let open_cards = match self.part_sources.answer.as_ref() {
                 None => None,
                 Some((_, Err(e))) => {
@@ -314,7 +424,14 @@ impl App {
                 Some(cards) => self
                     .join_distributor_into_cards(ui, &query, offline, cards)
                     .into_iter()
-                    .map(|p| (p, credit.clone()))
+                    .map(|p| {
+                        let credit = self
+                            .part_sources
+                            .library_of(&p)
+                            .map(|s| format!("{}. {}", s.license().name, s.attribution().text))
+                            .unwrap_or_default();
+                        (p, credit)
+                    })
                     .collect(),
             }
         }
@@ -368,6 +485,8 @@ impl App {
             && stock.lookup.is_none()
             && let Some(card) = cards
                 .iter()
+                // The Celestial library names its parts maker first, which no shop would match.
+                .filter(|c| c.source == open_library::SOURCE_NAME)
                 .find(|c| !stock.found.contains_key(&part_match_key(&c.mpn)))
         {
             if now < stock.not_before {
@@ -404,14 +523,23 @@ impl App {
                 None
             }
         };
-        let cache = match cache_dir.or_else(from_settings) {
-            Some(dir) => CadCache::open(&dir),
+        let folder = cache_dir.or_else(from_settings);
+        let cache = || match &folder {
+            Some(dir) => CadCache::open(dir),
             None => CadCache::in_memory(),
         };
-        self.part_sources.source = Some(Arc::new(OpenLibrarySource::new(fetcher, cache)));
+        let fetcher: Arc<dyn Fetcher> = Arc::from(fetcher);
+        self.part_sources.celestial = Some(Arc::new(CelestialSource::new(
+            Box::new(Shared(fetcher.clone())),
+            cache(),
+        )));
+        self.part_sources.source = Some(Arc::new(OpenLibrarySource::new(
+            Box::new(Shared(fetcher)),
+            cache(),
+        )));
         self.part_sources.search = None;
         self.part_sources.answer = None;
-        self.part_sources.answer_scope = None;
+        self.part_sources.answer_for = None;
     }
     /// Hand the open source a live transport and its offline switch; the
     /// Online source is then on from the start. Called by the desktop app.
@@ -458,7 +586,11 @@ impl App {
         parts: Vec<PartResult>,
     ) {
         self.part_sources.answer = Some((query.to_owned(), Ok(parts)));
-        self.part_sources.answer_scope = Some(scope);
+        self.part_sources.answer_for = Some(Asked {
+            scope,
+            open: !self.dock.hide_online,
+            celestial: self.celestial_on(),
+        });
         self.part_sources.search = None;
         self.part_sources.forget_stock();
     }
@@ -484,7 +616,7 @@ impl App {
         self.part_sources.source.is_none()
             || query.chars().count() < 2
             || (self.part_sources.search.is_none()
-                && self.part_sources.answer_scope.is_some()
+                && self.part_sources.answer_for.is_some()
                 && self.part_sources.answer.as_ref().is_some_and(|(q, parts)| {
                     q == query
                         && match parts {
@@ -515,7 +647,13 @@ impl App {
                 .on_hover_text(t!("library.dock.clear_cache.tip"))
                 .clicked()
         {
-            self.message = match source.cache().purge() {
+            // Without a cache folder each library keeps its own copy in memory.
+            let celestial = self.part_sources.celestial.clone();
+            let cleared = source
+                .cache()
+                .purge()
+                .and_then(|()| celestial.map_or(Ok(()), |c| c.clear()));
+            self.message = match cleared {
                 Ok(()) => t!("library.dock.cache_cleared"),
                 Err(e) => e.to_string(),
             };

@@ -13,8 +13,10 @@
 //! - crates/library/src/cad.rs
 //! - crates/library/src/reader.rs
 //! - crates/engine/src/online.rs
-use crate::cad::{CadKind, CadRef, CadSource};
+use crate::binary_library::{is_binary_library, pick, say_left_out};
+use crate::cad::{CadFile, CadKind, CadRef, CadSource};
 use crate::open_pool::{OpenPoolPackageRecord, OpenPoolPartRecord};
+use crate::pcblib::{PcbLibOptions, read_pcblib};
 use crate::sources::SourceError;
 use crate::symbol_inherit::read_symbol_with_parents;
 use crate::symbol_sourcing::sourcing_fields;
@@ -43,6 +45,115 @@ fn invalid(text: String) -> SourceError {
     SourceError::Invalid(text)
 }
 
+/// Read one footprint out of a fetched file, text or `.PcbLib`.
+///
+/// # Rules
+/// - A `.PcbLib` footprint takes the name it was asked for, and its description ends with
+///   what was left out.
+///
+/// # Dependencies
+/// - crates/library/src/pcblib.rs
+///
+/// # Do not
+/// - Read its 3D model here; that is a fetch of the source's model file. A model that cannot
+///   be unpacked must not cost the person the footprint.
+pub fn read_footprint_file(
+    source: &dyn CadSource,
+    file: &CadFile,
+) -> Result<FootprintDefinition, SourceError> {
+    let unreadable = |e: String| invalid(format!("the footprint file could not be read: {e}"));
+    if !is_binary_library(&file.bytes) {
+        return read_footprint(file.text()?).map_err(|e| unreadable(e.to_string()));
+    }
+    let options = PcbLibOptions {
+        mechanical: source.mechanical_layers(),
+        models: false,
+    };
+    let read = read_pcblib(&file.bytes, &options).map_err(|e| unreadable(e.to_string()))?;
+    let names: Vec<&str> = read
+        .iter()
+        .map(|f| f.read.definition.name.as_str())
+        .collect();
+    let at = pick(&names, &file.cad_ref.name)?;
+    let mut found = read
+        .into_iter()
+        .nth(at)
+        .ok_or_else(|| SourceError::NotFound(file.cad_ref.name.clone()))?
+        .read;
+    found.definition.name = file.cad_ref.name.clone();
+    say_left_out(&mut found.definition.description, &found.notes);
+    Ok(found.definition)
+}
+
+/// Add a plain pin for each numbered pad the symbol does not draw.
+///
+/// The board takes a part only when pins and pads agree. Binary libraries often leave
+/// unconnected pads out of the symbol.
+///
+/// # Rules
+/// - The new pins are named by their pad number, because nothing else is known about them,
+///   and the description says which they are.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs (the symbol and footprint types)
+///
+/// # Do not
+/// - Mark them as not connected; the files do not say so.
+pub fn pin_every_pad(
+    symbol: &mut SymbolDefinition,
+    footprint: &FootprintDefinition,
+) -> Result<(), SourceError> {
+    const GRID: f64 = 2.54;
+    let mut bare: Vec<&str> = Vec::new();
+    for pad in &footprint.pads {
+        let n = pad.number.trim();
+        if !n.is_empty() && !bare.contains(&n) && !symbol.pins.iter().any(|p| p.number == n) {
+            bare.push(n);
+        }
+    }
+    if bare.is_empty() {
+        return Ok(());
+    }
+    if bare.len() > MAX_GENERIC_PINS {
+        return Err(invalid("the footprint has too many pads".into()));
+    }
+    let left = symbol
+        .pins
+        .iter()
+        .map(|p| p.position.x)
+        .fold(f64::INFINITY, f64::min);
+    let lowest = symbol
+        .pins
+        .iter()
+        .map(|p| p.position.y)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if !left.is_finite() || !lowest.is_finite() {
+        return Err(invalid("the symbol has no pins".into()));
+    }
+    for (row, n) in bare.iter().enumerate() {
+        symbol.pins.push(SymbolPin {
+            number: (*n).to_owned(),
+            name: (*n).to_owned(),
+            position: Point::new(left, lowest + GRID * (row + 1) as f64),
+            angle: 0.0,
+            length: GRID,
+            electrical_type: "unspecified".into(),
+            unit: 1,
+            body_style: 1,
+            graphical_style: "line".into(),
+            visible: true,
+        });
+    }
+    say_left_out(
+        &mut symbol.description,
+        &[format!(
+            "The symbol does not draw these pads, so they have plain pins: {}.",
+            bare.join(", ")
+        )],
+    );
+    Ok(())
+}
+
 /// Fetch and read one part: a symbol, and optionally its footprint and 3D model.
 ///
 /// # Rules
@@ -59,7 +170,7 @@ pub fn import_part(
     footprint: Option<&CadRef>,
     model: Option<&CadRef>,
 ) -> Result<ImportedPart, SourceError> {
-    let (symbol_def, provenance) = read_symbol_with_parents(source, symbol)?;
+    let (mut symbol_def, provenance) = read_symbol_with_parents(source, symbol)?;
     symbol_def
         .validate()
         .map_err(|e| invalid(format!("the symbol is not usable: {e}")))?;
@@ -68,11 +179,16 @@ pub fn import_part(
     let mut footprint_def = None;
     if let Some(fref) = footprint {
         let ffile = source.fetch_footprint(fref)?;
-        let def = read_footprint(ffile.text()?)
-            .map_err(|e| invalid(format!("the footprint file could not be read: {e}")))?;
+        let def = read_footprint_file(source, &ffile)?;
+        if is_binary_library(&ffile.bytes) {
+            pin_every_pad(&mut symbol_def, &def)?;
+        }
         def.validate()
             .map_err(|e| invalid(format!("the footprint is not usable: {e}")))?;
         notices.push(ffile.provenance.notice());
+        if symbol_def.footprint.is_empty() {
+            symbol_def.footprint = def.name.clone();
+        }
         footprint_def = Some(def);
     }
 
@@ -221,8 +337,7 @@ pub fn import_footprint_only(
     model: Option<&CadRef>,
 ) -> Result<ImportedPart, SourceError> {
     let ffile = source.fetch_footprint(footprint)?;
-    let mut def = read_footprint(ffile.text()?)
-        .map_err(|e| invalid(format!("the footprint file could not be read: {e}")))?;
+    let mut def = read_footprint_file(source, &ffile)?;
     def.validate()
         .map_err(|e| invalid(format!("the footprint is not usable: {e}")))?;
     let symbol = generic_symbol_for(&def)?;

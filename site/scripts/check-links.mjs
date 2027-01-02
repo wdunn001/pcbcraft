@@ -101,15 +101,75 @@ export function distRelExists(distDir, rel) {
 
 const LINK_ATTR_RE = /\s(?:href|src)="([^"#?]*)(?:[#?][^"]*)?"/g;
 
+/** Index of the `>` that closes an HTML open tag, ignoring `>` inside quoted attribute values. */
+function indexOfOpenTagEnd(s, tagStart) {
+  let quote = null;
+  for (let i = tagStart + 1; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Keeps only HTML tag tokens in a fragment (drops text nodes between tags). */
+function tagTokensOnly(fragment) {
+  const parts = [];
+  let pos = 0;
+  while (pos < fragment.length) {
+    const lt = fragment.indexOf('<', pos);
+    if (lt < 0) break;
+    const end = indexOfOpenTagEnd(fragment, lt);
+    if (end < 0) break;
+    parts.push(fragment.slice(lt, end + 1));
+    pos = end + 1;
+  }
+  return parts.join('');
+}
+
+function replaceTagRegions(html, tagName, transform) {
+  const openRe = new RegExp(`<${tagName}\\b`, 'gi');
+  let out = '';
+  let cursor = 0;
+  let m;
+  while ((m = openRe.exec(html)) !== null) {
+    const start = m.index;
+    out += html.slice(cursor, start);
+    const openEnd = indexOfOpenTagEnd(html, start);
+    if (openEnd < 0) {
+      out += html.slice(start);
+      return out;
+    }
+    const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
+    closeRe.lastIndex = openEnd + 1;
+    const closeM = closeRe.exec(html);
+    if (!closeM) {
+      out += html.slice(start);
+      return out;
+    }
+    const end = closeM.index + closeM[0].length;
+    out += transform(html.slice(start, end));
+    cursor = end;
+    openRe.lastIndex = end;
+  }
+  out += html.slice(cursor);
+  return out;
+}
+
 /** HTML with script bodies removed and inline code text stripped so literal href/src examples are skipped. */
 export function htmlForLinkScan(html) {
   let scan = html;
-  scan = scan.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (block) => {
-    const openEnd = block.indexOf('>');
+  scan = replaceTagRegions(scan, 'script', (block) => {
+    const openEnd = indexOfOpenTagEnd(block, 0);
     if (openEnd < 0) return block;
     return `${block.slice(0, openEnd + 1)}</script>`;
   });
-  scan = scan.replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, (block) => (block.match(/<[^>]*>/g) ?? []).join(''));
+  scan = replaceTagRegions(scan, 'code', (block) => tagTokensOnly(block));
   return scan;
 }
 
@@ -351,6 +411,61 @@ test('script_tag_src_attribute_is_still_checked', () => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.equal(problems.length, 1);
       assert.match(problems[0], /absent\.js/);
+    },
+  );
+});
+
+test('broken_script_src_is_reported_when_earlier_quoted_attribute_contains_gt', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<script data-tip="use > here" src="absent-after-gt.js"></script>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /absent-after-gt\.js/);
+    },
+  );
+});
+
+test('broken_href_on_anchor_inside_code_is_reported_when_earlier_quoted_attribute_contains_gt', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<p><code><a title="x > y" href="missing-after-gt/">link</a></code></p>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /missing-after-gt\//);
+    },
+  );
+});
+
+test('literal_href_and_src_in_script_bodies_and_inline_code_still_ignored', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'ok.js'), '');
+      writeFileSync(
+        join(distDir, 'index.html'),
+        [
+          readFileSync(join(linkFixtures, 'inline-code.html'), 'utf8'),
+          readFileSync(join(linkFixtures, 'script-body.html'), 'utf8'),
+          '<script data-note="a > b" src="ok.js">const x = \'href="fake.js"\';</script>',
+        ].join('\n'),
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
     },
   );
 });
