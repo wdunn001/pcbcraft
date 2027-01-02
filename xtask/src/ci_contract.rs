@@ -592,8 +592,16 @@ mod tests {
 
     #[test]
     fn trailing_comment_clippy_does_not_count() {
-        let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [] # clippy\n";
-        assert!(!toolchain_text_lists_clippy(text));
+        let empty_with_trailing_name = concat!(
+            "[toolchain]\n",
+            "channel = \"1.99.1\"\n",
+            "components = [] # clippy\n",
+        );
+        assert!(!toolchain_text_lists_clippy(empty_with_trailing_name));
+
+        let comment_before_component =
+            concat!("[toolchain]\n", "components = [ # , \"clippy\",\n", "]\n",);
+        assert!(!toolchain_text_lists_clippy(comment_before_component));
     }
 
     #[test]
