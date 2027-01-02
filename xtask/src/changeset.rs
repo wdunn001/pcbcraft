@@ -1852,6 +1852,80 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const SITE_COPY_NOTE_SLUG: &str = "cur-issue-1596";
+    const SITE_COPY_NOTE_SUMMARY: &str =
+        "Feature copy and layout docs match recovery and net class UI.";
+
+    fn load_site_copy_note_changeset() -> Result<(std::path::PathBuf, Changeset), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, SITE_COPY_NOTE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(SITE_COPY_NOTE_SLUG, &text)
+            .map_err(|e| format!("parse site copy note changeset: {e}"))?;
+        Ok((path, c))
+    }
+
+    #[test]
+    fn summary_does_not_mention_plot_trace_caption() -> Result<(), String> {
+        let (_path, c) = load_site_copy_note_changeset()?;
+        if c.summary != SITE_COPY_NOTE_SUMMARY {
+            return Err(format!(
+                "expected summary {SITE_COPY_NOTE_SUMMARY:?}, got {:?} (issue #2618)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["trace caption", "plot frame", "sim plot"] {
+            if lower.contains(needle) {
+                return Err(format!(
+                    "site copy note summary must not mention sim plot trace caption ({needle:?}, issue #2618)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_does_not_mention_3d_secondary_toolbar_story() -> Result<(), String> {
+        let (_path, c) = load_site_copy_note_changeset()?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in [
+            "3d secondary toolbar",
+            "secondary toolbar story",
+            "layer toggles row",
+        ] {
+            if lower.contains(needle) {
+                return Err(format!(
+                    "site copy note summary must not mention the 3D toolbar story ({needle:?}, issue #2618)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_and_docs_list_still_describe_feature_copy_and_layout_docs() -> Result<(), String> {
+        let (_path, c) = load_site_copy_note_changeset()?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["feature copy", "layout doc", "recovery", "net class"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "site copy note summary must still describe feature copy and layout docs ({needle:?}, issue #2618)"
+                ));
+            }
+        }
+        let docs = ["docs/page-layouts.md", "site/src/data/features.yaml"];
+        for path in docs {
+            if !c.docs.iter().any(|p| p == path) {
+                return Err(format!(
+                    "site copy note docs list must include {path:?} (issue #2618)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     const CUR_ISSUE_1891_SLUG: &str = "cur-issue-1891";
     const CUR_ISSUE_1891_SUMMARY: &str = "DC simulation docs and the topology check now document parallel and self connected inductor refusals that were already enforced.";
 
