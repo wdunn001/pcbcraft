@@ -22,6 +22,8 @@ Isolation milling has no button yet. Run it from the command list.
 
 Check the tool path in your machine's own software before you cut.
 
+Board outline routing G-code (`cam.snapmaker_outline`) can leave small tabs so the board stays put while you cut. The optional `tabs` setting must be a whole number from 0 to 16. Any other value is refused and no G-code is written.
+
 ## Reflow oven
 
 You can record an oven on the {{ui:docks.workbench_tabs.library}} tab under {{ui:settings.project.tab.machines}}. PCBCraft writes no file for an oven yet.

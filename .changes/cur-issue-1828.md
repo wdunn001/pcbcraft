@@ -2,7 +2,7 @@
 type: fix
 area: io
 issues: [1828]
-user_visible: false
-docs: n/a: validation-only change in outline tab parsing
+user_visible: true
+docs: [docs/guide/en/howto/other-machines.md]
 summary: Outline G-code generation now refuses invalid tab counts instead of truncating them.
 ---
