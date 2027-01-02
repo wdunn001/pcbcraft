@@ -60,6 +60,7 @@ const LIBRARY: &[&str] = &[
     "connector_series",
     "datasheet",
     "digikey",
+    "inventree",
     "library",
     "library_browser",
     "library_datasheet",
@@ -87,6 +88,7 @@ const LIBRARY: &[&str] = &[
 const SOURCING: &[&str] = &[
     "bom_flavours",
     "digikey",
+    "inventree",
     "library_sources",
     "online",
     "sourcing",
@@ -838,6 +840,39 @@ mod tests {
         assert_eq!(g.owner("crates/a/src/lib.rs"), Some(("a", "src/lib.rs")));
         assert_eq!(g.dependents("a"), names(&["a", "b"]));
         Ok(())
+    }
+
+    #[test]
+    fn ci_select_inventree_covered_for_library_and_sourcing_paths() {
+        assert!(LIBRARY.contains(&"inventree"));
+        assert!(SOURCING.contains(&"inventree"));
+    }
+
+    fn stories_contain_inventree(p: &Plan, path: &str) -> Result<(), String> {
+        let Stories::Some(modules) = &p.stories else {
+            return Err(format!("{path}: expected a partial story set"));
+        };
+        assert!(
+            modules.contains("inventree"),
+            "{path}: inventree story module not selected"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn changing_only_distributors_rs_selects_inventree_stories() -> Result<(), String> {
+        stories_contain_inventree(
+            &plan(&["crates/ui-egui/src/distributors.rs"], true),
+            "distributors.rs",
+        )
+    }
+
+    #[test]
+    fn changing_only_library_dock_rs_selects_inventree_stories() -> Result<(), String> {
+        stories_contain_inventree(
+            &plan(&["crates/ui-egui/src/library_dock.rs"], true),
+            "library_dock.rs",
+        )
     }
 
     #[test]
