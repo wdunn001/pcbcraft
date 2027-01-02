@@ -702,7 +702,7 @@ fn more_menu_shape_matches(
     menu: egui::Rect,
     popup: egui::Id,
 ) -> bool {
-    menu.contains(shape.clip_rect)
+    menu.contains_rect(shape.clip_rect)
         && menu.contains(center)
         && ctx
             .layer_id_at(center)
