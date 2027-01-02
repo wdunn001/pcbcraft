@@ -2,7 +2,8 @@
 //!
 //! Context: design system 5.9. Label column 200 on pages and dialogs, 104 in an aside;
 //! the control column takes the rest. Below 360 on a page or dialog and 260 in an aside
-//! the label stacks above the control. Row height 40 (36 in an aside), with optional
+//! the label stacks above the control (300 points in an aside). Row height 40 (36 in an
+//! aside), with optional
 //! hint and error lines.
 //! Local rules: the unit goes inside the control; the divider is `line` at 55 percent.
 //!
@@ -48,7 +49,9 @@ impl FormWidth {
 
 /// Below this row width an aside row stacks its label over its control, so the
 /// control keeps the whole width instead of what the 104 point label column leaves.
-const STACK_BELOW: f32 = 260.0;
+/// The default Properties aside is about 299 points inside the margin, so this must
+/// be above that width or long labels clip in the 104 point column.
+const STACK_BELOW: f32 = 300.0;
 /// Below this row width a page or dialog row stacks the same way (Preferences at 320 points).
 const PAGE_STACK_BELOW: f32 = 360.0;
 
@@ -92,22 +95,22 @@ pub fn form_row<R>(
             Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_size(Vec2::new(width.label_width(), h));
+                let text = egui::Label::new(fonts::text(fonts::Role::Body, label).color(t.text));
+                // A label wider than its column would push the control, and with it the
+                // whole aside, wider.
+                let text = match width {
+                    FormWidth::Aside => text.wrap(),
+                    FormWidth::Page => text,
+                };
                 if let Some(hint) = hint {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add_space(4.0);
-                        ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                        ui.add(text);
                         ui.label(fonts::caption(hint).color(t.muted));
                     });
                 } else {
-                    let text =
-                        egui::Label::new(fonts::text(fonts::Role::Body, label).color(t.text));
-                    // A label wider than its column would push the control, and with it the
-                    // whole aside, wider.
-                    ui.add(match width {
-                        FormWidth::Aside => text.wrap(),
-                        FormWidth::Page => text,
-                    });
+                    ui.add(text);
                 }
             },
         );
@@ -311,13 +314,83 @@ mod tests {
         }
     }
 
+    /// A one-line aside label stays vertically centred on its control when the row is wide.
+    #[test]
+    fn a_one_line_aside_label_lines_up_with_its_control_when_the_row_is_wide() -> Result<(), String>
+    {
+        let ctx = context(true);
+        let out = frame(&ctx, vec![], |ui| {
+            ui.set_width(328.0);
+            form_row(ui, FormWidth::Aside, "Material", None, None, |ui| {
+                let _ = ui.button("value");
+            });
+        });
+        let Some(update) = out.platform_output.accesskit_update else {
+            return Err("accesskit should be on".into());
+        };
+        let mut label_y = None::<f32>;
+        let mut control_y = None::<f32>;
+        for (_, node) in &update.nodes {
+            // Plain text carries its words in the node value; controls carry them in the label.
+            if node.role() == egui::accesskit::Role::Label
+                && node.label().or_else(|| node.value()) == Some("Material")
+                && let Some(b) = node.bounds()
+            {
+                label_y = Some((b.y0 + b.y1) as f32 / 2.0);
+            }
+            if node.label() == Some("value")
+                && let Some(b) = node.bounds()
+            {
+                control_y = Some((b.y0 + b.y1) as f32 / 2.0);
+            }
+        }
+        let Some(label_y) = label_y else {
+            return Err("the Material label should be in the tree".into());
+        };
+        let Some(control_y) = control_y else {
+            return Err("the value control should be in the tree".into());
+        };
+        assert!(
+            (label_y - control_y).abs() < 2.0,
+            "label centre {label_y} and control centre {control_y} should match"
+        );
+        Ok(())
+    }
+
+    /// An aside row stacks at the default Properties width so long labels are not clipped.
+    #[test]
+    fn an_aside_row_stacks_at_the_default_properties_width() {
+        let ctx = context(true);
+        let mut control_x = 0.0;
+        frame(&ctx, vec![], |ui| {
+            ui.set_width(299.0);
+            let top = ui.cursor().min;
+            form_row(
+                ui,
+                FormWidth::Aside,
+                "Driver output resistance",
+                None,
+                None,
+                |ui| {
+                    control_x = ui.cursor().min.x - top.x;
+                    ui.label("v");
+                },
+            );
+        });
+        assert!(
+            control_x < 8.0,
+            "the control should sit under the label at x {control_x}"
+        );
+    }
+
     /// A label too long for the aside's label column wraps and does not move the control.
     #[test]
     fn a_long_aside_label_leaves_the_control_in_its_column() {
         let ctx = context(true);
         let mut control_x = 0.0;
         frame(&ctx, vec![], |ui| {
-            ui.set_width(280.0);
+            // Wide enough that the row keeps its two columns instead of stacking.
+            ui.set_width(328.0);
             let top = ui.cursor().min;
             form_row(
                 ui,

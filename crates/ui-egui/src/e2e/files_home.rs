@@ -572,7 +572,7 @@ fn a_newcomer_edits_the_project_properties_on_the_files_tab() -> Result<(), Stri
         tap_id(&ctx, &mut app, section)?;
     }
     assert!(
-        paints_text(&ctx, &mut app, "Copper layers")?,
+        scroll_properties_until_text(&ctx, &mut app, "Copper layers")?,
         "a section folds and opens again: {}",
         app.message
     );

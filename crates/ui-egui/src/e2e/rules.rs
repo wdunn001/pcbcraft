@@ -96,7 +96,8 @@ fn a_newcomer_puts_a_connection_under_a_rule_set_and_lets_it_go() -> Result<(), 
         paints_text_tall(&ctx, &mut app, "Nets: 1")?,
         "the card counts its connections"
     );
-    authoring::tests::tap(&ctx, &mut app, &name)?;
+    // The chip sits at the end of the class editor, below the fold of a normal window.
+    tap_properties_text(&ctx, &mut app, &name)?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         app.project.net_classes[0].nets.is_empty(),

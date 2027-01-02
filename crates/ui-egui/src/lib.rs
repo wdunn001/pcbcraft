@@ -7568,7 +7568,15 @@ impl App {
         if self.tab == Tab::Analyze {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show(ui, |ui| self.analyze_properties(ui));
+                .show(ui, |ui| {
+                    egui::Frame::NONE
+                        .inner_margin(theme::aside_margin())
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = theme::ASIDE_ROW_GAP;
+                            self.analyze_properties(ui);
+                        });
+                });
             return;
         }
         let manufacture_tab = self.tab == Tab::PlotFiles;
@@ -7594,6 +7602,7 @@ impl App {
                     .begin(ui);
                 {
                     let ui = &mut padded.content_ui;
+                    ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = theme::ASIDE_ROW_GAP;
                     if manufacture_tab {
                         self.manufacture_probe_coverage_section(ui);

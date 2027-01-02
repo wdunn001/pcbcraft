@@ -1157,6 +1157,50 @@ fn a_typed_eye_channel_length_survives_a_bit_rate_change() -> Result<(), String>
 }
 
 #[test]
+fn a_newcomer_reads_the_whole_right_panel_on_the_reflections_and_rf_pages() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let window = Vec2::new(1440.0, 940.0);
+    let rule = crate::aside::aside_widths(window.x, false);
+    for width in [rule.right_default, rule.right_min] {
+        let (ctx, mut app) = analyze_open();
+        settle_inspector_width(&ctx, &mut app, width, window);
+        for (label, entry, row) in [
+            (
+                "Reflections and levels",
+                analyze::Entry::Reflections,
+                "Driver output resistance",
+            ),
+            ("RF", analyze::Entry::Rf, "Transmit power"),
+        ] {
+            press(&ctx, &mut app, label)?;
+            assert_eq!(
+                app.analyze.entry, entry,
+                "{label} should be the active Analyze page"
+            );
+            assert!(
+                paints_text(
+                    &ctx,
+                    &mut app,
+                    "Nothing in the design feeds these settings yet",
+                )?,
+                "{label} Properties should show the unbacked settings note"
+            );
+            assert!(
+                paints_text(&ctx, &mut app, row)?,
+                "{label} Properties should show its {row} row"
+            );
+            let panel = inspector_panel_rect(&ctx)?;
+            let spills = aside_spills_after_scroll(&ctx, &mut app, panel, 28);
+            assert!(
+                spills.is_empty(),
+                "{label} Properties at aside width {width:.0} spills past the panel: {spills:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_sees_the_usb_eye_against_its_mask() -> Result<(), String> {
     let _tall = TallScope::enter();
     let (ctx, mut app) = analyze_open();

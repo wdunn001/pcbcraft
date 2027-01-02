@@ -653,19 +653,16 @@ impl App {
     }
 
     /// The right aside of the Analyze tab: Properties of the showing page.
+    ///
+    /// Contract: `crates/ui-egui/src/lib.rs` `inspector_body` applies `theme::aside_margin()` once.
     pub(crate) fn analyze_properties(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::NONE
-            .inner_margin(theme::aside_margin())
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = theme::ASIDE_ROW_GAP;
-                match self.analyze.entry.page() {
-                    Page::Checks => self.analyze_checks_properties(ui),
-                    Page::NetClasses => self.analyze_classes_properties(ui),
-                    Page::RuleSets => self.analyze_rule_sets_properties(ui),
-                    Page::EyeDiagram => self.analyze_eye_properties(ui),
-                    Page::EmcRisks => self.analyze_emc_properties(ui),
-                    page => self.analyze_pending_properties(ui, page),
-                }
-            });
+        match self.analyze.entry.page() {
+            Page::Checks => self.analyze_checks_properties(ui),
+            Page::NetClasses => self.analyze_classes_properties(ui),
+            Page::RuleSets => self.analyze_rule_sets_properties(ui),
+            Page::EyeDiagram => self.analyze_eye_properties(ui),
+            Page::EmcRisks => self.analyze_emc_properties(ui),
+            page => self.analyze_pending_properties(ui, page),
+        }
     }
 }

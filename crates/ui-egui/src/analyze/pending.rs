@@ -569,7 +569,12 @@ impl App {
             );
             return;
         }
-        ui.label(fonts::text(fonts::Role::Body, t!("analyze.props.unbacked")).color(tokens.muted));
+        ui.add(
+            egui::Label::new(
+                fonts::text(fonts::Role::Body, t!("analyze.props.unbacked")).color(tokens.muted),
+            )
+            .wrap(),
+        );
         for section in sections {
             ui.label(fonts::section_caption(words(section.title)).color(tokens.muted));
             for row in section.rows {

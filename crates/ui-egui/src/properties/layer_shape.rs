@@ -20,6 +20,7 @@
 //! - Offer a shape action for a sub-layer.
 use super::*;
 use crate::layer_shape_edit::{copper_key_of_path, shape_description};
+use crate::ui_kit::button::secondary_button_wrapped;
 
 impl App {
     /// The shape section: kind, corners, cut-outs and the reach of the whole board.
@@ -122,36 +123,30 @@ impl App {
             &t!("shape.section.layer", layer = key),
             &t!("shape.layer.tip"),
             |ui| {
+                let value = if own {
+                    words
+                } else {
+                    t!("shape.follows_board", words = words)
+                };
+                let ink = theme::tokens(ui.ctx()).text;
+                // A row does not wrap by itself; this sentence is wider than the aside.
                 form_row(ui, ROW, &t!("shape.outline"), None, None, |ui| {
-                    value_text(
-                        ui,
-                        &if own {
-                            words.clone()
-                        } else {
-                            t!("shape.follows_board", words = words)
-                        },
-                    )
+                    ui.add(egui::Label::new(fonts::mono(value).color(ink)).wrap());
                 });
                 if own {
-                    if secondary_button(
+                    if secondary_button_wrapped(
                         ui,
-                        None,
                         &t!("tree.menu.follow_board"),
                         &t!("tree.menu.follow_board.tip"),
-                        Size::Small,
-                        true,
                     )
                     .clicked()
                     {
                         follow = true;
                     }
-                } else if secondary_button(
+                } else if secondary_button_wrapped(
                     ui,
-                    None,
                     &t!("tree.menu.own_shape"),
                     &t!("tree.menu.own_shape.tip"),
-                    Size::Small,
-                    true,
                 )
                 .clicked()
                 {

@@ -211,7 +211,7 @@ fn a_newcomer_plugs_two_selected_vias_in_one_step() -> Result<(), String> {
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        paints_text(&ctx, &mut app, "Changing 2 selected vias")?,
+        scroll_properties_until_text(&ctx, &mut app, "Changing 2 selected vias")?,
         "the panel says it will change both: {}",
         app.message
     );

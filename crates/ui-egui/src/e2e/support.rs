@@ -520,6 +520,104 @@ pub(crate) fn right_aside() -> f32 {
     aside::aside_widths(1440.0, false).right_default
 }
 
+/// The outer rectangle of the right Properties aside after layout.
+pub(crate) fn inspector_panel_rect(ctx: &egui::Context) -> Result<egui::Rect, String> {
+    egui::containers::panel::PanelState::load(ctx, egui::Id::new(aside::INSPECTOR_ID))
+        .map(|state| state.outer_rect)
+        .ok_or_else(|| "the right Properties aside should be open".to_string())
+}
+
+/// Remember a right aside width and settle a few frames at `size`.
+pub(crate) fn settle_inspector_width(ctx: &egui::Context, app: &mut App, width: f32, size: Vec2) {
+    aside::persist_panel_width(ctx, aside::INSPECTOR_ID, width);
+    for _ in 0..5 {
+        replay_frame(ctx, app, size.x, size.y, |_| {});
+    }
+}
+
+/// Text and controls in the Properties aside that paint outside the aside margin.
+pub(crate) fn aside_property_spills(
+    ctx: &egui::Context,
+    app: &App,
+    output: &egui::FullOutput,
+    panel: egui::Rect,
+) -> Vec<String> {
+    let margin = theme::aside_margin();
+    let inner = egui::Rect::from_min_max(
+        panel.min + egui::vec2(margin.left as f32, margin.top as f32),
+        panel.max - egui::vec2(margin.right as f32, margin.bottom as f32),
+    );
+    let tab_floor = panel.min.y + 44.0;
+    let mut spills = Vec::new();
+    for clipped in &output.shapes {
+        if let egui::Shape::Text(text) = &clipped.shape {
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            if !rect.intersects(panel) || rect.center().y < tab_floor {
+                continue;
+            }
+            let clip = clipped.clip_rect;
+            let outside_inset = rect.min.x < inner.min.x - 1.0 || rect.max.x > inner.max.x + 1.0;
+            let clipped_by_panel = rect.max.x > clip.max.x + 1.0 || rect.min.x < clip.min.x - 1.0;
+            if outside_inset || clipped_by_panel {
+                let sample: String = text.galley.text().chars().take(28).collect();
+                spills.push(format!("\"{sample}\" outside the aside inset"));
+            }
+        }
+    }
+    for control in super::audit::controls(ctx, app) {
+        let rect = control.rect;
+        // The status bar shares the panel's bottom edge, and touching rectangles intersect;
+        // a control centred below that edge belongs to the bar, not to the aside.
+        if !rect.intersects(panel) || rect.center().y < tab_floor || rect.center().y > panel.max.y {
+            continue;
+        }
+        if rect.min.x < inner.min.x - 1.0 || rect.max.x > inner.max.x + 1.0 {
+            spills.push(format!(
+                "{:?} outside the aside inset",
+                control.id.as_deref().unwrap_or("unnamed")
+            ));
+        }
+    }
+    spills.sort();
+    spills.dedup();
+    spills
+}
+
+/// Scroll the Properties aside with the wheel at `panel_x` and collect spills each step.
+pub(crate) fn aside_spills_after_scroll(
+    ctx: &egui::Context,
+    app: &mut App,
+    panel: egui::Rect,
+    steps: usize,
+) -> Vec<String> {
+    let mut spills = Vec::new();
+    let lane_y = panel.center().y;
+    let panel_x = panel.center().x;
+    for step in 0..steps {
+        let out = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        spills.extend(aside_property_spills(ctx, app, &out, panel));
+        let direction = if step < steps / 2 { -48.0 } else { 48.0 };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, direction),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(egui::pos2(panel_x, lane_y)),
+                wheel,
+            ],
+            egui::Modifiers::NONE,
+        );
+    }
+    spills.sort();
+    spills.dedup();
+    spills
+}
+
 /// Scroll the side docks until `needle` appears: the layers tree on the
 /// left first, then the Properties column on the right.
 pub(crate) fn scrolled_to(
