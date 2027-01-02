@@ -1476,8 +1476,19 @@ impl Camera {
     /// Maps a canvas pixel back to world coordinates; inverse of [`Camera::screen`].
     ///
     /// # Rules
-    /// - Uses the same pan, zoom, mirror and quarter turns as painting and picking.
+    /// - With `up` set, no mirror and no quarter turn, calls
+    ///   `pcbcraft_geom::view::board_view_world`.
+    /// - Otherwise uses the same pan, zoom, mirror and quarter turns as painting.
     fn world(self, p: egui::Pos2, rect: Rect) -> Point {
+        if self.up && !self.mirror && self.turns.is_multiple_of(4) {
+            let center = rect.center();
+            return pcbcraft_geom::view::board_view_world(
+                Point::new(f64::from(p.x), f64::from(p.y)),
+                self.center,
+                f64::from(self.zoom),
+                Point::new(f64::from(center.x), f64::from(center.y)),
+            );
+        }
         let z = self.zoom as f64;
         let (x, y) = self.unturn(
             (p.x - rect.center().x) as f64 / z,
