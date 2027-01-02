@@ -463,3 +463,68 @@ fn track_passing_through_pad_has_expected_count() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn fan_out_exits_from_pad_center_each_count_toward_width() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(r1206_board(), "R1", at)?;
+    let pad1 = Point::new(at.x - 0.75, at.y);
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    let thin = 0.1;
+    p.board.tracks.push(Track {
+        width: thin,
+        ..thin_track(30, 1, pad1, Point::new(pad1.x - 5.0, pad1.y))
+    });
+    let w = THIN;
+    let centre = pad2;
+    let len = 5.0;
+    for (id, degrees) in [(31, 0.0), (32, 120.0), (33, 240.0)] {
+        let rad = degrees.to_radians();
+        let end = Point::new(centre.x + len * rad.cos(), centre.y + len * rad.sin());
+        p.board.tracks.push(Track {
+            width: w,
+            ..thin_track(id, 2, centre, end)
+        });
+    }
+    p.validate().map_err(|e| e.to_string())?;
+    assert_eq!(
+        imbalance_hits(&drc(&p)).len(),
+        1,
+        "three equal exits from pad 2 should sum to 0.6 mm against 0.1 mm; pairing obtuse fans would silence the warning"
+    );
+    Ok(())
+}
+
+#[test]
+fn single_segment_through_pad_counts_toward_width() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(r1206_board(), "R1", at)?;
+    p.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(ZonePour {
+            pad_connect: ZoneConnect::Solid,
+            ..ZonePour::default()
+        }),
+        preserved: Default::default(),
+    });
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board.tracks.push(thin_track(
+        30,
+        2,
+        Point::new(22.0, at.y),
+        Point::new(29.0, at.y),
+    ));
+    p.validate().map_err(|e| e.to_string())?;
+    assert_eq!(
+        imbalance_hits(&drc(&p)).len(),
+        1,
+        "one track through pad 2 with endpoints outside should count its width against the ground pour on pad 1"
+    );
+    Ok(())
+}

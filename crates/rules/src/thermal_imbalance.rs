@@ -31,6 +31,8 @@ const CONNECTION_RATIO: f64 = 5.0;
 const ENDPOINT_MERGE_MM: f64 = 1e-6;
 /// Points within this distance of a pad outline edge count as on the pad.
 const PAD_EDGE_TOUCH_MM: f64 = 1e-3;
+/// Cosine below this treats two exit directions as one straight through path.
+const THROUGH_PATH_ANTI_PARALLEL_COS: f64 = -0.99;
 
 /// DRC findings for uneven thermal connections on small two-pad footprints.
 pub(crate) fn thermal_imbalance_findings(project: &Project) -> Vec<Finding> {
@@ -153,7 +155,17 @@ fn in_or_on_pad(point: Point, outline: &[Point]) -> bool {
 fn segment_crosses_pad_outline(outline: &[Point], track: &Track) -> bool {
     let start_in = in_or_on_pad(track.start, outline);
     let end_in = in_or_on_pad(track.end, outline);
-    start_in != end_in
+    if start_in != end_in {
+        return true;
+    }
+    if start_in && end_in {
+        return false;
+    }
+    let mid = Point::new(
+        (track.start.x + track.end.x) * 0.5,
+        (track.start.y + track.end.y) * 0.5,
+    );
+    in_or_on_pad(mid, outline)
 }
 
 fn tracks_share_endpoint(a: &Track, b: &Track) -> bool {
@@ -196,9 +208,18 @@ fn other_endpoint(track: &Track, junction: Point) -> Point {
 
 /// Two outline crossings that meet on the pad and continue straight through count once.
 fn through_pad_outline_double_count(crossing: &[&Track], outline: &[Point]) -> f64 {
+    let mut used = vec![false; crossing.len()];
     let mut extra = 0.0;
-    for (i, left) in crossing.iter().enumerate() {
-        for right in crossing.iter().skip(i + 1) {
+    for i in 0..crossing.len() {
+        if used[i] {
+            continue;
+        }
+        let left = crossing[i];
+        for j in (i + 1)..crossing.len() {
+            if used[j] {
+                continue;
+            }
+            let right = crossing[j];
             if (left.width - right.width).abs() > 1e-9 {
                 continue;
             }
@@ -212,9 +233,19 @@ fn through_pad_outline_double_count(crossing: &[&Track], outline: &[Point]) -> f
             }
             let va = Point::new(out_a.x - junction.x, out_a.y - junction.y);
             let vb = Point::new(out_b.x - junction.x, out_b.y - junction.y);
-            if va.x * vb.x + va.y * vb.y < -1e-12 {
-                extra += left.width;
+            let la = (va.x * va.x + va.y * va.y).sqrt();
+            let lb = (vb.x * vb.x + vb.y * vb.y).sqrt();
+            if la < 1e-12 || lb < 1e-12 {
+                continue;
             }
+            let cos = (va.x * vb.x + va.y * vb.y) / (la * lb);
+            if cos > THROUGH_PATH_ANTI_PARALLEL_COS {
+                continue;
+            }
+            used[i] = true;
+            used[j] = true;
+            extra += left.width;
+            break;
         }
     }
     extra
