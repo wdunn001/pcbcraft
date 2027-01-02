@@ -2006,10 +2006,55 @@ mod tests {
         }
         assert!(
             measured <= 4 * drafts.len(),
-            "each part is measured at most four times (two for reference, two for value): {measured} for {} parts",
-            drafts.len()
+            "{}",
+            sparse_label_layout_measurement_budget_failure(measured, drafts.len())
         );
         pcbcraft_clock::time_limit("the sparse label layout", elapsed, LIMIT);
+        Ok(())
+    }
+
+    fn sparse_label_layout_measurement_budget_failure(
+        measured: usize,
+        part_count: usize,
+    ) -> String {
+        let cap = 4 * part_count;
+        format!(
+            "expected at most four measurements per part on average, at most {cap} measurements for {part_count} parts: got {measured}"
+        )
+    }
+
+    #[test]
+    fn label_layout_budget_failure_message_describes_average_or_total() -> Result<(), String> {
+        let message = sparse_label_layout_measurement_budget_failure(5000, 1000);
+        if message.contains("each part is measured") {
+            return Err(
+                "the message must not claim every part is measured at most four times".into(),
+            );
+        }
+        if !message.contains("average") {
+            return Err(format!(
+                "the message must describe the per-part average bound: {message}"
+            ));
+        }
+        if !message.contains("at most 4000 measurements for 1000 parts") {
+            return Err(format!(
+                "the message must state the total cap for all parts: {message}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn label_layout_budget_failure_message_reports_measured_and_part_count() -> Result<(), String> {
+        let message = sparse_label_layout_measurement_budget_failure(42, 10);
+        if !message.contains("got 42") {
+            return Err(format!(
+                "the message must report the measured count: {message}"
+            ));
+        }
+        if !message.contains("10 parts") {
+            return Err(format!("the message must report the part count: {message}"));
+        }
         Ok(())
     }
 
