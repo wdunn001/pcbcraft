@@ -628,8 +628,8 @@ fn shortened_label_shows_full_description_in_tooltip() -> Result<(), String> {
     );
     let center = bounds.center();
     assert!(
-        paints_while_hovering(&ctx, &mut app, center, &long_a)?,
-        "hovering a shortened export button should show the full template description"
+        paints_exact_while_hovering(&ctx, &mut app, center, &long_a)?,
+        "hovering a shortened export button should show the full template description in a tooltip"
     );
     Ok(())
 }
@@ -650,9 +650,10 @@ fn shortened_disabled_export_shows_full_description_in_tooltip() -> Result<(), S
         elided,
         "the disabled tooltip test needs a shortened export label, not {label}"
     );
+    let disabled_tooltip = format!("{}\n{long_a}", t!("plugins.panel.export_blocked.tip"));
     assert!(
-        paints_while_hovering(&ctx, &mut app, bounds.center(), &long_a)?,
-        "hovering a shortened disabled export button should show the full template description"
+        paints_while_hovering(&ctx, &mut app, bounds.center(), &disabled_tooltip)?,
+        "hovering a shortened disabled export button should show approval text and the full template description"
     );
     Ok(())
 }

@@ -479,6 +479,16 @@ fn output_paints_needle(output: &egui::FullOutput, needle: &str) -> bool {
     })
 }
 
+fn output_paints_exact(output: &egui::FullOutput, needle: &str) -> bool {
+    output.shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            text.galley.text() == needle
+        } else {
+            false
+        }
+    })
+}
+
 /// True when `needle` is painted after the pointer rests on `at` long enough
 /// for an immediate tooltip.
 pub(crate) fn paints_while_hovering(
@@ -504,6 +514,37 @@ pub(crate) fn paints_while_hovering(
             egui::Modifiers::NONE,
         );
         if output_paints_needle(&output, needle) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// True when text exactly equal to `needle` is painted after the pointer rests on
+/// `at` long enough for an immediate tooltip.
+pub(crate) fn paints_exact_while_hovering(
+    ctx: &egui::Context,
+    app: &mut App,
+    at: egui::Pos2,
+    needle: &str,
+) -> Result<bool, String> {
+    show_tooltips_immediately(ctx);
+    for _ in 0..2 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
+    for _ in 0..12 {
+        let output = frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(at)],
+            egui::Modifiers::NONE,
+        );
+        if output_paints_exact(&output, needle) {
             return Ok(true);
         }
     }
