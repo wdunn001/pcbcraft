@@ -5,6 +5,10 @@ use pcbcraft_sim::{WaveSet, Waveform};
 
 const SELF_SOURCE: &str = include_str!("issue_2870.rs");
 
+/// Built with `concat!` so this file does not contain the forbidden `include_str!` text.
+const FORBIDDEN_WAVE_CSV_SOURCE_READ: &str =
+    concat!("include_str!(", "\"", "../src/wave_csv.rs", "\"", ")");
+
 fn one_wave_set() -> Result<WaveSet, String> {
     let mut waves = WaveSet::default();
     waves.push(Waveform::listed(
@@ -54,7 +58,7 @@ fn assert_waves_match(want: &WaveSet, got: &WaveSet) -> Result<(), String> {
 
 #[test]
 fn rewording_or_rewrap_of_module_rules_comment_does_not_fail_tests() -> Result<(), String> {
-    if SELF_SOURCE.contains(r#"include_str!("../src/wave_csv.rs")"#) {
+    if SELF_SOURCE.contains(FORBIDDEN_WAVE_CSV_SOURCE_READ) {
         return Err("issue #2870 tests must not read wave_csv.rs source".into());
     }
     Ok(())
