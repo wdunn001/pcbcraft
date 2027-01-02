@@ -1177,6 +1177,7 @@ mod tests {
             mask_margin: Some(MASK_RULE),
             paste_margin: Some(PASTE_RULE),
             keepouts: Vec::new(),
+            ..Default::default()
         };
         let mut front = component(
             1,

@@ -362,6 +362,7 @@ mod tests {
                         mask_margin: Some(0.12),
                         paste_margin: None,
                         keepouts: Vec::new(),
+                        ..Default::default()
                     }),
                     box_body: Default::default(),
                     source: None,

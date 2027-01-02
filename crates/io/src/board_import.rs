@@ -1231,8 +1231,26 @@ impl ImportCtx {
                         for corner in &mut area.outline {
                             *corner = self.shift(*corner);
                         }
+                        for mid in area.outline_arcs.iter_mut().flatten() {
+                            *mid = self.shift(*mid);
+                        }
                         pcbcraft_doc::keepout_to_footprint(
                             area,
+                            position,
+                            rotation,
+                            bottom,
+                            self.copper.len() as u8,
+                        );
+                    }
+                    for zone in &mut rules.copper_zones {
+                        for corner in &mut zone.outline {
+                            *corner = self.shift(*corner);
+                        }
+                        for mid in zone.outline_arcs.iter_mut().flatten() {
+                            *mid = self.shift(*mid);
+                        }
+                        pcbcraft_doc::copper_zone_to_footprint(
+                            zone,
                             position,
                             rotation,
                             bottom,

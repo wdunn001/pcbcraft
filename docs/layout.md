@@ -122,8 +122,6 @@ A footprint may carry its own keepout area, such as the space around the antenna
 - The autorouter export writes the area for the copper layers it covers. An area that only stops pours or pads is left out, because the file has no word for it.
 - The board file and the footprint file keep the area.
 - Not acted on yet: the rule that keeps other parts out is stored and exported, but only their pads are checked. Automatic routing and part placement in the program do not steer around the area, so run the check after them.
-- An area with curved sides, and copper drawn in a footprint as a zone, are still refused when the part is placed.
-
 ## pad.add, pad.edit and pad.remove
 
 These commands add, change and remove single copper pads from the canvases. The Layout Pad tool, Add pad in the right-click menu of a placed part and Pad under Add on the Schematic tab send them.

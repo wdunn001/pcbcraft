@@ -133,11 +133,32 @@ impl Footprint {
     /// # Rules
     /// - Footprints are authored on the top; on the bottom x turns over first, as for pads.
     pub fn keepout_outline(&self, area: &FootprintKeepout) -> Vec<Point> {
+        let (points, arcs) = self.keepout_board_ring(area);
+        if arcs.is_empty() {
+            return points;
+        }
+        crate::flatten_outline(&points, &arcs, 0.01)
+    }
+
+    /// Vertices and arc midpoints of a carried keepout, in board space.
+    pub fn keepout_board_ring(&self, area: &FootprintKeepout) -> (Vec<Point>, Vec<Option<Point>>) {
         let bottom = self.board_side() == Layer::Back;
-        area.outline
-            .iter()
-            .map(|p| self.place(if bottom { Point::new(-p.x, p.y) } else { *p }))
-            .collect()
+        let place = |p: Point| self.place(if bottom { Point::new(-p.x, p.y) } else { p });
+        let outline: Vec<Point> = area.outline.iter().map(|p| place(*p)).collect();
+        let arcs: Vec<Option<Point>> = area.outline_arcs.iter().map(|mid| mid.map(place)).collect();
+        (outline, arcs)
+    }
+
+    /// Vertices and arc midpoints of a carried copper zone, in board space.
+    pub fn copper_zone_board_ring(
+        &self,
+        zone: &pcbcraft_library::FootprintCopperZone,
+    ) -> (Vec<Point>, Vec<Option<Point>>) {
+        let bottom = self.board_side() == Layer::Back;
+        let place = |p: Point| self.place(if bottom { Point::new(-p.x, p.y) } else { p });
+        let outline: Vec<Point> = zone.outline.iter().map(|p| place(*p)).collect();
+        let arcs: Vec<Option<Point>> = zone.outline_arcs.iter().map(|mid| mid.map(place)).collect();
+        (outline, arcs)
     }
 
     /// Layer names of a keepout area as placed: turned over when the part is on the bottom.
@@ -161,13 +182,45 @@ pub fn keepout_to_footprint(
     bottom: bool,
     copper_count: u8,
 ) {
-    for corner in &mut area.outline {
-        let turned = Point::new(corner.x - position.x, corner.y - position.y).rotate(-rotation);
+    let to_local = |p: Point| -> Point {
+        let turned = Point::new(p.x - position.x, p.y - position.y).rotate(-rotation);
         let x = if bottom { -turned.x } else { turned.x };
-        *corner = Point::new(x, -turned.y);
+        Point::new(x, -turned.y)
+    };
+    for corner in &mut area.outline {
+        *corner = to_local(*corner);
+    }
+    for mid in area.outline_arcs.iter_mut().flatten() {
+        *mid = to_local(*mid);
     }
     if bottom {
         for layer in &mut area.layers {
+            *layer = turned_layer(layer, copper_count);
+        }
+    }
+}
+
+/// Bring a footprint copper zone from board space back to footprint-local form.
+pub fn copper_zone_to_footprint(
+    zone: &mut pcbcraft_library::FootprintCopperZone,
+    position: Point,
+    rotation: f64,
+    bottom: bool,
+    copper_count: u8,
+) {
+    let to_local = |p: Point| -> Point {
+        let turned = Point::new(p.x - position.x, p.y - position.y).rotate(-rotation);
+        let x = if bottom { -turned.x } else { turned.x };
+        Point::new(x, -turned.y)
+    };
+    for corner in &mut zone.outline {
+        *corner = to_local(*corner);
+    }
+    for mid in zone.outline_arcs.iter_mut().flatten() {
+        *mid = to_local(*mid);
+    }
+    if bottom {
+        for layer in &mut zone.layers {
             *layer = turned_layer(layer, copper_count);
         }
     }

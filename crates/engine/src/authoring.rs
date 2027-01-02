@@ -2071,11 +2071,16 @@ pub(super) fn run(
                 .iter_mut()
                 .find(|s| s.name == a.name)
                 .ok_or_else(missing)?;
+            let prior = def.rules.take();
             def.rules = Some(pcbcraft_library::FootprintRules {
                 clearance: a.clearance,
                 mask_margin: a.mask_margin,
                 paste_margin: a.paste_margin,
-                keepouts: def.rules.take().map(|r| r.keepouts).unwrap_or_default(),
+                keepouts: prior
+                    .as_ref()
+                    .map(|r| r.keepouts.clone())
+                    .unwrap_or_default(),
+                copper_zones: prior.map(|r| r.copper_zones).unwrap_or_default(),
             });
             def.validate().map_err(|e| Error::Invalid(e.to_string()))?;
             Ok(json!({"name": a.name, "rules": def.rules}))
@@ -2091,10 +2096,11 @@ pub(super) fn run(
             let Some(rules) = def.rules.take() else {
                 return Err(missing());
             };
-            // The keepout areas are part of the land pattern, not an override.
-            if !rules.keepouts.is_empty() {
+            // The keepout areas and copper zones are part of the land pattern, not an override.
+            if !rules.keepouts.is_empty() || !rules.copper_zones.is_empty() {
                 def.rules = Some(pcbcraft_library::FootprintRules {
                     keepouts: rules.keepouts,
+                    copper_zones: rules.copper_zones,
                     ..Default::default()
                 });
             }

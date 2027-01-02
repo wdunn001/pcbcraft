@@ -319,3 +319,79 @@ fn library_edits_and_the_footprint_file_keep_the_area() -> Result<(), Error> {
     assert_eq!(back.rules, edited.rules);
     Ok(())
 }
+
+const CURVED_FIXTURE: &str = include_str!(
+    "../../library/tests/fixtures/footprint_curved_keepout/Curved_Keepout_Copper.kicad_mod"
+);
+
+#[test]
+fn fixture_with_curved_keepout_and_copper_zone_places_and_round_trips_board_file()
+-> Result<(), Error> {
+    let definition = pcbcraft_library::read_footprint(CURVED_FIXTURE).map_err(|e| gone_with(&e))?;
+    assert!(
+        definition.unsupported.is_empty(),
+        "{:?}",
+        definition.unsupported
+    );
+    pcbcraft_doc::validate_footprint_support(&definition).map_err(Error::Invalid)?;
+    let rules = definition.rules.as_ref().ok_or_else(gone)?;
+    assert_eq!(rules.keepouts.len(), 1);
+    assert!(
+        rules.keepouts[0].outline_arcs.iter().any(Option::is_some),
+        "keepout needs a curved side"
+    );
+    assert_eq!(rules.copper_zones.len(), 1);
+    assert_eq!(rules.copper_zones[0].net_name, "GND");
+
+    let symbol = pcbcraft_library::online_import::generic_symbol_for(&definition)
+        .map_err(|e| gone_with(&e))?;
+    let mut s = Session::default();
+    s.project.board.width = 100.0;
+    s.project.board.height = 100.0;
+    s.execute(
+        "library.place_online",
+        json!({"symbol":symbol,"footprint":definition,"target":"layout","position":{"x":50,"y":50}}),
+        None,
+    )?;
+    let stored = s
+        .project
+        .components
+        .first()
+        .and_then(|c| c.library_footprint.as_ref())
+        .and_then(|l| l.definition.rules.as_ref())
+        .ok_or_else(gone)?;
+    assert!(stored.keepouts[0].outline_arcs.iter().any(Option::is_some));
+    assert_eq!(stored.copper_zones.len(), 1);
+
+    let text = pcbcraft_io::kicad_board(&s.project).map_err(Error::Invalid)?;
+    let back = Session {
+        project: pcbcraft_io::read_board_interchange(&text).map_err(Error::Invalid)?,
+        ..Session::default()
+    };
+    let round = back
+        .project
+        .components
+        .first()
+        .and_then(|c| c.library_footprint.as_ref())
+        .and_then(|l| l.definition.rules.as_ref())
+        .ok_or_else(gone)?;
+    assert_eq!(round.keepouts.len(), stored.keepouts.len());
+    assert_eq!(round.copper_zones.len(), stored.copper_zones.len());
+    assert!(
+        round.keepouts[0]
+            .outline_arcs
+            .iter()
+            .zip(&stored.keepouts[0].outline_arcs)
+            .all(|(a, b)| match (a, b) {
+                (None, None) => true,
+                (Some(p), Some(q)) => p.distance(*q) < 1e-3,
+                _ => false,
+            })
+    );
+    assert_eq!(round.copper_zones[0].name, stored.copper_zones[0].name);
+    assert_eq!(
+        round.copper_zones[0].net_name,
+        stored.copper_zones[0].net_name
+    );
+    Ok(())
+}
