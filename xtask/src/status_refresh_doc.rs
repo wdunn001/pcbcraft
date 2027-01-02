@@ -93,7 +93,10 @@ pub fn check_all(ci: &str) -> Vec<String> {
 fn check_cd_publish_after_push(section: &str) -> Vec<String> {
     let phrases: [(&str, &str); 4] = [
         (".github/workflows/cd.yml", "the CD workflow file"),
-        (".github/workflows/status.yml", "the Status data workflow file"),
+        (
+            ".github/workflows/status.yml",
+            "the Status data workflow file",
+        ),
         (
             "leaves `deploy` false on push",
             "that status.yml leaves deploy false on push",
