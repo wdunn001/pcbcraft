@@ -845,6 +845,7 @@ enum BoxBodyOmission {
     NonRectangularOutline,
     UnusableOutlineSize,
     MissingHeight,
+    UnusableHeight,
     TurnedOutline,
     OffCentreOutline,
 }
@@ -856,6 +857,7 @@ fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
         BoxBodyOmission::NonRectangularOutline => "the package outline is not a rectangle",
         BoxBodyOmission::UnusableOutlineSize => "the package outline size is missing or zero",
         BoxBodyOmission::MissingHeight => "the package height is missing",
+        BoxBodyOmission::UnusableHeight => "the file gives no usable height",
         BoxBodyOmission::TurnedOutline => "the package outline is turned",
         BoxBodyOmission::OffCentreOutline => "the package outline is not centred on the origin",
     };
@@ -887,7 +889,11 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
         return Some(BoxBodyOmission::UnusableOutlineSize);
     }
     if largest_dimension(package, "PartHeight").is_none() {
-        return Some(BoxBodyOmission::MissingHeight);
+        return Some(if child(package, "PartHeight").is_some() {
+            BoxBodyOmission::UnusableHeight
+        } else {
+            BoxBodyOmission::MissingHeight
+        });
     }
     None
 }
