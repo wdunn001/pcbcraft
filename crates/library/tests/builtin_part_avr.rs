@@ -64,6 +64,32 @@ fn assert_pad_size(
     Ok(())
 }
 
+const SELF_SRC: &str = include_str!("builtin_part_avr.rs");
+
+fn test_doc_comment(fn_name: &str) -> Result<String, String> {
+    let needle = format!("fn {fn_name}");
+    let start = SELF_SRC
+        .find(&needle)
+        .ok_or_else(|| format!("builtin_part_avr.rs is missing {fn_name}"))?;
+    let before = &SELF_SRC[..start];
+    let mut lines = Vec::new();
+    for line in before.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("///") else {
+            break;
+        };
+        lines.push(rest.trim());
+    }
+    lines.reverse();
+    if lines.is_empty() {
+        return Err(format!("{fn_name} must have a doc comment"));
+    }
+    Ok(lines.join(" "))
+}
+
 // 2586Q-AVR-08/2013, figure 1-1, page 2 (ATtiny25/45/85).
 const ATTINY25: &str = "PB5/PCINT5/~RESET/ADC0/dW PB3/PCINT3/XTAL1/CLKI/~OC1B/ADC3 \
     PB4/PCINT4/XTAL2/CLKO/OC1B/ADC2 GND PB0/MOSI/DI/SDA/AIN0/OC0A/~OC1A/AREF/PCINT0 \
@@ -148,7 +174,61 @@ fn atmega_dip28_matches_the_28p3_land_pattern() -> Result<(), String> {
     Ok(())
 }
 
-/// 8P3 rev. B (figure 1-1, page 2): 7.62 mm span, 2.54 mm pitch, 1.6 mm pads, 0.8 mm drill.
+#[test]
+fn eight_p3_land_comment_cites_page_207() -> Result<(), String> {
+    let comment = test_doc_comment("attiny_dip8_matches_the_8p3_land_pattern")?;
+    if !comment.contains("page 207") {
+        return Err("8P3 land test comment must cite page 207".into());
+    }
+    if comment.to_ascii_lowercase().contains("figure 1-1") {
+        return Err("8P3 land test comment must not cite figure 1-1".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn eight_s2_land_comment_cites_page_208() -> Result<(), String> {
+    let comment = test_doc_comment("attiny85_soic_is_the_wide_body_the_maker_ships")?;
+    if !comment.contains("page 208") {
+        return Err("8S2 land test comment must cite page 208".into());
+    }
+    if comment.to_ascii_lowercase().contains("figure 1-1") {
+        return Err("8S2 land test comment must not cite figure 1-1".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn pin_name_comments_still_cite_page_2() -> Result<(), String> {
+    for name in ["ATTINY25", "ATTINY85"] {
+        let needle = format!("const {name}");
+        let start = SELF_SRC
+            .find(&needle)
+            .ok_or_else(|| format!("builtin_part_avr.rs is missing {name}"))?;
+        let before = &SELF_SRC[..start];
+        let mut found = false;
+        for line in before.lines().rev() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some(rest) = trimmed.strip_prefix("//") else {
+                break;
+            };
+            let text = rest.trim();
+            if text.contains("page 2") {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Err(format!("{name} pin table comment must cite page 2"));
+        }
+    }
+    Ok(())
+}
+
+/// 8P3 rev. B, page 207: 7.62 mm span, 2.54 mm pitch, 1.6 mm pads, 0.8 mm drill.
 #[test]
 fn attiny_dip8_matches_the_8p3_land_pattern() -> Result<(), String> {
     for id in ["attiny25", "attiny85"] {
@@ -177,7 +257,7 @@ fn attiny25_soic8_208_matches_the_wide_8s2_land_pattern() -> Result<(), String> 
     Ok(())
 }
 
-/// 8S2 rev. F wide body (figure 1-1, page 2): pads 1.53 by 0.60 mm.
+/// 8S2 rev. F wide body, page 208: pads 1.53 by 0.60 mm.
 #[test]
 fn attiny85_soic_is_the_wide_body_the_maker_ships() -> Result<(), String> {
     let part = make("attiny85", "soic8_208")?;
