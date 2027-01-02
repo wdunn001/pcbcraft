@@ -1,4 +1,4 @@
-//! The netlist file with capacitors and waveforms, built in SIM-0-14.
+//! Golden tests for the SPICE netlist writer: RC, waveforms, inductors and current sources.
 
 use pcbcraft_io::{TranCard, spice_number, write_spice_netlist};
 use pcbcraft_sim::{Element, Netlist, Pulse, SourceWave};
@@ -25,6 +25,55 @@ fn rc(farads: f64) -> Result<(Netlist, Vec<String>), String> {
     })?;
     net.set_wave("V1", SourceWave::parse("step 0 5 0")?)?;
     let names = ["GND", "IN", "OUT"].map(str::to_string).to_vec();
+    Ok((net, names))
+}
+
+fn two_node_voltage_with_wave(wave: SourceWave) -> Result<(Netlist, Vec<String>), String> {
+    let mut net = Netlist::new(2)?;
+    net.add(Element::VoltageSource {
+        name: "V1".to_string(),
+        plus: 1,
+        minus: 0,
+        volts: 0.0,
+    })?;
+    net.set_wave("V1", wave)?;
+    let names = ["GND", "IN"].map(str::to_string).to_vec();
+    Ok((net, names))
+}
+
+fn rl_with_inductor() -> Result<(Netlist, Vec<String>), String> {
+    let mut net = Netlist::new(3)?;
+    net.add(Element::VoltageSource {
+        name: "V1".to_string(),
+        plus: 1,
+        minus: 0,
+        volts: 5.0,
+    })?;
+    net.add(Element::Resistor {
+        name: "R1".to_string(),
+        a: 1,
+        b: 2,
+        ohms: 100.0,
+    })?;
+    net.add(Element::Inductor {
+        name: "L1".to_string(),
+        a: 2,
+        b: 0,
+        henries: 1e-3,
+    })?;
+    let names = ["GND", "IN", "OUT"].map(str::to_string).to_vec();
+    Ok((net, names))
+}
+
+fn dc_current_source() -> Result<(Netlist, Vec<String>), String> {
+    let mut net = Netlist::new(2)?;
+    net.add(Element::CurrentSource {
+        name: "I1".to_string(),
+        from: 0,
+        to: 1,
+        amps: 2.5e-3,
+    })?;
+    let names = ["GND", "IN"].map(str::to_string).to_vec();
     Ok((net, names))
 }
 
@@ -73,6 +122,47 @@ fn ordinary_reference_output_is_unchanged_for_write_spice_netlist() -> Result<()
     let (net, names) = rc(1e-6)?;
     let text = write_spice_netlist("rc step", &net, &names, Some(CARD))?;
     assert_eq!(text, include_str!("fixtures/sim/rc_step.cir"));
+    Ok(())
+}
+
+#[test]
+fn a_pulse_waveform_netlist_matches_its_golden_fixture() -> Result<(), String> {
+    let (net, names) =
+        two_node_voltage_with_wave(SourceWave::parse("pulse 0 5 1u 10n 10n 50u 100u")?)?;
+    let text = write_spice_netlist("pulse", &net, &names, Some(CARD))?;
+    assert_eq!(text, include_str!("fixtures/sim/wave_pulse.cir"));
+    Ok(())
+}
+
+#[test]
+fn a_sine_waveform_netlist_matches_its_golden_fixture() -> Result<(), String> {
+    let (net, names) = two_node_voltage_with_wave(SourceWave::parse("sine 0 1 1k")?)?;
+    let text = write_spice_netlist("sine", &net, &names, Some(CARD))?;
+    assert_eq!(text, include_str!("fixtures/sim/wave_sin.cir"));
+    Ok(())
+}
+
+#[test]
+fn a_pwl_waveform_netlist_matches_its_golden_fixture() -> Result<(), String> {
+    let (net, names) = two_node_voltage_with_wave(SourceWave::parse("pwl 0 0 1m 1 2m 0")?)?;
+    let text = write_spice_netlist("pwl", &net, &names, Some(CARD))?;
+    assert_eq!(text, include_str!("fixtures/sim/wave_pwl.cir"));
+    Ok(())
+}
+
+#[test]
+fn an_inductor_in_an_rl_circuit_matches_its_golden_fixture() -> Result<(), String> {
+    let (net, names) = rl_with_inductor()?;
+    let text = write_spice_netlist("rl", &net, &names, Some(CARD))?;
+    assert_eq!(text, include_str!("fixtures/sim/rl_inductor.cir"));
+    Ok(())
+}
+
+#[test]
+fn a_dc_current_source_matches_its_golden_fixture() -> Result<(), String> {
+    let (net, names) = dc_current_source()?;
+    let text = write_spice_netlist("current", &net, &names, None)?;
+    assert_eq!(text, include_str!("fixtures/sim/current_dc.cir"));
     Ok(())
 }
 
