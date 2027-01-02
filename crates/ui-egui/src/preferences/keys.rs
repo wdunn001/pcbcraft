@@ -125,7 +125,7 @@ impl App {
                     .collect();
                 let group = t!("prefs.keys.filter");
                 let search_name = t!("prefs.keys.search");
-                let mut draw_filters = |ui: &mut egui::Ui, full_width: bool| {
+                let mut draw_filters = |ui: &mut egui::Ui, full_width: bool, stacked: bool| {
                     segmented_styled(
                         ui,
                         "prefs-keys-area",
@@ -137,7 +137,7 @@ impl App {
                             ..Default::default()
                         },
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut reset = |ui: &mut egui::Ui| {
                         if button::secondary_button(
                             ui,
                             Some(icons::REFRESH),
@@ -152,7 +152,18 @@ impl App {
                             self.binding_capture = None;
                             self.keymap_notice = t!("prefs.keys.reset_done");
                         }
-                    });
+                    };
+                    if stacked {
+                        ui.horizontal(|ui| {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                reset(ui);
+                            });
+                        });
+                    } else {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            reset(ui);
+                        });
+                    }
                 };
                 if ui.available_width() < 400.0 {
                     ui.vertical(|ui| {
@@ -166,7 +177,7 @@ impl App {
                         .named(&search_name)
                         .on_hover_text(t!("prefs.keys.search.tip"));
                         ui.add_space(theme::SPACE[1]);
-                        draw_filters(ui, true);
+                        draw_filters(ui, true, true);
                     });
                 } else {
                     ui.horizontal(|ui| {
@@ -178,7 +189,7 @@ impl App {
                         )
                         .named(&search_name)
                         .on_hover_text(t!("prefs.keys.search.tip"));
-                        draw_filters(ui, false);
+                        draw_filters(ui, false, false);
                     });
                 }
                 ui.add_space(theme::SPACE[1]);
