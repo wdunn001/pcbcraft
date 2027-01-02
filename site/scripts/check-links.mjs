@@ -184,24 +184,23 @@ export function htmlForLinkScan(html) {
   return scan;
 }
 
-export function collectLinkProblems(distDir, basePath) {
+/** Broken internal href/src in dist HTML. `prepareHtml` defaults to script-and-code stripping for the scan. */
+export function collectLinkProblems(distDir, basePath, prepareHtml = htmlForLinkScan) {
   const problems = [];
   let checked = 0;
   for (const file of walk(distDir)) {
-    const html = htmlForLinkScan(readFileSync(file, 'utf8'));
+    const html = prepareHtml(readFileSync(file, 'utf8'));
     const pagePath = distFileToPagePath(file, distDir, basePath);
     for (const m of html.matchAll(LINK_ATTR_RE)) {
       const link = m[1];
       if (shouldSkipLinkTarget(link)) continue;
       let sitePath;
-      let rel;
       if (link.startsWith('/') && !link.startsWith('//')) {
         if (!link.startsWith(basePath)) {
           problems.push(`${file}: ${link} skips the base ${basePath}`);
           continue;
         }
         sitePath = link;
-        rel = link.slice(basePath.length);
       } else {
         sitePath = resolveInternalPath(pagePath, link);
         if (!sitePath) continue;
@@ -209,7 +208,6 @@ export function collectLinkProblems(distDir, basePath) {
           problems.push(`${file}: ${link} skips the base ${basePath}`);
           continue;
         }
-        rel = sitePath.slice(basePath.length);
       }
       if (linkPathEncodesSlash(link)) {
         problems.push(`${file}: ${link} encodes a slash in the path`);
@@ -220,7 +218,7 @@ export function collectLinkProblems(distDir, basePath) {
         problems.push(`${file}: ${link} has invalid percent-encoding`);
         continue;
       }
-      rel = decodedPath.slice(basePath.length);
+      const rel = decodedPath.slice(basePath.length);
       checked++;
       if (!distRelExists(distDir, rel)) problems.push(`${file}: ${link} not found in dist`);
     }
@@ -386,7 +384,28 @@ test('inline_code_literal_href_and_src_are_ignored', () => {
   );
 });
 
-test('script_body_literal_href_and_src_are_ignored', () => {
+test('href_sample_in_script_body_fixture_has_leading_whitespace', () => {
+  const raw = readFileSync(join(linkFixtures, 'script-body.html'), 'utf8');
+  assert.match(raw, /'\s+href="still-ignored\/"/);
+});
+
+test('script_body_removal_off_reports_still_ignored_and_also_ignored_js', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), readFileSync(join(linkFixtures, 'script-body.html'), 'utf8'));
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/', (html) => html);
+      assert.equal(problems.length, 2);
+      const joined = problems.join('\n');
+      assert.match(joined, /still-ignored\//);
+      assert.match(joined, /also-ignored\.js/);
+    },
+  );
+});
+
+test('script_body_removal_on_ignores_href_and_src_in_script_body', () => {
   withLinkFixture(
     (distDir) => {
       mkdirSync(distDir, { recursive: true });
@@ -689,6 +708,54 @@ test('encoded_root_absolute_link_to_existing_file_passes', () => {
   );
 });
 
+test('non_root_base_passes_encoded_relative_link_to_existing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'foo.html'), '<a href="has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'has space.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('non_root_base_passes_encoded_root_absolute_link_to_existing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'assets'), { recursive: true });
+      writeFileSync(join(distDir, 'assets', 'index.html'), '<a href="/pcbcraft/assets/has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'assets', 'has space.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('non_root_base_reports_encoded_link_to_missing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'foo.html'), '<a href="missing%20page.html">bad</a>');
+    },
+    (distDir) => {
+      const fooHtml = join(distDir, 'foo.html');
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(fooHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /missing%20page\.html/);
+      assert.match(problems[0], /not found in dist/);
+    },
+  );
+});
+
 test('malformed_percent_sequence_reports_problem_without_crashing', () => {
   withLinkFixture(
     (distDir) => {
@@ -702,6 +769,54 @@ test('malformed_percent_sequence_reports_problem_without_crashing', () => {
       assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
       assert.match(problems[0], /invalid percent-encoding/);
       assert.match(problems[0], /bad%ZZ\.html/);
+    },
+  );
+});
+
+function collectLinkProblemsFunctionSource() {
+  const src = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  const open = src.indexOf('export function collectLinkProblems');
+  assert.ok(open >= 0, 'collectLinkProblems export');
+  const brace = src.indexOf('{', open);
+  let depth = 0;
+  for (let i = brace; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') {
+      depth--;
+      if (depth === 0) return src.slice(open, i + 1);
+    }
+  }
+  throw new Error('collectLinkProblems body not found');
+}
+
+test('dead_rel_assignments_are_gone_in_collect_link_problems', () => {
+  const body = collectLinkProblemsFunctionSource();
+  assert.doesNotMatch(body, /\brel\s*=\s*link\.slice\(/);
+  assert.doesNotMatch(body, /\brel\s*=\s*sitePath\.slice\(/);
+});
+
+test('rel_is_declared_where_decoded_path_is_sliced', () => {
+  const body = collectLinkProblemsFunctionSource();
+  const relDecls = [...body.matchAll(/\b(?:const|let)\s+rel\s*=/g)];
+  assert.equal(relDecls.length, 1);
+  assert.match(body, /\bconst\s+rel\s*=\s*decodedPath\.slice\(/);
+});
+
+test('link_check_tests_still_pass_after_refactor', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(
+        join(distDir, 'docs', 'index.html'),
+        '<a href="/docs/has%20space.html">abs</a> <a href="caf\u00e9.html">rel</a>',
+      );
+      writeFileSync(join(distDir, 'docs', 'has space.html'), '<p>abs</p>');
+      writeFileSync(join(distDir, 'docs', 'caf\u00e9.html'), '<p>rel</p>');
+    },
+    (distDir) => {
+      const { problems, checked } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+      assert.equal(checked, 2);
     },
   );
 });
