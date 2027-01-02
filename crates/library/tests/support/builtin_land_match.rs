@@ -229,11 +229,12 @@ pub fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> R
         .find(|p| p.number == number)
         .ok_or_else(|| format!("no pad {number}"))?;
     let got = pad.position;
-    assert!(
-        (got.x - x).abs() < TOL && (got.y - y).abs() < TOL,
-        "{} pad {number} at {got:?}, wanted {x}, {y}",
-        part.footprint.name
-    );
+    if (got.x - x).abs() >= TOL || (got.y - y).abs() >= TOL {
+        return Err(format!(
+            "{} pad {number} at ({}, {}), wanted ({x}, {y})",
+            part.footprint.name, got.x, got.y
+        ));
+    }
     Ok(())
 }
 
@@ -250,11 +251,12 @@ pub fn assert_size(
         .find(|p| p.number == number)
         .ok_or_else(|| format!("no pad {number}"))?;
     let got = pad.size;
-    assert!(
-        (got.x - x).abs() < TOL && (got.y - y).abs() < TOL,
-        "{} pad {number} size {got:?}, wanted {x}, {y}",
-        part.footprint.name
-    );
+    if (got.x - x).abs() >= TOL || (got.y - y).abs() >= TOL {
+        return Err(format!(
+            "{} pad {number} size ({}, {}), wanted ({x}, {y})",
+            part.footprint.name, got.x, got.y
+        ));
+    }
     Ok(())
 }
 

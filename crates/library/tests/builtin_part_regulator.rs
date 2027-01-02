@@ -4,9 +4,16 @@ mod builtin_land_match;
 
 use builtin_land_match::{assert_at, assert_land_matches_drawing, assert_size};
 use pcbcraft_library::{
-    FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, generate_builtin_part, load_builtin,
-    parse_part_file, validate_pin_pad_map,
+    FootprintPad, GeneratedBuiltinPart, Graphic, PackageVariant, auto_fill, generate_builtin_part,
+    load_builtin, parse_part_file, validate_pin_pad_map,
 };
+
+fn land_check_context(id: &str, pkg: &PackageVariant, inner: String) -> String {
+    format!(
+        "{id} {} ({}, basis {:?}): {inner}",
+        pkg.id, pkg.drawing, pkg.land.basis
+    )
+}
 
 fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
     generate_builtin_part(&load_builtin(id)?, package)
@@ -89,11 +96,17 @@ fn each_regulator_land_matches_its_cited_drawing() -> Result<(), String> {
 #[test]
 fn to220_land_matches_the_ti_to220_row_spacing() -> Result<(), String> {
     for id in ["lm7805", "lm317"] {
+        let file = load_builtin(id)?;
+        let pkg = file
+            .package
+            .iter()
+            .find(|p| p.id == "to220")
+            .ok_or_else(|| format!("{id}: no to220 package"))?;
         let part = make(id, "to220")?;
-        assert_at(&part, "1", -2.54, 0.0)?;
-        assert_at(&part, "2", 0.0, 0.0)?;
-        assert_at(&part, "3", 2.54, 0.0)?;
-        assert_size(&part, "1", 1.7, 1.7)?;
+        assert_at(&part, "1", -2.54, 0.0).map_err(|e| land_check_context(id, pkg, e))?;
+        assert_at(&part, "2", 0.0, 0.0).map_err(|e| land_check_context(id, pkg, e))?;
+        assert_at(&part, "3", 2.54, 0.0).map_err(|e| land_check_context(id, pkg, e))?;
+        assert_size(&part, "1", 1.7, 1.7).map_err(|e| land_check_context(id, pkg, e))?;
         let pad1 = pad(&part, "1")?;
         let drill = pad1
             .drill
