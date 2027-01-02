@@ -841,6 +841,9 @@ fn largest_dimension(n: Node<'_, '_>, name: &str) -> Option<f64> {
 /// Why a footprint from this package has no box body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BoxBodyOmission {
+    MissingPackageShape,
+    NonRectangularOutline,
+    UnusableOutlineSize,
     MissingHeight,
     TurnedOutline,
     OffCentreOutline,
@@ -849,6 +852,9 @@ enum BoxBodyOmission {
 /// Plain sentence on the footprint when no box body is taken from the file.
 fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
     let detail = match reason {
+        BoxBodyOmission::MissingPackageShape => "the package shape is missing",
+        BoxBodyOmission::NonRectangularOutline => "the package outline is not a rectangle",
+        BoxBodyOmission::UnusableOutlineSize => "the package outline size is missing or zero",
         BoxBodyOmission::MissingHeight => "the package height is missing",
         BoxBodyOmission::TurnedOutline => "the package outline is turned",
         BoxBodyOmission::OffCentreOutline => "the package outline is not centred on the origin",
@@ -862,10 +868,10 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
         return None;
     }
     let Some(shape) = child(package, "PackageShape") else {
-        return Some(BoxBodyOmission::MissingHeight);
+        return Some(BoxBodyOmission::MissingPackageShape);
     };
     let Some(outline) = child(shape, "Rectangle") else {
-        return Some(BoxBodyOmission::MissingHeight);
+        return Some(BoxBodyOmission::NonRectangularOutline);
     };
     if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
         return Some(BoxBodyOmission::TurnedOutline);
@@ -877,8 +883,10 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
     }
     if largest_dimension(outline, "Dimension1").is_none()
         || largest_dimension(outline, "Dimension2").is_none()
-        || largest_dimension(package, "PartHeight").is_none()
     {
+        return Some(BoxBodyOmission::UnusableOutlineSize);
+    }
+    if largest_dimension(package, "PartHeight").is_none() {
         return Some(BoxBodyOmission::MissingHeight);
     }
     None
@@ -1017,13 +1025,24 @@ fn pad_places(land: Node<'_, '_>) -> Result<Vec<Point>, String> {
             (0..nx).map(move |i| Point::new(first.x + i as f64 * dx, first.y + j as f64 * dy))
         })
         .collect();
+    let mut centres: Vec<(Point, bool)> = Vec::new();
     for status in children(place, "Pad-or-HoleStatus") {
-        if !pad_marked_absent(status)? {
+        let absent = pad_marked_absent(status)?;
+        let Some(centre) = child(status, "Center").and_then(point) else {
+            if absent {
+                return Err("left out pads are named by index, which is not read yet.".into());
+            }
             continue;
+        };
+        if let Some((_, kept)) = centres.iter().find(|(p, _)| p.distance(centre) <= 1e-6) {
+            if *kept != absent {
+                return Err("a pad has conflicting status.".into());
+            }
+        } else {
+            centres.push((centre, absent));
         }
-        let gone = child(status, "Center")
-            .and_then(point)
-            .ok_or("left out pads are named by index, which is not read yet.")?;
+    }
+    for (gone, _absent) in centres.into_iter().filter(|(_, absent)| *absent) {
         out.retain(|p| p.distance(gone) > 1e-6);
     }
     Ok(out)
@@ -1151,6 +1170,59 @@ mod pad_places_tests {
         let status = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center></Pad-or-HoleStatus>";
         let places = pad_places_from_land(&standard_land(status))?;
         assert_eq!(places.len(), 3);
+        Ok(())
+    }
+
+    fn centre_status_rows(first: &str, second: &str) -> String {
+        format!(
+            "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>{first}</Pad-or-HoleStatus>\
+             <Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>{second}</Pad-or-HoleStatus>"
+        )
+    }
+
+    #[test]
+    fn two_rows_same_centre_one_deleted_one_excluded_reports_conflict() -> Result<(), String> {
+        let status = centre_status_rows("<Deleted/>", "<Excluded/>");
+        match pad_places_from_land(&standard_land(&status)) {
+            Err(err) if err == "a pad has conflicting status." => {}
+            other => {
+                return Err(format!("expected conflicting status error, got {other:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_status_is_same_when_row_order_is_reversed() -> Result<(), String> {
+        let status = centre_status_rows("<Excluded/>", "<Deleted/>");
+        match pad_places_from_land(&standard_land(&status)) {
+            Err(err) if err == "a pad has conflicting status." => {}
+            other => {
+                return Err(format!("expected conflicting status error, got {other:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn two_rows_same_centre_both_deleted_still_accepted() -> Result<(), String> {
+        let status = centre_status_rows("<Deleted/>", "<Deleted/>");
+        let places = pad_places_from_land(&standard_land(&status))?;
+        assert_eq!(places.len(), 2);
+        assert!(places.iter().all(|p| p.x.abs() > 1e-6));
+        Ok(())
+    }
+
+    #[test]
+    fn two_rows_same_centre_both_excluded_still_accepted() -> Result<(), String> {
+        let status = centre_status_rows("<Excluded/>", "<Excluded/>");
+        let places = pad_places_from_land(&standard_land(&status))?;
+        assert_eq!(places.len(), 3);
+        assert!(
+            places
+                .iter()
+                .any(|p| p.x.abs() < 1e-6 && (p.y + 1300.0).abs() < 1e-6)
+        );
         Ok(())
     }
 }

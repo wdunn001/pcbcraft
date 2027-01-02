@@ -2,6 +2,7 @@
 // that points at the built tree. HTML comments are stripped before script and code handling.
 // Literal href/src inside inline code or script bodies is ignored.
 // Root-absolute paths must use SITE_BASE; relative paths resolve from the page URL.
+// Hrefs that encode a slash (%2F) are reported; other segment decoding still applies.
 // External, protocol and fragment-only values are skipped.
 // Run: `SITE_BASE=/ node scripts/check-links.mjs` after `npm run build`.
 // Tests: node --test scripts/check-links.mjs (including link resolution fixtures).
@@ -73,6 +74,12 @@ export function resolveInternalPath(pagePath, link) {
   return resolved.pathname;
 }
 
+/** True when the link path still contains an encoded slash (%2F or %2f). */
+export function linkPathEncodesSlash(link) {
+  const path = link.split(/[#?]/, 1)[0];
+  return /%2[fF]/.test(path);
+}
+
 /** Decodes percent-encoding in each pathname segment for filesystem lookup. */
 export function decodePathnameSegments(pathname) {
   const parts = pathname.split('/');
@@ -133,7 +140,7 @@ function tagTokensOnly(fragment) {
   return parts.join('');
 }
 
-function replaceTagRegions(html, tagName, transform) {
+export function replaceTagRegions(html, tagName, transform) {
   const openRe = new RegExp(`<${tagName}\\b`, 'gi');
   let out = '';
   let cursor = 0;
@@ -143,15 +150,19 @@ function replaceTagRegions(html, tagName, transform) {
     out += html.slice(cursor, start);
     const openEnd = indexOfOpenTagEnd(html, start);
     if (openEnd < 0) {
-      out += html.slice(start);
-      return out;
+      out += html.slice(start, start + m[0].length);
+      cursor = start + m[0].length;
+      openRe.lastIndex = cursor;
+      continue;
     }
     const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
     closeRe.lastIndex = openEnd + 1;
     const closeM = closeRe.exec(html);
     if (!closeM) {
-      out += html.slice(start);
-      return out;
+      out += html.slice(start, openEnd + 1);
+      cursor = openEnd + 1;
+      openRe.lastIndex = cursor;
+      continue;
     }
     const end = closeM.index + closeM[0].length;
     out += transform(html.slice(start, end));
@@ -200,6 +211,10 @@ export function collectLinkProblems(distDir, basePath) {
           continue;
         }
         rel = sitePath.slice(basePath.length);
+      }
+      if (linkPathEncodesSlash(link)) {
+        problems.push(`${file}: ${link} encodes a slash in the path`);
+        continue;
       }
       const decodedPath = tryDecodePathname(sitePath);
       if (decodedPath === null) {
@@ -385,6 +400,56 @@ test('script_body_literal_href_and_src_are_ignored', () => {
   );
 });
 
+const unterminatedScriptOpener = '<script <!-- "';
+
+test('unterminated_match_is_skipped_and_scanning_continues', () => {
+  const html = `${unterminatedScriptOpener}\n<script>masked</script>\ntail`;
+  const marked = replaceTagRegions(html, 'script', (block) => `[${block}]`);
+  assert.match(marked, /\[<script>masked<\/script>\]/);
+  assert.match(marked, /tail$/);
+});
+
+test('literal_href_inside_following_script_is_not_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        `${unterminatedScriptOpener}\n<script>var x = 'href="not-a-link"';</script>`,
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('broken_link_after_unterminated_match_is_still_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        `${unterminatedScriptOpener}\n<script>noop</script>\n<a href="gone-page/">bad</a>`,
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /gone-page\//);
+    },
+  );
+});
+
+test('skipping_unterminated_match_does_not_duplicate_or_lose_content', () => {
+  const html = `head${unterminatedScriptOpener}mid<script>body</script>tail`;
+  assert.equal(
+    replaceTagRegions(html, 'script', (block) => block),
+    html,
+  );
+});
+
 test('comment_script_mention_does_not_hide_broken_link', () => {
   withLinkFixture(
     (distDir) => {
@@ -435,33 +500,6 @@ test('comment_code_mention_does_not_alter_later_text_scan', () => {
     },
   );
 });
-
-test('real_script_body_literal_href_still_ignored', () => {
-  withLinkFixture(
-    (distDir) => {
-      mkdirSync(distDir, { recursive: true });
-      writeFileSync(join(distDir, 'index.html'), readFileSync(join(linkFixtures, 'script-body.html'), 'utf8'));
-    },
-    (distDir) => {
-      const { problems } = collectLinkProblems(distDir, '/');
-      assert.deepEqual(problems, []);
-    },
-  );
-});
-
-test('real_inline_code_literal_href_still_ignored', () => {
-  withLinkFixture(
-    (distDir) => {
-      mkdirSync(join(distDir, 'x'), { recursive: true });
-      writeFileSync(join(distDir, 'x', 'index.html'), readFileSync(join(linkFixtures, 'inline-code.html'), 'utf8'));
-    },
-    (distDir) => {
-      const { problems } = collectLinkProblems(distDir, '/');
-      assert.deepEqual(problems, []);
-    },
-  );
-});
-
 test('broken_href_inside_code_element_is_still_reported', () => {
   withLinkFixture(
     (distDir) => {
@@ -612,6 +650,74 @@ test('relative_link_with_non_ascii_filename_passes', () => {
       mkdirSync(join(distDir, 'docs'), { recursive: true });
       writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="caf\u00e9.html">x</a>');
       writeFileSync(join(distDir, 'docs', 'caf\u00e9.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('encoded_slash_in_relative_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="a%2Fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /a%2Fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('encoded_slash_lowercase_in_relative_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="a%2fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /a%2fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('encoded_slash_in_root_absolute_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/docs/a%2Fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /\/docs\/a%2Fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('percent_twenty_in_path_still_passes_when_target_file_exists', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'has space.html'), '<p>ok</p>');
     },
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, '/');
