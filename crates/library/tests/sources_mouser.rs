@@ -9,6 +9,8 @@ use pcbcraft_library::sources::PartSource;
 use std::sync::{Arc, Mutex};
 
 const SEARCH: &str = include_str!("fixtures/sources/mouser_search.json");
+const SEARCH_ONLY_NULL_ERRORS: &str =
+    include_str!("fixtures/sources/mouser_search_only_null_errors.json");
 
 fn source_err(
     e: pcbcraft_library::credentials::CredentialError,
@@ -288,21 +290,40 @@ fn null_elements_in_product_attributes_are_skipped()
 #[test]
 fn errors_list_of_only_null_reads_as_no_errors()
 -> Result<(), pcbcraft_library::sources::SourceError> {
-    let body = r#"{
-        "Errors": [null, null],
-        "SearchResults": {
-            "Parts": [{
-                "ManufacturerPartNumber": "ONLY-MPN",
-                "Manufacturer": "Acme",
-                "Description": "part",
-                "Availability": "5 In Stock",
-                "DataSheetUrl": "",
-                "ProductDetailUrl": "",
-                "PriceBreaks": []
-            }]
-        }
-    }"#;
-    let parts = search_with_body("ONLY-MPN", body)?;
+    let url = search_url();
+    let http = Arc::new(RecordedHttp::new(vec![(
+        HttpRequest {
+            method: "POST".into(),
+            url,
+            headers: Default::default(),
+            body: Vec::new(),
+        },
+        HttpResponse {
+            status: 200,
+            headers: Default::default(),
+            body: SEARCH_ONLY_NULL_ERRORS.as_bytes().to_vec(),
+        },
+    )]));
+    let parts = MouserSource::new(http, sample_key_store()?).search("ONLY-MPN")?;
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].mpn, "ONLY-MPN");
+    assert_eq!(parts[0].manufacturer, "Acme");
+    assert_eq!(parts[0].description, "part");
+    assert_eq!(parts[0].stock, 5);
+    Ok(())
+}
+
+#[test]
+fn errors_list_of_only_null_fails_if_treated_as_refused_search()
+-> Result<(), pcbcraft_library::sources::SourceError> {
+    let outcome = search_with_body("ONLY-MPN", SEARCH_ONLY_NULL_ERRORS);
+    assert_ne!(
+        outcome,
+        Err(pcbcraft_library::sources::SourceError::Unavailable(
+            "the distributor refused the search".into()
+        ))
+    );
+    let parts = outcome?;
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].mpn, "ONLY-MPN");
     Ok(())
