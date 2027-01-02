@@ -2,8 +2,9 @@
 use crate::Finding;
 use crate::FindingMarkers;
 use pcbcraft_doc::{DiffPair, Id, Layer, Project, Track};
+use pcbcraft_geom::Point;
 use pcbcraft_geom::impedance as imp;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn dielectric_for(p: &Project, layer: Layer) -> (f64, f64) {
     p.dielectric_beside(&p.layer_name(layer))
@@ -50,17 +51,134 @@ fn outside_tolerance(estimated: f64, target: f64, tolerance: f64) -> bool {
     (estimated - target).abs() > band + 1e-6
 }
 
-fn net_routed_length(tracks: &[Track], net: Id) -> f64 {
-    tracks
+/// Track ends closer than this share one graph node, in millimetres.
+const NODE_MERGE_MM: f64 = 1e-6;
+
+fn node_index(nodes: &mut Vec<Point>, at: Point) -> usize {
+    if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM) {
+        return i;
+    }
+    nodes.push(at);
+    nodes.len() - 1
+}
+
+fn pad_positions_on_net(project: &Project, net: Id) -> Vec<Point> {
+    let mut out = Vec::new();
+    for footprint in &project.board.footprints {
+        for pad in &footprint.pads {
+            if pad.net == Some(net) {
+                out.push(footprint.pad_world_position(pad));
+            }
+        }
+    }
+    out
+}
+
+/// Shortest routed length between two nodes in a tiny adjacency list.
+fn graph_distance(adj: &[Vec<(usize, f64)>], from: usize, to: usize) -> Option<f64> {
+    if from >= adj.len() || to >= adj.len() {
+        return None;
+    }
+    if from == to {
+        return Some(0.0);
+    }
+    let mut dist = vec![f64::INFINITY; adj.len()];
+    let mut done = vec![false; adj.len()];
+    dist[from] = 0.0;
+    for _ in 0..adj.len() {
+        let u = (0..adj.len()).filter(|i| !done[*i]).min_by(|a, b| {
+            dist[*a]
+                .partial_cmp(&dist[*b])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })?;
+        if !dist[u].is_finite() {
+            break;
+        }
+        if u == to {
+            return Some(dist[u]);
+        }
+        done[u] = true;
+        for (v, weight) in &adj[u] {
+            if *v >= adj.len() || !weight.is_finite() || *weight < 0.0 {
+                continue;
+            }
+            let next = dist[u] + weight;
+            if next < dist[*v] {
+                dist[*v] = next;
+            }
+        }
+    }
+    None
+}
+
+/// Routed length between the link ends of `net`, excluding side branches and stubs.
+fn net_link_path_length(project: &Project, net: Id) -> f64 {
+    let tracks: Vec<&Track> = project
+        .board
+        .tracks
         .iter()
         .filter(|t| t.net == net)
-        .map(Track::length)
-        .sum()
+        .collect();
+    if tracks.is_empty() {
+        return 0.0;
+    }
+    let sum_all = tracks.iter().map(|t| t.length()).sum::<f64>();
+    let pad_pts = pad_positions_on_net(project, net);
+    if pad_pts.len() < 2 {
+        return sum_all;
+    }
+    let mut nodes: Vec<Point> = vec![];
+    let mut adj: Vec<Vec<(usize, f64)>> = vec![];
+    for track in &tracks {
+        let a = node_index(&mut nodes, track.start);
+        let b = node_index(&mut nodes, track.end);
+        if a >= adj.len() {
+            adj.resize(nodes.len(), vec![]);
+        }
+        if b >= adj.len() {
+            adj.resize(nodes.len(), vec![]);
+        }
+        if a == b {
+            continue;
+        }
+        let len = track.length();
+        adj[a].push((b, len));
+        adj[b].push((a, len));
+    }
+    if adj.is_empty() {
+        return sum_all;
+    }
+    let mut pad_nodes: BTreeSet<usize> = BTreeSet::new();
+    for at in pad_pts {
+        if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM) {
+            if !adj[i].is_empty() {
+                pad_nodes.insert(i);
+            }
+        }
+    }
+    if pad_nodes.len() < 2 {
+        return sum_all;
+    }
+    let pads: Vec<usize> = pad_nodes.into_iter().collect();
+    let mut longest = 0.0_f64;
+    let mut any = false;
+    for (i, &from) in pads.iter().enumerate() {
+        for &to in &pads[(i + 1)..] {
+            if let Some(dist) = graph_distance(&adj, from, to) {
+                any = true;
+                longest = longest.max(dist);
+            }
+        }
+    }
+    if any && longest >= 1e-9 {
+        longest
+    } else {
+        sum_all
+    }
 }
 
 fn pair_routed_length(project: &Project, pair: &DiffPair) -> f64 {
-    let tracks = &project.board.tracks;
-    net_routed_length(tracks, pair.net_p).max(net_routed_length(tracks, pair.net_n))
+    net_link_path_length(project, pair.net_p).max(net_link_path_length(project, pair.net_n))
 }
 
 /// Routed length, trace width and dielectric height for eye estimates on `pair`.
@@ -204,5 +322,178 @@ mod tests {
         p.board.diff_pairs[0].target_impedance = None;
         p.board.diff_pairs[0].impedance_tolerance = None;
         assert!(findings(&p).is_empty());
+    }
+
+    #[test]
+    fn branch_free_route_length_unchanged_from_before() -> Result<(), String> {
+        let p = usb_pair_project(1.6);
+        let pair = &p.board.diff_pairs[0];
+        let Some((length, _, _)) = routed_channel_dims(&p, pair) else {
+            return Err("branch-free usb pair should yield dims".into());
+        };
+        assert!(
+            (length - 10.0).abs() < 1e-6,
+            "expected 10 mm channel, got {length}"
+        );
+        Ok(())
+    }
+
+    fn paired_routed_project(main_mm: f64, width: f64) -> Result<Project, String> {
+        use pcbcraft_doc::{Footprint, Pad, component_template};
+        let mut p = Project::default();
+        p.board.thickness = 1.6;
+        p.board.er = 4.5;
+        p.nets.push(Net {
+            id: 1,
+            name: "USB_D+".into(),
+            ..Default::default()
+        });
+        p.nets.push(Net {
+            id: 2,
+            name: "USB_D-".into(),
+            ..Default::default()
+        });
+        p.board.diff_pairs.push(DiffPair {
+            id: 10,
+            name: "USB".into(),
+            net_p: 1,
+            net_n: 2,
+            gap: 0.4,
+            length_tolerance: None,
+            profile: None,
+            target_impedance: Some(90.0),
+            impedance_tolerance: Some(0.1),
+            equal_vias: Default::default(),
+            max_uncoupled_length: Default::default(),
+            skew_limit_mm: Default::default(),
+            skew_limit_ps: Default::default(),
+        });
+        let pad_at = |p: &mut Project, component: Id, footprint: Id, net: Id, at: Point| {
+            if let Some(mut c) =
+                component_template("resistor", component, format!("R{component}"), at)
+            {
+                for pin in &mut c.pins {
+                    pin.net = Some(net);
+                }
+                p.components.push(c);
+            }
+            p.board.footprints.push(Footprint {
+                preserved: pcbcraft_doc::PreservedSource::default(),
+                id: footprint,
+                component,
+                position: at,
+                rotation: 0.0,
+                locked: None,
+                side: None,
+                pads: vec![Pad {
+                    number: "1".into(),
+                    offset: Point::default(),
+                    diameter: 1.0,
+                    net: Some(net),
+                    geometry: None,
+                    castellated: Default::default(),
+                }],
+            });
+        };
+        pad_at(&mut p, 2, 12, 1, Point::new(10.0, 10.0));
+        pad_at(&mut p, 3, 13, 1, Point::new(10.0 + main_mm, 10.0));
+        pad_at(&mut p, 4, 14, 2, Point::new(10.0, 10.4));
+        pad_at(&mut p, 5, 15, 2, Point::new(10.0 + main_mm, 10.4));
+        let track = |p: &mut Project, id: Id, net: Id, a: Point, b: Point| {
+            p.board.tracks.push(Track {
+                id,
+                net,
+                layer: Layer::Front,
+                width,
+                start: a,
+                end: b,
+                arc: None,
+                preserved: Default::default(),
+            });
+        };
+        track(
+            &mut p,
+            100,
+            1,
+            Point::new(10.0, 10.0),
+            Point::new(10.0 + main_mm / 2.0, 10.0),
+        );
+        track(
+            &mut p,
+            101,
+            1,
+            Point::new(10.0 + main_mm / 2.0, 10.0),
+            Point::new(10.0 + main_mm, 10.0),
+        );
+        track(
+            &mut p,
+            102,
+            2,
+            Point::new(10.0, 10.4),
+            Point::new(10.0 + main_mm / 2.0, 10.4),
+        );
+        track(
+            &mut p,
+            103,
+            2,
+            Point::new(10.0 + main_mm / 2.0, 10.4),
+            Point::new(10.0 + main_mm, 10.4),
+        );
+        p.validate()?;
+        Ok(p)
+    }
+
+    #[test]
+    fn stub_on_one_net_matches_route_without_stub() -> Result<(), String> {
+        let base = paired_routed_project(20.0, 0.35)?;
+        let pair = &base.board.diff_pairs[0];
+        let base_len = routed_channel_dims(&base, pair)
+            .ok_or("base pair should yield dims")?
+            .0;
+        let mut with_stub = paired_routed_project(20.0, 0.35)?;
+        with_stub.board.tracks.push(Track {
+            id: 200,
+            net: 1,
+            layer: Layer::Front,
+            width: 0.35,
+            start: Point::new(20.0, 10.0),
+            end: Point::new(20.0, 14.0),
+            arc: None,
+            preserved: Default::default(),
+        });
+        with_stub.validate()?;
+        let stub_len = routed_channel_dims(&with_stub, pair)
+            .ok_or("stubbed pair should yield dims")?
+            .0;
+        assert!(
+            (stub_len - base_len).abs() < 1e-6,
+            "stub should not change channel length: {stub_len} vs {base_len}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn branched_route_uses_link_ends_not_side_branches() -> Result<(), String> {
+        let mut p = paired_routed_project(20.0, 0.35)?;
+        p.board.tracks.push(Track {
+            id: 201,
+            net: 1,
+            layer: Layer::Front,
+            width: 0.35,
+            start: Point::new(20.0, 10.0),
+            end: Point::new(25.0, 10.0),
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.validate()?;
+        let pair = &p.board.diff_pairs[0];
+        let length = routed_channel_dims(&p, pair)
+            .ok_or("branched pair should yield dims")?
+            .0;
+        assert!(
+            (length - 20.0).abs() < 1e-6,
+            "side branch should not add to channel length: {length}"
+        );
+        Ok(())
     }
 }
