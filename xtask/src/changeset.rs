@@ -1538,4 +1538,99 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("issue 1381 changeset should pass check: {e}"))?;
         Ok(())
     }
+
+    const CUR_ISSUE_2235_SLUG: &str = "cur-issue-2235";
+    const CUR_ISSUE_2954_SLUG: &str = "cur-issue-2954";
+    const CUR_ISSUE_2954_CHANGESET: &str = ".changes/cur-issue-2954.md";
+    const CUR_ISSUE_2235_SUMMARY: &str = "When reference text repeats, each left-off part note in the exported parts list now follows its own component.";
+    const CUR_ISSUE_2235_NA_DOCS: &str =
+        "behaviour already shipped; this pull request only corrects the release note";
+
+    #[test]
+    fn repeated_reference_change_is_marked_user_visible() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2235_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2235_SLUG, &text)
+            .map_err(|e| format!("parse issue 2235 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err("issue 2235 changeset must be user_visible (issue #2954)".into());
+        }
+        if c.issues != [2235] {
+            return Err(format!(
+                "issue 2235 changeset must list issue 2235, not {:?} (issue #2954)",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_explains_left_off_notes_per_component_on_repeat() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2235_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2235_SLUG, &text)
+            .map_err(|e| format!("parse issue 2235 changeset: {e}"))?;
+        if c.summary != CUR_ISSUE_2235_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2235_SUMMARY:?}, got {:?} (issue #2954)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["reference", "left-off part note", "parts list", "component"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 2235 summary must explain left off notes per component on repeat ({needle:?}, issue #2954)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn docs_field_remains_valid_when_user_visible_is_true() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2235_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2235_SLUG, &text)
+            .map_err(|e| format!("parse issue 2235 changeset: {e}"))?;
+        if c.docs_reason.as_deref() != Some(CUR_ISSUE_2235_NA_DOCS) {
+            return Err(format!(
+                "issue 2235 docs must be n/a with {CUR_ISSUE_2235_NA_DOCS:?}, got {:?} (issue #2954)",
+                c.docs_reason
+            ));
+        }
+        if !text.contains(CUR_ISSUE_2235_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_2235_NA_DOCS:?} (issue #2954)",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_file_checks_pass_for_cur_issue_2235() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path_2235 = find_changeset_file(&root, CUR_ISSUE_2235_SLUG)?;
+        let text_2235 = std::fs::read_to_string(&path_2235)
+            .map_err(|e| format!("read {}: {e}", path_2235.display()))?;
+        parse(CUR_ISSUE_2235_SLUG, &text_2235)
+            .map_err(|e| format!("parse issue 2235 changeset: {e}"))?;
+        let path_2954 = find_changeset_file(&root, CUR_ISSUE_2954_SLUG)?;
+        let text_2954 = std::fs::read_to_string(&path_2954)
+            .map_err(|e| format!("read {}: {e}", path_2954.display()))?;
+        parse(CUR_ISSUE_2954_SLUG, &text_2954)
+            .map_err(|e| format!("parse issue 2954 changeset: {e}"))?;
+        let pr = files(&[CUR_ISSUE_2954_CHANGESET, "xtask/src/changeset.rs"]);
+        let read_2954 = |p: &str| (p == CUR_ISSUE_2954_CHANGESET).then(|| text_2954.clone());
+        check(&pr, &[], &read_2954)
+            .map_err(|e| format!("issue 2954 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 }
