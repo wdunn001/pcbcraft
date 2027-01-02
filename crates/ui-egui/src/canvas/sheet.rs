@@ -8,7 +8,8 @@
 //! in the world and pixels only for text and handle sizes.
 //!
 //! Dependencies: `crates/ui-egui/src/canvas.rs` calls in from `paint_schematic`
-//! and `symbol`; `crates/doc/src/lib.rs` supplies `Project`, `Wire`, `Label`.
+//! and `symbol`; `crates/doc/src/lib.rs` supplies `Project`, `Wire`, `Label`;
+//! `crates/doc/src/schematic_wire_name.rs` supplies wire net name placement.
 use super::text_style::{TextRole, boxed_font_mm, role_font};
 use super::*;
 use egui::{Align2, Color32, FontId};
@@ -779,82 +780,9 @@ pub(super) fn longest_run(path: &[Point]) -> Option<(Point, Point)> {
         .map(|w| (w[0], w[1]))
 }
 
-fn longest_segment(segments: &[(Point, Point)]) -> Option<(Point, Point)> {
-    let len = |a: Point, b: Point| a.distance(b);
-    let horizontal = |a: Point, b: Point| (a.y - b.y).abs() < 1e-6;
-    segments
-        .iter()
-        .filter(|(a, b)| horizontal(*a, *b))
-        .max_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
-        .or_else(|| {
-            segments
-                .iter()
-                .max_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
-        })
-        .copied()
-}
+pub(crate) use pcbcraft_doc::net_label_run;
 
-/// Length below which a path segment is treated as empty.
-const MIN_RUN_MM: f64 = 1e-6;
-/// Orthogonal paths leave pins through a short stub about this long.
-const PIN_STUB_MM: f64 = 3.0;
-/// One schematic grid step in millimetres.
-const SCHEMATIC_GRID_MM: f64 = 2.54;
-/// Two-point wires up to this length paint no net name (matches showcase audit).
-const SHORT_WIRE_NO_NAME_MM: f64 = 7.0 * SCHEMATIC_GRID_MM;
-
-fn segment_len(a: Point, b: Point) -> f64 {
-    a.distance(b)
-}
-
-fn pin_stub_segment(a: Point, b: Point) -> bool {
-    let l = segment_len(a, b);
-    MIN_RUN_MM < l && l <= PIN_STUB_MM + 0.5
-}
-
-/// The run of a wire where its net name is painted.
-///
-/// Pin stubs are the first and last segments of the orthogonal path; the name
-/// sits on a longer interior run so it does not sit on the pin number.
-///
-/// # Rules
-/// - One interior run when both end segments look like pin stubs.
-/// - Otherwise the longest meaningful horizontal run, else the longest run.
-pub(crate) fn net_label_run(path: &[Point]) -> Option<(Point, Point)> {
-    if path.len() < 2 {
-        return None;
-    }
-    let segments: Vec<(Point, Point)> = path.windows(2).map(|w| (w[0], w[1])).collect();
-    let meaningful: Vec<(Point, Point)> = segments
-        .iter()
-        .copied()
-        .filter(|(a, b)| segment_len(*a, *b) > MIN_RUN_MM)
-        .collect();
-    if meaningful.is_empty() {
-        return None;
-    }
-    let pick_from = if segments.len() > 2
-        && pin_stub_segment(segments[0].0, segments[0].1)
-        && pin_stub_segment(
-            segments[segments.len() - 1].0,
-            segments[segments.len() - 1].1,
-        ) {
-        segments[1..segments.len() - 1]
-            .iter()
-            .copied()
-            .filter(|(a, b)| segment_len(*a, *b) > MIN_RUN_MM)
-            .collect::<Vec<_>>()
-    } else {
-        meaningful.clone()
-    };
-    longest_segment(&pick_from).or_else(|| longest_segment(&meaningful))
-}
-
-/// Whether the canvas paints a net name on this wire, matching showcase audit.
-///
-/// # Rules
-/// - Skips short two-point stubs, nets that already have a placed label, and
-///   drawn supply or port continuation stubs.
+/// Whether the canvas paints a net name on this wire.
 pub(crate) fn schematic_wire_paints_net_name(
     p: &Project,
     page: Id,
@@ -863,24 +791,18 @@ pub(crate) fn schematic_wire_paints_net_name(
     drawn: bool,
     supply_net: bool,
 ) -> bool {
-    if path.len() < 2 {
-        return false;
-    }
-    if path.len() == 2 && segment_len(path[0], path[1]) <= SHORT_WIRE_NO_NAME_MM {
-        return false;
-    }
-    if p.labels.iter().any(|l| {
+    let net_has_label = p.labels.iter().any(|l| {
         l.kind == "label" && l.net == net && crate::page_scope::object_in_view(p, page, l.id)
-    }) {
-        return false;
-    }
-    if drawn && supply_net {
-        return false;
-    }
-    if drawn && p.ports.iter().any(|q| q.sheet == page && q.net == net) {
-        return false;
-    }
-    true
+    });
+    pcbcraft_doc::schematic_wire_paints_net_name(
+        p,
+        page,
+        net,
+        path,
+        drawn,
+        supply_net,
+        net_has_label,
+    )
 }
 
 /// Gap in points between an upright run and the name to its right.
@@ -900,28 +822,26 @@ pub(super) fn wire_name_box(
     fraction: f32,
     numbers: &[Rect],
 ) -> Option<Rect> {
-    let preferred = net_label_run(path)?;
-    std::iter::once(preferred)
-        .chain(path.windows(2).map(|w| (w[0], w[1])))
-        .find_map(|run| {
-            let (start, end) = (camera.screen(run.0, rect), camera.screen(run.1, rect));
-            let along = end - start;
-            let length = along.length();
-            let upright = along.x.abs() < along.y.abs();
-            let extent = if upright { size.y } else { size.x };
-            if length <= extent {
-                return None;
-            }
-            let half = extent / 2.0;
-            let centre = (length * fraction).clamp(half, length - half);
-            let spot = start + along * (centre / length);
-            let name = if upright {
-                Align2::LEFT_CENTER.anchor_size(spot + Vec2::new(UPRIGHT_NAME_GAP, 0.0), size)
-            } else {
-                Align2::CENTER_BOTTOM.anchor_size(spot, size)
-            };
-            (!numbers.iter().any(|n| n.intersects(name))).then_some(name)
-        })
+    let runs = pcbcraft_doc::wire_name_runs(path)?;
+    runs.find_map(|run| {
+        let (start, end) = (camera.screen(run.0, rect), camera.screen(run.1, rect));
+        let along = end - start;
+        let length = f64::from(along.length());
+        let upright = along.x.abs() < along.y.abs();
+        let extent = if upright {
+            f64::from(size.y)
+        } else {
+            f64::from(size.x)
+        };
+        let centre = pcbcraft_doc::clamped_centre_along_run(length, extent, f64::from(fraction))?;
+        let spot = start + along * (centre as f32 / length as f32);
+        let name = if upright {
+            Align2::LEFT_CENTER.anchor_size(spot + Vec2::new(UPRIGHT_NAME_GAP, 0.0), size)
+        } else {
+            Align2::CENTER_BOTTOM.anchor_size(spot, size)
+        };
+        (!numbers.iter().any(|n| n.intersects(name))).then_some(name)
+    })
 }
 
 /// The words a net label shows on the sheet.
