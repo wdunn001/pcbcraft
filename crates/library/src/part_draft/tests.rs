@@ -645,8 +645,14 @@ fn an_answer_that_is_no_form_changes_nothing() -> Outcome {
     let odd = r#"{"package": {"pitch": {"nom": -1, "page": 4}, "body_x": {"nom": 1e999, "page": 4},
         "body_y": {"value": "3.0 mm", "page": "4"}, "confirmed": {"nom": 1, "page": 4}}}"#;
     let mut draft = blank(&wanted);
-    // Not valid JSON as a whole, so none of it is used.
-    assert!(take_reply(Topic::Package, odd, &[4], &mut draft).is_err());
+    let before = draft.clone();
+    // `1e999` makes the outer object invalid JSON. Inner `{` objects are still tried; none has
+    // `package` or `land`, so the broken form is skipped whole.
+    assert_eq!(
+        take_reply(Topic::Package, odd, &[4], &mut draft),
+        Err(ReplyError::NotAForm)
+    );
+    assert_eq!(draft, before);
     let odd = odd.replace("1e999", "-3");
     take_reply(Topic::Package, &odd, &[4], &mut draft).map_err(|e| e.to_string())?;
     assert_eq!(draft.package.pitch.value, None);
