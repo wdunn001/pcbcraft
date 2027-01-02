@@ -1214,9 +1214,13 @@ mod tests {
             },
             |ui| {
                 ui.label("REST");
-                let off =
-                    egui::Rect::from_min_size(egui::pos2(2000.0, 0.0), egui::vec2(80.0, 20.0));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(off), |ui| ui.label("HOVER"));
+                ui.painter().text(
+                    egui::pos2(2000.0, 0.0),
+                    egui::Align2::LEFT_TOP,
+                    "HOVER",
+                    egui::FontId::default(),
+                    egui::Color32::WHITE,
+                );
             },
         );
         out.textures_delta.clear();
