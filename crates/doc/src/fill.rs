@@ -861,7 +861,7 @@ fn angle_on_arc(arc: pcbcraft_geom::Arc, angle: f64) -> bool {
     if arc.sweep >= 0.0 {
         on <= ccw + 1e-9
     } else {
-        on >= ccw - 1e-9
+        on <= 1e-9 || on >= ccw - 1e-9
     }
 }
 
@@ -1210,4 +1210,45 @@ pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
         }
     }
     Ok(hits)
+}
+
+#[cfg(test)]
+mod angle_on_arc_tests {
+    use super::angle_on_arc;
+    use pcbcraft_geom::Arc;
+
+    const PI: f64 = std::f64::consts::PI;
+
+    fn quarter_arc(sweep: f64) -> Arc {
+        Arc {
+            center: Point::new(0.0, 0.0),
+            radius: 1.0,
+            start_angle: 0.0,
+            sweep,
+        }
+    }
+
+    #[test]
+    fn start_angle_is_on_arc_for_positive_and_negative_sweep() {
+        assert!(angle_on_arc(quarter_arc(PI / 2.0), 0.0));
+        assert!(angle_on_arc(quarter_arc(-PI / 2.0), 0.0));
+    }
+
+    #[test]
+    fn end_and_interior_angles_are_on_arc_for_both_sweep_directions() {
+        assert!(angle_on_arc(quarter_arc(PI / 2.0), PI / 2.0));
+        assert!(angle_on_arc(quarter_arc(PI / 2.0), PI / 4.0));
+        assert!(angle_on_arc(quarter_arc(-PI / 2.0), -PI / 2.0));
+        assert!(angle_on_arc(quarter_arc(-PI / 2.0), -PI / 4.0));
+    }
+
+    #[test]
+    fn angle_just_outside_sweep_ends_is_not_on_arc() {
+        let outside_ccw = 1e-6_f64;
+        let outside_cw = -PI / 2.0 - 1e-6;
+        assert!(!angle_on_arc(quarter_arc(PI / 2.0), outside_ccw));
+        assert!(!angle_on_arc(quarter_arc(PI / 2.0), PI / 2.0 + 1e-6));
+        assert!(!angle_on_arc(quarter_arc(-PI / 2.0), outside_ccw));
+        assert!(!angle_on_arc(quarter_arc(-PI / 2.0), outside_cw));
+    }
 }
