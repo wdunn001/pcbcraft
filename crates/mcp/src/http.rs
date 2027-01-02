@@ -60,7 +60,7 @@ impl HttpOptions {
     pub fn loopback(token: &str) -> Self {
         Self {
             token: token.to_string(),
-            tools: ToolSet::All,
+            tools: ToolSet::Core,
             allow_remote: false,
             allow_origins: vec![],
         }

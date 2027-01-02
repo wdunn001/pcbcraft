@@ -114,6 +114,39 @@ fn a_newcomer_lets_an_agent_into_the_window_and_shuts_it_out_again() -> Result<(
 }
 
 #[test]
+fn a_newcomer_retries_when_agents_cannot_connect() -> Result<(), String> {
+    let (config, home) = private_config("agent-retry-ui")?;
+    let control = config.subfolder("control")?;
+    if control.exists() {
+        if control.is_dir() {
+            std::fs::remove_dir_all(&control).map_err(|e| e.to_string())?;
+        } else {
+            std::fs::remove_file(&control).map_err(|e| e.to_string())?;
+        }
+    }
+    std::fs::write(&control, "block").map_err(|e| e.to_string())?;
+    let session = session_with(&config);
+    let mut app = App::create(session, Preferences::default(), None, None).with_agent_access();
+    app.preferences.setup_wizard_seen = true;
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.open_preferences(crate::preferences::TAB_ASSISTANT);
+    tap_id(&ctx, &mut app, "checkbox:Let AI agents connect")?;
+    app.agent_access_tick(&ctx);
+    assert!(paints_text_tall(&ctx, &mut app, "cannot connect")?);
+    assert!(paints_text_tall(&ctx, &mut app, "Try again")?);
+    std::fs::remove_file(&control).map_err(|e| e.to_string())?;
+    std::fs::create_dir(&control).map_err(|e| e.to_string())?;
+    tap(&ctx, &mut app, "Try again")?;
+    app.agent_access_tick(&ctx);
+    assert!(paints_text_tall(&ctx, &mut app, "works in this window")?);
+    assert!(app.agent_access.port().is_some());
+    drop(app);
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+#[test]
 fn a_window_the_desktop_app_did_not_arm_opens_no_port() -> Result<(), String> {
     let (config, home) = private_config("agent-unarmed")?;
     let preferences = Preferences {

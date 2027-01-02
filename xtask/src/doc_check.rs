@@ -38,6 +38,7 @@ const SOURCES_RS: &str = "crates/library/src/sources.rs";
 const BACKEND_RS: &str = "crates/assistant/src/backend.rs";
 const SHOT_CATALOG_RS: &str = "crates/ui-egui/src/shots/site_catalog.rs";
 const E2E_SESSION_RS: &str = "crates/ui-egui/src/e2e_session.rs";
+const USER_CONFIG_RS: &str = "crates/engine/src/user_config.rs";
 const ROOT_DOC_LINK_FILES: [&str; 3] = ["CONTRIBUTING.md", "README.md", "AGENTS.md"];
 
 /// A run of consecutive lines with the same doc prefix (`///` or `//!`), prefix removed.
@@ -1095,6 +1096,45 @@ fn shot_catalog_text_uses_e2e_session(text: &str) -> bool {
     text.contains("use crate::e2e_session") && text.contains("e2e_session::")
 }
 
+/// True when a Rust file imports another in-repo crate module (not `std`, `core`, or `alloc`).
+fn module_uses_other_repo_crates(text: &str) -> bool {
+    text.lines().any(|line| {
+        let t = line.trim();
+        let Some(rest) = t.strip_prefix("use ") else {
+            return false;
+        };
+        let head = rest.split([',', '{', ':']).next().unwrap_or(rest).trim();
+        head.starts_with("crate::") || head.starts_with("super::") || head.starts_with("pcbcraft_")
+    })
+}
+
+/// The user config module documents importers, not upstream files; its header stays without `# Dependencies` until it gains crate imports.
+fn check_user_config_dependencies(rel: &str, text: &str) -> Vec<String> {
+    if rel != USER_CONFIG_RS {
+        return Vec::new();
+    }
+    if module_uses_other_repo_crates(text) {
+        return Vec::new();
+    }
+    let blocks = parse_blocks(text);
+    let Some(header) = blocks.first() else {
+        return Vec::new();
+    };
+    let deps = sections(header)
+        .into_iter()
+        .find(|s| s.name == "Dependencies");
+    let Some(section) = deps else {
+        return Vec::new();
+    };
+    if section.items.is_empty() {
+        return Vec::new();
+    }
+    let line_no = section.items[0].0;
+    vec![format!(
+        "docs-check: {rel}:{line_no}: file header # Dependencies must list only upstream files or be absent when this module has no crate imports"
+    )]
+}
+
 /// The shot catalog file header must list `e2e_session.rs` when `app_for` calls `private_config`.
 fn check_shot_catalog_e2e_session_dependency(rel: &str, text: &str) -> Vec<String> {
     if rel != SHOT_CATALOG_RS {
@@ -1140,6 +1180,7 @@ fn per_file_doc_check_errors(
     let blocks = parse_blocks(text);
     let mut errors = Vec::new();
     errors.extend(check_paths(rel, &blocks, exists, command_ids));
+    errors.extend(check_user_config_dependencies(rel, text));
     errors.extend(check_shot_catalog_e2e_session_dependency(rel, text));
     errors
 }
@@ -2243,6 +2284,33 @@ mod tests {
         );
         assert_eq!(bad.len(), 1);
         assert!(bad[0].contains("crates/a/src/missing.rs"));
+    }
+
+    #[test]
+    fn user_config_dependencies_list_only_upstream_or_absent() -> Result<(), String> {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = std::fs::read_to_string(root.join(USER_CONFIG_RS))
+            .map_err(|e| format!("{USER_CONFIG_RS}: {e}"))?;
+        let bad = check_user_config_dependencies(USER_CONFIG_RS, &text);
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(bad.join("\n"))
+        }
+    }
+
+    #[test]
+    fn user_config_header_lists_callers_as_dependencies() {
+        let body = "|//! Host settings.\n|//!\n|//! # Dependencies\n|//! - crates/mcp/src/agent_setup.rs\n\
+            |use std::path::PathBuf;\n";
+        let bad = check_user_config_dependencies(USER_CONFIG_RS, &fx(body));
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains(USER_CONFIG_RS));
+    }
+
+    #[test]
+    fn cargo_xtask_docs_check_passes() -> Result<(), String> {
+        run(&[])
     }
 
     #[test]
