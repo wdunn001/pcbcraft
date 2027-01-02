@@ -444,6 +444,15 @@ mod tests {
         if !vin.contains(",10.000,") {
             return Err(format!("VIN should show 10 V DC: {vin}"));
         }
+        let mid = csv
+            .lines()
+            .find(|line| line.starts_with("MID,"))
+            .ok_or_else(|| format!("missing MID row: {csv}"))?;
+        if !mid.contains(",10.000,") {
+            return Err(format!(
+                "MID should show 10 V DC with the ferrite shorted: {mid}"
+            ));
+        }
         Ok(())
     }
 }
