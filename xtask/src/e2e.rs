@@ -6,7 +6,8 @@
 //! rules are unit tested without a window.
 //!
 //! Walk log lines: `P<TAB>id<TAB>page` painted, `T<TAB>id<TAB>page` painted with no
-//! tooltip, `N<TAB>description` painted with no usable id. Touch log lines:
+//! tooltip, `N<TAB>description` painted with no usable id. Repeated `P` or `N`
+//! lines for the same id or description count once in the gate report. Touch log lines:
 //! one control id each.
 //!
 //! Exemptions live in `e2e-exemptions.txt` at the repository root, one per
@@ -128,12 +129,17 @@ pub fn diff(walk: &str, touched: &str, exempt: &Exemptions) -> Report {
         .collect();
     let mut report = Report::default();
     let mut seen: Vec<(&str, &str)> = Vec::new();
+    let mut painted_ids: BTreeSet<&str> = BTreeSet::new();
+    let mut no_name_seen: BTreeSet<&str> = BTreeSet::new();
     for line in walk.lines() {
         let mut cols = line.split('\t');
         match (cols.next(), cols.next(), cols.next()) {
             (Some("P"), Some(id), _) => {
                 // An id cut at a fixed length can end in a space; the touch log is trimmed.
                 let id = id.trim_end();
+                if !painted_ids.insert(id) {
+                    continue;
+                }
                 report.painted += 1;
                 seen.push(("story", id));
                 if !touched.contains(id) && !exempt.skips("story", id) {
@@ -149,6 +155,9 @@ pub fn diff(walk: &str, touched: &str, exempt: &Exemptions) -> Report {
                 }
             }
             (Some("N"), Some(what), _) => {
+                if !no_name_seen.insert(what) {
+                    continue;
+                }
                 seen.push(("name", what));
                 if !exempt.skips("name", what) {
                     report.no_name.push(what.to_owned());
@@ -238,6 +247,45 @@ mod tests {
         let report = diff("P\tbutton:Save\n", "button:Save\n", &exempt);
         assert_eq!(report.stale, vec!["story | button:Gone"]);
         Ok(())
+    }
+
+    #[test]
+    fn a_control_id_on_several_p_lines_counts_painted_once() {
+        let walk = "P\tbutton:Save\tschematic\nP\tbutton:Save\tschematic\n";
+        let report = diff(walk, "button:Save\n", &Exemptions::default());
+        assert_eq!(report.painted, 1);
+        assert!(report.no_story.is_empty());
+    }
+
+    #[test]
+    fn a_missing_story_is_reported_once_per_control_id() {
+        let walk = "P\tbutton:Route\tpcb\nP\tbutton:Route\tschematic\n";
+        let report = diff(walk, "button:Save\n", &Exemptions::default());
+        assert_eq!(report.painted, 1);
+        assert_eq!(report.no_story, vec!["button:Route"]);
+    }
+
+    #[test]
+    fn an_unnamed_widget_with_same_description_on_several_n_lines_is_reported_once() {
+        let walk = "N\tsmall on pcb at 4,9\nN\tsmall on pcb at 4,9\n";
+        let report = diff(walk, "", &Exemptions::default());
+        assert_eq!(report.no_name, vec!["small on pcb at 4,9"]);
+    }
+
+    #[test]
+    fn repeated_p_and_n_lines_match_count_and_both_report_lists() {
+        let walk = concat!(
+            "P\tbutton:Save\tschematic\n",
+            "P\tbutton:Save\tschematic_rest\n",
+            "P\tbutton:Route\tpcb\n",
+            "P\tbutton:Route\tpcb\n",
+            "N\tglyph at 1,2\n",
+            "N\tglyph at 1,2\n",
+        );
+        let report = diff(walk, "button:Save\n", &Exemptions::default());
+        assert_eq!(report.painted, 2);
+        assert_eq!(report.no_story, vec!["button:Route"]);
+        assert_eq!(report.no_name, vec!["glyph at 1,2"]);
     }
 
     #[test]
