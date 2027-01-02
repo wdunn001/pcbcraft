@@ -2464,7 +2464,8 @@ mod tests {
                         "working directory should differ inside with_working_directory".into(),
                     );
                 }
-                let _ = [0u8; 0][0];
+                let empty: &[u8] = &[];
+                let _ = empty[here.as_os_str().len()];
                 Ok(())
             });
         }));
