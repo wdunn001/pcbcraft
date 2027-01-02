@@ -891,14 +891,14 @@ mod tests {
                 layer: FAB.into(),
             },
             Graphic::Line {
-                start: Point::new(0.0, -PLUS_MARK_ARM_MM),
-                end: Point::new(0.0, PLUS_MARK_ARM_MM),
+                start: Point::new(2.2, -PLUS_MARK_ARM_MM),
+                end: Point::new(2.2, PLUS_MARK_ARM_MM),
                 width: PLUS_MARK_STROKE_MM,
                 layer: SILK.into(),
             },
             Graphic::Line {
-                start: Point::new(-3.0, 0.0),
-                end: Point::new(PLUS_MARK_ARM_MM, 0.0),
+                start: Point::new(1.85, 0.0),
+                end: Point::new(2.55, 0.0),
                 width: PLUS_MARK_STROKE_MM,
                 layer: SILK.into(),
             },
@@ -939,6 +939,12 @@ mod tests {
     #[test]
     fn a_plus_stroke_with_one_end_outside_but_crossing_the_body_is_hidden() {
         let footprint = footprint_with_crossing_plus_mark();
+        let segments = silk_plus_segments(&footprint);
+        assert_eq!(
+            segments.len(),
+            2,
+            "fixture strokes must be recognised as a plus sign"
+        );
         assert!(
             plus_mark_hidden_under_body(&footprint),
             "a plus stroke that crosses the fab body should count as hidden"
