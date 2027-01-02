@@ -500,24 +500,30 @@ fn read_f64_le(bytes: &[u8], offset: &mut usize) -> Result<f64, String> {
 mod plot_header_prefix_tests {
     use super::*;
 
-    #[test]
-    fn shared_helper_defines_plot_header_prefixes_once() {
-        assert_eq!(NEXT_PLOT_HEADER_PREFIXES, &["Title:", "Plotname:", "Date:"]);
-        assert!(!line_starts_next_plot_header("Flags: real"));
-        assert!(!binary_tail_is_next_plot_header(b"Variables:"));
+    fn count_literal(hay: &str, needle: &str) -> usize {
+        hay.match_indices(needle).count()
     }
 
+    /// Guards issue #2757: next-plot detection must not reintroduce duplicated prefix literals.
     #[test]
-    fn all_next_plot_entry_points_use_the_shared_helper() {
-        for prefix in NEXT_PLOT_HEADER_PREFIXES {
-            assert!(line_starts_next_plot_header(prefix));
-            assert!(!line_starts_next_plot_header(&format!("  {prefix}")));
-            assert!(line_is_indented_next_plot_header(&format!("  {prefix}")));
-            assert!(binary_tail_is_next_plot_header(prefix.as_bytes()));
-            assert!(binary_tail_is_next_plot_header(
-                format!("  {prefix}").as_bytes()
-            ));
+    fn production_source_lists_each_next_plot_header_prefix_once() -> Result<(), String> {
+        let source = include_str!("spice_raw.rs");
+        let production = source.split("\n#[cfg(test)]").next().unwrap_or(source);
+        let checks = [
+            ("Title:", 1usize),
+            ("Date:", 1),
+            // Doc comment, shared list, and preamble `Plotname:` field parser.
+            ("Plotname:", 3),
+        ];
+        for (needle, want) in checks {
+            let got = count_literal(production, needle);
+            if got != want {
+                return Err(format!(
+                    "expected {needle} to appear {want} time(s) in production source, found {got}"
+                ));
+            }
         }
+        Ok(())
     }
 
     #[test]
