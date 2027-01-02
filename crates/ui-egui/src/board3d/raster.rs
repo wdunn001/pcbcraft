@@ -379,6 +379,26 @@ fn segment_outward(a: Point, b: Point) -> Option<(f64, f64)> {
     Some((dy / len, -dx / len))
 }
 
+/// Unit outward miter bisector and its dot with the incoming segment normal at one ring vertex.
+fn miter_bisector_and_dot(ring: &[Point], i: usize) -> Option<((f64, f64), f64)> {
+    let n = ring.len();
+    let prev = ring[(i + n - 1) % n];
+    let curr = ring[i];
+    let next = ring[(i + 1) % n];
+    let (n1x, n1y) = segment_outward(prev, curr)?;
+    let (n2x, n2y) = segment_outward(curr, next)?;
+    let mx = n1x + n2x;
+    let my = n1y + n2y;
+    let ml = (mx * mx + my * my).sqrt();
+    let (nx, ny) = if ml < 1e-12 {
+        (n1x, n1y)
+    } else {
+        (mx / ml, my / ml)
+    };
+    let dot = nx * n1x + ny * n1y;
+    Some(((nx, ny), dot))
+}
+
 /// Mitered offset vertices for a counter-clockwise outer ring.
 fn offset_vertices_outward(ring: &[Point], distance: f64) -> Vec<[f64; 2]> {
     let n = ring.len();
@@ -387,26 +407,11 @@ fn offset_vertices_outward(ring: &[Point], distance: f64) -> Vec<[f64; 2]> {
     }
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
-        let prev = ring[(i + n - 1) % n];
         let curr = ring[i];
-        let next = ring[(i + 1) % n];
-        let Some((n1x, n1y)) = segment_outward(prev, curr) else {
+        let Some(((nx, ny), dot)) = miter_bisector_and_dot(ring, i) else {
             out.push([curr.x, curr.y]);
             continue;
         };
-        let Some((n2x, n2y)) = segment_outward(curr, next) else {
-            out.push([curr.x, curr.y]);
-            continue;
-        };
-        let mx = n1x + n2x;
-        let my = n1y + n2y;
-        let ml = (mx * mx + my * my).sqrt();
-        let (nx, ny) = if ml < 1e-12 {
-            (n1x, n1y)
-        } else {
-            (mx / ml, my / ml)
-        };
-        let dot = nx * n1x + ny * n1y;
         // Miter scale is distance / dot along the bisector, capped at two times distance so
         // sharp corners stay at the limit instead of dropping to one times distance.
         let max_scale = 2.0 * distance;
@@ -2013,21 +2018,7 @@ mod mark_tests {
     }
 
     fn miter_dot_at_vertex(ring: &[Point], i: usize) -> Option<f64> {
-        let n = ring.len();
-        let prev = ring[(i + n - 1) % n];
-        let curr = ring[i];
-        let next = ring[(i + 1) % n];
-        let (n1x, n1y) = segment_outward(prev, curr)?;
-        let (n2x, n2y) = segment_outward(curr, next)?;
-        let mx = n1x + n2x;
-        let my = n1y + n2y;
-        let ml = (mx * mx + my * my).sqrt();
-        let (nx, ny) = if ml < 1e-12 {
-            (n1x, n1y)
-        } else {
-            (mx / ml, my / ml)
-        };
-        Some(nx * n1x + ny * n1y)
+        miter_bisector_and_dot(ring, i).map(|(_, dot)| dot)
     }
 
     fn expected_miter_scale(dot: f64, distance: f64) -> f64 {
@@ -2044,6 +2035,86 @@ mod mark_tests {
         let dx = off[i][0] - curr.x;
         let dy = off[i][1] - curr.y;
         (dx * dx + dy * dy).sqrt()
+    }
+
+    #[test]
+    fn bisector_and_dot_live_in_one_helper() -> Result<(), String> {
+        use pcbcraft_geom::Point;
+        let ring = vec![
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(10.0, 10.0),
+            Point::new(0.0, 10.0),
+        ];
+        for i in 0..ring.len() {
+            let Some(((nx, ny), dot)) = miter_bisector_and_dot(&ring, i) else {
+                return Err(format!("rectangle corner {i} should have a bisector"));
+            };
+            let len = (nx * nx + ny * ny).sqrt();
+            assert!(
+                (len - 1.0).abs() < 1e-9,
+                "corner {i}: bisector length {len} should be unit"
+            );
+            assert!(
+                dot >= 0.5,
+                "rectangle corner {i}: dot {dot} should be at least 0.5"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn offset_vertices_outward_and_miter_dot_at_vertex_use_that_helper() {
+        use pcbcraft_geom::Point;
+        let rings = [
+            vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(10.0, 10.0),
+                Point::new(0.0, 10.0),
+            ],
+            vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(0.0, 2.0),
+            ],
+            vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(5.0, 8.6605),
+            ],
+        ];
+        let distance = 1.0;
+        for ring in rings {
+            let off = offset_vertices_outward(&ring, distance);
+            assert_eq!(off.len(), ring.len());
+            for i in 0..ring.len() {
+                let miter_dot = miter_dot_at_vertex(&ring, i);
+                let bisector = miter_bisector_and_dot(&ring, i);
+                assert_eq!(
+                    miter_dot,
+                    bisector.map(|(_, dot)| dot),
+                    "vertex {i}: test dot should match the shared helper"
+                );
+                let Some(((nx, ny), dot)) = bisector else {
+                    let curr = &ring[i];
+                    assert!(
+                        (off[i][0] - curr.x).abs() < 1e-9 && (off[i][1] - curr.y).abs() < 1e-9,
+                        "vertex {i}: offset should stay on a degenerate corner"
+                    );
+                    continue;
+                };
+                let scale = expected_miter_scale(dot, distance);
+                let curr = &ring[i];
+                let want_x = curr.x + nx * scale;
+                let want_y = curr.y + ny * scale;
+                assert!(
+                    (off[i][0] - want_x).abs() < 1e-9 && (off[i][1] - want_y).abs() < 1e-9,
+                    "vertex {i}: offset {:?} should follow the shared bisector and dot",
+                    off[i]
+                );
+            }
+        }
     }
 
     #[test]
