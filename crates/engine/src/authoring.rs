@@ -2071,11 +2071,14 @@ pub(super) fn run(
                 .iter_mut()
                 .find(|s| s.name == a.name)
                 .ok_or_else(missing)?;
+            let prev = def.rules.take();
+            let (keepouts, zones) = prev.map(|r| (r.keepouts, r.zones)).unwrap_or_default();
             def.rules = Some(pcbcraft_library::FootprintRules {
                 clearance: a.clearance,
                 mask_margin: a.mask_margin,
                 paste_margin: a.paste_margin,
-                keepouts: def.rules.take().map(|r| r.keepouts).unwrap_or_default(),
+                keepouts,
+                zones,
             });
             def.validate().map_err(|e| Error::Invalid(e.to_string()))?;
             Ok(json!({"name": a.name, "rules": def.rules}))
@@ -2091,10 +2094,11 @@ pub(super) fn run(
             let Some(rules) = def.rules.take() else {
                 return Err(missing());
             };
-            // The keepout areas are part of the land pattern, not an override.
-            if !rules.keepouts.is_empty() {
+            // Keepouts and copper zones are part of the land pattern, not rule overrides.
+            if !rules.keepouts.is_empty() || !rules.zones.is_empty() {
                 def.rules = Some(pcbcraft_library::FootprintRules {
                     keepouts: rules.keepouts,
+                    zones: rules.zones,
                     ..Default::default()
                 });
             }
@@ -5085,14 +5089,20 @@ fn mirror_symbol(symbol: &mut SymbolDefinition) -> Result<(usize, usize), Error>
     Ok((symbol.pins.len(), count))
 }
 
-/// Every corner of the keepout areas a footprint carries, so an edit of the whole
-/// footprint takes them along.
+/// Every corner and arc midpoint of the keepouts and copper zones a footprint
+/// carries, so an edit of the whole footprint takes them along.
 fn keepout_corners(footprint: &mut FootprintDefinition) -> impl Iterator<Item = &mut Point> {
-    footprint
-        .rules
-        .iter_mut()
-        .flat_map(|r| r.keepouts.iter_mut())
-        .flat_map(|k| k.outline.iter_mut())
+    footprint.rules.iter_mut().flat_map(|r| {
+        let keepout_pts = r
+            .keepouts
+            .iter_mut()
+            .flat_map(|k| k.outline.iter_mut().chain(k.arcs.iter_mut().flatten()));
+        let zone_pts = r
+            .zones
+            .iter_mut()
+            .flat_map(|z| z.outline.iter_mut().chain(z.arcs.iter_mut().flatten()));
+        keepout_pts.chain(zone_pts)
+    })
 }
 
 /// Turn every pad and footprint graphic about the origin; pad drill offsets turn with them.

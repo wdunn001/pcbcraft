@@ -15,7 +15,7 @@
 use crate::fill::KeepoutKind;
 use crate::{Footprint, Id, Keepout, Layer, Project, RuleArea, swap_board_side_layer};
 use pcbcraft_geom::Point;
-use pcbcraft_library::FootprintKeepout;
+use pcbcraft_library::{FootprintCopperZone, FootprintKeepout};
 use serde::Serialize;
 
 /// One keepout as it lies on the board.
@@ -128,32 +128,92 @@ fn rule_area_shape(project: &Project, area: &RuleArea, copper: &[Layer]) -> Opti
 }
 
 impl Footprint {
-    /// Board corners of a keepout area this part's footprint carries.
-    ///
-    /// # Rules
-    /// - Footprints are authored on the top; on the bottom x turns over first, as for pads.
-    pub fn keepout_outline(&self, area: &FootprintKeepout) -> Vec<Point> {
+    fn place_polygon(
+        &self,
+        outline: &[Point],
+        arcs: &[Option<Point>],
+    ) -> (Vec<Point>, Vec<Option<Point>>) {
         let bottom = self.board_side() == Layer::Back;
-        area.outline
-            .iter()
-            .map(|p| self.place(if bottom { Point::new(-p.x, p.y) } else { *p }))
-            .collect()
+        let place_pt = |p: Point| self.place(if bottom { Point::new(-p.x, p.y) } else { p });
+        let out_pts = outline.iter().copied().map(place_pt).collect();
+        let out_arcs = arcs.iter().map(|m| m.map(place_pt)).collect();
+        (out_pts, out_arcs)
     }
 
-    /// Layer names of a keepout area as placed: turned over when the part is on the bottom.
-    pub fn keepout_layers(&self, area: &FootprintKeepout, copper_count: u8) -> Vec<String> {
+    fn turned_layers(&self, layers: &[String], copper_count: u8) -> Vec<String> {
         if self.board_side() == Layer::Front {
-            return area.layers.clone();
+            return layers.to_vec();
         }
-        area.layers
+        layers
             .iter()
             .map(|l| turned_layer(l, copper_count))
             .collect()
     }
+
+    /// Board-space corners and optional arc midpoints of a footprint keepout area.
+    pub fn keepout_geometry(&self, area: &FootprintKeepout) -> (Vec<Point>, Vec<Option<Point>>) {
+        self.place_polygon(&area.outline, &area.arcs)
+    }
+
+    /// Board corners of a keepout area this part's footprint carries, with any
+    /// curved edges flattened into a polygon.
+    ///
+    /// # Rules
+    /// - Footprints are authored on the top; on the bottom x turns over first, as for pads.
+    pub fn keepout_outline(&self, area: &FootprintKeepout) -> Vec<Point> {
+        let (outline, arcs) = self.keepout_geometry(area);
+        if arcs.is_empty() {
+            outline
+        } else {
+            crate::flatten_outline(&outline, &arcs, crate::VALIDATION_CHORD_ERROR)
+        }
+    }
+
+    /// Layer names of a keepout area as placed: turned over when the part is on the bottom.
+    pub fn keepout_layers(&self, area: &FootprintKeepout, copper_count: u8) -> Vec<String> {
+        self.turned_layers(&area.layers, copper_count)
+    }
+
+    /// Board-space corners and optional arc midpoints of a footprint copper zone.
+    pub fn zone_geometry(&self, zone: &FootprintCopperZone) -> (Vec<Point>, Vec<Option<Point>>) {
+        self.place_polygon(&zone.outline, &zone.arcs)
+    }
+
+    /// Layer names of a footprint copper zone as placed: turned over when the part is on the bottom.
+    pub fn zone_layers(&self, zone: &FootprintCopperZone, copper_count: u8) -> Vec<String> {
+        self.turned_layers(&zone.layers, copper_count)
+    }
+}
+
+fn polygon_to_footprint(
+    outline: &mut [Point],
+    arcs: &mut [Option<Point>],
+    layers: &mut [String],
+    position: Point,
+    rotation: f64,
+    bottom: bool,
+    copper_count: u8,
+) {
+    let to_local = |p: Point| {
+        let turned = Point::new(p.x - position.x, p.y - position.y).rotate(-rotation);
+        let x = if bottom { -turned.x } else { turned.x };
+        Point::new(x, -turned.y)
+    };
+    for corner in outline {
+        *corner = to_local(*corner);
+    }
+    for mid in arcs.iter_mut().flatten() {
+        *mid = to_local(*mid);
+    }
+    if bottom {
+        for layer in layers {
+            *layer = turned_layer(layer, copper_count);
+        }
+    }
 }
 
 /// A keepout read in board space brought back to how the footprint is authored; the inverse
-/// of [`Footprint::keepout_outline`] and [`Footprint::keepout_layers`].
+/// of [`Footprint::keepout_geometry`] and [`Footprint::keepout_layers`].
 pub fn keepout_to_footprint(
     area: &mut FootprintKeepout,
     position: Point,
@@ -161,16 +221,35 @@ pub fn keepout_to_footprint(
     bottom: bool,
     copper_count: u8,
 ) {
-    for corner in &mut area.outline {
-        let turned = Point::new(corner.x - position.x, corner.y - position.y).rotate(-rotation);
-        let x = if bottom { -turned.x } else { turned.x };
-        *corner = Point::new(x, -turned.y);
-    }
-    if bottom {
-        for layer in &mut area.layers {
-            *layer = turned_layer(layer, copper_count);
-        }
-    }
+    polygon_to_footprint(
+        &mut area.outline,
+        &mut area.arcs,
+        &mut area.layers,
+        position,
+        rotation,
+        bottom,
+        copper_count,
+    );
+}
+
+/// A footprint copper zone read in board space brought back to how the footprint is authored;
+/// the inverse of [`Footprint::zone_geometry`] and [`Footprint::zone_layers`].
+pub fn copper_zone_to_footprint(
+    zone: &mut FootprintCopperZone,
+    position: Point,
+    rotation: f64,
+    bottom: bool,
+    copper_count: u8,
+) {
+    polygon_to_footprint(
+        &mut zone.outline,
+        &mut zone.arcs,
+        &mut zone.layers,
+        position,
+        rotation,
+        bottom,
+        copper_count,
+    );
 }
 
 /// Stack index of `In3.Cu`; `None` for any other name.
@@ -255,6 +334,87 @@ mod tests {
             assert_eq!(back.layers, authored.layers);
             for (a, b) in back.outline.iter().zip(&authored.outline) {
                 assert!(a.distance(*b) < 1e-9, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn curved_keepout_and_copper_zone_round_trip_to_footprint_space() {
+        for bottom in [false, true] {
+            let authored_ko = FootprintKeepout {
+                layers: vec!["F.Cu".into()],
+                outline: vec![
+                    Point::new(-6.0, -7.0),
+                    Point::new(6.0, -7.0),
+                    Point::new(6.0, -11.0),
+                    Point::new(-6.0, -11.0),
+                ],
+                arcs: vec![None, None, Some(Point::new(0.0, -14.0)), None],
+                ..Default::default()
+            };
+            let authored_zone = FootprintCopperZone {
+                name: "shield".into(),
+                layers: vec!["F.Cu".into()],
+                outline: vec![
+                    Point::new(-3.0, -1.0),
+                    Point::new(3.0, -1.0),
+                    Point::new(3.0, 2.0),
+                    Point::new(-3.0, 2.0),
+                ],
+                arcs: vec![None, Some(Point::new(4.0, 0.5)), None, None],
+                filled: true,
+                ..Default::default()
+            };
+            let footprint = Footprint {
+                id: 1,
+                component: 2,
+                position: Point::new(30.0, 40.0),
+                rotation: 90.0,
+                locked: None,
+                side: bottom.then_some(Layer::Back),
+                pads: Vec::new(),
+                preserved: Default::default(),
+            };
+            assert!(
+                footprint.keepout_outline(&authored_ko).len() > 4,
+                "curved keepout outline flattens into chord vertices"
+            );
+            let (ko_outline, ko_arcs) = footprint.keepout_geometry(&authored_ko);
+            let mut back_ko = FootprintKeepout {
+                layers: footprint.keepout_layers(&authored_ko, 2),
+                outline: ko_outline,
+                arcs: ko_arcs,
+                ..Default::default()
+            };
+            keepout_to_footprint(&mut back_ko, footprint.position, 90.0, bottom, 2);
+            assert_eq!(back_ko.layers, authored_ko.layers);
+            for (a, b) in back_ko.outline.iter().zip(&authored_ko.outline) {
+                assert!(a.distance(*b) < 1e-9, "{a:?} {b:?}");
+            }
+            for (a, b) in back_ko.arcs.iter().zip(&authored_ko.arcs) {
+                match (a, b) {
+                    (Some(p), Some(q)) => assert!(p.distance(*q) < 1e-9, "{p:?} {q:?}"),
+                    _ => assert_eq!(a, b),
+                }
+            }
+
+            let (z_outline, z_arcs) = footprint.zone_geometry(&authored_zone);
+            let mut back_zone = FootprintCopperZone {
+                layers: footprint.zone_layers(&authored_zone, 2),
+                outline: z_outline,
+                arcs: z_arcs,
+                ..authored_zone.clone()
+            };
+            copper_zone_to_footprint(&mut back_zone, footprint.position, 90.0, bottom, 2);
+            assert_eq!(back_zone.layers, authored_zone.layers);
+            for (a, b) in back_zone.outline.iter().zip(&authored_zone.outline) {
+                assert!(a.distance(*b) < 1e-9, "{a:?} {b:?}");
+            }
+            for (a, b) in back_zone.arcs.iter().zip(&authored_zone.arcs) {
+                match (a, b) {
+                    (Some(p), Some(q)) => assert!(p.distance(*q) < 1e-9, "{p:?} {q:?}"),
+                    _ => assert_eq!(a, b),
+                }
             }
         }
     }

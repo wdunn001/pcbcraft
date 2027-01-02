@@ -7839,6 +7839,7 @@ mod tests {
                         mask_margin: None,
                         paste_margin: None,
                         keepouts: Vec::new(),
+                        zones: Vec::new(),
                     }),
                     box_body: Default::default(),
                     source: None,

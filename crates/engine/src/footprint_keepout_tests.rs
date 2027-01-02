@@ -10,6 +10,14 @@ const MODULE: &str =
     include_str!("../../library/tests/fixtures/footprint_keepout/Antenna_Module.kicad_mod");
 const AREA_LAYERS: &str = r#""F.Cu" "B.Cu" "In1.Cu" "In2.Cu""#;
 
+fn curved_module() -> Result<String, Error> {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../library/tests/fixtures/footprint_keepout/Curved_Antenna_Module.kicad_mod"),
+    )
+    .map_err(|e| gone_with(&e))
+}
+
 fn gone() -> Error {
     Error::Invalid("expected object is missing".into())
 }
@@ -317,5 +325,192 @@ fn library_edits_and_the_footprint_file_keep_the_area() -> Result<(), Error> {
     let back = pcbcraft_library::read_footprint(&text).map_err(|e| gone_with(&e))?;
     assert!(back.unsupported.is_empty(), "{:?}", back.unsupported);
     assert_eq!(back.rules, edited.rules);
+    Ok(())
+}
+
+#[test]
+fn fixture_with_curved_keepout_and_copper_zone_places_and_round_trips_board_file()
+-> Result<(), Error> {
+    for flipped in [false, true] {
+        let curved_source = curved_module()?;
+        let (mut s, id, net) = placed(&curved_source)?;
+        // Inside the curved bulge at y = 62.5 (past the straight chord at y = 61)
+        // is forbidden; outside the arc at y = 65 is allowed.
+        assert!(forbidden(&s, net, "F.Cu", 50.0, 62.5)?);
+        assert!(!forbidden(&s, net, "F.Cu", 50.0, 65.0)?);
+        // A ground plane pour respects the curved keepout bulge too.
+        let mut pour_probe = s.clone();
+        plane(&mut pour_probe, net, Layer::Front);
+        assert!(!poured(&pour_probe, 0, 50.0, 62.5)?);
+        assert!(poured(&pour_probe, 0, 50.0, 65.0)?);
+
+        s.execute("footprint.rotate", json!({"id":id,"degrees":90}), None)?;
+        if flipped {
+            s.execute("footprint.flip", json!({"id":id}), None)?;
+        }
+
+        let placed_def = s
+            .project
+            .components
+            .first()
+            .and_then(|c| c.library_footprint.as_ref())
+            .ok_or_else(gone)?
+            .definition
+            .clone();
+        let orig_rules = placed_def.rules.as_ref().ok_or_else(gone)?;
+        assert_eq!(orig_rules.keepouts.len(), 1);
+        assert_eq!(orig_rules.zones.len(), 1);
+
+        // Save and reload project JSON.
+        let json_text = serde_json::to_string(&s.project).map_err(|e| gone_with(&e))?;
+        let loaded_proj: Project = serde_json::from_str(&json_text).map_err(|e| gone_with(&e))?;
+        loaded_proj.validate().map_err(Error::Invalid)?;
+        let json_rules = loaded_proj
+            .components
+            .first()
+            .and_then(|c| c.library_footprint.as_ref())
+            .and_then(|l| l.definition.rules.as_ref())
+            .ok_or_else(gone)?;
+        assert_eq!(json_rules.keepouts, orig_rules.keepouts);
+        assert_eq!(json_rules.zones, orig_rules.zones);
+
+        // Export to board file (.kicad_pcb) and reload.
+        let board_text = pcbcraft_io::kicad_board(&s.project).map_err(Error::Invalid)?;
+        assert!(
+            board_text.contains("(arc (start "),
+            "board file must preserve curved keepout arc"
+        );
+        let back = Session {
+            project: pcbcraft_io::read_board_interchange(&board_text).map_err(Error::Invalid)?,
+            ..Session::default()
+        };
+        let back_fp = back.project.board.footprints.first().ok_or_else(gone)?;
+        assert!(
+            !back_fp
+                .preserved
+                .nodes
+                .iter()
+                .any(|n| n.starts_with("(zone")),
+            "read zones should not remain as preserved nodes: {:?}",
+            back_fp.preserved.nodes
+        );
+        let back_rules = back
+            .project
+            .components
+            .first()
+            .and_then(|c| c.library_footprint.as_ref())
+            .and_then(|l| l.definition.rules.as_ref())
+            .ok_or_else(gone)?;
+        assert_eq!(back_rules.keepouts.len(), 1);
+        assert_eq!(back_rules.zones.len(), 1);
+
+        let ko_a = &orig_rules.keepouts[0];
+        let ko_b = &back_rules.keepouts[0];
+        assert_eq!(ko_a.name, ko_b.name);
+        assert_eq!(ko_a.layers, ko_b.layers);
+        assert_eq!(ko_a.outline.len(), ko_b.outline.len());
+        assert_eq!(ko_a.arcs.len(), ko_b.arcs.len());
+        for (p, q) in ko_a.outline.iter().zip(&ko_b.outline) {
+            assert!(p.distance(*q) < 1e-3, "flipped {flipped}: {p:?} {q:?}");
+        }
+        for (a, b) in ko_a.arcs.iter().zip(&ko_b.arcs) {
+            match (a, b) {
+                (Some(p), Some(q)) => {
+                    assert!(p.distance(*q) < 1e-3, "flipped {flipped}: {p:?} {q:?}")
+                }
+                _ => assert_eq!(a, b),
+            }
+        }
+
+        let z_a = &orig_rules.zones[0];
+        let z_b = &back_rules.zones[0];
+        assert_eq!(z_a.name, z_b.name);
+        assert_eq!(z_a.layers, z_b.layers);
+        assert_eq!(z_a.filled, z_b.filled);
+        assert_eq!(z_a.clearance, z_b.clearance);
+        assert_eq!(z_a.min_thickness, z_b.min_thickness);
+        assert_eq!(z_a.thermal_gap, z_b.thermal_gap);
+        assert_eq!(z_a.thermal_bridge_width, z_b.thermal_bridge_width);
+        assert_eq!(z_a.outline.len(), z_b.outline.len());
+        for (p, q) in z_a.outline.iter().zip(&z_b.outline) {
+            assert!(p.distance(*q) < 1e-3, "flipped {flipped}: {p:?} {q:?}");
+        }
+
+        // Re-exporting the reloaded board writes each zone once.
+        let again = pcbcraft_io::kicad_board(&back.project).map_err(Error::Invalid)?;
+        assert_eq!(again.matches("(keepout").count(), 1, "keepout written once");
+        assert_eq!(
+            again.matches("(name \"shield\")").count(),
+            1,
+            "copper zone written once"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn library_edits_and_footprint_file_preserve_curved_keepout_and_copper_zone() -> Result<(), Error> {
+    let curved_source = curved_module()?;
+    let definition = pcbcraft_library::read_footprint(&curved_source).map_err(|e| gone_with(&e))?;
+    let name = definition.name.clone();
+    let mut s = Session::default();
+    s.project.library.footprints.push(definition);
+
+    s.execute(
+        "library.footprint.set_rules",
+        json!({"name":name,"clearance":0.3}),
+        None,
+    )?;
+    s.execute("library.footprint.clear_rules", json!({"name":name}), None)?;
+    s.execute(
+        "library.footprint.recenter",
+        json!({"name":name,"delta":{"x":1.0,"y":2.0}}),
+        None,
+    )?;
+    s.execute(
+        "library.footprint.mirror",
+        json!({"name":name,"axis":"y"}),
+        None,
+    )?;
+    s.execute(
+        "library.footprint.rotate",
+        json!({"name":name,"degrees":90}),
+        None,
+    )?;
+
+    let edited = s.project.library.footprints.first().ok_or_else(gone)?;
+    let rules = edited.rules.as_ref().ok_or_else(gone)?;
+    assert_eq!(rules.keepouts.len(), 1);
+    assert_eq!(rules.zones.len(), 1);
+    let text = pcbcraft_io::footprint_library_text(edited).map_err(Error::Invalid)?;
+    let back = pcbcraft_library::read_footprint(&text).map_err(|e| gone_with(&e))?;
+    assert!(back.unsupported.is_empty(), "{:?}", back.unsupported);
+    let back_rules = back.rules.as_ref().ok_or_else(gone)?;
+    assert_eq!(back_rules.keepouts.len(), 1);
+    assert_eq!(back_rules.zones.len(), 1);
+    for (p, q) in rules.keepouts[0]
+        .outline
+        .iter()
+        .zip(&back_rules.keepouts[0].outline)
+    {
+        assert!(p.distance(*q) < 1e-6, "{p:?} {q:?}");
+    }
+    for (a, b) in rules.keepouts[0]
+        .arcs
+        .iter()
+        .zip(&back_rules.keepouts[0].arcs)
+    {
+        match (a, b) {
+            (Some(p), Some(q)) => assert!(p.distance(*q) < 1e-6, "{p:?} {q:?}"),
+            _ => assert_eq!(a, b),
+        }
+    }
+    for (p, q) in rules.zones[0]
+        .outline
+        .iter()
+        .zip(&back_rules.zones[0].outline)
+    {
+        assert!(p.distance(*q) < 1e-6, "{p:?} {q:?}");
+    }
     Ok(())
 }

@@ -3518,10 +3518,27 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
                 }
                 // A board file holds these corners in board space, not in footprint space.
                 for area in &r.keepouts {
-                    let outline: Vec<Point> =
-                        f.keepout_outline(area).into_iter().map(down).collect();
+                    let (outline, arcs) = f.keepout_geometry(area);
+                    let outline: Vec<Point> = outline.into_iter().map(down).collect();
+                    let arcs: Vec<Option<Point>> = arcs.into_iter().map(|m| m.map(down)).collect();
                     let layers = f.keepout_layers(area, p.copper_layer_count());
-                    s.push_str(&keepout_node(area, &layers, &outline));
+                    s.push_str(&keepout_node(area, &layers, &outline, &arcs));
+                }
+                for zone in &r.zones {
+                    let (outline, arcs) = f.zone_geometry(zone);
+                    let outline: Vec<Point> = outline.into_iter().map(down).collect();
+                    let arcs: Vec<Option<Point>> = arcs.into_iter().map(|m| m.map(down)).collect();
+                    let layers = f.zone_layers(zone, p.copper_layer_count());
+                    let (net_ord, net_name) = if zone.net_name.is_empty() {
+                        (0_u32, "")
+                    } else if let Some(pos) = p.nets.iter().position(|n| n.name == zone.net_name) {
+                        ((pos + 1) as u32, zone.net_name.as_str())
+                    } else {
+                        (0_u32, "")
+                    };
+                    s.push_str(&copper_zone_node(
+                        zone, &layers, net_ord, net_name, &outline, &arcs,
+                    ));
                 }
             }
             for graphic in &library.definition.graphics {
@@ -9488,25 +9505,47 @@ fn model_source_is_current(model: &pcbcraft_library::Model3D) -> bool {
     a == b
 }
 
-/// One keepout area of a footprint as a source node, with the given layer names and corners.
+/// Format polygon points and circular arc midpoints for a footprint `zone` node.
+fn zone_pts_text(outline: &[Point], arcs: &[Option<Point>]) -> String {
+    // A turned part leaves noise in the last digits; a nanometre is enough. `+ 0.0` drops -0.
+    let fine = |v: f64| (v * 1e6).round() / 1e6 + 0.0;
+    let xy = |p: Point| format!("(xy {} {})", fine(p.x), fine(p.y));
+    let n = outline.len();
+    let mut parts = Vec::with_capacity(n);
+    for i in 0..n {
+        if let Some(mid) = arcs.get(i).copied().flatten() {
+            let a = outline[i];
+            let b = outline[(i + 1) % n];
+            parts.push(format!(
+                "(arc (start {} {}) (mid {} {}) (end {} {}))",
+                fine(a.x),
+                fine(a.y),
+                fine(mid.x),
+                fine(mid.y),
+                fine(b.x),
+                fine(b.y)
+            ));
+        } else if i == 0 || arcs.get(i - 1).copied().flatten().is_none() {
+            parts.push(xy(outline[i]));
+        }
+    }
+    parts.join(" ")
+}
+
+/// One keepout area of a footprint as a source node, with the given layer names, corners and arcs.
 fn keepout_node(
     area: &pcbcraft_library::FootprintKeepout,
     layers: &[String],
     outline: &[Point],
+    arcs: &[Option<Point>],
 ) -> String {
     let rule = |forbidden: bool| if forbidden { "not_allowed" } else { "allowed" };
-    // A turned part leaves noise in the last digits; a nanometre is enough. `+ 0.0` drops -0.
-    let fine = |v: f64| (v * 1e6).round() / 1e6 + 0.0;
     let layers: Vec<String> = layers.iter().map(|l| lib_text(l)).collect();
     let name = if area.name.is_empty() {
         String::new()
     } else {
         format!(" (name {})", lib_text(&area.name))
     };
-    let corners: Vec<String> = outline
-        .iter()
-        .map(|p| format!("(xy {} {})", fine(p.x), fine(p.y)))
-        .collect();
     format!(
         "  (zone (layers {}){name} (hatch full 0.508) (connect_pads (clearance 0)) (min_thickness 0.254) (keepout (tracks {}) (vias {}) (pads {}) (copperpour {}) (footprints {})) (fill (thermal_gap 0.508) (thermal_bridge_width 0.508)) (polygon (pts {})))\n",
         layers.join(" "),
@@ -9515,7 +9554,49 @@ fn keepout_node(
         rule(area.pads),
         rule(area.copper_pour),
         rule(area.footprints),
-        corners.join(" ")
+        zone_pts_text(outline, arcs)
+    )
+}
+
+/// One copper zone of a footprint as a source node, with the given layer names, net, corners and arcs.
+fn copper_zone_node(
+    zone: &pcbcraft_library::FootprintCopperZone,
+    layers: &[String],
+    net: u32,
+    net_name: &str,
+    outline: &[Point],
+    arcs: &[Option<Point>],
+) -> String {
+    let layers: Vec<String> = layers.iter().map(|l| lib_text(l)).collect();
+    let name = if zone.name.is_empty() {
+        String::new()
+    } else {
+        format!(" (name {})", lib_text(&zone.name))
+    };
+    let connect_mode = if zone.connect_pads.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", zone.connect_pads)
+    };
+    let clearance = format!(" (clearance {})", zone.clearance.unwrap_or(0.0));
+    let min_thickness = zone
+        .min_thickness
+        .map(|v| format!(" (min_thickness {v})"))
+        .unwrap_or_default();
+    let fill_yes = if zone.filled { " yes" } else { "" };
+    let thermal_gap = zone
+        .thermal_gap
+        .map(|v| format!(" (thermal_gap {v})"))
+        .unwrap_or_default();
+    let thermal_bridge = zone
+        .thermal_bridge_width
+        .map(|v| format!(" (thermal_bridge_width {v})"))
+        .unwrap_or_default();
+    format!(
+        "  (zone (net {net}) (net_name {}) (layers {}){name} (hatch edge 0.508) (connect_pads{connect_mode}{clearance}){min_thickness} (fill{fill_yes}{thermal_gap}{thermal_bridge}) (polygon (pts {})))\n",
+        lib_text(net_name),
+        layers.join(" "),
+        zone_pts_text(outline, arcs)
     )
 }
 
@@ -9618,7 +9699,17 @@ pub fn footprint_library_text(
             out.push_str(&format!("  (solder_paste_margin {value})\n"));
         }
         for area in &rules.keepouts {
-            out.push_str(&keepout_node(area, &area.layers, &area.outline));
+            out.push_str(&keepout_node(area, &area.layers, &area.outline, &area.arcs));
+        }
+        for zone in &rules.zones {
+            out.push_str(&copper_zone_node(
+                zone,
+                &zone.layers,
+                zone.net,
+                &zone.net_name,
+                &zone.outline,
+                &zone.arcs,
+            ));
         }
     }
     append_retained_nodes(&mut out, &footprint.retained, "  ");
@@ -20156,6 +20247,7 @@ mod tests {
                         mask_margin: Some(0.1),
                         paste_margin: Some(-0.02),
                         keepouts: Vec::new(),
+                        zones: Vec::new(),
                     }),
                     raw_source: String::new(),
                     unsupported: vec![],
@@ -20249,6 +20341,7 @@ mod tests {
                         mask_margin: Some(0.1),
                         paste_margin: Some(-0.02),
                         keepouts: Vec::new(),
+                        zones: Vec::new(),
                     }),
                     raw_source: String::new(),
                     unsupported: vec![],
@@ -20305,6 +20398,7 @@ mod tests {
                 mask_margin: Some(0.1),
                 paste_margin: None,
                 keepouts: Vec::new(),
+                zones: Vec::new(),
             });
         }
         project2.validate()?;

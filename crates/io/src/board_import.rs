@@ -1231,8 +1231,26 @@ impl ImportCtx {
                         for corner in &mut area.outline {
                             *corner = self.shift(*corner);
                         }
+                        for mid in area.arcs.iter_mut().flatten() {
+                            *mid = self.shift(*mid);
+                        }
                         pcbcraft_doc::keepout_to_footprint(
                             area,
+                            position,
+                            rotation,
+                            bottom,
+                            self.copper.len() as u8,
+                        );
+                    }
+                    for zone in &mut rules.zones {
+                        for corner in &mut zone.outline {
+                            *corner = self.shift(*corner);
+                        }
+                        for mid in zone.arcs.iter_mut().flatten() {
+                            *mid = self.shift(*mid);
+                        }
+                        pcbcraft_doc::copper_zone_to_footprint(
+                            zone,
                             position,
                             rotation,
                             bottom,
@@ -1389,13 +1407,19 @@ impl ImportCtx {
         self.keep_uuid(&mut preserved, node);
         // Written again from the definition when every one of them was read.
         let is_keepout = |n: &Node| n.name() == "zone" && n.child("keepout").is_some();
+        let is_copper_zone = |n: &Node| n.name() == "zone" && n.child("keepout").is_none();
         let read_keepouts = library
             .as_ref()
             .and_then(|l| l.rules.as_ref())
             .map_or(0, |r| r.keepouts.len());
+        let read_zones = library
+            .as_ref()
+            .and_then(|l| l.rules.as_ref())
+            .map_or(0, |r| r.zones.len());
         let keepouts_read = read_keepouts == node.children.iter().filter(|c| is_keepout(c)).count();
+        let zones_read = read_zones == node.children.iter().filter(|c| is_copper_zone(c)).count();
         for child in &node.children {
-            if keepouts_read && is_keepout(child) {
+            if (keepouts_read && is_keepout(child)) || (zones_read && is_copper_zone(child)) {
                 continue;
             }
             if child.atom.is_none()

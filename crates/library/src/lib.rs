@@ -745,6 +745,7 @@ impl FootprintBoxBody {
 /// - `mask_margin` and `paste_margin` shift the solder mask and paste openings.
 /// - All values are optional; absent fields use the global defaults.
 /// - `keepouts` are the areas the footprint carries, such as under an antenna.
+/// - `zones` are copper zones carried inside the footprint.
 ///
 /// # Dependencies
 /// - `crates/library/src/reader.rs` parses footprint rules.
@@ -767,15 +768,21 @@ pub struct FootprintRules {
     /// Areas that keep copper or parts out around the placed footprint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keepouts: Vec<FootprintKeepout>,
+    /// Copper zones carried inside the footprint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<FootprintCopperZone>,
 }
 /// Most keepout areas one footprint carries.
 pub const MAX_FOOTPRINT_KEEPOUTS: usize = 64;
+/// Most copper zones one footprint carries.
+pub const MAX_FOOTPRINT_ZONES: usize = 64;
 /// Most vertices of one keepout outline.
 pub const MAX_KEEPOUT_VERTICES: usize = 1024;
 /// An area a footprint keeps clear, such as the space around an antenna.
 ///
 /// # Rules
 /// - `outline` is an open simple polygon in footprint-local, y-down millimetres.
+/// - `arcs`, when non-empty, holds one optional arc midpoint per edge of `outline`.
 /// - `layers` are source layer names, `*.Cu` and `F&B.Cu` included, as authored on the top.
 /// - A true flag forbids that kind of object inside the outline.
 ///
@@ -795,6 +802,9 @@ pub struct FootprintKeepout {
     pub layers: Vec<String>,
     /// Corners of the area.
     pub outline: Vec<Point>,
+    /// Optional arc midpoints, one per edge from `outline[i]` to the next corner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arcs: Vec<Option<Point>>,
     /// Tracks may not enter.
     pub tracks: bool,
     /// Vias may not enter.
@@ -805,6 +815,60 @@ pub struct FootprintKeepout {
     pub copper_pour: bool,
     /// Other parts may not enter. Recorded and exported.
     pub footprints: bool,
+}
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+/// A copper zone carried inside a footprint definition.
+///
+/// # Rules
+/// - `outline` is an open simple polygon in footprint-local, y-down millimetres.
+/// - `arcs`, when non-empty, holds one optional arc midpoint per edge of `outline`.
+/// - `layers` are source layer names, `*.Cu` and `F&B.Cu` included, as authored on the top.
+///
+/// # Dependencies
+/// - `crates/library/src/reader.rs` parses it.
+/// - `crates/doc/src/keepout.rs` moves it between footprint and board coordinates.
+///
+/// # Do not
+/// - Store board coordinates here; the zone moves with its part.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FootprintCopperZone {
+    /// Name from the source; empty when it has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Net ordinal from the source; 0 when unassigned.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub net: u32,
+    /// Net name from the source; empty when unassigned.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub net_name: String,
+    /// Layer names the zone applies to.
+    pub layers: Vec<String>,
+    /// Corners of the zone outline.
+    pub outline: Vec<Point>,
+    /// Optional arc midpoints, one per edge from `outline[i]` to the next corner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arcs: Vec<Option<Point>>,
+    /// Whether the zone is filled.
+    #[serde(default)]
+    pub filled: bool,
+    /// Minimum copper thickness in millimetres, when stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_thickness: Option<f64>,
+    /// Pad connection clearance in millimetres, when stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clearance: Option<f64>,
+    /// Thermal relief gap in millimetres, when stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal_gap: Option<f64>,
+    /// Thermal bridge width in millimetres, when stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal_bridge_width: Option<f64>,
+    /// Pad connection mode (`"yes"`, `"no"`, or `"thru_hole_only"`), empty when default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub connect_pads: String,
 }
 /// A reference to a 3D model file attached to a footprint, with the
 /// placement transform from the source file's coordinate frame.

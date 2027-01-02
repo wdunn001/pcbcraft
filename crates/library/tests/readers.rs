@@ -742,20 +742,63 @@ fn a_footprint_keepout_area_is_read_in_full() -> Result<(), Box<dyn std::error::
 }
 
 #[test]
+fn a_curved_keepout_and_copper_zone_footprint_are_read_in_full()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/footprint_keepout/Curved_Antenna_Module.kicad_mod"),
+    )?;
+    let fp = read_footprint(&source)?;
+    assert!(fp.unsupported.is_empty(), "{:?}", fp.unsupported);
+    let rules = fp.rules.ok_or("rules")?;
+    assert_eq!(rules.keepouts.len(), 1);
+    let area = &rules.keepouts[0];
+    assert_eq!(area.name, "curved_antenna");
+    assert_eq!(area.outline.len(), 4);
+    assert_eq!(area.arcs.len(), 4);
+    assert_eq!(area.arcs[2], Some(pcbcraft_geom::Point::new(0.0, -14.0)));
+    assert_eq!(rules.zones.len(), 1);
+    let zone = &rules.zones[0];
+    assert_eq!(zone.name, "shield");
+    assert_eq!(zone.layers, ["F.Cu"]);
+    assert_eq!(zone.outline.len(), 4);
+    assert!(zone.filled);
+    assert_eq!(zone.clearance, Some(0.2));
+    assert_eq!(zone.min_thickness, Some(0.25));
+    assert_eq!(zone.thermal_gap, Some(0.4));
+    assert_eq!(zone.thermal_bridge_width, Some(0.4));
+    Ok(())
+}
+
+#[test]
 fn a_footprint_zone_that_cannot_be_kept_exactly_is_still_named()
 -> Result<(), Box<dyn std::error::Error>> {
     let keepout = "(keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints not_allowed))";
     let corners = "(xy -14 -7) (xy 10 -7) (xy 10 -15) (xy -14 -15)";
+    // Copper zones and curved keepouts are now accepted.
+    let copper = read_footprint(&ANTENNA_MODULE.replace(keepout, ""))?;
+    assert!(copper.unsupported.is_empty(), "{:?}", copper.unsupported);
+    assert_eq!(copper.rules.as_ref().map(|r| r.zones.len()), Some(1));
+    let curved = read_footprint(&ANTENNA_MODULE.replace(
+        corners,
+        "(xy 0 0) (arc (start 0 0) (mid 2 1) (end 4 0)) (xy 4 5)",
+    ))?;
+    assert!(curved.unsupported.is_empty(), "{:?}", curved.unsupported);
+    assert_eq!(
+        curved.rules.as_ref().and_then(|r| r.keepouts[0].arcs[0]),
+        Some(pcbcraft_geom::Point::new(2.0, 1.0))
+    );
+
     for (from, to) in [
-        // Copper of its own, not a keepout.
-        (keepout, ""),
         // An outline that crosses itself.
         (corners, "(xy 0 0) (xy 5 5) (xy 5 0) (xy 0 5)"),
-        // A curved side.
+        // A collinear arc that cannot form a circle.
         (
             corners,
-            "(xy 0 0) (arc (start 0 0) (mid 2 1) (end 4 0)) (xy 4 5)",
+            "(xy 0 0) (arc (start 0 0) (mid 2 0) (end 4 0)) (xy 4 5)",
         ),
+        // An unsupported primitive inside pts.
+        (corners, "(xy 0 0) (xy 4 0) (curve (xy 2 1)) (xy 4 5)"),
     ] {
         assert!(ANTENNA_MODULE.contains(from));
         let fp = read_footprint(&ANTENNA_MODULE.replace(from, to))?;

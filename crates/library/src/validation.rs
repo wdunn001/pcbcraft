@@ -260,8 +260,45 @@ impl FootprintDefinition {
                 if keepout.layers.is_empty() || keepout.layers.len() > 64 {
                     return Err(bad("a footprint keepout needs 1 to 64 layers"));
                 }
-                if let Some(problem) = keepout_outline_error(&keepout.outline) {
+                if let Some(problem) = zone_outline_error(&keepout.outline, &keepout.arcs) {
                     return Err(bad(problem));
+                }
+            }
+            if rules.zones.len() > crate::MAX_FOOTPRINT_ZONES {
+                return Err(bad("a footprint carries at most 64 copper zones"));
+            }
+            for zone in &rules.zones {
+                text(&zone.name)?;
+                text(&zone.net_name)?;
+                for layer in &zone.layers {
+                    text(layer)?;
+                }
+                if zone.layers.is_empty() || zone.layers.len() > 64 {
+                    return Err(bad("a footprint copper zone needs 1 to 64 layers"));
+                }
+                if let Some(problem) = zone_outline_error(&zone.outline, &zone.arcs) {
+                    return Err(bad(problem));
+                }
+                for value in [
+                    zone.min_thickness,
+                    zone.clearance,
+                    zone.thermal_gap,
+                    zone.thermal_bridge_width,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if !dimension(value) || value > 100.0 {
+                        return Err(bad(
+                            "footprint zone dimension must be non-negative and at most 100 mm",
+                        ));
+                    }
+                }
+                if !matches!(
+                    zone.connect_pads.as_str(),
+                    "" | "yes" | "no" | "thru_hole_only"
+                ) {
+                    return Err(bad("invalid footprint zone pad connection mode"));
                 }
             }
         }
@@ -395,6 +432,62 @@ pub fn keepout_outline_error(outline: &[Point]) -> Option<&'static str> {
         return Some("footprint keepout corners must be finite and in range");
     }
     if !pcbcraft_geom::polygon_is_simple(outline) {
+        return Some("a footprint keepout outline must not cross itself and needs an area");
+    }
+    None
+}
+
+/// Flatten a zone outline with optional circular arc midpoints per edge.
+fn flatten_zone_outline(outline: &[Point], arcs: &[Option<Point>], max_error: f64) -> Vec<Point> {
+    let mut ring = Vec::with_capacity(outline.len());
+    for (i, &p) in outline.iter().enumerate() {
+        ring.push(p);
+        if let Some(mid) = arcs.get(i).copied().flatten()
+            && let Some(arc) = pcbcraft_geom::arc_through(p, mid, outline[(i + 1) % outline.len()])
+        {
+            let pts = pcbcraft_geom::track_corner::flatten_arc(&arc, max_error);
+            if pts.len() > 2 {
+                ring.extend_from_slice(&pts[1..pts.len() - 1]);
+            }
+        }
+    }
+    ring
+}
+
+/// Why a footprint keepout or copper zone outline (with optional arcs) is unusable,
+/// or `None` when its flattened ring is a bounded simple polygon.
+pub(crate) fn zone_outline_error(
+    outline: &[Point],
+    arcs: &[Option<Point>],
+) -> Option<&'static str> {
+    if arcs.is_empty() || arcs.iter().all(Option::is_none) {
+        if !arcs.is_empty() && arcs.len() != outline.len() {
+            return Some("footprint zone arc list must match its corner count");
+        }
+        return keepout_outline_error(outline);
+    }
+    if arcs.len() != outline.len() {
+        return Some("footprint zone arc list must match its corner count");
+    }
+    if outline.len() < 2 || outline.len() > crate::MAX_KEEPOUT_VERTICES {
+        return Some("a footprint keepout needs 3 to 1024 corners");
+    }
+    if !outline.iter().all(|p| p.valid()) {
+        return Some("footprint keepout corners must be finite and in range");
+    }
+    for (i, mid) in arcs.iter().enumerate() {
+        let Some(mid) = mid else { continue };
+        if !mid.valid() {
+            return Some("footprint zone arc midpoint must be finite and in range");
+        }
+        let a = outline[i];
+        let b = outline[(i + 1) % outline.len()];
+        if pcbcraft_geom::arc_through(a, *mid, b).is_none() {
+            return Some("footprint zone arc points must not be collinear or repeated");
+        }
+    }
+    let flat = flatten_zone_outline(outline, arcs, 0.02);
+    if flat.len() < 3 || !pcbcraft_geom::polygon_is_simple(&flat) {
         return Some("a footprint keepout outline must not cross itself and needs an area");
     }
     None
