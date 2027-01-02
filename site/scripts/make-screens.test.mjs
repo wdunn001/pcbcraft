@@ -38,4 +38,9 @@ test('screen_manifest_preamble_matches_reshoot_not_xtask_screenshots', () => {
     /cargo xtask screenshots/,
     'MANIFEST.md must not name the old capture command',
   );
+  assert.doesNotMatch(
+    text,
+    /guide-shots\.json/,
+    'MANIFEST.md must not reference the removed guide crop catalog',
+  );
 });

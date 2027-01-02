@@ -43,7 +43,7 @@ const MAX_TAGS: usize = 12;
 const PAGE: usize = 100;
 
 /// Kind toggles: the name kept in state, its label and tip catalog keys, and
-/// the listing categories it stands for.
+/// the categories it stands for. All but [`CARD_ONLY_CATEGORY`] are listing categories.
 const KINDS: [(&str, &str, &str, &[&str]); 4] = [
     (
         "passive",
@@ -81,9 +81,23 @@ const KINDS: [(&str, &str, &str, &[&str]); 4] = [
         "mechanical",
         "library.dock.kind.mechanical",
         "library.dock.kind.mechanical.tip",
-        &["mechanical", "module", "test_point"],
+        &["mechanical", "module", CARD_ONLY_CATEGORY],
     ),
 ];
+
+/// Keeps the test point cards under their kind toggle. `library.list` has no such category
+/// and refuses a filter that names it, so it is never sent.
+const CARD_ONLY_CATEGORY: &str = "test_point";
+
+/// The categories `library.list` is asked for when these kind toggles are on.
+fn listing_categories(kinds: &BTreeSet<String>) -> Vec<&'static str> {
+    KINDS
+        .iter()
+        .filter(|(k, ..)| kinds.contains(*k))
+        .flat_map(|(.., cats)| cats.iter().copied())
+        .filter(|cat| *cat != CARD_ONLY_CATEGORY)
+        .collect()
+}
 
 /// Height of one card row, thumbnail included.
 const ROW_HEIGHT: f32 = 96.0;
@@ -1641,12 +1655,7 @@ impl App {
             filter["text"] = json!(query);
         }
         if !self.dock.kinds.is_empty() {
-            let wanted: Vec<&str> = KINDS
-                .iter()
-                .filter(|(k, ..)| self.dock.kinds.contains(*k))
-                .flat_map(|(.., cats)| cats.iter().copied())
-                .collect();
-            filter["categories"] = json!(wanted);
+            filter["categories"] = json!(listing_categories(&self.dock.kinds));
         }
         let args = json!({"filter": filter, "limit": PAGE});
         let project = self.project.clone();
@@ -4368,6 +4377,34 @@ pub(crate) fn footprint_image(
         fill(&mut pixels, &pad.drill_outline_points(), hole);
     }
     egui::ColorImage::new([n, n], pixels)
+}
+
+#[cfg(test)]
+mod kind_category_tests {
+    use super::{KINDS, listing_categories};
+    use pcbcraft_library::listing::PartFilter;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn the_listing_accepts_the_categories_of_every_kind_chip_together() -> Result<(), String> {
+        let all: BTreeSet<String> = KINDS.iter().map(|(name, ..)| (*name).to_owned()).collect();
+        let filter: PartFilter =
+            serde_json::from_value(json!({"categories": listing_categories(&all)}))
+                .map_err(|e| e.to_string())?;
+        filter.validate()
+    }
+
+    #[test]
+    fn the_test_point_cards_stay_visible_when_the_mechanical_kind_chip_is_on() {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        app.dock.kinds.insert("mechanical".to_owned());
+        assert!(
+            !app.dock_test_point_wanted("").is_empty(),
+            "the mechanical kind chip must still list the test point generators"
+        );
+    }
 }
 
 #[cfg(test)]

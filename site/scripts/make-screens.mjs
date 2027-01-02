@@ -1,14 +1,13 @@
 // Builds every real-screenshot image of the site from the full-window captures of the app.
 // Context: a capture is a full-window PNG of the app, one per name in site/shots.json (rendered by
 // site/scripts/reshoot.sh into the captures directory). src/data/screens.json (product
-// images, src/assets/screens/) and src/data/guide-shots.json (user guide images,
-// src/assets/guide/) say which shot and which crop each file comes from.
+// images, src/assets/screens/) says which shot and which crop each file comes from. User guide
+// images live in src/assets/guide/ and come from docs/shots/guide.scenes (see docs/ci.md).
 // Each product image becomes WebP and PNG, plus a -m pair when it has a mobile crop. The social
 // card is a crop scaled to 1200 by 630. Writes src/assets/screens/MANIFEST.md.
 // Run: site/scripts/reshoot.sh takes the captures and runs this; by hand it is
-// node scripts/make-screens.mjs --captures DIR [--site-only]   (needs sharp).
-// --site-only leaves the user guide images as they are. The design page captures
-// (src/assets/design/) are listed under `design` in screens.json.
+// node scripts/make-screens.mjs --captures DIR   (needs sharp).
+// The design page captures (src/assets/design/) are listed under `design` in screens.json.
 // Do not: edit the files by hand, composite or retouch a capture; change a catalog and rerun.
 // A missing capture or missing alt text fails the run.
 import sharp from 'sharp';
@@ -22,15 +21,11 @@ const arg = (n) => process.argv[process.argv.indexOf(n) + 1];
 const dir = process.argv.includes('--captures') ? arg('--captures') : '';
 if (!dir) throw new Error('usage: node scripts/make-screens.mjs --captures DIR   (DIR from site/scripts/reshoot.sh)');
 const read = (p) => JSON.parse(readFileSync(join(root, p), 'utf8'));
-const siteOnly = process.argv.includes('--site-only');
 const catalog = read('src/data/screens.json');
-const guide = read('src/data/guide-shots.json');
 const shots = join(root, 'src/assets/screens');
-const guideOut = join(root, 'src/assets/guide');
 const designOut = join(root, 'src/assets/design');
 const publicOut = join(root, 'public');
 mkdirSync(shots, { recursive: true });
-mkdirSync(guideOut, { recursive: true });
 const rows = [];
 
 function source(name) {
@@ -53,11 +48,6 @@ for (const [id, e] of Object.entries(catalog.images)) {
   await cut(e.crop, id);
   if (e.mobile) await cut(e.mobile, `${id}-m`);
   rows.push(`| ${id} | ${e.source} | ${e.crop[2]} x ${e.crop[3]} |`);
-}
-
-for (const [name, e] of Object.entries(guide.images)) {
-  if (!siteOnly) await crop(source(e.source), e.crop).png({ compressionLevel: 9, palette: true, quality: 95 }).toFile(join(guideOut, `${name}.png`));
-  rows.push(`| guide/${name} | ${e.source} | ${e.crop[2]} x ${e.crop[3]} |`);
 }
 
 // Design page captures; the images not listed here are mockups and are left alone.
