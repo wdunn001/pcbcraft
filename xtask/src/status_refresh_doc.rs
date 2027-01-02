@@ -6,6 +6,8 @@
 //! - The doc must say issues and pulls are paged separately.
 //! - The Status data workflow bullet must say non-push deploy decisions query CI runs
 //!   outside `cargo xtask status-data --refresh`.
+//! - The same section must name `cd.yml` for publish after a push when CI succeeds and
+//!   must not imply the Status data deploy job runs on push.
 //! - Every `repos/{repo}/` path template in `fetch_snapshot` must match a `REFRESH_PATH_NEEDLES` entry.
 //! - A path matches an entry only when it is equal or adds query parameters; a sub-path is a new request.
 //!
@@ -82,7 +84,48 @@ pub fn check_all(ci: &str) -> Vec<String> {
         }
     }
     out.extend(check_deploy_decision_phrases(section));
+    out.extend(check_cd_publish_after_push(section));
+    out.extend(check_no_status_deploy_on_push_wording(section));
     out
+}
+
+/// Phrases that assign push publish to the CD workflow, not Status data deploy.
+fn check_cd_publish_after_push(section: &str) -> Vec<String> {
+    let phrases: [(&str, &str); 4] = [
+        (".github/workflows/cd.yml", "the CD workflow file"),
+        (".github/workflows/status.yml", "the Status data workflow file"),
+        (
+            "leaves `deploy` false on push",
+            "that status.yml leaves deploy false on push",
+        ),
+        (
+            "after CI succeeds on that push",
+            "that CD publishes after CI succeeds on push",
+        ),
+    ];
+    let mut out = Vec::new();
+    for (needle, label) in phrases {
+        if !section.contains(needle) {
+            out.push(format!(
+                "{CI_DOC} Status data section must mention {label} (`{needle}`)"
+            ));
+        }
+    }
+    out
+}
+
+const STATUS_DEPLOY_ON_PUSH_MISLEAD: &str =
+    "The deploy job publishes that commit after CI succeeds";
+
+/// Rejects the pre-fix sentence that linked push refresh to the Status data deploy job.
+fn check_no_status_deploy_on_push_wording(section: &str) -> Vec<String> {
+    if section.contains(STATUS_DEPLOY_ON_PUSH_MISLEAD) {
+        vec![format!(
+            "{CI_DOC} Status data section must not say `{STATUS_DEPLOY_ON_PUSH_MISLEAD}`"
+        )]
+    } else {
+        vec![]
+    }
 }
 
 /// Phrases that document the status workflow deploy step CI runs query (not `--refresh`).
@@ -378,6 +421,8 @@ mod tests {
   issues and pulls on a cold cache (issues and pulls are paged separately, so each list
   needs at least one request), plus one request each for workflow runs, releases and the
   `main` branch.
+- The Status data workflow (`.github/workflows/status.yml`) leaves `deploy` false on push.
+  The CD workflow (`.github/workflows/cd.yml`) publishes the site after CI succeeds on that push.
 - On non-push events deploy queries completed CI workflow runs; that query is outside `cargo xtask status-data --refresh`.
 "#;
 
@@ -606,6 +651,28 @@ fn other_helper() {{
             "Status data section must say the deploy CI query is outside --refresh"
         );
         Ok(())
+    }
+
+    #[test]
+    fn ci_doc_names_cd_workflow_after_push_to_main() -> Result<(), String> {
+        let section = repo_status_data_section()?;
+        let problems = check_cd_publish_after_push(&section);
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems.join("\n"))
+        }
+    }
+
+    #[test]
+    fn ci_doc_does_not_imply_status_data_deploy_on_push() -> Result<(), String> {
+        let section = repo_status_data_section()?;
+        let problems = check_no_status_deploy_on_push_wording(&section);
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems.join("\n"))
+        }
     }
 
     #[test]

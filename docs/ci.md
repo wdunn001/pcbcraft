@@ -322,14 +322,16 @@ lines. The tracker is `wdunn001/pcbcraft`.
 - If the refresh fails, the last snapshot is reused and the output says `stale: true`.
   The job still exits 0 and writes a warning. A second failure in a row on a snapshot
   older than 7 days exits non-zero so the owner notices.
-- The Status data workflow runs on push to `main`, on `workflow_dispatch` from `main`,
-  and on the schedule `23 */6 * * *`. A push to `main` refreshes the cache. The deploy
-  job publishes that commit after CI succeeds. On non-push events the step that decides
-  deploy queries completed CI workflow runs for that commit; that query is outside `cargo xtask status-data --refresh`. A scheduled run deploys only when CI for
+- The Status data workflow (`.github/workflows/status.yml`) runs on push to `main`, on
+  `workflow_dispatch` from `main`, and on the schedule `23 */6 * * *`. A push to `main`
+  refreshes the cache. That workflow leaves `deploy` false on push, so its deploy job does
+  not run then. The CD workflow (`.github/workflows/cd.yml`) publishes the site and demo
+  after CI succeeds on that push. On non-push events the step that decides deploy queries
+  completed CI workflow runs for that commit; that query is outside `cargo xtask status-data --refresh`. A scheduled run deploys only when CI for
   that commit succeeded and `status.json` changed, ignoring `generated_at`, or the
   snapshot is older than 24 hours. A manual run deploys only from `main` after CI
-  succeeded. Status data and CD share the `cd` concurrency group. The deploy job also
-  runs `cargo xtask status-data --refresh` before the site build.
+  succeeded. Status data and CD share the `cd` concurrency group. The Status data deploy job
+  also runs `cargo xtask status-data --refresh` before the site build.
 - The Site job on a pull request runs `cargo xtask status-data --check` against a file
   built from the recorded fixture, so the pull request does not need the network.
   `--check` validates `site/src/data/status.schema.json`, the `features.yaml` joins, empty
