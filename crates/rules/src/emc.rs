@@ -676,7 +676,7 @@ mod tests {
             pads: vec![
                 Pad {
                     number: "1".into(),
-                    offset: Point::new(-1.0, 0.0),
+                    offset: Point::new(-40.0, 0.0),
                     diameter: 1.0,
                     net: Some(1),
                     castellated: None,
@@ -684,7 +684,7 @@ mod tests {
                 },
                 Pad {
                     number: "2".into(),
-                    offset: Point::new(1.0, 0.0),
+                    offset: Point::new(40.0, 0.0),
                     diameter: 1.0,
                     net: Some(2),
                     castellated: None,
@@ -692,7 +692,7 @@ mod tests {
                 },
                 Pad {
                     number: "3".into(),
-                    offset: Point::new(0.0, -1.0),
+                    offset: Point::new(0.0, -40.0),
                     diameter: 1.0,
                     net: Some(3),
                     castellated: None,
