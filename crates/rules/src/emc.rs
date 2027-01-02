@@ -64,7 +64,7 @@ const CABLE_FILTER_RADIUS_MM: f64 = 15.0;
 
 const LOOP_ASSUMPTION: &str = "Loop area is the bounding box of VIN, SW and GND copper within 30 mm of each buck; radiated emission needs a bench measurement.";
 
-const FILTER_ASSUMPTION: &str = "Each off-board signal pin needs a capacitor or inductor within 15 mm on the board; conducted emission needs a bench measurement.";
+const FILTER_ASSUMPTION: &str = "Each off-board signal pin needs a capacitor to ground or a series inductor within 15 mm on the board; conducted emission needs a bench measurement.";
 
 fn severity_base(severity: &str) -> f64 {
     match severity {
@@ -302,6 +302,48 @@ fn is_filter_part(c: &Component) -> bool {
     kind_matches(&c.kind, "capacitor") || kind_matches(&c.kind, "inductor")
 }
 
+fn is_ground_net(project: &Project, net: Id) -> bool {
+    is_ground_name(project.net_name(net))
+}
+
+fn capacitor_has_ground_terminal(
+    project: &Project,
+    fp: &pcbcraft_doc::Footprint,
+    cable_net: Id,
+) -> bool {
+    fp.pads.iter().any(|pad| {
+        pad.net
+            .filter(|&n| n != cable_net)
+            .is_some_and(|n| is_ground_net(project, n))
+    })
+}
+
+fn filter_part_near_pin(
+    project: &Project,
+    part: &Component,
+    fp: &pcbcraft_doc::Footprint,
+    net: Id,
+    at: Point,
+) -> bool {
+    for pad in &fp.pads {
+        if pad.net != Some(net) {
+            continue;
+        }
+        let w = pad_world(project, fp.id, pad);
+        if w.distance(at) > CABLE_FILTER_RADIUS_MM + 1e-6 {
+            continue;
+        }
+        if kind_matches(&part.kind, "capacitor") {
+            if capacitor_has_ground_terminal(project, fp, net) {
+                return true;
+            }
+        } else if kind_matches(&part.kind, "inductor") {
+            return true;
+        }
+    }
+    false
+}
+
 fn filter_parts_near_pin(project: &Project, net: Id, at: Point) -> bool {
     for fp in &project.board.footprints {
         let Some(part) = project.component(fp.component) else {
@@ -310,13 +352,8 @@ fn filter_parts_near_pin(project: &Project, net: Id, at: Point) -> bool {
         if !is_filter_part(part) {
             continue;
         }
-        for pad in &fp.pads {
-            if pad.net == Some(net) {
-                let w = pad_world(project, fp.id, pad);
-                if w.distance(at) <= CABLE_FILTER_RADIUS_MM + 1e-6 {
-                    return true;
-                }
-            }
+        if filter_part_near_pin(project, part, fp, net, at) {
+            return true;
         }
     }
     false
@@ -688,6 +725,195 @@ mod tests {
                 return Err(format!("estimate kind {} needs an assumption", r.kind));
             }
         }
+        Ok(())
+    }
+
+    fn cable_pin_fixture() -> Result<(Project, Id, Point), String> {
+        let mut p = Project::default();
+        for (id, name) in [(3, "GND"), (4, "CABLE"), (5, "OTHER")] {
+            p.nets.push(Net {
+                id,
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        let at = Point::new(50.0, 5.0);
+        let mut j = component_template("connector", 20, "J1".into(), at).ok_or("connector")?;
+        if let Some(pin) = j.pins.first_mut() {
+            pin.net = Some(4);
+            pin.electrical_type = "bidirectional".into();
+        }
+        p.components.push(j);
+        p.board.footprints.push(Footprint {
+            id: 70,
+            component: 20,
+            position: at,
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 1.0,
+                net: Some(4),
+                castellated: None,
+                geometry: None,
+            }],
+            preserved: Default::default(),
+        });
+        let pin_at = at;
+        p.validate().map_err(|e| e.to_string())?;
+        Ok((p, 4, pin_at))
+    }
+
+    struct TwoPinPartPlacement<'a> {
+        kind: &'a str,
+        comp_id: Id,
+        fp_id: Id,
+        reference: &'a str,
+        position: Point,
+        net_a: Id,
+        net_b: Id,
+    }
+
+    fn place_two_pin_part(p: &mut Project, spec: TwoPinPartPlacement<'_>) -> Result<(), String> {
+        let TwoPinPartPlacement {
+            kind,
+            comp_id,
+            fp_id,
+            reference,
+            position,
+            net_a,
+            net_b,
+        } = spec;
+        let mut part =
+            component_template(kind, comp_id, reference.into(), position).ok_or("template")?;
+        for (pin, net) in part.pins.iter_mut().zip([net_a, net_b]) {
+            pin.net = Some(net);
+        }
+        p.components.push(part);
+        p.board.footprints.push(Footprint {
+            id: fp_id,
+            component: comp_id,
+            position,
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![
+                Pad {
+                    number: "1".into(),
+                    offset: Point::new(-0.5, 0.0),
+                    diameter: 1.0,
+                    net: Some(net_a),
+                    castellated: None,
+                    geometry: None,
+                },
+                Pad {
+                    number: "2".into(),
+                    offset: Point::new(0.5, 0.0),
+                    diameter: 1.0,
+                    net: Some(net_b),
+                    castellated: None,
+                    geometry: None,
+                },
+            ],
+            preserved: Default::default(),
+        });
+        p.validate().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_capacitor_between_two_signal_nets_near_pin_is_not_a_filter() -> Result<(), String> {
+        let (mut p, cable_net, at) = cable_pin_fixture()?;
+        place_two_pin_part(
+            &mut p,
+            TwoPinPartPlacement {
+                kind: "capacitor",
+                comp_id: 30,
+                fp_id: 80,
+                reference: "C1",
+                position: Point::new(52.0, 5.0),
+                net_a: cable_net,
+                net_b: 5,
+            },
+        )?;
+        assert!(
+            !filter_parts_near_pin(&p, cable_net, at),
+            "signal-to-signal capacitor must not count as a cable filter"
+        );
+        let risks: Vec<_> = emc_risks(&p)
+            .into_iter()
+            .filter(|r| r.kind == "cable_filter")
+            .collect();
+        assert_eq!(
+            risks.len(),
+            1,
+            "missing-filter risk should remain when only a signal capacitor is present"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_capacitor_with_one_side_on_ground_near_pin_is_a_filter() -> Result<(), String> {
+        let (mut p, cable_net, at) = cable_pin_fixture()?;
+        place_two_pin_part(
+            &mut p,
+            TwoPinPartPlacement {
+                kind: "capacitor",
+                comp_id: 30,
+                fp_id: 80,
+                reference: "C1",
+                position: Point::new(52.0, 5.0),
+                net_a: cable_net,
+                net_b: 3,
+            },
+        )?;
+        assert!(
+            filter_parts_near_pin(&p, cable_net, at),
+            "capacitor to ground should count as a filter"
+        );
+        let risks: Vec<_> = emc_risks(&p)
+            .into_iter()
+            .filter(|r| r.kind == "cable_filter")
+            .collect();
+        assert!(
+            risks.is_empty(),
+            "filtered cable pin should not list a risk"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_ferrite_bead_in_series_on_the_cable_net_near_pin_is_a_filter() -> Result<(), String> {
+        let (mut p, cable_net, at) = cable_pin_fixture()?;
+        place_two_pin_part(
+            &mut p,
+            TwoPinPartPlacement {
+                kind: "inductor",
+                comp_id: 31,
+                fp_id: 81,
+                reference: "L1",
+                position: Point::new(52.0, 5.0),
+                net_a: cable_net,
+                net_b: 5,
+            },
+        )?;
+        if let Some(c) = p.components.iter_mut().find(|c| c.id == 31) {
+            c.value = "120R@100MHz".into();
+        }
+        assert!(
+            filter_parts_near_pin(&p, cable_net, at),
+            "series inductor on the cable net should count as a filter"
+        );
+        let risks: Vec<_> = emc_risks(&p)
+            .into_iter()
+            .filter(|r| r.kind == "cable_filter")
+            .collect();
+        assert!(
+            risks.is_empty(),
+            "ferrite in series should satisfy the filter check"
+        );
         Ok(())
     }
 
