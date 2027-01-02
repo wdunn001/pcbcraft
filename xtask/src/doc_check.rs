@@ -2277,47 +2277,51 @@ mod tests {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
     }
 
-    fn read_agents_and_tests_rules() -> (String, String) {
+    fn read_agents_and_tests_rules() -> Result<(String, String), String> {
         let root = repo_root();
-        let agents = std::fs::read_to_string(root.join("AGENTS.md")).expect("read AGENTS.md");
+        let agents = std::fs::read_to_string(root.join("AGENTS.md"))
+            .map_err(|e| format!("AGENTS.md: {e}"))?;
         let tests = std::fs::read_to_string(root.join(".cursor/rules/pcbcraft-tests.mdc"))
-            .expect("read pcbcraft-tests.mdc");
-        (agents, tests)
+            .map_err(|e| format!("pcbcraft-tests.mdc: {e}"))?;
+        Ok((agents, tests))
     }
 
     #[test]
-    fn agents_md_states_test_run_question_and_stopping_condition() {
-        let (agents, _) = read_agents_and_tests_rules();
-        assert!(
-            check_agents_test_run_guidance(&agents).is_empty(),
-            "{:?}",
-            check_agents_test_run_guidance(&agents)
-        );
+    fn agents_md_states_test_run_question_and_stopping_condition() -> Result<(), String> {
+        let (agents, _) = read_agents_and_tests_rules()?;
+        let bad = check_agents_test_run_guidance(&agents);
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("{bad:?}"))
+        }
     }
 
     #[test]
-    fn agents_md_states_failure_path_review_for_io_concurrency_and_shared_state() {
-        let (agents, _) = read_agents_and_tests_rules();
-        assert!(
-            check_agents_failure_path_guidance(&agents).is_empty(),
-            "{:?}",
-            check_agents_failure_path_guidance(&agents)
-        );
+    fn agents_md_states_failure_path_review_for_io_concurrency_and_shared_state()
+    -> Result<(), String> {
+        let (agents, _) = read_agents_and_tests_rules()?;
+        let bad = check_agents_failure_path_guidance(&agents);
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("{bad:?}"))
+        }
     }
 
     #[test]
-    fn agents_md_rules_agree_with_existing_and_are_not_duplicated() {
-        let (agents, tests) = read_agents_and_tests_rules();
-        assert!(
-            check_agents(&agents).is_empty(),
-            "{:?}",
-            check_agents(&agents)
-        );
-        assert!(
-            check_agents_not_duplicating_test_rules(&agents, &tests).is_empty(),
-            "{:?}",
-            check_agents_not_duplicating_test_rules(&agents, &tests)
-        );
+    fn agents_md_rules_agree_with_existing_and_are_not_duplicated() -> Result<(), String> {
+        let (agents, tests) = read_agents_and_tests_rules()?;
+        let bad = check_agents(&agents);
+        if !bad.is_empty() {
+            return Err(format!("{bad:?}"));
+        }
+        let dup = check_agents_not_duplicating_test_rules(&agents, &tests);
+        if dup.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("{dup:?}"))
+        }
     }
 
     fn map(entries: &[(&str, u64)]) -> BTreeMap<String, u64> {
