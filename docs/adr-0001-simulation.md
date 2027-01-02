@@ -39,7 +39,7 @@ Diodes come after the passive solver. The method is Newton iteration on the Shoc
 
 ## 6. Acceptance fixture
 
-The proof is a resistor divider: 10 V, 1k over 1k, middle node 5 V within 1e-9. The sample design cannot be solved as it stands: J1 is a connector with no source and the load is an LED. A component marks its role with fields: `sim.model` (one of R, C, L, V, I, D, ignore), `sim.value` (overrides `value`) and `sim.ground` (picks the ground net, otherwise a net named `GND` or `0`). A connector pin pair becomes a source by setting `sim.model` to V on it.
+The proof is a resistor divider: 10 V, 1k over 1k, middle node 5 V within 1e-9. The sample design cannot be solved as it stands: J1 is a connector with no source and the load is an LED. A component marks its role with fields: `sim.model` (one of R, C, L, V, I, D, ignore), `sim.value` (overrides `value`) and `sim.ground` (picks the ground net, otherwise a net named `GND` or `0`). At DC, `L` is a short and `sim.dc` runs without readable inductance on `L`; SPICE export still needs a parseable value for every stamped part, including `L`. A connector pin pair becomes a source by setting `sim.model` to V on it.
 
 ## 7. Out of version one
 
