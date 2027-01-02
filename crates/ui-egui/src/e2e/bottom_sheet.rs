@@ -192,6 +192,33 @@ fn sheet_output_run_fixtures(
     Ok((ids, dir))
 }
 
+fn recovery_temp_dir(tag: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "pcbcraft-sheet-recovery-{tag}-{}",
+        std::process::id()
+    ))
+}
+
+fn orphan_recovery_id(dir: &std::path::Path) -> Result<String, String> {
+    let _ = std::fs::remove_dir_all(dir);
+    let mut session = pcbcraft_engine::Session::default();
+    session
+        .execute("net.create", json!({"name": "RECOVERY"}), None)
+        .map_err(|e| e.to_string())?;
+    let mut slot = pcbcraft_engine::recovery::Autosaver::new(dir)?;
+    slot.tick(&session, None)?;
+    let id = slot.id().to_owned();
+    drop(slot);
+    if pcbcraft_engine::recovery::orphans(dir).is_empty() {
+        return Err("the fake crash should leave one recovery snapshot".into());
+    }
+    Ok(id)
+}
+
+fn showcase_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/showcase.pcbcraft")
+}
+
 #[test]
 fn a_newcomer_keeps_the_bottom_sheet_collapsed_after_reopening_the_app() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -407,6 +434,68 @@ fn a_newcomer_drops_the_output_run_when_closing_or_switching_projects() -> Resul
         app.sheet.output_run.is_none(),
         "switching projects drops any in-flight output run"
     );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_drops_the_output_run_when_opening_a_saved_file() -> Result<(), String> {
+    let (_ctx, mut app) = pcb_app();
+    let path = showcase_path();
+    let (ids, dir) = sheet_output_run_fixtures(&mut app, "open-file", 11)?;
+    app.begin_sheet_output_run(ids, dir);
+    assert!(
+        app.sheet.output_run.is_some(),
+        "fabrication output should still be running before open"
+    );
+    assert!(
+        app.tool_call("open", json!({"path": path.to_string_lossy()})),
+        "open loads a saved design: {}",
+        app.message
+    );
+    assert!(
+        app.sheet.output_run.is_none(),
+        "opening a saved file drops any in-flight output run"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_drops_the_output_run_when_opening_a_cloud_design() -> Result<(), String> {
+    use craft_ui::cloud::CloudApp;
+
+    let (_ctx, mut app) = pcb_app();
+    let (ids, dir) = sheet_output_run_fixtures(&mut app, "open-cloud", 11)?;
+    app.begin_sheet_output_run(ids, dir);
+    assert!(
+        app.sheet.output_run.is_some(),
+        "fabrication output should still be running before cloud open"
+    );
+    let bytes = std::fs::read(showcase_path()).map_err(|e| e.to_string())?;
+    CloudApp::open_bytes(&mut app, "showcase.pcbcraft", bytes)?;
+    assert!(
+        app.sheet.output_run.is_none(),
+        "opening a cloud design drops any in-flight output run"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_drops_the_output_run_when_restoring_a_recovery_copy() -> Result<(), String> {
+    let (_ctx, mut app) = pcb_app();
+    let (ids, dir) = sheet_output_run_fixtures(&mut app, "recover", 11)?;
+    app.begin_sheet_output_run(ids, dir);
+    assert!(
+        app.sheet.output_run.is_some(),
+        "fabrication output should still be running before recovery restore"
+    );
+    let recovery_dir = recovery_temp_dir("drop-run");
+    let id = orphan_recovery_id(&recovery_dir)?;
+    app.recover_orphan_snapshot(&recovery_dir, &id);
+    assert!(
+        app.sheet.output_run.is_none(),
+        "restoring a recovery copy drops any in-flight output run"
+    );
+    let _ = std::fs::remove_dir_all(&recovery_dir);
     Ok(())
 }
 
