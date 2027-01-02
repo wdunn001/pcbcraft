@@ -549,6 +549,33 @@ fn example_heading_catalog_keys(line: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Yields every backtick segment on bold lines in the Examples section of a tooltip doc.
+///
+/// Both [`doc_example_catalog_keys`] and [`doc_mistyped_catalog_keys`] walk this iterator
+/// and differ only in how they filter segments.
+fn doc_examples_backtick_segments<'a>(doc: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    let segments: Vec<&str> = doc
+        .lines()
+        .scan(false, |in_examples, line| {
+            if line.starts_with("## Examples") {
+                *in_examples = true;
+                return Some(Vec::new());
+            }
+            if line.starts_with("## Checklist") {
+                *in_examples = false;
+                return Some(Vec::new());
+            }
+            if *in_examples && line.starts_with("**") {
+                Some(line.split('`').skip(1).step_by(2).collect())
+            } else {
+                Some(Vec::new())
+            }
+        })
+        .flatten()
+        .collect();
+    segments.into_iter()
+}
+
 /// True when a segment looks like a catalog key name but uses invalid characters.
 fn is_mistyped_catalog_key(segment: &str) -> bool {
     !looks_like_bare_filename(segment)
@@ -560,23 +587,10 @@ fn is_mistyped_catalog_key(segment: &str) -> bool {
 
 /// Catalog keys named in the Examples section of `docs/tooltips.md`.
 fn doc_example_catalog_keys(doc: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    let mut in_examples = false;
-    for line in doc.lines() {
-        if line.starts_with("## Examples") {
-            in_examples = true;
-            continue;
-        }
-        if line.starts_with("## Checklist") {
-            break;
-        }
-        if !in_examples || !line.starts_with("**") {
-            continue;
-        }
-        for segment in example_heading_catalog_keys(line) {
-            keys.push(segment.to_string());
-        }
-    }
+    let mut keys: Vec<String> = doc_examples_backtick_segments(doc)
+        .filter(|segment| is_catalog_key(segment))
+        .map(|segment| segment.to_string())
+        .collect();
     keys.sort();
     keys.dedup();
     keys
@@ -584,26 +598,10 @@ fn doc_example_catalog_keys(doc: &str) -> Vec<String> {
 
 /// Catalog-like segments in Examples that use uppercase, hyphens, or other invalid characters.
 fn doc_mistyped_catalog_keys(doc: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    let mut in_examples = false;
-    for line in doc.lines() {
-        if line.starts_with("## Examples") {
-            in_examples = true;
-            continue;
-        }
-        if line.starts_with("## Checklist") {
-            break;
-        }
-        if !in_examples || !line.starts_with("**") {
-            continue;
-        }
-        let parts: Vec<&str> = line.split('`').collect();
-        for segment in parts.iter().skip(1).step_by(2) {
-            if is_mistyped_catalog_key(segment) {
-                keys.push((*segment).to_string());
-            }
-        }
-    }
+    let mut keys: Vec<String> = doc_examples_backtick_segments(doc)
+        .filter(|segment| is_mistyped_catalog_key(segment))
+        .map(|segment| segment.to_string())
+        .collect();
     keys.sort();
     keys.dedup();
     keys
