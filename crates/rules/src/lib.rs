@@ -304,9 +304,11 @@ fn zone_pieces(
     project: &Project,
     zone: &pcbcraft_doc::CopperZone,
 ) -> Result<Vec<ZonePiece>, String> {
-    let fill = pcbcraft_doc::zone_fill(project, zone)?;
-    Ok(fill
-        .pieces
+    Ok(fill_pieces(&pcbcraft_doc::zone_fill(project, zone)?))
+}
+/// The pieces of a computed fill in the form the checks use.
+fn fill_pieces(fill: &pcbcraft_doc::ZoneFill) -> Vec<ZonePiece> {
+    fill.pieces
         .iter()
         .filter_map(|piece| {
             let mut rings = piece.iter();
@@ -314,7 +316,7 @@ fn zone_pieces(
             let anchor = outer.first().copied().unwrap_or_default();
             Some((outer, rings.cloned().collect(), anchor))
         })
-        .collect())
+        .collect()
 }
 fn push_on_copper_layers(project: &Project, item: Copper, out: &mut Vec<Copper>) {
     for layer in project.copper_layers() {
@@ -660,35 +662,31 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
             });
         }
     }
-    for shape in pcbcraft_doc::footprint_copper_shapes(project) {
-        if !shape.filled {
-            continue;
-        }
-        if shape.outline.is_empty() {
-            continue;
-        }
-        for layer in shape.layers {
-            let zone = pcbcraft_doc::CopperZone {
-                id: shape.id,
-                net: shape.net,
-                layer,
-                outline: shape.outline.clone(),
-                cutouts: vec![],
-                filled: true,
-                kind: None,
-                preserved: Default::default(),
-                pour: None,
+    for layer in project.copper_layers() {
+        // The same fill that is plotted; the bare outline when it refuses.
+        let zones: Vec<(Id, Id, Vec<ZonePiece>)> =
+            match pcbcraft_doc::footprint_zone_fills(project, layer) {
+                Ok(fills) => fills
+                    .iter()
+                    .map(|fill| (fill.zone, fill.net, fill_pieces(fill)))
+                    .collect(),
+                Err(_) => pcbcraft_doc::footprint_copper_shapes(project)
+                    .iter()
+                    .filter(|shape| shape.filled && shape.layers.contains(&layer))
+                    .filter_map(|shape| {
+                        let ring = pcbcraft_doc::outline_ring(&shape.outline)?;
+                        let first = ring.first().copied()?;
+                        Some((shape.id, shape.net, vec![(ring, Vec::new(), first)]))
+                    })
+                    .collect(),
             };
-            let pieces = match zone_pieces(project, &zone) {
-                Ok(pieces) if !pieces.is_empty() => pieces,
-                _ => continue,
-            };
-            for (outline, cutouts, anchor) in pieces {
+        for (id, net, pieces) in zones {
+            for (outline, cutouts, first) in pieces {
                 result.push(Copper {
-                    id: shape.id,
-                    net: shape.net,
-                    start: anchor,
-                    end: anchor,
+                    id,
+                    net,
+                    start: first,
+                    end: first,
                     radius: 0.0,
                     contact_radius: 0.0,
                     conservative: false,
@@ -1006,16 +1004,12 @@ fn touching(a: &Copper, b: &Copper) -> bool {
         && !b.hole.as_ref().is_some_and(|hole| hole_contains(hole, a))
 }
 pub(crate) fn gap(a: &Copper, b: &Copper) -> f64 {
-    // Poured copper is measured to its real edges and any knockouts inside them,
-    // not to a corner anchor or to the zone outline alone.
-    if let Some(outline) = &a.outline
-        && !a.pad
-    {
+    // A pour with knockouts is measured to its edges, so copper standing in a
+    // knockout is as far away as the knockout keeps it.
+    if let (Some(outline), false) = (&a.outline, a.cutouts.is_empty()) {
         return pour_gap(outline, a, b);
     }
-    if let Some(outline) = &b.outline
-        && !b.pad
-    {
+    if let (Some(outline), false) = (&b.outline, b.cutouts.is_empty()) {
         return pour_gap(outline, b, a);
     }
     match (&a.outline, &b.outline) {
@@ -1055,25 +1049,30 @@ fn ring_edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
         .zip(ring.iter().cycle().skip(1))
         .map(|(a, b)| (*a, *b))
 }
+/// Whether `point` lies inside the closed ring.
+fn in_ring(point: Point, ring: &[Point]) -> bool {
+    ring_edges(ring).fold(false, |within, (a, b)| {
+        let crosses = (a.y > point.y) != (b.y > point.y)
+            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
+        within != crosses
+    })
+}
 /// Distance between the copper of a pour piece with knockouts and `other`,
 /// negative or zero when they meet.
 fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
     let on_copper =
-        |p: Point| region_point_distance(outline, &pour.cutouts, p) - pour.outline_error <= 1e-6;
+        |p: Point| in_ring(p, outline) && !pour.cutouts.iter().any(|hole| in_ring(p, hole));
     let rings = || std::iter::once(outline).chain(pour.cutouts.iter().map(Vec::as_slice));
     // Copper that starts inside a knockout can only meet the pour at the edge of
     // that knockout, so the other rings need no measuring. Copper that reaches
     // out of the knockout crosses that same edge.
     let (start, end) = copper_segment(other);
-    let middle = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
-    let track_samples = match &other.outline {
-        Some(points) => points.to_vec(),
-        None => vec![start, middle, end],
+    let first = match &other.outline {
+        Some(points) => points.first().copied(),
+        None => Some(start),
     };
-    let around = pour
-        .cutouts
-        .iter()
-        .find(|hole| track_samples.iter().any(|p| inside(*p, hole)))
+    let around = first
+        .and_then(|p| pour.cutouts.iter().find(|hole| in_ring(p, hole)))
         .map(Vec::as_slice);
     let near = || {
         around
@@ -1096,28 +1095,18 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
         })
     };
     let Some(points) = &other.outline else {
-        let samples = [start, middle, end];
-        if samples.iter().any(|p| on_copper(*p)) {
-            return -other.radius - pour.outline_error;
-        }
-        if pour.cutouts.is_empty() {
-            let centre = nearest(start, end, f64::INFINITY);
-            return centre - other.radius - pour.outline_error;
-        }
-        let mut best = samples
-            .iter()
-            .map(|p| region_point_distance(outline, &pour.cutouts, *p))
-            .fold(f64::INFINITY, f64::min);
-        for hole in &pour.cutouts {
-            for (a, b) in ring_edges(hole) {
-                best = best.min(segment_distance(a, b, start, end));
-            }
-        }
-        return best - other.radius - pour.outline_error;
+        let middle = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
+        let met = around.is_none() && [start, middle, end].into_iter().any(on_copper);
+        let centre = if met {
+            0.0
+        } else {
+            nearest(start, end, f64::INFINITY)
+        };
+        return centre - other.radius - pour.outline_error;
     };
     let errors = pour.outline_error + other.outline_error;
     let on_other =
-        |p: Point| region_point_distance(points, &other.cutouts, p) - other.outline_error <= 1e-6;
+        |p: Point| in_ring(p, points) && !other.cutouts.iter().any(|hole| in_ring(p, hole));
     if points.iter().any(|p| on_copper(*p)) || near().flatten().any(|p| on_other(*p)) {
         return -errors;
     }
@@ -2411,16 +2400,11 @@ fn copper_findings(
             }
             if (a.net != b.net || a.net == 0) && a.layer == b.layer {
                 let required = copper_pair_clearance(project, a, b);
-                // Pours store their anchor at one corner; segment distance from that
-                // point alone can clear a track that crosses the filled region.
-                if a.outline.is_none() && b.outline.is_none() {
-                    let (a_start, a_end) = copper_segment(a);
-                    let (b_start, b_end) = copper_segment(b);
-                    if segment_distance(a_start, a_end, b_start, b_end) - a.radius - b.radius
-                        > required
-                    {
-                        continue;
-                    }
+                let (a_start, a_end) = copper_segment(a);
+                let (b_start, b_end) = copper_segment(b);
+                if segment_distance(a_start, a_end, b_start, b_end) - a.radius - b.radius > required
+                {
+                    continue;
                 }
                 let separation = gap(a, b);
                 if separation + 1e-6 < required {

@@ -2110,6 +2110,22 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
             .collect();
         file.surface(&outline, &holes)?;
     }
+    for layer in p.copper_layers() {
+        let flip = fab_layers::copper_mirror_for_fabrication(p, layer);
+        for fill in pcbcraft_doc::footprint_zone_fills(p, layer)? {
+            let file = copper_feat(&mut copper_feats, p, layer)?;
+            for piece in &fill.pieces {
+                let mut rings = piece.iter().map(|ring| -> Vec<(f64, f64)> {
+                    ring.iter().map(|q| (mirror(q.x, flip), q.y)).collect()
+                });
+                let Some(outline) = rings.next() else {
+                    continue;
+                };
+                let holes: Vec<Vec<(f64, f64)>> = rings.collect();
+                file.surface(&outline, &holes)?;
+            }
+        }
+    }
     for t in &p.board.tracks {
         let flip = fab_layers::copper_mirror_for_fabrication(p, t.layer);
         let file = copper_feat(&mut copper_feats, p, t.layer)?;
@@ -4617,20 +4633,13 @@ fn gerber_files_core(
             plane_flashes.push((index, at, diameter, function));
         }
     }
-    for shape in pcbcraft_doc::footprint_copper_shapes(p) {
-        if !shape.filled {
-            continue;
-        }
-        let Some(ring) = pcbcraft_doc::outline_ring(&shape.outline) else {
-            continue;
-        };
-        let piece = vec![ring];
-        for layer in shape.layers {
-            let index = usize::from(layer.index()).min(bottom);
+    for layer in p.copper_layers() {
+        let index = usize::from(layer.index()).min(bottom);
+        for fill in pcbcraft_doc::footprint_zone_fills(p, layer)? {
             pours
                 .entry(index)
                 .or_default()
-                .push((shape.id, vec![piece.clone()]));
+                .push((fill.zone, fill.pieces));
         }
     }
     for (index, zones) in pours {

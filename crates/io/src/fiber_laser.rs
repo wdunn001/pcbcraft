@@ -208,6 +208,9 @@ fn copper(p: &Project, side: Layer) -> Result<Region, String> {
     for zone in p.board.zones.iter().filter(|z| z.layer == side) {
         pieces.extend(pcbcraft_doc::zone_fill(p, zone)?.pieces);
     }
+    for fill in pcbcraft_doc::footprint_zone_fills(p, side)? {
+        pieces.extend(fill.pieces);
+    }
     Ok(poly::union(&pieces, &[]))
 }
 

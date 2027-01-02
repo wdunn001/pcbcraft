@@ -450,45 +450,120 @@ fn library_rotate_moves_curved_keepout_arcs_and_copper_zone_with_pads() -> Resul
 }
 
 #[test]
-fn footprint_copper_zone_is_in_checks_and_gerber_copper() -> Result<(), Error> {
+fn library_shift_scale_and_mirror_carry_arcs_and_copper_zones() -> Result<(), Error> {
     let definition = pcbcraft_library::read_footprint(CURVED_FIXTURE).map_err(|e| gone_with(&e))?;
-    let symbol = generic_symbol_for(&definition).map_err(|e| gone_with(&e))?;
+    let name = definition.name.clone();
     let mut s = Session::default();
-    s.project.board.width = 100.0;
-    s.project.board.height = 100.0;
-    s.execute(
-        "library.place_online",
-        json!({"symbol":symbol,"footprint":definition,"target":"layout","position":{"x":50,"y":50}}),
-        None,
-    )?;
+    s.project.library.footprints.push(definition);
+    // The fixture has its arc middle at (4.2, -1) and a zone corner at (-1.2, -0.6).
+    for (command, params, arc, corner) in [
+        (
+            "library.footprint.recenter",
+            json!({"name":name,"delta":{"x":1.0,"y":2.0}}),
+            Point::new(5.2, 1.0),
+            Point::new(-0.2, 1.4),
+        ),
+        (
+            "library.footprint.scale",
+            json!({"name":name,"factor":2.0}),
+            Point::new(10.4, 2.0),
+            Point::new(-0.4, 2.8),
+        ),
+        (
+            "library.footprint.mirror",
+            json!({"name":name,"axis":"y"}),
+            Point::new(-10.4, 2.0),
+            Point::new(0.4, 2.8),
+        ),
+    ] {
+        s.execute(command, params, None)?;
+        let edited = s.project.library.footprints.first().ok_or_else(gone)?;
+        let rules = edited.rules.as_ref().ok_or_else(gone)?;
+        let middle = rules.keepouts[0]
+            .outline_arcs
+            .iter()
+            .find_map(|m| *m)
+            .ok_or_else(gone)?;
+        assert!(middle.distance(arc) < 1e-9, "{command}: {middle:?}");
+        let moved = rules.copper_zones[0].outline[0];
+        assert!(moved.distance(corner) < 1e-9, "{command}: {moved:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_zone_the_reader_refuses_does_not_double_the_others_on_export() -> Result<(), Error> {
+    let (s, _, _) = placed(CURVED_FIXTURE)?;
+    let text = pcbcraft_io::kicad_board(&s.project).map_err(Error::Invalid)?;
+    let fill = "(zone (layers \"F.Cu\") (name \"fill\")";
+    assert_eq!(text.matches(fill).count(), 1);
+    // An outline that crosses itself is kept as text only.
+    let odd = "(zone (layers \"F.Cu\") (name \"odd\") (fill yes) (polygon (pts (xy 0 0) (xy 5 5) (xy 5 0) (xy 0 5))))";
+    let mut text = text.replace(fill, &format!("{odd}\n  {fill}"));
+    for _ in 0..2 {
+        let project = pcbcraft_io::read_board_interchange(&text).map_err(Error::Invalid)?;
+        text = pcbcraft_io::kicad_board(&project).map_err(Error::Invalid)?;
+        for name in ["(name \"fill\")", "(name \"odd\")", "(name \"shield\")"] {
+            assert_eq!(text.matches(name).count(), 1, "{name}");
+        }
+    }
+    Ok(())
+}
+
+/// Filled regions in the front copper file of the fabrication package.
+fn front_regions(s: &Session) -> Result<usize, Error> {
+    let files = pcbcraft_io::gerber_files(&s.project).map_err(Error::Invalid)?;
+    let front = files.get("pcb-F.Cu.gbr").ok_or_else(gone)?;
+    Ok(front.matches("G36*").count())
+}
+
+#[test]
+fn footprint_copper_zone_is_poured_the_same_in_checks_and_gerber() -> Result<(), Error> {
+    // The zone moved off the pads: x 48.8 to 51.2 and y 45 to 49 on the board.
+    let corners = "(xy -1.2 -0.6) (xy 1.2 -0.6) (xy 1.2 0.6) (xy -1.2 0.6)";
+    assert!(CURVED_FIXTURE.contains(corners));
+    let source = CURVED_FIXTURE.replace(corners, "(xy -1.2 1) (xy 1.2 1) (xy 1.2 5) (xy -1.2 5)");
+    let (mut s, _, sig) = placed(&source)?;
     let gnd = s.execute("net.create", json!({"name":"GND"}), None)?["result"]["id"]
         .as_u64()
         .ok_or_else(gone)?;
-    let sig = s.execute("net.create", json!({"name":"SIG"}), None)?["result"]["id"]
-        .as_u64()
-        .ok_or_else(gone)?;
-    assert!(
-        pcbcraft_doc::footprint_copper_shapes(&s.project)
+    let on_zone = |s: &Session, y: f64| -> Result<bool, Error> {
+        Ok(pcbcraft_doc::footprint_zone_fills(&s.project, Layer::Front)
+            .map_err(Error::Invalid)?
             .iter()
-            .any(|z| z.filled && z.net == gnd),
-        "checks see the placed copper zone"
-    );
+            .any(|fill| fill.net == gnd && fill.contains(Point::new(50.0, y))))
+    };
+    let checked = |s: &Session| {
+        pcbcraft_rules::obstacles(&s.project, Layer::Front)
+            .iter()
+            .filter(|o| o.net == gnd)
+            .count()
+    };
+    assert!(on_zone(&s, 47.0)?);
+    assert_eq!(checked(&s), 1, "the checks see the zone copper");
+    assert_eq!(front_regions(&s)?, 1, "the Gerber holds the zone copper");
+
+    // A plane of another net gives way to the zone, not the zone to the plane.
+    let mut flooded = s.clone();
+    plane(&mut flooded, sig, Layer::Front);
+    assert!(!poured(&flooded, 0, 50.0, 47.0)?);
+    assert!(on_zone(&flooded, 47.0)?);
+
+    // A track of another net splits the zone in the checks and in the Gerber alike.
     s.execute(
         "track.add",
-        json!({"net":sig,"start":{"x":50,"y":50},"end":{"x":50.4,"y":50},"width":0.2,"layer":"F.Cu"}),
+        json!({"net":sig,"start":{"x":47,"y":47},"end":{"x":53,"y":47},"width":0.2,"layer":"F.Cu"}),
         None,
     )?;
+    assert!(!on_zone(&s, 47.0)?, "the zone keeps clear of the track");
+    assert!(on_zone(&s, 46.0)? && on_zone(&s, 48.0)?);
+    assert_eq!(checked(&s), 2);
+    assert_eq!(front_regions(&s)?, 2);
     assert!(
-        pcbcraft_rules::drc(&s.project)
+        !pcbcraft_rules::drc(&s.project)
             .iter()
-            .any(|f| { f.code == "clearance" || f.code == "copper_short" }),
-        "a signal track through the GND copper zone is reported"
-    );
-    let gerber = pcbcraft_io::gerber_copper(&s.project, pcbcraft_doc::Layer::Front)
-        .map_err(Error::Invalid)?;
-    assert!(
-        gerber.contains("G36"),
-        "front copper gerber includes a filled region for the footprint zone"
+            .any(|f| f.code == "clearance" || f.code == "copper_short"),
+        "a track the zone keeps clear of is no finding"
     );
     Ok(())
 }

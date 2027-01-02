@@ -5,8 +5,8 @@
 //! - Shapes are computed on demand from the placed part, so they move, turn and flip with it.
 //! - Pour, design rules, board export and the canvas read this list; none of them reads
 //!   `rule_areas` for copper on its own.
-//! - Footprint copper zones are listed by [`footprint_copper_shapes`]; fabrication output
-//!   and clearance checks read that list.
+//! - Footprint copper zones are listed by [`footprint_copper_shapes`]. Fabrication output and
+//!   clearance checks read the copper they become from `footprint_zone_fills`.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`RuleArea`, `Footprint::place`)
@@ -107,15 +107,15 @@ pub struct FootprintCopperShape {
     pub id: Id,
     /// Copper layers the zone applies to.
     pub layers: Vec<Layer>,
-    /// Filled outline in board millimetres, arcs chord-flattened.
+    /// Drawn outline in board millimetres, arcs chord-flattened, not closed.
     pub outline: Vec<Point>,
-    /// Board net when `net_name` matches a project net.
+    /// Board net when `net_name` matches a project net, else 0.
     pub net: Id,
     /// False when the zone is only an outline for pour knockouts.
     pub filled: bool,
 }
 
-/// Every poured footprint copper zone on the board.
+/// Every footprint copper zone on the board as drawn, poured or not.
 ///
 /// # Rules
 /// - Only placed parts contribute; the outline moves and turns with the footprint.

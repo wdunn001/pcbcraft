@@ -484,6 +484,9 @@ pub fn layer_shapes(p: &Project, layer: FabLayer) -> Result<LayerShapes, String>
                 }
                 pour_pieces.extend(pcbcraft_doc::zone_fill(p, z)?.pieces);
             }
+            for fill in pcbcraft_doc::footprint_zone_fills(p, copper)? {
+                pour_pieces.extend(fill.pieces);
+            }
             crate::gerber_pour::order_containers_first(&mut pour_pieces);
             push_pour_pieces(&mut out.shapes, &pour_pieces, p);
             for t in p.board.tracks.iter().filter(|t| t.layer == copper) {
@@ -713,6 +716,11 @@ pub fn copper_shape_counts(p: &Project, top: bool) -> Result<(usize, usize), Str
         .filter(|z| z.layer == copper && z.filled)
     {
         let fill = pcbcraft_doc::zone_fill(p, z)?;
+        for piece in &fill.pieces {
+            regions += piece.len();
+        }
+    }
+    for fill in pcbcraft_doc::footprint_zone_fills(p, copper)? {
         for piece in &fill.pieces {
             regions += piece.len();
         }

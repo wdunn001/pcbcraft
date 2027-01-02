@@ -213,8 +213,8 @@ pub mod firmware_design;
 pub mod keepout;
 /// Re-exports used by rules and export when computing or inspecting zone pour.
 pub use fill::{
-    KeepoutHit, KeepoutKind, ZoneFill, keepout_hits, layer_obstacles, outline_ring, zone_fill,
-    zone_fills,
+    KeepoutHit, KeepoutKind, ZoneFill, footprint_zone_fills, keepout_hits, layer_obstacles,
+    outline_ring, zone_fill, zone_fills,
 };
 pub use keepout::{
     FootprintCopperShape, KeepoutShape, copper_zone_to_footprint, footprint_copper_shapes,

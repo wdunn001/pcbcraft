@@ -13,11 +13,8 @@ use crate::board_mesh::{footprint_silk_polyline, graphic_layer, pad_sides};
 use crate::gerber_fidelity::{attach_gerber_md5_in_header, smd_aperture_function};
 use crate::silk_font;
 use pcbcraft_doc::fill::{pad_exports_on_layer, plated_item_connected_on_layer};
-use pcbcraft_doc::{
-    Footprint, Layer, Pad, Project, footprint_copper_shapes, outline_ring, zone_fill,
-};
+use pcbcraft_doc::{Footprint, Layer, Pad, Project};
 use pcbcraft_geom::Point;
-use pcbcraft_geom::poly::Piece;
 use pcbcraft_library::PadShape;
 use std::collections::BTreeMap;
 
@@ -35,51 +32,6 @@ const ART_SILK_WIDTH: f64 = 0.15;
 const MAX_FILE_OPS: usize = 50_000;
 /// Upper bound on distinct apertures in one written file.
 const MAX_FILE_APERTURES: usize = 64;
-
-/// Select aperture `code` in `body` when it is not already active.
-fn select_aperture(body: &mut String, current: &mut Option<usize>, code: usize) {
-    if *current != Some(code) {
-        body.push_str(&format!("D{code}*\n"));
-        *current = Some(code);
-    }
-}
-
-/// One filled Gerber region from a closed ring, using stroke aperture `code`.
-fn fill_ring(body: &mut String, current: &mut Option<usize>, code: usize, ring: &[Point]) {
-    select_aperture(body, current, code);
-    body.push_str("G36*\n");
-    for (index, point) in ring.iter().enumerate() {
-        body.push_str(&format!(
-            "X{}Y{}D0{}*\n",
-            coordinate(point.x),
-            coordinate(point.y),
-            if index == 0 { 2 } else { 1 }
-        ));
-    }
-    if let (Some(first), Some(last)) = (ring.first(), ring.last())
-        && (first.x != last.x || first.y != last.y)
-    {
-        body.push_str(&format!(
-            "X{}Y{}D01*\n",
-            coordinate(first.x),
-            coordinate(first.y)
-        ));
-    }
-    body.push_str("G37*\n");
-}
-
-/// Poured copper for one layer: outer ring dark, hole rings in clear polarity.
-fn fill_piece(body: &mut String, current: &mut Option<usize>, code: usize, piece: &Piece) {
-    for (index, ring) in piece.iter().enumerate() {
-        if index > 0 {
-            body.push_str("%LPC*%\n");
-        }
-        fill_ring(body, current, code, ring);
-        if index > 0 {
-            body.push_str("%LPD*%\n");
-        }
-    }
-}
 
 /// Millimetres to 4.6 fixed-point coordinate integers.
 pub(crate) fn coordinate(value: f64) -> i64 {
@@ -235,29 +187,15 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
     };
     let mut body = String::new();
     let mut current: Option<usize> = None;
-    // Pours before tracks so later flashes never get cleared by a region hole.
-    let pour_stroke = define(Aperture::Standard("C,0.001".into()));
-    for zone in &p.board.zones {
-        if zone.layer != layer || !zone.filled {
-            continue;
+    let mut select = |body: &mut String, code: usize| {
+        if current != Some(code) {
+            body.push_str(&format!("D{code}*\n"));
+            current = Some(code);
         }
-        let fill = zone_fill(p, zone)?;
-        for piece in &fill.pieces {
-            fill_piece(&mut body, &mut current, pour_stroke, piece);
-        }
-    }
-    for shape in footprint_copper_shapes(p) {
-        if !shape.filled || !shape.layers.contains(&layer) {
-            continue;
-        }
-        let Some(ring) = outline_ring(&shape.outline) else {
-            continue;
-        };
-        fill_piece(&mut body, &mut current, pour_stroke, &vec![ring]);
-    }
+    };
     for t in p.board.tracks.iter().filter(|t| t.layer == layer) {
         let code = define(Aperture::Standard(format!("C,{}", aperture_mm(t.width))));
-        select_aperture(&mut body, &mut current, code);
+        select(&mut body, code);
         let (a, b) = (to_gerber(t.start), to_gerber(t.end));
         body.push_str(&format!(
             "X{}Y{}D02*\nX{}Y{}D01*\n",
@@ -327,7 +265,7 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
                 }
             };
             let code = define(aperture);
-            select_aperture(&mut body, &mut current, code);
+            select(&mut body, code);
             let at = to_gerber(center);
             body.push_str(&format!("X{}Y{}D03*\n", coordinate(at.x), coordinate(at.y)));
         }
@@ -346,7 +284,7 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
             continue;
         }
         let code = define(Aperture::Standard(format!("C,{}", decimal(v.diameter))));
-        select_aperture(&mut body, &mut current, code);
+        select(&mut body, code);
         let at = to_gerber(v.position);
         body.push_str(&format!("X{}Y{}D03*\n", coordinate(at.x), coordinate(at.y)));
     }

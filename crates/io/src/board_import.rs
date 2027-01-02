@@ -1405,23 +1405,15 @@ impl ImportCtx {
             });
         }
         self.keep_uuid(&mut preserved, node);
-        // Written again from the definition when every one of them was read.
-        let is_keepout = |n: &Node| n.name() == "zone" && n.child("keepout").is_some();
-        let is_copper_zone = |n: &Node| n.name() == "zone" && n.child("keepout").is_none();
-        let read_keepouts = library
-            .as_ref()
-            .and_then(|l| l.rules.as_ref())
-            .map_or(0, |r| r.keepouts.len());
-        let read_copper_zones = library
-            .as_ref()
-            .and_then(|l| l.rules.as_ref())
-            .map_or(0, |r| r.copper_zones.len());
-        let keepouts_read = read_keepouts == node.children.iter().filter(|c| is_keepout(c)).count();
-        let copper_zones_read =
-            read_copper_zones == node.children.iter().filter(|c| is_copper_zone(c)).count();
+        // A zone the definition holds is written again from there, so its text is not kept
+        // too. Asked of each zone alone: one the reader refuses must not double the others.
+        let held = library.as_ref().is_some_and(|l| {
+            l.rules
+                .as_ref()
+                .is_some_and(|r| !r.keepouts.is_empty() || !r.copper_zones.is_empty())
+        });
         for child in &node.children {
-            if (keepouts_read && is_keepout(child)) || (copper_zones_read && is_copper_zone(child))
-            {
+            if held && child.name() == "zone" && self.reads_zone(child) {
                 continue;
             }
             if child.atom.is_none()
@@ -1458,6 +1450,12 @@ impl ImportCtx {
             pads,
             preserved,
         });
+    }
+
+    /// Whether the footprint reader turns this `zone` node into a keepout or a copper zone.
+    fn reads_zone(&self, zone: &Node) -> bool {
+        let alone = format!("(footprint \"zone\" {})", &self.source[zone.span.clone()]);
+        read_footprint(&alone).is_ok_and(|f| f.rules.is_some())
     }
 
     /// Bring a read footprint definition inside what placement supports and
