@@ -102,14 +102,21 @@ impl App {
             .is_none_or(|at| self.label_distance(&sheet, label, pos) <= at.distance(pos))
     }
 
-    /// A press on a label: select it and give back where it stands.
+    /// A press on a label: select it and give back where a drag should start.
+    ///
+    /// # Rules
+    /// - A label still on its pin uses the painted anchor from [`canvas::sheet::label_spot`],
+    ///   not the stored position at the pin centre, so the name does not jump when the drag starts.
+    /// - Any other label uses its stored position.
     pub(crate) fn label_press(&mut self, id: Id) -> Option<Point> {
-        let at = self
-            .sheet_view()
-            .labels
-            .iter()
-            .find(|l| l.id == id)
-            .map(|l| l.position)?;
+        let sheet = self.sheet_view();
+        let label = sheet.labels.iter().find(|l| l.id == id)?;
+        let spot = canvas::sheet::label_spot(&sheet, label, self.schematic);
+        let at = if spot.at == spot.end {
+            label.position
+        } else {
+            spot.at
+        };
         self.select(Some(id));
         Some(at)
     }

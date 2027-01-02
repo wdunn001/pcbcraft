@@ -1,7 +1,9 @@
 //! Net names on wires and pins stay off pin numbers, on the showcase and on short bent wires.
 
 use super::super::*;
+use super::modifiers::{click, drag, screen_of};
 use super::support::*;
+use egui::Modifiers;
 
 const DEBUG_NETS: [&str; 4] = ["SWDIO", "SWCLK", "UART_TX", "UART_RX"];
 
@@ -264,6 +266,111 @@ fn a_newcomer_reads_pin_numbers_beside_long_labels_and_short_bent_wires() -> Res
         app.label_under(spot.end, 10.0).map(|l| l.id),
         Some(first.id),
         "a press on the end of the name picks the label up"
+    );
+    Ok(())
+}
+
+/// The painted anchor of a net name should sit on the text box that names it.
+fn painted_matches_spot(app: &App, label: &Label, texts: &[Painted]) -> Result<(), String> {
+    let spot = canvas::sheet::label_spot(&app.project, label, app.schematic);
+    let net = app.project.net_name(label.net);
+    let (_, rect, _) = texts
+        .iter()
+        .find(|(t, ..)| t == net)
+        .ok_or_else(|| format!("the net name {net} should be painted"))?;
+    let anchor = screen_of(app, spot.at);
+    if !rect.expand(4.0).contains(anchor) {
+        return Err(format!(
+            "the painted name {net} at {rect:?} should cover the label spot at {anchor:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// A newcomer drags a pin label by its painted name without the text jumping away from the pointer.
+#[test]
+fn a_newcomer_drags_a_pin_label_without_the_name_jumping() -> Result<(), String> {
+    const NET: &str = "DRAG_PIN_NET";
+    let (mut app, ctx) = super::modifiers::sample(Tab::Schematic);
+    let net = new_net(&mut app, NET)?;
+    let part = resistor(&mut app, 40.0, 40.0, 0.0)?;
+    app.run(
+        "net.connect",
+        json!({"net": net, "pins": [{"component": part, "pin": "1"}]}),
+    );
+    let label = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.net == net)
+        .cloned()
+        .ok_or_else(|| format!("connecting the pin should place a label: {}", app.message))?;
+    let pin_at = app
+        .project
+        .component(part)
+        .and_then(|c| c.pin_position("1"))
+        .ok_or("pin 1 should exist")?;
+    assert!(
+        label.position.distance(pin_at) < 0.1,
+        "the stored label sits on the pin centre before the drag"
+    );
+    app.schematic.zoom = 10.0;
+    app.schematic.turns = 0;
+    app.schematic.mirror = false;
+    let before_texts = schematic_text_boxes(&app);
+    painted_matches_spot(&app, &label, &before_texts)?;
+    let spot = canvas::sheet::label_spot(&app.project, &label, app.schematic);
+    let from = screen_of(&app, spot.end);
+    let to = from + egui::vec2(72.0, 48.0);
+    drag(&ctx, &mut app, from, to, Modifiers::NONE);
+    let after = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == label.id)
+        .ok_or("the label should remain after the drag")?;
+    assert!(
+        after.position.distance(pin_at) > 0.1,
+        "dragging off the pin stores a position away from the pin centre"
+    );
+    let after_texts = schematic_text_boxes(&app);
+    painted_matches_spot(&app, after, &after_texts)?;
+    Ok(())
+}
+
+/// A press and release on a pin label without moving the pointer leaves the stored position on the pin.
+#[test]
+fn a_newcomer_clicks_a_pin_label_without_moving_it() -> Result<(), String> {
+    const NET: &str = "CLICK_PIN_NET";
+    let (mut app, ctx) = super::modifiers::sample(Tab::Schematic);
+    let net = new_net(&mut app, NET)?;
+    let part = resistor(&mut app, 80.0, 80.0, 0.0)?;
+    app.run(
+        "net.connect",
+        json!({"net": net, "pins": [{"component": part, "pin": "1"}]}),
+    );
+    let label = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.net == net)
+        .cloned()
+        .ok_or_else(|| format!("connecting the pin should place a label: {}", app.message))?;
+    let pin_at = label.position;
+    app.schematic.zoom = 10.0;
+    let spot = canvas::sheet::label_spot(&app.project, &label, app.schematic);
+    let at = screen_of(&app, spot.end);
+    click(&ctx, &mut app, at, Modifiers::NONE);
+    let after = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == label.id)
+        .map(|l| l.position)
+        .ok_or("the label should remain")?;
+    assert_eq!(
+        after, pin_at,
+        "a click on the painted name without a drag leaves the stored position on the pin"
     );
     Ok(())
 }
