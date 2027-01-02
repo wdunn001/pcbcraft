@@ -444,17 +444,17 @@ pub struct OutputLogLine<'a> {
     pub text: &'a str,
 }
 
-/// Format whole UTC seconds as `HH:MM` for an Output log stamp.
+/// Format whole UTC seconds as `HH:MM UTC` for an Output log stamp.
 ///
-/// Why: the sheet shows a short clock time without pulling in a calendar library.
+/// Why: the stamp is UTC wall time; the suffix says so without a timezone library.
 pub fn output_line_time_hhmm(secs: u64) -> String {
     let in_day = secs % 86_400;
     let hour = in_day / 3600;
     let minute = (in_day % 3600) / 60;
-    format!("{hour:02}:{minute:02}")
+    format!("{hour:02}:{minute:02} UTC")
 }
 
-/// An Output tab log line: status icon, `HH:MM` stamp and muted message.
+/// An Output tab log line: status icon, `HH:MM UTC` stamp and muted message.
 ///
 /// Why: fabrication runs read like check rows, not plain labels.
 ///
@@ -487,13 +487,14 @@ pub fn output_log_row(ui: &mut Ui, line: &OutputLogLine<'_>) -> Response {
     let time_galley = ui
         .painter()
         .layout_no_wrap(time, Role::Mono.font(), t.muted);
+    let time_size = time_galley.size();
     let time_x = icon_rect.max.x + 8.0;
     ui.painter().galley(
-        pos2(time_x, rect.center().y - time_galley.size().y / 2.0),
+        pos2(time_x, rect.center().y - time_size.y / 2.0),
         time_galley,
         t.muted,
     );
-    let text_x = time_x + 44.0;
+    let text_x = time_x + time_size.x + 8.0;
     let text_right = rect.max.x - 12.0;
     let room = (text_right - text_x).max(0.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
@@ -791,11 +792,12 @@ mod tests {
         assert_eq!(got, vec![36.0, 28.0, 48.0, 36.0, 68.0]);
     }
 
-    /// Output log stamps use whole UTC seconds modulo a day.
+    /// Output log stamps show UTC wall time and label the zone on screen.
     #[test]
-    fn output_line_time_formats_as_hhmm() {
-        assert_eq!(output_line_time_hhmm(0), "00:00");
-        assert_eq!(output_line_time_hhmm(36_600), "10:10");
+    fn output_stamp_uses_local_time_or_says_utc() {
+        assert_eq!(output_line_time_hhmm(0), "00:00 UTC");
+        assert_eq!(output_line_time_hhmm(36_600), "10:10 UTC");
+        assert_eq!(output_line_time_hhmm(86_399), "23:59 UTC");
     }
 
     /// An Output log line is 36 high.
