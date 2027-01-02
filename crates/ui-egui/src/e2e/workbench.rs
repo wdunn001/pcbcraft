@@ -782,14 +782,55 @@ fn a_newcomer_sets_up_a_four_layer_board_with_the_wizard() -> Result<(), String>
 fn a_newcomer_keeps_the_setup_wizard_open_when_finish_is_refused() -> Result<(), String> {
     let mut app = fresh();
     app.home_open = true;
-    app.preferences.setup_wizard_seen = false;
+    app.preferences.setup_wizard_seen = true;
+    if !app.tool_call("new_design", json!({})) {
+        return Err(format!("blank design for stack shrink refusal: {}", app.message));
+    }
+    if !app.tool_call("board.stackup_add_pair", json!({"after": "F.Cu"})) {
+        return Err(format!(
+            "inner copper pair for a four-layer board: {}",
+            app.message
+        ));
+    }
+    if !app.tool_call("net.create", json!({"name": "SIG"})) {
+        return Err(format!("net for inner track: {}", app.message));
+    }
+    let net = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "SIG")
+        .ok_or("SIG net missing")?
+        .id;
+    if !app.tool_call(
+        "track.add",
+        json!({
+            "net": net,
+            "start": {"x": 1.0, "y": 1.0},
+            "end": {"x": 5.0, "y": 1.0},
+            "width": 0.2,
+            "layer": "In2.Cu"
+        }),
+    ) {
+        return Err(format!(
+            "track on inner copper so stack shrink is refused: {}",
+            app.message
+        ));
+    }
+    assert_eq!(
+        app.project.copper_layer_count(),
+        4,
+        "the board should be four layers before the wizard"
+    );
     let ctx = egui::Context::default();
     settled(&ctx, &mut app);
-    authoring::tests::tap(&ctx, &mut app, "New design")?;
+    authoring::tests::tap(&ctx, &mut app, "Design setup wizard")?;
     settled(&ctx, &mut app);
     type_into(&ctx, &mut app, "spinbutton:Width", "80")?;
     type_into(&ctx, &mut app, "spinbutton:Height", "50")?;
     authoring::tests::tap(&ctx, &mut app, "Next")?;
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "Two layers")?;
     settled(&ctx, &mut app);
     for _ in 0..2 {
         authoring::tests::tap(&ctx, &mut app, "Next")?;
@@ -809,15 +850,6 @@ fn a_newcomer_keeps_the_setup_wizard_open_when_finish_is_refused() -> Result<(),
     let clearance = app.project.board.clearance;
     let track_width = app.project.board.track_width;
     let layers = app.project.board.layer_records.len();
-    if !app.tool_call(
-        "netclass.add",
-        json!({"name": "Power", "clearance": 0.2, "width": 0.4, "nets": []}),
-    ) {
-        return Err(format!(
-            "precreate Power so the wizard finish batch refuses a duplicate: {}",
-            app.message
-        ));
-    }
     let classes = app.project.net_classes.len();
     authoring::tests::tap(&ctx, &mut app, "Finish")?;
     settled(&ctx, &mut app);
