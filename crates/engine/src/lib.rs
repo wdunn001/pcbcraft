@@ -45362,12 +45362,12 @@ mod tests {
             json!({"name":"look","directory":directory.to_string_lossy()}),
             None,
         )?;
-        let pcb_board_pdf = pcbcraft_io::pdf_document(&s.project, "pcb").map_err(Error::Invalid)?;
+        let expected = pcbcraft_io::fab_drawing_pdf(&s.project).map_err(Error::Invalid)?;
         let on_disk = std::fs::read(directory.join("board.pdf"))
             .map_err(|e| Error::Invalid(e.to_string()))?;
-        assert_ne!(
-            on_disk, pcb_board_pdf,
-            "the pdf kind must not overwrite a linked fab_drawing record at board.pdf"
+        assert_eq!(
+            on_disk, expected,
+            "board.pdf should hold the linked fabrication drawing for this project"
         );
         Ok(())
     }
