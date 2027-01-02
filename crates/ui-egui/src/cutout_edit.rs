@@ -1180,8 +1180,8 @@ mod preview_tests {
     }
 
     #[test]
-    fn each_two_click_shape_adds_cutout_via_board_cutout_add_with_same_two_points(
-    ) -> Result<(), String> {
+    fn each_two_click_shape_adds_cutout_via_board_cutout_add_with_same_two_points()
+    -> Result<(), String> {
         let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
         for kind in TWO_CLICK_KINDS {
             let params = preset(kind, POLYGON_SIDES, from, to);
