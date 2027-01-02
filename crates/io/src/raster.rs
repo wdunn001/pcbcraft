@@ -907,7 +907,7 @@ pub fn raster_job_pngs(p: &Project) -> Result<Vec<(String, Vec<u8>)>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layers::{FabLayer, ShapePolarity};
+    use crate::layers::FabLayer;
     use pcbcraft_doc::{CopperZone, Footprint, Layer, Net, Pad, Project, Track, Via, zone_fill};
     use pcbcraft_geom::point_in_polygon;
 
@@ -981,6 +981,29 @@ mod tests {
         Ok(rings)
     }
 
+    fn path_d_is_closed(d: &str) -> bool {
+        d.split_whitespace().any(|token| token == "Z")
+    }
+
+    fn point_on_polyline_stroke(pts: &[Point], closed: bool, at: Point, radius: f64) -> bool {
+        if pts.len() < 2 {
+            return false;
+        }
+        let segments = if closed && pts.len() > 2 {
+            pts.len()
+        } else {
+            pts.len().saturating_sub(1)
+        };
+        for index in 0..segments {
+            let a = pts[index];
+            let b = pts[(index + 1) % pts.len()];
+            if pcbcraft_geom::point_segment(at, a, b) <= radius {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Copper at a board point after applying the exported SVG elements in document order.
     fn svg_document_copper_at(
         svg: &str,
@@ -997,6 +1020,22 @@ mod tests {
                 };
                 let fill = svg_line_attr(line, "fill").unwrap_or("black");
                 if fill == "none" {
+                    let stroke = svg_line_attr(line, "stroke").unwrap_or("black");
+                    if stroke == "none" {
+                        continue;
+                    }
+                    let width_mm: f64 = svg_line_attr(line, "stroke-width")
+                        .ok_or_else(|| "stroke path without stroke-width".to_string())?
+                        .parse()
+                        .map_err(|_| "stroke-width".to_string())?;
+                    let rings = parse_raster_path_d_rings(d)?;
+                    let Some(pts) = rings.into_iter().next() else {
+                        continue;
+                    };
+                    let closed = path_d_is_closed(d);
+                    if point_on_polyline_stroke(&pts, closed, pt, width_mm / 2.0) {
+                        copper = stroke == "black";
+                    }
                     continue;
                 }
                 let rings = parse_raster_path_d_rings(d)?;
@@ -1109,6 +1148,40 @@ mod tests {
         Point::new(x, fab.y + opts.margin_mm)
     }
 
+    fn assert_copper_matches_between_png_and_emitted_svg(
+        img: &GrayImage,
+        svg: &str,
+        p: &Project,
+        opts: &RasterOptions,
+        at: Point,
+        label: &str,
+    ) -> Result<(), String> {
+        let png_copper = pixel_at_board(img, p, opts, at) < 128;
+        let svg_copper = svg_document_copper_at(svg, p, opts, at)?;
+        if png_copper == svg_copper {
+            Ok(())
+        } else {
+            Err(format!(
+                "{label}: PNG copper {png_copper} disagrees with emitted SVG copper {svg_copper} at ({}, {})",
+                at.x, at.y
+            ))
+        }
+    }
+
+    fn svg_without_first_copper_stroke_path(svg: &str) -> String {
+        let mut dropped = false;
+        svg.lines()
+            .filter(|line| {
+                if !dropped && is_layer_svg_stroke_path(line) {
+                    dropped = true;
+                    return false;
+                }
+                true
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     fn point_in_polygon_ring(ring: &[Point], at: Point) -> bool {
         if ring.len() < 3 {
             return false;
@@ -1151,62 +1224,6 @@ mod tests {
             }
         }
         crossings % 2 == 1
-    }
-
-    /// Copper under the fixed vector export rules (even-odd holes without white overlays).
-    fn svg_export_copper_at(
-        shapes: &[Shape],
-        p: &Project,
-        opts: &RasterOptions,
-        at: Point,
-    ) -> bool {
-        let pt = board_point_in_svg_mm(p, opts, at);
-        let mut ink = false;
-        for shape in shapes {
-            match shape {
-                Shape::Polygon(points, pol) => {
-                    let ring: Vec<Point> = points
-                        .iter()
-                        .map(|fab| fab_point_to_svg_mm(p, opts, *fab))
-                        .collect();
-                    if point_in_polygon_ring(&ring, pt) {
-                        ink = *pol == ShapePolarity::Positive;
-                    }
-                }
-                Shape::EvenOddRegion(rings) => {
-                    let rings_mm: Vec<Vec<Point>> = rings
-                        .iter()
-                        .map(|ring| {
-                            ring.iter()
-                                .map(|fab| fab_point_to_svg_mm(p, opts, *fab))
-                                .collect()
-                        })
-                        .collect();
-                    if point_in_even_odd(&rings_mm, pt) {
-                        ink = true;
-                    }
-                }
-                Shape::Disk(center, r, pol) => {
-                    let c = fab_point_to_svg_mm(p, opts, *center);
-                    if pt.distance(c) <= *r {
-                        ink = *pol == ShapePolarity::Positive;
-                    }
-                }
-                Shape::Stroke(points, width, _, pol) => {
-                    let pts: Vec<Point> = points
-                        .iter()
-                        .map(|fab| fab_point_to_svg_mm(p, opts, *fab))
-                        .collect();
-                    let radius = *width / 2.0;
-                    for window in pts.windows(2) {
-                        if pcbcraft_geom::point_segment(pt, window[0], window[1]) <= radius {
-                            ink = *pol == ShapePolarity::Positive;
-                        }
-                    }
-                }
-            }
-        }
-        ink
     }
 
     const SVG_MM_TOL: f64 = 0.02;
@@ -2054,18 +2071,77 @@ mod tests {
             !even_odd_svg_has_redundant_white_hole_paths(&svg),
             "even-odd pours must not add separate white paths over holes"
         );
-        let shapes = layer_shapes(&p, FabLayer::CopperTop)?.shapes;
-        assert_eq!(
-            pixel_at_board(&img, &p, &opts, void_beside_track) >= 128,
-            !svg_export_copper_at(&shapes, &p, &opts, void_beside_track),
-            "the clearance gap matches between PNG and SVG"
-        );
-        assert_eq!(
-            pixel_at_board(&img, &p, &opts, Point::new(20.0, 15.0)) < 128,
-            svg_export_copper_at(&shapes, &p, &opts, Point::new(20.0, 15.0)),
-            "the foreign track matches between PNG and SVG"
-        );
+        assert_copper_matches_between_png_and_emitted_svg(
+            &img,
+            &svg,
+            &p,
+            &opts,
+            void_beside_track,
+            "the clearance gap",
+        )?;
+        assert_copper_matches_between_png_and_emitted_svg(
+            &img,
+            &svg,
+            &p,
+            &opts,
+            Point::new(20.0, 15.0),
+            "the foreign track",
+        )?;
         Ok(())
+    }
+
+    #[test]
+    fn png_and_svg_copper_match_samples_from_emitted_svg() -> Result<(), String> {
+        let p = pour_with_foreign_track()?;
+        let opts = base_opts(FabLayer::CopperTop);
+        let raster = layer_raster(&p, &opts)?;
+        let RasterPixels::Grey(img) = raster.pixels else {
+            return Err("expected grey".into());
+        };
+        let svg = raster_svg(&p, &opts)?;
+        assert_copper_matches_between_png_and_emitted_svg(
+            &img,
+            &svg,
+            &p,
+            &opts,
+            Point::new(12.0, 14.65),
+            "pour clearance beside a foreign track",
+        )?;
+        assert_copper_matches_between_png_and_emitted_svg(
+            &img,
+            &svg,
+            &p,
+            &opts,
+            Point::new(20.0, 15.0),
+            "foreign track centre",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn svg_writer_dropped_pour_or_track_path_fails_copper_match() -> Result<(), String> {
+        let p = pour_with_foreign_track()?;
+        let opts = base_opts(FabLayer::CopperTop);
+        let raster = layer_raster(&p, &opts)?;
+        let RasterPixels::Grey(img) = raster.pixels else {
+            return Err("expected grey".into());
+        };
+        let svg = raster_svg(&p, &opts)?;
+        let faulted = svg_without_first_copper_stroke_path(&svg);
+        match assert_copper_matches_between_png_and_emitted_svg(
+            &img,
+            &faulted,
+            &p,
+            &opts,
+            Point::new(20.0, 15.0),
+            "dropped track stroke",
+        ) {
+            Err(_) => Ok(()),
+            Ok(()) => Err(
+                "dropping a track stroke from the emitted SVG must break PNG versus SVG copper match"
+                    .into(),
+            ),
+        }
     }
 
     #[test]
@@ -2265,14 +2341,16 @@ mod tests {
             !even_odd_svg_has_redundant_white_hole_paths(&svg),
             "island pours must not paint white paths over even-odd holes"
         );
-        let shapes = layer_shapes(&p, FabLayer::CopperTop)?.shapes;
-        assert_eq!(
-            pixel_at_board(&img, &p, &opts, island) < 128,
-            svg_export_copper_at(&shapes, &p, &opts, island),
-            "the island matches between PNG and SVG export"
-        );
+        assert_copper_matches_between_png_and_emitted_svg(
+            &img,
+            &svg,
+            &p,
+            &opts,
+            island,
+            "the copper island",
+        )?;
         assert!(
-            !svg_export_copper_at(&shapes, &p, &opts, hole_bare),
+            !svg_document_copper_at(&svg, &p, &opts, hole_bare)?,
             "the host zone cutout stays bare in SVG export away from the inner pour"
         );
         Ok(())

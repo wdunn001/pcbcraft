@@ -380,9 +380,10 @@ mod tests {
             tip, label,
             "the tooltip must not repeat the button label for multi-template exports"
         );
-        assert!(
-            tip.contains("pin-map.csv"),
-            "the tooltip must name the output file; got {tip}"
+        assert_eq!(
+            tip,
+            t!("plugins.panel.export_named.tip", file = "pin-map.csv"),
+            "multi-template tips must come from the string catalog with the output file name"
         );
     }
 

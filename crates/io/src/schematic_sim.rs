@@ -359,12 +359,7 @@ fn node_index(
         p.nets
             .iter()
             .find(|n| n.id == net)
-            .map(|n| {
-                format!(
-                    "net {} is not in the circuit; connect it to a stamped part",
-                    n.name
-                )
-            })
+            .map(|n| format!("net {} has no simulation node", n.name))
             .unwrap_or_else(|| {
                 format!("{} pin {} is on an unknown net", comp.reference, pin.number)
             })
@@ -900,62 +895,40 @@ mod tests {
         error_lists_r_l_v_and_i(&err);
     }
 
-    #[test]
-    fn a_net_outside_the_stamped_graph_names_the_circuit() -> Result<(), String> {
+    fn resistor_divider_with_ground() -> Project {
         let mut p = Project {
             nets: vec![
                 Net {
                     id: 1,
                     name: "GND".into(),
-                    private: false,
-                    current: Default::default(),
-                    impedance_target: Default::default(),
-                    impedance_tolerance_pct: Default::default(),
-                    instance: Default::default(),
-                    insulation: Default::default(),
-                    length_tolerance: Default::default(),
-                    line_structure: Default::default(),
-                    reference_layers: Default::default(),
-                    return_path_rule: Default::default(),
-                    target_length: Default::default(),
-                    temperature_rise: Default::default(),
-                    working_voltage: Default::default(),
-                    max_length: Default::default(),
+                    ..Default::default()
                 },
                 Net {
                     id: 2,
-                    name: "FLOAT".into(),
-                    private: false,
-                    current: Default::default(),
-                    impedance_target: Default::default(),
-                    impedance_tolerance_pct: Default::default(),
-                    instance: Default::default(),
-                    insulation: Default::default(),
-                    length_tolerance: Default::default(),
-                    line_structure: Default::default(),
-                    reference_layers: Default::default(),
-                    return_path_rule: Default::default(),
-                    target_length: Default::default(),
-                    temperature_rise: Default::default(),
-                    working_voltage: Default::default(),
-                    max_length: Default::default(),
+                    name: "MID".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 3,
+                    name: "VIN".into(),
+                    ..Default::default()
                 },
             ],
             ..Project::default()
         };
-        p.components.push(Component {
-            id: 10,
-            reference: "R1".into(),
+        let two_resistor = |id: u64, reference: &str, net_a: u64, net_b: u64| Component {
+            id,
+            reference: reference.into(),
             value: "1k".into(),
             kind: "resistor".into(),
-            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            position: pcbcraft_geom::Point::default(),
             rotation: 0.0,
             pins: vec![
                 Pin {
                     number: "1".into(),
                     name: "1".into(),
-                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
-                    net: Some(2),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(net_a),
                     electrical_type: "passive".into(),
                     direction: None,
                     unit: 1,
@@ -964,8 +937,8 @@ mod tests {
                 Pin {
                     number: "2".into(),
                     name: "2".into(),
-                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
-                    net: Some(1),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(net_b),
                     electrical_type: "passive".into(),
                     direction: None,
                     unit: 1,
@@ -987,7 +960,61 @@ mod tests {
             part: None,
             prototype: Default::default(),
             sourcing: Default::default(),
-        });
+        };
+        p.components.push(two_resistor(10, "R1", 3, 2));
+        p.components.push(two_resistor(11, "R2", 2, 1));
+        p
+    }
+
+    fn netlist_errors_must_not_say_not_in_circuit(
+        result: Result<SchematicNetlist, String>,
+    ) -> Result<(), String> {
+        if let Err(err) = result
+            && err.contains("not in the circuit")
+        {
+            return Err(format!(
+                "build_schematic_netlist must not reach the removed advice, got: {err}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn build_schematic_netlist_never_emits_not_in_circuit_message() -> Result<(), String> {
+        netlist_errors_must_not_say_not_in_circuit(build_schematic_netlist(&Project::default()))?;
+        let mut cap_only = Project {
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "N1".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "N2".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        cap_only.components.push(two_pin_capacitor_on_nets(1, 2));
+        netlist_errors_must_not_say_not_in_circuit(build_schematic_netlist(&cap_only))?;
+        netlist_errors_must_not_say_not_in_circuit(build_schematic_netlist_for_dc(&cap_only))?;
+        let divider = resistor_divider_with_ground();
+        netlist_errors_must_not_say_not_in_circuit(build_schematic_netlist(&divider))?;
+        netlist_errors_must_not_say_not_in_circuit(build_schematic_netlist_for_dc(&divider))?;
+        netlist_errors_must_not_say_not_in_circuit(build_schematic_netlist(
+            &ferrite_divider_project(),
+        ))?;
+        netlist_errors_must_not_say_not_in_circuit(build_schematic_netlist_for_dc(
+            &ferrite_divider_project(),
+        ))?;
+        Ok(())
+    }
+
+    #[test]
+    fn node_index_missing_map_entry_returns_err() -> Result<(), String> {
+        let p = resistor_divider_with_ground();
         let mut node_by_net: BTreeMap<Id, SimNode> = BTreeMap::new();
         node_by_net.insert(
             1,
@@ -1000,11 +1027,44 @@ mod tests {
             Err(why) => why,
             Ok(_) => return Err("wanted node_index to fail for a missing net".into()),
         };
-        if !err.contains("not in the circuit") || err.contains("exported") {
-            return Err(format!("wanted a circuit net error, got: {err}"));
+        if err.contains("not in the circuit") {
+            return Err(format!("removed advice must not appear, got: {err}"));
         }
-        if !err.contains("FLOAT") {
+        if !err.contains("VIN") {
             return Err(format!("wanted the net name in the error, got: {err}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn valid_schematic_netlist_output_unchanged_for_resistor_divider() -> Result<(), String> {
+        let built = build_schematic_netlist(&resistor_divider_with_ground())?;
+        if built.ground != 1 || built.ground_name != "GND" {
+            return Err(format!(
+                "unexpected ground {:?} {}",
+                built.ground, built.ground_name
+            ));
+        }
+        if built.node_by_net.len() != 3 {
+            return Err(format!(
+                "wanted three simulation nodes, got {}",
+                built.node_by_net.len()
+            ));
+        }
+        let gnd = built.node_by_net.get(&1).ok_or("missing GND node")?;
+        let mid = built.node_by_net.get(&2).ok_or("missing MID node")?;
+        let vin = built.node_by_net.get(&3).ok_or("missing VIN node")?;
+        if gnd.index != 0 || mid.index != 1 || vin.index != 2 {
+            return Err(format!(
+                "unexpected node indices: {}, {}, {}",
+                gnd.index, mid.index, vin.index
+            ));
+        }
+        if built.net.elements().len() != 2 {
+            return Err(format!(
+                "wanted two elements, got {}",
+                built.net.elements().len()
+            ));
         }
         Ok(())
     }

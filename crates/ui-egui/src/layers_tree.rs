@@ -5381,8 +5381,16 @@ mod tests {
         assert!(list.len() > 2000 && again.len() == list.len());
         // Machine speed is only a fair measure in an optimised build.
         if !cfg!(debug_assertions) {
-            assert!(first.as_millis() < 1500, "first build took {first:?}");
-            assert!(cached.as_millis() < 50, "cached build took {cached:?}");
+            pcbcraft_clock::time_limit(
+                "the first build",
+                first,
+                std::time::Duration::from_millis(1500),
+            );
+            pcbcraft_clock::time_limit(
+                "the cached build",
+                cached,
+                std::time::Duration::from_millis(50),
+            );
         }
     }
 }
