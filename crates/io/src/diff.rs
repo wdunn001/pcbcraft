@@ -1480,7 +1480,9 @@ mod field_audit;
 mod tests {
     use super::field_audit;
     use super::*;
-    use pcbcraft_doc::{Component, CustomCheck, Footprint, Net, Pad, Pin, Project};
+    use pcbcraft_doc::{
+        Component, CustomCheck, Footprint, Layer, Net, Pad, Pin, Project, Track, Via,
+    };
 
     fn minimal_project() -> Project {
         let mut p = Project::default();
@@ -1530,6 +1532,29 @@ mod tests {
                 geometry: None,
             }],
             preserved: Default::default(),
+        });
+        p.board.tracks.push(Track {
+            id: 21,
+            net: 1,
+            start: Point::new(0.0, 0.0),
+            end: Point::new(5.0, 0.0),
+            width: 0.2,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.vias.push(Via {
+            id: 22,
+            net: 1,
+            position: Point::new(2.0, 2.0),
+            diameter: 0.6,
+            drill: 0.3,
+            preserved: Default::default(),
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
         });
         p
     }

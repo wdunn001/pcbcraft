@@ -73,15 +73,47 @@ fn stub_machine_profile() -> MachineProfile {
     }
 }
 
+/// Where design diff strips `preserved` before comparing board objects.
+#[derive(Clone, Copy, Debug)]
+enum PreservedAuditSite {
+    Board,
+    Footprint,
+    Track,
+    Via,
+}
+
+fn tweak_excluded_preserved(project: &mut Project, site: PreservedAuditSite) -> bool {
+    const NODE: &str = "(audit-preserved-node)";
+    match site {
+        PreservedAuditSite::Board => project.board.preserved.nodes.push(NODE.into()),
+        PreservedAuditSite::Footprint => {
+            let Some(footprint) = project.board.footprints.first_mut() else {
+                return false;
+            };
+            footprint.preserved.nodes.push(NODE.into());
+        }
+        PreservedAuditSite::Track => {
+            let Some(track) = project.board.tracks.first_mut() else {
+                return false;
+            };
+            track.preserved.nodes.push(NODE.into());
+        }
+        PreservedAuditSite::Via => {
+            let Some(via) = project.board.vias.first_mut() else {
+                return false;
+            };
+            via.preserved.nodes.push(NODE.into());
+        }
+    }
+    true
+}
+
 pub(crate) fn tweak_excluded_field(field: &str, project: &mut Project) -> bool {
     match field {
         "format" => project.format = "other-format".into(),
         "version" => project.version = project.version.saturating_add(1),
         "collab_seq" => project.collab_seq = Some(42),
         "layer_naming" => project.layer_naming = pcbcraft_doc::LayerNaming,
-        "preserved" => {
-            project.board.preserved.nodes.push("kept-node".into());
-        }
         _ => return false,
     }
     true
@@ -787,14 +819,33 @@ pub(crate) fn run_field_audit(base: &Project) {
             }
             FieldClass::Excluded(reason) => {
                 assert!(!reason.is_empty(), "{field} needs a reason");
-                assert!(
-                    tweak_excluded_field(field, &mut new),
-                    "no audit tweak for {field}"
-                );
-                assert!(
-                    project_diff(base, &new).is_empty(),
-                    "excluded field {field} must not surface ({reason})"
-                );
+                if field == "preserved" {
+                    for site in [
+                        PreservedAuditSite::Board,
+                        PreservedAuditSite::Footprint,
+                        PreservedAuditSite::Track,
+                        PreservedAuditSite::Via,
+                    ] {
+                        let mut tweaked = base.clone();
+                        assert!(
+                            tweak_excluded_preserved(&mut tweaked, site),
+                            "no audit tweak for preserved on {site:?}"
+                        );
+                        assert!(
+                            project_diff(base, &tweaked).is_empty(),
+                            "preserved on {site:?} must not surface ({reason})"
+                        );
+                    }
+                } else {
+                    assert!(
+                        tweak_excluded_field(field, &mut new),
+                        "no audit tweak for {field}"
+                    );
+                    assert!(
+                        project_diff(base, &new).is_empty(),
+                        "excluded field {field} must not surface ({reason})"
+                    );
+                }
             }
             FieldClass::Nested => {
                 assert_eq!(field, "board", "unaudited nested field {field}");
