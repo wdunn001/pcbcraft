@@ -1001,11 +1001,30 @@ pub(crate) fn gap(a: &Copper, b: &Copper) -> f64 {
         }
     }
 }
-/// The edges of a ring, the one from its last point back to its first included.
+/// Segment edges of a closed ring.
+///
+/// Always includes the segment from the last point back to the first, even
+/// when the ring does not repeat its first point.
 fn ring_edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
     ring.iter()
         .zip(ring.iter().cycle().skip(1))
         .map(|(a, b)| (*a, *b))
+}
+/// Outline and knock-out rings of a copper region.
+fn region_rings<'a>(
+    outline: &'a [Point],
+    holes: &'a [Vec<Point>],
+) -> impl Iterator<Item = &'a [Point]> + '_ {
+    std::iter::once(outline).chain(holes.iter().map(Vec::as_slice))
+}
+/// Segment edges of a copper region outline and its knock-outs.
+///
+/// Uses [`ring_edges`] on each ring so the closing segment is always included.
+fn region_edges(
+    outline: &[Point],
+    holes: &[Vec<Point>],
+) -> impl Iterator<Item = (Point, Point)> + '_ {
+    region_rings(outline, holes).flat_map(ring_edges)
 }
 /// Whether `point` lies inside the closed ring.
 fn in_ring(point: Point, ring: &[Point]) -> bool {
@@ -1020,7 +1039,7 @@ fn in_ring(point: Point, ring: &[Point]) -> bool {
 fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
     let on_copper =
         |p: Point| in_ring(p, outline) && !pour.cutouts.iter().any(|hole| in_ring(p, hole));
-    let rings = || std::iter::once(outline).chain(pour.cutouts.iter().map(Vec::as_slice));
+    let rings = || region_rings(outline, &pour.cutouts);
     // Copper that starts inside a knockout can only meet the pour at the edge of
     // that knockout, so the other rings need no measuring. Copper that reaches
     // out of the knockout crosses that same edge.
@@ -1039,18 +1058,20 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
     };
     // The smallest distance from any of those edges to the segment `a` to `b`.
     let nearest = |a: Point, b: Point, best: f64| {
-        near().flat_map(ring_edges).fold(best, |best, (c, d)| {
-            // An edge whose box is already further off than the best cannot win.
-            let apart = (c.x.min(d.x) - a.x.max(b.x))
-                .max(a.x.min(b.x) - c.x.max(d.x))
-                .max(c.y.min(d.y) - a.y.max(b.y))
-                .max(a.y.min(b.y) - c.y.max(d.y));
-            if apart >= best {
-                best
-            } else {
-                best.min(segment_distance(c, d, a, b))
-            }
-        })
+        near()
+            .flat_map(|ring| region_edges(ring, &[]))
+            .fold(best, |best, (c, d)| {
+                // An edge whose box is already further off than the best cannot win.
+                let apart = (c.x.min(d.x) - a.x.max(b.x))
+                    .max(a.x.min(b.x) - c.x.max(d.x))
+                    .max(c.y.min(d.y) - a.y.max(b.y))
+                    .max(a.y.min(b.y) - c.y.max(d.y));
+                if apart >= best {
+                    best
+                } else {
+                    best.min(segment_distance(c, d, a, b))
+                }
+            })
     };
     let Some(points) = &other.outline else {
         let middle = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
@@ -1068,10 +1089,7 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
     if points.iter().any(|p| on_copper(*p)) || near().flatten().any(|p| on_other(*p)) {
         return -errors;
     }
-    let others = std::iter::once(points.as_slice()).chain(other.cutouts.iter().map(Vec::as_slice));
-    others
-        .flat_map(ring_edges)
-        .fold(f64::INFINITY, |best, (a, b)| nearest(a, b, best))
+    region_edges(points, &other.cutouts).fold(f64::INFINITY, |best, (a, b)| nearest(a, b, best))
         - errors
 }
 fn inside(point: Point, points: &[Point]) -> bool {
@@ -1104,16 +1122,9 @@ fn region_point_distance(outline: &[Point], holes: &[Vec<Point>], point: Point) 
     if inside(point, outline) && !holes.iter().any(|hole| inside(point, hole)) {
         return 0.0;
     }
-    let mut best = f64::INFINITY;
-    for edge in outline.windows(2) {
-        best = best.min(point_segment(point, edge[0], edge[1]));
-    }
-    for hole in holes {
-        for edge in hole.windows(2) {
-            best = best.min(point_segment(point, edge[0], edge[1]));
-        }
-    }
-    best
+    region_edges(outline, holes)
+        .map(|(a, b)| point_segment(point, a, b))
+        .fold(f64::INFINITY, f64::min)
 }
 /// Distance from a point to the nearest copper edge on one item.
 pub(crate) fn point_to_copper(item: &Copper, point: Point) -> f64 {
@@ -1149,13 +1160,9 @@ fn region_opening_distance(outline: &[Point], holes: &[Vec<Point>], cut: &Cutout
             }
         }
     }
-    let mut best = f64::INFINITY;
-    for edges in std::iter::once(outline).chain(holes.iter().map(Vec::as_slice)) {
-        for edge in edges.windows(2) {
-            best = best.min(cut.segment_gap(edge[0], edge[1]));
-        }
-    }
-    best
+    region_edges(outline, holes)
+        .map(|(a, b)| cut.segment_gap(a, b))
+        .fold(f64::INFINITY, f64::min)
 }
 fn root(parent: &[usize], mut node: usize) -> usize {
     for _ in 0..parent.len() {
@@ -8220,6 +8227,78 @@ mod pour_tests {
             hole: None,
             cutouts,
         }
+    }
+
+    #[test]
+    fn closing_edge_when_ring_does_not_repeat_first_point() {
+        let ring = vec![
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(10.0, 10.0),
+            Point::new(0.0, 10.0),
+        ];
+        let edges: Vec<_> = region_edges(&ring, &[]).collect();
+        assert_eq!(edges.len(), 4);
+        assert!(edges.contains(&(Point::new(0.0, 10.0), Point::new(0.0, 0.0))));
+    }
+
+    #[test]
+    fn three_checks_use_one_region_edge_helper() {
+        let outline = vec![
+            Point::new(0.0, 0.0),
+            Point::new(20.0, 0.0),
+            Point::new(20.0, 20.0),
+            Point::new(0.0, 20.0),
+        ];
+        let holes: Vec<Vec<Point>> = vec![];
+        let point = Point::new(-1.0, 10.0);
+        let from_edges = region_edges(&outline, &holes)
+            .map(|(a, b)| point_segment(point, a, b))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (region_point_distance(&outline, &holes, point) - from_edges).abs() < 1e-9,
+            "point distance should walk region_edges"
+        );
+        let center = Point::new(0.0, 10.0);
+        let cut = Cutout::circle(1, center, 2.0);
+        let cut_from_edges = region_edges(&outline, &holes)
+            .map(|(a, b)| cut.segment_gap(a, b))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (region_opening_distance(&outline, &holes, &cut) - cut_from_edges).abs() < 1e-9,
+            "opening distance should walk region_edges"
+        );
+        let knockouts = vec![vec![
+            Point::new(8.0, 8.0),
+            Point::new(12.0, 8.0),
+            Point::new(12.0, 12.0),
+            Point::new(8.0, 12.0),
+        ]];
+        let pour = solid_zone_copper(outline.clone(), knockouts.clone());
+        let track = Copper {
+            id: 12,
+            net: 2,
+            start: point,
+            end: point,
+            radius: 0.0,
+            contact_radius: 0.0,
+            conservative: false,
+            outline: None,
+            outline_error: 0.0,
+            layer: Layer::Front,
+            pad: false,
+            clearance: None,
+            bridge: None,
+            hole: None,
+            cutouts: vec![],
+        };
+        let pour_from_edges = region_edges(&outline, &knockouts)
+            .map(|(a, b)| point_segment(point, a, b))
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (gap(&pour, &track) - pour_from_edges).abs() < 1e-9,
+            "pour gap should walk region_edges on the pour side"
+        );
     }
 
     #[test]
