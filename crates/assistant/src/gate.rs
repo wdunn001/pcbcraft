@@ -770,10 +770,7 @@ mod tests {
         {
             return Ok(());
         }
-        let documented = match allowed_change_flag_mismatch(name) {
-            Some(reason) => reason,
-            None => "no exception",
-        };
+        let documented = allowed_change_flag_mismatch(name).unwrap_or("no exception");
         Err(format!(
             "{name} {mode:?} {params}: direct {direct:?}, execute {via_execute:?}; allowed only when documented ({documented})"
         ))
