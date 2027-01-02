@@ -294,11 +294,13 @@ pub fn violations(
         if ko.owner == Some(c.id) {
             continue;
         }
-        let kx = (ko.rect.x0 + ko.rect.x1) / 2.0;
-        let ky = (ko.rect.y0 + ko.rect.y1) / 2.0;
-        let kxh = (ko.rect.x1 - ko.rect.x0) / 2.0;
-        let kyh = (ko.rect.y1 - ko.rect.y0) / 2.0;
-        let box_ko = (kx, ky, kxh, kyh);
+        let k = super::model::keepout_box(model, ko);
+        let box_ko = (
+            (k.x0 + k.x1) / 2.0,
+            (k.y0 + k.y1) / 2.0,
+            (k.x1 - k.x0) / 2.0,
+            (k.y1 - k.y0) / 2.0,
+        );
         if super::model::boxes_overlap(
             box_a,
             box_ko,
@@ -411,11 +413,12 @@ pub fn cost(model: &Model, settings: &PlacementSettings) -> Result<f64, String> 
             if ko.owner == Some(a.id) {
                 continue;
             }
+            let k = super::model::keepout_box(model, ko);
             let box_ko = (
-                (ko.rect.x0 + ko.rect.x1) / 2.0,
-                (ko.rect.y0 + ko.rect.y1) / 2.0,
-                (ko.rect.x1 - ko.rect.x0) / 2.0,
-                (ko.rect.y1 - ko.rect.y0) / 2.0,
+                (k.x0 + k.x1) / 2.0,
+                (k.y0 + k.y1) / 2.0,
+                (k.x1 - k.x0) / 2.0,
+                (k.y1 - k.y0) / 2.0,
             );
             overlap += overlap_area(box_a, box_ko, settings.clearance_mm);
         }
@@ -955,6 +958,7 @@ mod tests {
                     y1: 5.0,
                 },
                 owner: None,
+                local_corners: vec![],
             }],
         };
         let s = with_moves(11, 600);

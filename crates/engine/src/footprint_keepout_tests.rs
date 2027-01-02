@@ -224,8 +224,12 @@ fn the_area_reaches_the_autorouter_file() -> Result<(), Error> {
     let (s, _, _) = placed(&pads_only)?;
     let dsn = pcbcraft_io::specctra_dsn(&s.project).map_err(Error::Invalid)?;
     assert!(
-        dsn.contains("(keepout (layer F.Cu)"),
-        "pad-only areas still reach the autorouter file"
+        dsn.contains("(place_keepout (layer F.Cu)"),
+        "pad-only areas reach the autorouter file as placement keepouts"
+    );
+    assert!(
+        !dsn.contains("(keepout (layer F.Cu)"),
+        "pad-only areas must not block wires and vias in the export"
     );
     Ok(())
 }

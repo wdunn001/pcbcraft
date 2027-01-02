@@ -65,6 +65,7 @@ impl Fixture {
                 "keepout" => model.keepouts.push(KeepoutZone {
                     rect: rect(&t)?,
                     owner: None,
+                    local_corners: vec![],
                 }),
                 "cell" => {
                     if t.len() < 7 {
