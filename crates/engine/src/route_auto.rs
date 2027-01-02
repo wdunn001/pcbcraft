@@ -533,9 +533,9 @@ fn revert_foreign_shove_line(
         t.layer = saved.layer;
         t.arc = saved.arc;
     }
-    p.board.tracks.retain(|t| {
-        t.net != line.net || !line.tracks.contains(&t.id) || protected_tracks.contains(&t.id)
-    });
+    p.board
+        .tracks
+        .retain(|t| t.net != line.net || protected_tracks.contains(&t.id));
 }
 
 fn remove_copper(
