@@ -276,7 +276,9 @@ mod tests {
         );
         let new_line = "# keyring still pulls zbus 4.x with no patched release; lockfile carries the resolved zbus 5 crate elsewhere.";
         let vague = deny.replace(&old_line, new_line);
-        if !zbus5_versions_named_in_text(&vague).is_empty() {
+        let comments = comment_lines_above_ignore(&vague, ZBUS5_COMMENT_ANCHOR)?;
+        let joined = comments.join(" ");
+        if !zbus5_versions_named_in_text(&joined).is_empty() {
             return Err("fixture still names an exact zbus 5 version".into());
         }
         zbus_comment_matches_lock_or_omits_exact_version(&vague, &lock)
