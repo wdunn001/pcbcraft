@@ -271,6 +271,7 @@ pub struct ChatRequest {
 ///
 /// # Implementations
 /// - crates/assistant/src/provider.rs (CloudProvider, MemProvider)
+/// - crates/assistant/src/provider_backend.rs (HeldProvider, test only)
 /// - crates/assistant/src/question.rs (HeldProvider, test only)
 /// - crates/ui-egui/src/part_draft.rs (HeldProvider, test only)
 ///

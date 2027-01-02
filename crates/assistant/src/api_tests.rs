@@ -9,7 +9,7 @@ use crate::tool_names::{ToolNames, to_wire};
 use crate::turn::ToolRequest;
 use crate::wait_tests::wait_until;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

@@ -408,6 +408,7 @@ mod tests {
     #[derive(Default)]
     struct HeldProvider(Mutex<Option<ChatRequest>>);
 
+    /// Contract: crates/assistant/src/provider.rs
     impl ModelProvider for HeldProvider {
         fn kind(&self) -> ProviderKind {
             ProviderKind::Cloud
