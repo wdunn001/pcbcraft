@@ -41,10 +41,15 @@ mod net_merge;
 mod part_record_height;
 mod power_port;
 mod schematic_connections;
+mod schematic_wire_name;
 mod schematic_wiring;
 mod wire_follow;
 mod wire_repair;
 pub use net_merge::NetMerge;
+pub use schematic_wire_name::{
+    MmRect, SCHEMATIC_GRID_MM, SHORT_WIRE_NO_NAME_MM, WireNameSpot, clamped_centre_along_run,
+    net_label_run, schematic_wire_paints_net_name, wire_name_placement, wire_name_runs,
+};
 pub use schematic_wiring::{SchematicWiringBreak, schematic_wiring_breaks};
 pub use wire_repair::WiringRepair;
 /// True when `at` sits on a vertex of a drawn wire of `net`, where a junction

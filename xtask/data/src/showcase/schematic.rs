@@ -9,6 +9,7 @@
 //! # Dependencies
 //! - xtask/data/src/showcase/design.rs (pin to net assignments)
 //! - xtask/data/src/showcase/mod.rs (`Gen`, `outward`)
+//! - crates/doc/src/schematic_wire_name.rs (wire net name placement)
 //! - crates/engine/src/lib.rs
 //! - `wire.draw`
 //! - crates/engine/src/lib.rs
@@ -926,6 +927,12 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
             ));
         }
     }
+    let pin_blockers: Vec<pcbcraft_doc::MmRect> = out
+        .texts
+        .iter()
+        .filter(|(label, _)| label.contains("pin number"))
+        .map(|(_, r)| *r)
+        .collect();
     for w in &p.wires {
         if !p.on_schematic_page(page, w.id) {
             continue;
@@ -935,7 +942,18 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
                 out.segments
                     .push((p.net_name(w.net).to_string(), s[0], s[1]));
             }
-            push_wire_label(&mut out, p, page, w.net, p.net_name(w.net), &path, false);
+            push_wire_label(
+                &mut out,
+                p,
+                WireLabelInput {
+                    page,
+                    net: w.net,
+                    name: p.net_name(w.net),
+                    path: &path,
+                    drawn: false,
+                },
+                &pin_blockers,
+            );
         }
     }
     for w in &p.drawn_wires {
@@ -949,7 +967,18 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
         if let Some(net_id) = w.net
             && w.points.len() >= 2
         {
-            push_wire_label(&mut out, p, page, net_id, &net, &w.points, true);
+            push_wire_label(
+                &mut out,
+                p,
+                WireLabelInput {
+                    page,
+                    net: net_id,
+                    name: &net,
+                    path: &w.points,
+                    drawn: true,
+                },
+                &pin_blockers,
+            );
         }
     }
     for l in &p.labels {
@@ -1046,111 +1075,61 @@ fn canvas_power_net(p: &pcbcraft_doc::Project, net: u64) -> bool {
     p.labels.iter().any(|l| l.kind == "power" && l.net == net)
 }
 
-fn run_point(run: (Point, Point), fraction: f64) -> Point {
-    Point::new(
-        run.0.x + (run.1.x - run.0.x) * fraction,
-        run.0.y + (run.1.y - run.0.y) * fraction,
-    )
+struct WireLabelInput<'a> {
+    page: u64,
+    net: u64,
+    name: &'a str,
+    path: &'a [Point],
+    drawn: bool,
 }
 
 fn push_wire_label(
     out: &mut Page,
     p: &pcbcraft_doc::Project,
-    page: u64,
-    net: u64,
-    name: &str,
-    path: &[Point],
-    drawn: bool,
+    wire: WireLabelInput<'_>,
+    blockers: &[pcbcraft_doc::MmRect],
 ) {
-    if path.len() == 2 && segment_len(path[0], path[1]) <= 7.0 * GRID {
-        return;
-    }
-    if p.labels
+    let WireLabelInput {
+        page,
+        net,
+        name,
+        path,
+        drawn,
+    } = wire;
+    let net_has_label = p
+        .labels
         .iter()
-        .any(|l| l.kind == "label" && l.net == net && p.on_schematic_page(page, l.id))
-    {
-        return;
-    }
-    if drawn && canvas_power_net(p, net) {
-        return;
-    }
-    if drawn && p.ports.iter().any(|q| q.sheet == page && q.net == net) {
+        .any(|l| l.kind == "label" && l.net == net && p.on_schematic_page(page, l.id));
+    if !pcbcraft_doc::schematic_wire_paints_net_name(
+        p,
+        page,
+        net,
+        path,
+        drawn,
+        canvas_power_net(p, net),
+        net_has_label,
+    ) {
         return;
     }
     let Some(fraction) = wire_label_fraction(p, net) else {
         return;
     };
-    let Some(run) = net_label_run(path) else {
+    let w = name.chars().count() as f64 * 0.6 * 12.0 / PX;
+    let h = 12.0 * 1.2 / PX;
+    let Some(placed) = pcbcraft_doc::wire_name_placement(path, w, h, 7.0 / PX, fraction, blockers)
+    else {
         return;
     };
-    let at = run_point(run, fraction);
-    let vertical = (run.0.x - run.1.x).abs() < 1e-6;
     let key = format!("{name} wire label");
-    if vertical {
+    if placed.upright {
+        out.texts.push((
+            key,
+            text_box(name, 12.0, placed.spot.x + 7.0 / PX, placed.spot.y, 'm'),
+        ));
+    } else {
         out.texts
-            .push((key, text_box(name, 12.0, at.x + 7.0 / PX, at.y, 'm')));
-    } else {
-        out.texts.push((key, text_box(name, 12.0, at.x, at.y, 'b')));
+            .push((key, text_box(name, 12.0, placed.spot.x, placed.spot.y, 'b')));
     }
-}
-
-/// The longest horizontal segment among these pairs, else the longest segment.
-fn longest_segment(segments: &[(Point, Point)]) -> Option<(Point, Point)> {
-    let len = |a: Point, b: Point| a.distance(b);
-    let horizontal = |a: Point, b: Point| (a.y - b.y).abs() < 1e-6;
-    segments
-        .iter()
-        .filter(|(a, b)| horizontal(*a, *b))
-        .max_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
-        .or_else(|| {
-            segments
-                .iter()
-                .max_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
-        })
-        .copied()
-}
-
-const MIN_RUN_MM: f64 = 1e-6;
-const PIN_STUB_MM: f64 = 3.0;
-
-fn segment_len(a: Point, b: Point) -> f64 {
-    a.distance(b)
-}
-
-fn pin_stub_segment(a: Point, b: Point) -> bool {
-    let l = segment_len(a, b);
-    MIN_RUN_MM < l && l <= PIN_STUB_MM + 0.5
-}
-
-/// Interior wire segment where the canvas paints the net name, skipping pin stubs.
-fn net_label_run(path: &[Point]) -> Option<(Point, Point)> {
-    if path.len() < 2 {
-        return None;
-    }
-    let segments: Vec<(Point, Point)> = path.windows(2).map(|w| (w[0], w[1])).collect();
-    let meaningful: Vec<(Point, Point)> = segments
-        .iter()
-        .copied()
-        .filter(|(a, b)| segment_len(*a, *b) > MIN_RUN_MM)
-        .collect();
-    if meaningful.is_empty() {
-        return None;
-    }
-    let pick_from = if segments.len() > 2
-        && pin_stub_segment(segments[0].0, segments[0].1)
-        && pin_stub_segment(
-            segments[segments.len() - 1].0,
-            segments[segments.len() - 1].1,
-        ) {
-        segments[1..segments.len() - 1]
-            .iter()
-            .copied()
-            .filter(|(a, b)| segment_len(*a, *b) > MIN_RUN_MM)
-            .collect::<Vec<_>>()
-    } else {
-        meaningful.clone()
-    };
-    longest_segment(&pick_from).or_else(|| longest_segment(&meaningful))
 }
 
 /// The inner frame of the sheet and its title block, in millimetres, as the
@@ -1208,6 +1187,7 @@ fn frame(p: &pcbcraft_doc::Project) -> (Rect, Rect) {
 /// - The frame matches the canvas.
 ///
 /// # Dependencies
+/// - `crates/doc/src/schematic_wire_name.rs` (wire net name placement)
 /// - `crates/ui-egui/src/canvas.rs` (text sizes and offsets, mirrored by the constants here)
 /// - `crates/ui-egui/src/canvas/sheet.rs` (frame and title block, mirrored by `frame`)
 ///
