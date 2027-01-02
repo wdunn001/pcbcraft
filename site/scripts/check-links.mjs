@@ -104,12 +104,12 @@ const LINK_ATTR_RE = /\s(?:href|src)="([^"#?]*)(?:[#?][^"]*)?"/g;
 /** HTML with script bodies removed and inline code text stripped so literal href/src examples are skipped. */
 export function htmlForLinkScan(html) {
   let scan = html;
-  scan = scan.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (block) => {
+  scan = scan.replace(/<script(?=[\s/>])[^>]*>[\s\S]*?<\/script>/gi, (block) => {
     const openEnd = block.indexOf('>');
     if (openEnd < 0) return block;
     return `${block.slice(0, openEnd + 1)}</script>`;
   });
-  scan = scan.replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, (block) => (block.match(/<[^>]*>/g) ?? []).join(''));
+  scan = scan.replace(/<code(?=[\s/>])[^>]*>[\s\S]*?<\/code>/gi, (block) => (block.match(/<[^>]*>/g) ?? []).join(''));
   return scan;
 }
 
@@ -320,6 +320,61 @@ test('script_body_literal_href_and_src_are_ignored', () => {
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('only_exact_script_and_code_opening_tags_match', () => {
+  const strippedScript = htmlForLinkScan('<script>src="/skipped.js"</script>');
+  assert.ok(!strippedScript.includes('skipped.js'));
+  const strippedCode = htmlForLinkScan('<code>href="/skipped/"</code>');
+  assert.ok(!strippedCode.includes('skipped'));
+  const scriptX = htmlForLinkScan('<script-x>href="/kept/"</script-x>');
+  assert.ok(scriptX.includes('kept'));
+  const codeBlock = htmlForLinkScan('<code-block>href="/kept/"</code-block>');
+  assert.ok(codeBlock.includes('kept'));
+});
+
+test('broken_link_between_script_x_and_later_closing_script_is_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<script-x>ignored</script-x><a href="/missing-after-script-x/">bad</a></script>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /missing-after-script-x/);
+    },
+  );
+});
+
+test('script_x_does_not_suppress_link_scan_until_script_close', () => {
+  const scanned = htmlForLinkScan('<script-x><a href="/still-here/">x</a></script>');
+  assert.ok(scanned.includes('still-here'));
+});
+
+test('text_after_code_block_is_not_treated_as_inline_code', () => {
+  const scanned = htmlForLinkScan('<code-block>doc</code-block><a href="/after-block/">link</a>');
+  assert.ok(scanned.includes('after-block'));
+});
+
+test('code_block_does_not_suppress_link_scan_until_code_close', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<code-block>literal href="/in-name/"</code-block><a href="/missing-after-code-block/">bad</a></code>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /missing-after-code-block/);
     },
   );
 });
