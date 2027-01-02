@@ -1,10 +1,18 @@
 //! Reads the hand written PartModel files in tests/fixtures/part_model/.
 use pcbcraft_library::Error;
+use pcbcraft_library::Graphic;
 use pcbcraft_library::part_model::{is_part_model, read_part_model};
 
 type Boxed = Box<dyn std::error::Error>;
 const CURRENT: &str = include_str!("fixtures/part_model/current.xml");
 const FIRST: &str = include_str!("fixtures/part_model/first_edition.xml");
+const SHAPE_CENTER_MISSING_X: &str = include_str!("fixtures/part_model/shape_center_missing_x.xml");
+const SHAPE_CENTER_MISSING_Y: &str = include_str!("fixtures/part_model/shape_center_missing_y.xml");
+const SHAPE_CENTER_UNREADABLE_X: &str =
+    include_str!("fixtures/part_model/shape_center_unreadable_x.xml");
+const SHAPE_CENTER_UNREADABLE_Y: &str =
+    include_str!("fixtures/part_model/shape_center_unreadable_y.xml");
+const NO_SHAPE_CENTER: &str = include_str!("fixtures/part_model/no_shape_center.xml");
 
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
@@ -548,6 +556,26 @@ fn body_left_out_note(part: &pcbcraft_library::part_model::PartModel) -> Option<
         .map(String::as_str)
 }
 
+fn fab_body_rectangles(fp: &pcbcraft_library::FootprintDefinition) -> usize {
+    fp.graphics
+        .iter()
+        .filter(|g| {
+            matches!(
+                g,
+                Graphic::Rectangle {
+                    layer,
+                    ..
+                } if layer == "F.Fab"
+            )
+        })
+        .count()
+}
+
+fn assert_no_box_body_or_fab(fp: &pcbcraft_library::FootprintDefinition) {
+    assert!(fp.box_body.is_none());
+    assert_eq!(fab_body_rectangles(fp), 0);
+}
+
 #[test]
 fn part_height_absent_note_still_says_height_missing() -> Result<(), Boxed> {
     let xml = CURRENT.replacen("<PartHeight><Maximum>1450</Maximum></PartHeight>", "", 1);
@@ -697,6 +725,67 @@ fn footprint_with_body_adds_no_body_left_out_note() -> Result<(), Boxed> {
     let part = read_part_model(CURRENT)?;
     let fp = part.footprints.first().ok_or("no fp")?;
     assert!(fp.box_body.is_some());
+    assert!(body_left_out_note(&part).is_none());
+    Ok(())
+}
+
+#[test]
+fn shape_center_missing_x_leaves_out_box_body_and_fab_rectangle() -> Result<(), Boxed> {
+    let part = read_part_model(SHAPE_CENTER_MISSING_X)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert_no_box_body_or_fab(fp);
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("x coordinate is missing"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn shape_center_missing_y_leaves_out_box_body_and_fab_rectangle() -> Result<(), Boxed> {
+    let part = read_part_model(SHAPE_CENTER_MISSING_Y)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert_no_box_body_or_fab(fp);
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("y coordinate is missing"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn shape_center_unreadable_x_leaves_out_box_body_and_fab_rectangle() -> Result<(), Boxed> {
+    let part = read_part_model(SHAPE_CENTER_UNREADABLE_X)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert_no_box_body_or_fab(fp);
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("x coordinate is unreadable"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn shape_center_unreadable_y_leaves_out_box_body_and_fab_rectangle() -> Result<(), Boxed> {
+    let part = read_part_model(SHAPE_CENTER_UNREADABLE_Y)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert_no_box_body_or_fab(fp);
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("y coordinate is unreadable"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn missing_note_explains_shape_center_body_left_out() -> Result<(), Boxed> {
+    let part = read_part_model(SHAPE_CENTER_MISSING_X)?;
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert_eq!(
+        note,
+        "Package DR5: the 3D body was left out because the shape centre x coordinate is missing."
+    );
+    Ok(())
+}
+
+#[test]
+fn no_shape_center_keeps_existing_box_body_behaviour() -> Result<(), Boxed> {
+    let part = read_part_model(NO_SHAPE_CENTER)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert!(fp.box_body.is_some());
+    assert_eq!(fab_body_rectangles(fp), 1);
     assert!(body_left_out_note(&part).is_none());
     Ok(())
 }

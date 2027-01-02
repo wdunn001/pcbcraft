@@ -848,6 +848,10 @@ enum BoxBodyOmission {
     UnusableHeight,
     TurnedOutline,
     OffCentreOutline,
+    ShapeCenterMissingX,
+    ShapeCenterMissingY,
+    ShapeCenterUnreadableX,
+    ShapeCenterUnreadableY,
 }
 
 /// Plain sentence on the footprint when no box body is taken from the file.
@@ -862,8 +866,34 @@ fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
         BoxBodyOmission::UnusableHeight => "the file gives no usable height",
         BoxBodyOmission::TurnedOutline => "the package outline is turned",
         BoxBodyOmission::OffCentreOutline => "the package outline is not centred on the origin",
+        BoxBodyOmission::ShapeCenterMissingX => "the shape centre x coordinate is missing",
+        BoxBodyOmission::ShapeCenterMissingY => "the shape centre y coordinate is missing",
+        BoxBodyOmission::ShapeCenterUnreadableX => "the shape centre x coordinate is unreadable",
+        BoxBodyOmission::ShapeCenterUnreadableY => "the shape centre y coordinate is unreadable",
     };
     format!("Package {code}: the 3D body was left out because {detail}.")
+}
+
+/// When a ShapeCenter element is present, says why its position cannot place a box body.
+fn shape_center_omission(shape: Node<'_, '_>) -> Option<BoxBodyOmission> {
+    let center = child(shape, "ShapeCenter")?;
+    if child(center, "x").is_none() {
+        return Some(BoxBodyOmission::ShapeCenterMissingX);
+    }
+    if child(center, "y").is_none() {
+        return Some(BoxBodyOmission::ShapeCenterMissingY);
+    }
+    if number(center, "x").is_none() {
+        return Some(BoxBodyOmission::ShapeCenterUnreadableX);
+    }
+    if number(center, "y").is_none() {
+        return Some(BoxBodyOmission::ShapeCenterUnreadableY);
+    }
+    let c = point(center)?;
+    if c != Point::new(0.0, 0.0) {
+        return Some(BoxBodyOmission::OffCentreOutline);
+    }
+    None
 }
 
 /// Says why no box body is produced, when the land pattern is still complete.
@@ -880,10 +910,8 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
     if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
         return Some(BoxBodyOmission::TurnedOutline);
     }
-    if let Some(center) = child(shape, "ShapeCenter")
-        && point(center).is_some_and(|c| c != Point::new(0.0, 0.0))
-    {
-        return Some(BoxBodyOmission::OffCentreOutline);
+    if let Some(reason) = shape_center_omission(shape) {
+        return Some(reason);
     }
     if largest_dimension(outline, "Dimension1").is_none()
         || largest_dimension(outline, "Dimension2").is_none()
@@ -900,16 +928,16 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
     None
 }
 
-/// The largest body the file allows, when it is a rectangle about the origin and has a height.
+/// The largest body the file allows, when it is a centred rectangle and has a height.
+///
+/// A present ShapeCenter with a missing or unreadable coordinate gives no body.
 fn box_body(package: Node<'_, '_>, mm: f64) -> Option<FootprintBoxBody> {
     let shape = child(package, "PackageShape")?;
     let outline = child(shape, "Rectangle")?;
     if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
         return None;
     }
-    if let Some(center) = child(shape, "ShapeCenter")
-        && point(center).is_some_and(|c| c != Point::new(0.0, 0.0))
-    {
+    if shape_center_omission(shape).is_some() {
         return None;
     }
     Some(FootprintBoxBody {
