@@ -243,15 +243,33 @@ fn a_newcomer_walks_the_board_anatomy() -> Result<(), String> {
         "track.route",
         json!({"from":{"footprint":10,"pad":"1"},"to":{"footprint":11,"pad":"1"},"layer":"F.Cu"}),
     );
-    let (id, label, net) = app
+    let net = app
         .project
         .board
         .tracks
         .iter()
-        .rev()
         .find(|t| t.layer == pcbcraft_doc::Layer::Front)
-        .map(|t| (t.id, format!("Track {:.2} mm", t.width), t.net))
+        .map(|t| t.net)
         .ok_or("routing should leave a wire on the top layer")?;
+    let run_ids: Vec<_> = app
+        .project
+        .board
+        .tracks
+        .iter()
+        .filter(|t| t.layer == pcbcraft_doc::Layer::Front && t.net == net)
+        .map(|t| t.id)
+        .collect();
+    let primary = *run_ids
+        .first()
+        .ok_or("routing should leave a wire on the top layer")?;
+    let width_label = app
+        .project
+        .board
+        .tracks
+        .iter()
+        .find(|t| t.id == primary)
+        .map(|t| format!("Track {:.2} mm", t.width))
+        .ok_or("run width")?;
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.change_tab(Tab::Pcb);
@@ -270,16 +288,22 @@ fn a_newcomer_walks_the_board_anatomy() -> Result<(), String> {
     }
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        paints_text(&ctx, &mut app, &label)?,
-        "the top copper layer should show the drawn wire {label}: {}",
+        paints_text(&ctx, &mut app, &width_label)?,
+        "the top copper layer should show the run width {width_label}: {}",
         app.message
     );
-    tap_left(&ctx, &mut app, &label)?;
+    tap_left(&ctx, &mut app, &width_label)?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.selected,
-        Some(id),
-        "picking the wire in the tree selects it on the drawing: {}",
+        Some(primary),
+        "picking the run row in the tree makes the first segment primary: {}",
+        app.message
+    );
+    assert_eq!(
+        app.selection().len(),
+        run_ids.len(),
+        "the whole run is selected on the drawing: {}",
         app.message
     );
     assert_eq!(
@@ -1913,10 +1937,19 @@ fn a_newcomer_sees_rulers_counting_up_from_zero() -> Result<(), String> {
     app.change_tab(Tab::Pcb);
     app.needs_fit = true;
     let ctx = egui::Context::default();
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let zero = painted_text_at(&ctx, &mut app, "0")?
+    // The side panels settle over the first frames, and the canvas moves with them.
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    // Only the left ruler strip counts: the Layers tree and the top ruler paint numbers too.
+    let canvas = app.canvas_rect;
+    let ruler = crate::canvas::RULER_SIZE;
+    let on_left_ruler = |at: egui::Pos2| {
+        at.x >= canvas.left() && at.x <= canvas.left() + ruler && at.y > canvas.top() + ruler
+    };
+    let zero = leftmost_painted_text_center_filtered(&ctx, &mut app, "0", on_left_ruler)?
         .ok_or_else(|| format!("the left ruler shows a 0 tick label: {}", app.message))?;
-    let ten = painted_text_at(&ctx, &mut app, "10")?
+    let ten = leftmost_painted_text_center_filtered(&ctx, &mut app, "10", on_left_ruler)?
         .ok_or_else(|| format!("the left ruler shows a 10 tick label: {}", app.message))?;
     assert!(
         ten.y < zero.y,

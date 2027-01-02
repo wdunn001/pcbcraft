@@ -594,15 +594,17 @@ fn a_newcomer_finds_a_covered_track_listed_under_its_net_in_the_layers_tree() ->
         paints_text(&ctx, &mut app, "UNDER")?,
         "the net stays visible in the tree while the part covers the track on the canvas"
     );
-    let width = app
+    let t = app
         .project
         .board
         .tracks
         .iter()
         .find(|t| t.id == track)
-        .ok_or("the track")?
-        .width;
-    let track_label = format!("Track {width:.2} mm");
+        .ok_or("the track")?;
+    let track_label = format!(
+        "{:.0}, {:.0} to {:.0}, {:.0}",
+        t.start.x, t.start.y, t.end.x, t.end.y
+    );
     assert!(
         // The row sits below the fold now that the tree has more rows above it.
         paints_text_tall(&ctx, &mut app, &track_label)?,
@@ -619,9 +621,29 @@ fn a_newcomer_finds_a_covered_track_listed_under_its_net_in_the_layers_tree() ->
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], Modifiers::NONE);
     }
+    let reveal = crate::layers_tree::reveal_path(
+        &crate::layers_tree::Env {
+            project: &app.project,
+            tab: crate::layers_tree::TreeTab::Layout,
+            colours: app.colours(),
+            hidden: &app.preferences.hidden_layers,
+            focus: None,
+            selected: app.selected,
+            subject: Some(&app.subject),
+            relations: Some(&crate::selection::relations(&app.project, &app.subject)),
+            target: app.current_target(),
+            revision: app.revision,
+            parts_selected: 0,
+            show_empty: false,
+            stale: None,
+        },
+        track,
+    )
+    .map(|(_, k)| k)
+    .ok_or("the track should have a tree row")?;
     assert_eq!(
         app.tree.cursor.as_deref(),
-        Some(format!("side:top/copper/net:{net}/track:{track}").as_str()),
+        Some(reveal.as_str()),
         "the covered track stays under its net in the tree"
     );
     Ok(())

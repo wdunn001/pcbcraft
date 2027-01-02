@@ -3039,6 +3039,7 @@ tree.state.unlocked = entsperrt
 tree.track = Leiterbahn {width} mm
 tree.via = Via {drill} mm
 tree.wire_ends = {from} bis {to}
+tree.endpoint.via = Via
 tree.graphic.arc = Bogen {from} bis {to}
 tree.graphic.box = Rechteck bei {anchor} · {width} × {height} mm
 tree.graphic.circle = Kreis bei {anchor} · {diameter} mm Durchmesser

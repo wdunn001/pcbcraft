@@ -2733,6 +2733,7 @@
   "tree.track": "Track {width} mm",
   "tree.via": "Via {drill} mm",
   "tree.wire_ends": "{from} to {to}",
+  "tree.endpoint.via": "Via",
   "tree.graphic.arc": "Arc {from} to {to}",
   "tree.graphic.box": "Box at {anchor} · {width} × {height} mm",
   "tree.graphic.circle": "Circle at {anchor} · {diameter} mm across",

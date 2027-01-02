@@ -188,9 +188,29 @@ fn a_newcomer_clicks_a_track_and_the_tree_scrolls_to_its_net() -> Result<(), Str
         Selection::Object(id),
         "the click picks the track"
     );
+    let reveal = crate::layers_tree::reveal_path(
+        &crate::layers_tree::Env {
+            project: &app.project,
+            tab: crate::layers_tree::TreeTab::Layout,
+            colours: app.colours(),
+            hidden: &app.preferences.hidden_layers,
+            focus: None,
+            selected: app.selected,
+            subject: Some(&app.subject),
+            relations: Some(&crate::selection::relations(&app.project, &app.subject)),
+            target: app.current_target(),
+            revision: app.revision,
+            parts_selected: 0,
+            show_empty: false,
+            stale: None,
+        },
+        id,
+    )
+    .map(|(_, k)| k)
+    .ok_or("the track should have a tree row")?;
     assert_eq!(
         app.tree.cursor.as_deref(),
-        Some(format!("side:top/copper/net:{net}/track:{id}").as_str()),
+        Some(reveal.as_str()),
         "the tree moves to the track under its net"
     );
     assert!(

@@ -2390,6 +2390,7 @@ tree.state.unlocked = desbloqueada
 tree.track = Trilha de {width} mm
 tree.via = Via {drill} mm
 tree.wire_ends = {from} até {to}
+tree.endpoint.via = Via
 tree.graphic.arc = Arco {from} até {to}
 tree.graphic.box = Caixa em {anchor} · {width} × {height} mm
 tree.graphic.circle = Círculo em {anchor} · {diameter} mm de diâmetro

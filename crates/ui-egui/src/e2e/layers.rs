@@ -2007,6 +2007,123 @@ fn a_newcomer_deletes_a_drawn_layer_from_the_tree_and_undoes_it() -> Result<(), 
     Ok(())
 }
 
+#[test]
+fn a_newcomer_expands_a_track_run_and_picks_one_segment() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    app.tool_call(
+        "track.route",
+        json!({
+            "from": {"footprint": 10, "pad": "1"},
+            "to": {"footprint": 11, "pad": "1"},
+            "layer": "F.Cu"
+        }),
+    );
+    app.refresh();
+    let net = app
+        .project
+        .board
+        .tracks
+        .first()
+        .map(|t| t.net)
+        .ok_or("routing should leave copper")?;
+    let segments: Vec<Id> = app
+        .project
+        .board
+        .tracks
+        .iter()
+        .filter(|t| t.net == net && t.layer == pcbcraft_doc::Layer::Front)
+        .map(|t| t.id)
+        .collect();
+    assert!(segments.len() > 1, "the sample route bends: {:?}", segments);
+    app.tree.expanded.insert("side:top".to_owned());
+    app.tree.expanded.insert("side:top/copper".to_owned());
+    app.tree
+        .expanded
+        .insert(format!("side:top/copper/net:{net}"));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let (run_key, run_label) = {
+        let env = crate::layers_tree::Env {
+            project: &app.project,
+            tab: crate::layers_tree::TreeTab::Layout,
+            colours: app.colours(),
+            hidden: &app.preferences.hidden_layers,
+            focus: None,
+            selected: app.selected,
+            subject: Some(&app.subject),
+            relations: Some(&crate::selection::relations(&app.project, &app.subject)),
+            target: app.current_target(),
+            revision: app.revision,
+            parts_selected: 0,
+            show_empty: false,
+            stale: None,
+        };
+        let mut view = app.tree.clone();
+        let rows = crate::layers_tree::rows(&env, &mut view);
+        let run = rows
+            .iter()
+            .find(|r| {
+                r.run_tracks
+                    .as_ref()
+                    .is_some_and(|ids| ids.len() == segments.len())
+            })
+            .ok_or("one run row should list the whole connection")?;
+        (run.key.clone(), run.label.clone())
+    };
+    press_on(&ctx, &mut app, &run_key, egui::Key::Enter);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.selection().len(),
+        segments.len(),
+        "the run row selects every segment: {}",
+        app.message
+    );
+    // Control ids fold digits to `#`, so J1.1 is listed as J#.#.
+    let folded = super::audit::fold_label(&run_label);
+    flips_to(
+        &ctx,
+        &mut app,
+        &format!("button:Expand {folded}"),
+        &format!("button:Collapse {folded}"),
+    )?;
+    // Back to the normal window height, so the tree scrolls to the segment row by that height.
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let one = *segments.last().ok_or("a segment id")?;
+    let seg_key = {
+        let env = crate::layers_tree::Env {
+            project: &app.project,
+            tab: crate::layers_tree::TreeTab::Layout,
+            colours: app.colours(),
+            hidden: &app.preferences.hidden_layers,
+            focus: None,
+            selected: app.selected,
+            subject: Some(&app.subject),
+            relations: Some(&crate::selection::relations(&app.project, &app.subject)),
+            target: app.current_target(),
+            revision: app.revision,
+            parts_selected: 0,
+            show_empty: false,
+            stale: None,
+        };
+        crate::layers_tree::rows(&env, &mut app.tree)
+            .iter()
+            .find(|r| r.select == Some(one))
+            .map(|r| r.key.clone())
+            .ok_or("each segment has its own row under the run")?
+    };
+    press_on(&ctx, &mut app, &seg_key, egui::Key::Enter);
+    assert_eq!(
+        app.selected,
+        Some(one),
+        "one segment is selected on its own: {}",
+        app.message
+    );
+    assert!(
+        app.edit.extra.is_empty(),
+        "the run row is no longer selected as a group"
+    );
+    Ok(())
+}
+
 /// Role, nesting level, selection and expansion for one Layers tree row in AccessKit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LayersTreeAccessKit {
