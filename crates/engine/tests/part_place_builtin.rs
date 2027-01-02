@@ -124,8 +124,8 @@ fn places_builtin_with_canonical_package_key() -> Result<(), String> {
 #[test]
 fn single_undo_after_builtin_place_removes_component_symbol_and_footprint() -> Result<(), Error> {
     let part_id = "lm7805";
-    let file = load_builtin(part_id).map_err(|e| Error::Invalid(e))?;
-    let want = generate_builtin_part(&file, &file.package[0].id).map_err(|e| Error::Invalid(e))?;
+    let file = load_builtin(part_id).map_err(Error::Invalid)?;
+    let want = generate_builtin_part(&file, &file.package[0].id).map_err(Error::Invalid)?;
     let symbol_name = want.symbol.name.clone();
     let footprint_name = want.footprint.name.clone();
     let mpn = file.part.mpn;
