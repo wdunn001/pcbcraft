@@ -1,5 +1,6 @@
 // Link gate over the built site. Context: reads every dist/**/*.html, checks each href and src
-// that points at the built tree. Literal href/src inside inline code or script bodies is ignored.
+// that points at the built tree. HTML comments are stripped before script and code handling.
+// Literal href/src inside inline code or script bodies is ignored.
 // Root-absolute paths must use SITE_BASE; relative paths resolve from the page URL.
 // Hrefs that encode a slash (%2F) are reported; other segment decoding still applies.
 // External, protocol and fragment-only values are skipped.
@@ -172,9 +173,9 @@ export function replaceTagRegions(html, tagName, transform) {
   return out;
 }
 
-/** HTML with script bodies removed and inline code text stripped so literal href/src examples are skipped. */
+/** HTML with comments removed, script bodies collapsed, and inline code text stripped so literal href/src examples are skipped. */
 export function htmlForLinkScan(html) {
-  let scan = html;
+  let scan = html.replace(/<!--[\s\S]*?-->/g, '');
   scan = replaceTagRegions(scan, 'script', (block) => {
     const openEnd = indexOfOpenTagEnd(block, 0);
     if (openEnd < 0) return block;
@@ -449,6 +450,56 @@ test('skipping_unterminated_match_does_not_duplicate_or_lose_content', () => {
   );
 });
 
+test('comment_script_mention_does_not_hide_broken_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<!-- <script> --><a href="/missing-page/">broken</a><script>void 0</script>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /missing-page/);
+    },
+  );
+});
+
+test('broken_link_after_comment_script_then_real_script_is_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<!-- <script> --><a href="/gone/">broken</a><script>var t = \'href="/literal"\'</script>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /\/gone\//);
+    },
+  );
+});
+
+test('comment_code_mention_does_not_alter_later_text_scan', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<!-- <code> --><p> href="/also-missing/"</p><code>y</code>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /also-missing/);
+    },
+  );
+});
 test('broken_href_inside_code_element_is_still_reported', () => {
   withLinkFixture(
     (distDir) => {
