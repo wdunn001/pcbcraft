@@ -1,12 +1,28 @@
 // Unit tests for documentation URL redirects. Test names: doc_redirect_*.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   allDocRedirects,
   astroDocRedirectDistRel,
   astroDocRedirectPublicPath,
   astroDocRedirects,
 } from './doc-redirects.mjs';
+
+const selfPath = join(dirname(fileURLToPath(import.meta.url)), 'doc-redirects.test.mjs');
+
+test('passive_series_redirect_test_names_promise_only_library', () => {
+  const text = readFileSync(selfPath, 'utf8');
+  const names = [...text.matchAll(/test\('([^']+)'/g)].map((match) => match[1]);
+  const bad = names.filter((name) => /passive_topic|or_passive/.test(name));
+  assert.equal(
+    bad.length,
+    0,
+    `redirect test names must not allow a passive topic target: ${bad.join(', ')}`,
+  );
+});
 
 test('doc_redirect_keys_use_trailing_slashes_under_docs', () => {
   for (const from of Object.keys(allDocRedirects)) {
@@ -55,7 +71,7 @@ test('each_old_address_under_base_redirects_with_base_once_in_source_and_destina
   }
 });
 
-test('passive_series_old_url_redirects_to_library_or_passive_topic', () => {
+test('passive_series_redirect_still_asserts_library_in_redirect_map_and_root_base', () => {
   assert.equal(allDocRedirects['reference/passive-series/'], 'howto/library/');
   const root = astroDocRedirects('/');
   assert.equal(
