@@ -1135,10 +1135,8 @@ mod box_body_or_omission_tests {
         </PackageShape>
         <PartHeight><Maximum>1450</Maximum></PartHeight>"#;
 
-    fn package_doc(inner: &str) -> Result<(String, Document<'_>), String> {
-        let xml = format!("<Package>{inner}</Package>");
-        let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
-        Ok((xml, doc))
+    fn package_xml(inner: &str) -> String {
+        format!("<Package>{inner}</Package>")
     }
 
     fn omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> {
@@ -1147,7 +1145,8 @@ mod box_body_or_omission_tests {
 
     #[test]
     fn box_body_or_omission_returns_body_when_checks_pass() -> Result<(), String> {
-        let (_xml, doc) = package_doc(GOOD_SHAPE)?;
+        let xml = package_xml(GOOD_SHAPE);
+        let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
         let package = doc.root_element();
         let body = footprint_box_body_or_omission(package, 0.001).map_err(|e| format!("{e:?}"))?;
         assert!((body.width - 3.1).abs() < 1e-9);
@@ -1160,7 +1159,8 @@ mod box_body_or_omission_tests {
 
     #[test]
     fn box_body_or_omission_returns_omission_when_checks_fail() -> Result<(), String> {
-        let (_xml, doc) = package_doc("<PartHeight><Maximum>1450</Maximum></PartHeight>")?;
+        let xml = package_xml("<PartHeight><Maximum>1450</Maximum></PartHeight>");
+        let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
         let package = doc.root_element();
         assert!(footprint_box_body_or_omission(package, 0.001).is_err());
         assert_eq!(
@@ -1201,7 +1201,8 @@ mod box_body_or_omission_tests {
             (unusable_height.as_str(), BoxBodyOmission::UnusableHeight),
         ];
         for (inner, want) in cases {
-            let (_xml, doc) = package_doc(inner)?;
+            let xml = package_xml(inner);
+            let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
             let package = doc.root_element();
             assert_eq!(omission(package, 0.001), Some(want), "inner: {inner}");
         }
