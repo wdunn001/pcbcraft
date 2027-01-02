@@ -19,8 +19,8 @@ use super::icons::{self, ICON_SIZE, Icon};
 use crate::fonts::{self, Role};
 use crate::theme::{self, Tokens};
 use egui::{
-    Color32, CornerRadius, Id, Layout, Rect, Response, Sense, Stroke, Ui, Vec2, WidgetInfo,
-    WidgetType, pos2,
+    Color32, CornerRadius, Id, Layout, Rect, Response, Sense, Stroke, TextStyle, Ui, Vec2,
+    WidgetInfo, WidgetType, pos2,
 };
 
 /// Height of a list row.
@@ -33,6 +33,8 @@ pub const FINDING_ROW_HEIGHT: f32 = 48.0;
 pub const FINDING_COMPACT_HEIGHT: f32 = 36.0;
 /// Height of an Output tab log line.
 pub const OUTPUT_LOG_ROW_HEIGHT: f32 = 36.0;
+/// Space between the time stamp and the message in an Output log row.
+const OUTPUT_LOG_TIME_MESSAGE_GAP: f32 = 8.0;
 /// Extra height when Show, Hide and Mute sit on their own line under the text.
 const FINDING_ACTIONS_BAND: f32 = 32.0;
 /// Indent per tree level.
@@ -460,6 +462,7 @@ pub fn output_line_time_hhmm(secs: u64) -> String {
 ///
 /// # Rules
 /// - 36 high, 12 side padding, icon then Mono time then caption text.
+/// - The message starts after the measured time width plus a fixed 8 pt gap.
 /// - A message wider than the row ends with an ellipsis at the right edge.
 /// - Status is shown by icon shape, not colour alone.
 ///
@@ -484,16 +487,21 @@ pub fn output_log_row(ui: &mut Ui, line: &OutputLogLine<'_>) -> Response {
     );
     (icon.0)(ui.painter(), icon_rect, colour);
     let time = output_line_time_hhmm(line.at_secs);
-    let time_galley = ui
-        .painter()
-        .layout_no_wrap(time, Role::Mono.font(), t.muted);
+    let time_font = ui
+        .style()
+        .text_styles
+        .get(&TextStyle::Monospace)
+        .cloned()
+        .unwrap_or_else(|| Role::Mono.font());
+    let time_galley = ui.painter().layout_no_wrap(time, time_font, t.muted);
     let time_x = icon_rect.max.x + 8.0;
+    let time_width = time_galley.size().x;
     ui.painter().galley(
         pos2(time_x, rect.center().y - time_galley.size().y / 2.0),
         time_galley,
         t.muted,
     );
-    let text_x = time_x + 44.0;
+    let text_x = time_x + time_width + OUTPUT_LOG_TIME_MESSAGE_GAP;
     let text_right = rect.max.x - 12.0;
     let room = (text_right - text_x).max(0.0);
     let mut job = egui::text::LayoutJob::simple_singleline(
@@ -731,6 +739,7 @@ pub fn finding_row(ui: &mut Ui, finding: &Finding<'_>) -> FindingResponse {
 mod tests {
     use super::*;
     use crate::ui_kit::testing::{context, frame};
+    use egui::{FontId, TextStyle};
 
     /// List rows are 36 high, tree rows 28, finding rows 48 and 36 compact.
     #[test]
@@ -796,6 +805,58 @@ mod tests {
     fn output_line_time_formats_as_hhmm() {
         assert_eq!(output_line_time_hhmm(0), "00:00");
         assert_eq!(output_line_time_hhmm(36_600), "10:10");
+    }
+
+    /// The message starts after the measured time width plus the fixed gap.
+    #[test]
+    fn message_x_follows_measured_time_width_plus_gap() -> Result<(), String> {
+        let ctx = context(true);
+        ctx.style_mut_of(ctx.theme(), |style| {
+            style
+                .text_styles
+                .insert(TextStyle::Monospace, FontId::monospace(22.0));
+        });
+        let at_secs = 45_000;
+        let message = "Wrote files";
+        let time_str = output_line_time_hhmm(at_secs);
+        let out = frame(&ctx, vec![], |ui| {
+            ui.set_width(400.0);
+            output_log_row(
+                ui,
+                &OutputLogLine {
+                    at_secs,
+                    status: OutputLineStatus::Ok,
+                    text: message,
+                },
+            );
+        });
+        const LEGACY_TIME_MESSAGE_OFFSET: f32 = 44.0;
+        let mut time_rect = None;
+        let mut message_rect = None;
+        for shape in &out.shapes {
+            let egui::Shape::Text(t) = &shape.shape else {
+                continue;
+            };
+            let rect = t.galley.rect.translate(t.pos.to_vec2());
+            if t.galley.text() == time_str {
+                time_rect = Some(rect);
+            } else if t.galley.text().starts_with(message) {
+                message_rect = Some(rect);
+            }
+        }
+        let time_rect = time_rect.ok_or("time stamp not painted")?;
+        let message_rect = message_rect.ok_or("message not painted")?;
+        let time_width = time_rect.width();
+        assert!(
+            time_width > LEGACY_TIME_MESSAGE_OFFSET,
+            "the time stamp should be wider than the old fixed offset at this font size (width {time_width})"
+        );
+        let gap = message_rect.min.x - time_rect.max.x;
+        assert!(
+            (gap - OUTPUT_LOG_TIME_MESSAGE_GAP).abs() <= 0.6,
+            "expected gap {OUTPUT_LOG_TIME_MESSAGE_GAP}, got {gap}"
+        );
+        Ok(())
     }
 
     /// An Output log line is 36 high.

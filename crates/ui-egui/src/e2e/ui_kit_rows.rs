@@ -19,7 +19,7 @@ use crate::ui_kit::rows::{
     output_log_row, tree_row,
 };
 use crate::ui_kit::testing::{context, frame};
-use egui::{Color32, Event, Modifiers, PointerButton, pos2};
+use egui::{Color32, Event, FontId, Modifiers, PointerButton, TextStyle, pos2};
 
 /// A newcomer browses the Layers tree and the findings list.
 ///
@@ -202,6 +202,55 @@ fn long_output_folder_path_fits_narrow_row_with_ellipsis_or_wrap() -> Result<(),
     assert!(
         elided,
         "a path this long in a 220 point row should show an ellipsis"
+    );
+    Ok(())
+}
+
+/// With a larger mono font the time stamp and message still leave a gap between them.
+#[test]
+fn output_log_row_time_and_message_do_not_overlap_with_larger_mono_font() -> Result<(), String> {
+    let ctx = context(true);
+    ctx.style_mut_of(ctx.theme(), |style| {
+        style
+            .text_styles
+            .insert(TextStyle::Monospace, FontId::monospace(22.0));
+    });
+    let line = OutputLogLine {
+        at_secs: 45_000,
+        status: OutputLineStatus::Ok,
+        text: "Exported plots",
+    };
+    let time_label = crate::ui_kit::rows::output_line_time_hhmm(line.at_secs);
+    let out = frame(&ctx, vec![], |ui| {
+        ui.set_width(360.0);
+        output_log_row(ui, &line);
+    });
+    let mut time_rect = None;
+    let mut message_rect = None;
+    for shape in &out.shapes {
+        let egui::Shape::Text(t) = &shape.shape else {
+            continue;
+        };
+        let rect = t.galley.rect.translate(t.pos.to_vec2());
+        if t.galley.text() == time_label {
+            time_rect = Some(rect);
+        } else if t.galley.text().starts_with(line.text) {
+            message_rect = Some(rect);
+        }
+    }
+    let time_rect = time_rect.ok_or("the time stamp was not painted")?;
+    let message_rect = message_rect.ok_or("the message was not painted")?;
+    const LEGACY_TIME_MESSAGE_OFFSET: f32 = 44.0;
+    const TIME_MESSAGE_GAP: f32 = 8.0;
+    let time_width = time_rect.width();
+    assert!(
+        time_width > LEGACY_TIME_MESSAGE_OFFSET,
+        "the time stamp should be wider than the old fixed offset at this font size (width {time_width})"
+    );
+    let gap = message_rect.min.x - time_rect.max.x;
+    assert!(
+        (gap - TIME_MESSAGE_GAP).abs() <= 0.6,
+        "expected an {TIME_MESSAGE_GAP} pt gap after the time stamp, got {gap}"
     );
     Ok(())
 }
