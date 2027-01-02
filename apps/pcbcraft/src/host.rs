@@ -506,7 +506,7 @@ mod cancel_tests {
         let (tx, rx) = channel();
         thread::spawn(move || {
             if let Ok((stream, _)) = listener.accept() {
-                let Ok(mut conn) = ServerConnection::new(config.clone()) else {
+                let Ok(conn) = ServerConnection::new(config.clone()) else {
                     return;
                 };
                 let mut tls = rustls::StreamOwned::new(conn, stream);
