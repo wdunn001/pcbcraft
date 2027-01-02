@@ -1,7 +1,8 @@
 //! Ranked EMC risk list from layout estimates and existing signal checks.
 //!
 //! Context: issue #1348. Collects return path, crosstalk, electrically long nets,
-//! length-group skew, switching-loop area and cable-connector filtering estimates,
+//! length-group skew, switching-loop area and cable-connector filtering estimates
+//! (signal and power pins on connectors; ground pins are not checked for filters),
 //! scores each entry and sorts highest first.
 //!
 //! # Rules
@@ -64,7 +65,7 @@ const CABLE_FILTER_RADIUS_MM: f64 = 15.0;
 
 const LOOP_ASSUMPTION: &str = "Loop area is the bounding box of VIN, SW and GND copper within 30 mm of each buck; radiated emission needs a bench measurement.";
 
-const FILTER_ASSUMPTION: &str = "Each off-board signal pin needs a capacitor or inductor within 15 mm on the board; conducted emission needs a bench measurement.";
+const FILTER_ASSUMPTION: &str = "Each off-board signal and power pin needs a capacitor or inductor within 15 mm on the board; ground pins are skipped; conducted emission needs a bench measurement.";
 
 fn severity_base(severity: &str) -> f64 {
     match severity {
@@ -352,10 +353,7 @@ fn cable_filter_estimates(project: &Project) -> Vec<EmcRisk> {
             if is_ground_name(net_name) {
                 continue;
             }
-            if matches!(
-                pin.electrical_type.as_str(),
-                "power_in" | "power_out" | "open_collector"
-            ) {
+            if pin.electrical_type.as_str() == "open_collector" {
                 continue;
             }
             let Some(at) = connector_pin_world(project, c.id, pin) else {
@@ -491,6 +489,10 @@ mod tests {
     }
 
     fn connector_without_filter() -> Result<Project, String> {
+        connector_without_filter_typed("bidirectional")
+    }
+
+    fn connector_without_filter_typed(electrical_type: &str) -> Result<Project, String> {
         let mut p = Project::default();
         p.nets.push(Net {
             id: 4,
@@ -501,7 +503,7 @@ mod tests {
         let mut j = component_template("connector", 20, "J1".into(), at).ok_or("connector")?;
         if let Some(pin) = j.pins.first_mut() {
             pin.net = Some(4);
-            pin.electrical_type = "bidirectional".into();
+            pin.electrical_type = electrical_type.into();
         }
         p.components.push(j);
         p.board.footprints.push(Footprint {
@@ -533,6 +535,78 @@ mod tests {
         });
         p.validate().map_err(|e| e.to_string())?;
         Ok(p)
+    }
+
+    fn connector_power_pin_with_nearby_filter(electrical_type: &str) -> Result<Project, String> {
+        let mut p = connector_without_filter_typed(electrical_type)?;
+        let cap_at = Point::new(55.0, 5.0);
+        let mut cap =
+            component_template("capacitor", 30, "C1".into(), cap_at).ok_or("capacitor")?;
+        if let Some(pin) = cap.pins.first_mut() {
+            pin.net = Some(4);
+        }
+        p.components.push(cap);
+        p.board.footprints.push(Footprint {
+            id: 80,
+            component: 30,
+            position: cap_at,
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 1.0,
+                net: Some(4),
+                castellated: None,
+                geometry: None,
+            }],
+            preserved: Default::default(),
+        });
+        p.validate().map_err(|e| e.to_string())?;
+        Ok(p)
+    }
+
+    fn connector_ground_pin_without_filter() -> Result<Project, String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 3,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        let at = Point::new(50.0, 5.0);
+        let mut j = component_template("connector", 20, "J1".into(), at).ok_or("connector")?;
+        if let Some(pin) = j.pins.first_mut() {
+            pin.net = Some(3);
+            pin.electrical_type = "power_in".into();
+        }
+        p.components.push(j);
+        p.board.footprints.push(Footprint {
+            id: 70,
+            component: 20,
+            position: at,
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 1.0,
+                net: Some(3),
+                castellated: None,
+                geometry: None,
+            }],
+            preserved: Default::default(),
+        });
+        p.validate().map_err(|e| e.to_string())?;
+        Ok(p)
+    }
+
+    fn cable_filter_risks(p: &Project) -> Vec<EmcRisk> {
+        emc_risks(p)
+            .into_iter()
+            .filter(|r| r.kind == "cable_filter")
+            .collect()
     }
 
     fn buck_and_connector() -> Result<Project, String> {
@@ -661,12 +735,65 @@ mod tests {
     #[test]
     fn an_unfiltered_cable_pin_is_listed() -> Result<(), String> {
         let p = connector_without_filter()?;
-        let filters: Vec<_> = emc_risks(&p)
-            .into_iter()
-            .filter(|r| r.kind == "cable_filter")
-            .collect();
+        let filters = cable_filter_risks(&p);
         assert_eq!(filters.len(), 1, "expected one cable filter risk");
         assert!(filters[0].measurement_needed);
+        Ok(())
+    }
+
+    #[test]
+    fn unfiltered_power_in_pin_is_cable_filter_risk() -> Result<(), String> {
+        let p = connector_without_filter_typed("power_in")?;
+        let filters = cable_filter_risks(&p);
+        assert_eq!(filters.len(), 1, "expected one cable filter risk");
+        Ok(())
+    }
+
+    #[test]
+    fn unfiltered_power_out_pin_is_cable_filter_risk() -> Result<(), String> {
+        let p = connector_without_filter_typed("power_out")?;
+        let filters = cable_filter_risks(&p);
+        assert_eq!(filters.len(), 1, "expected one cable filter risk");
+        Ok(())
+    }
+
+    #[test]
+    fn filtered_power_pin_is_not_cable_filter_risk() -> Result<(), String> {
+        let p = connector_power_pin_with_nearby_filter("power_in")?;
+        let filters = cable_filter_risks(&p);
+        assert!(
+            filters.is_empty(),
+            "a nearby capacitor should clear the cable filter risk"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ground_pin_still_skipped_for_cable_filter() -> Result<(), String> {
+        let p = connector_ground_pin_without_filter()?;
+        let filters = cable_filter_risks(&p);
+        assert!(
+            filters.is_empty(),
+            "ground pins should not produce cable filter risks"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cable_filter_assumption_mentions_power_pins_not_ground() -> Result<(), String> {
+        let p = connector_without_filter_typed("power_in")?;
+        let filters = cable_filter_risks(&p);
+        let assumption = filters
+            .first()
+            .and_then(|r| r.assumption.as_deref())
+            .ok_or("expected an assumption on the cable filter risk")?;
+        let lower = assumption.to_ascii_lowercase();
+        if !lower.contains("power") {
+            return Err("assumption should mention power pins".into());
+        }
+        if !lower.contains("ground") {
+            return Err("assumption should mention ground pins".into());
+        }
         Ok(())
     }
 
