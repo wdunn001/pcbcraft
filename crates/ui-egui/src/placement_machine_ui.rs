@@ -1372,6 +1372,27 @@ mod cnc_isolation_cache_tests {
     }
 
     #[test]
+    fn cnc_isolation_preview_cache_fresh_requires_matching_revision() -> Result<(), String> {
+        let params = json!({"mill": "params"});
+        assert!(
+            !cnc_isolation_preview_cache_fresh(1, "mill-a", &params, 2, "mill-a", &params),
+            "dropping the revision comparison would let a stale row pass this check"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cnc_isolation_preview_cache_fresh_requires_matching_params() -> Result<(), String> {
+        let narrow = json!({"tool_diameter_mm": 1.0});
+        let wide = json!({"tool_diameter_mm": 1.05});
+        assert!(
+            !cnc_isolation_preview_cache_fresh(1, "mill-a", &narrow, 1, "mill-a", &wide),
+            "dropping the params comparison would let a stale row pass this check"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn isolation_preview_reuses_the_cache_when_the_session_revision_runs_ahead_of_the_ui()
     -> Result<(), String> {
         let ctx = egui::Context::default();
@@ -1399,13 +1420,18 @@ mod cnc_isolation_cache_tests {
             second, first,
             "without the cache the stale revision guard would return None"
         );
+        app.refresh();
+        let after_revision_only = app.cnc_isolation_preview(&ctx, &machine)?;
+        assert_ne!(
+            after_revision_only, first,
+            "a revision-only sync must recompute, not reuse the pre-refresh cache row"
+        );
         let mut wider_machine = machine.clone();
         wider_machine.mill.tool[0].diameter_mm += 0.05;
-        app.refresh();
-        let third = app.cnc_isolation_preview(&ctx, &wider_machine)?;
+        let after_tool_only = app.cnc_isolation_preview(&ctx, &wider_machine)?;
         assert_ne!(
-            third, first,
-            "a change to the mill tool must recompute the preview"
+            after_tool_only, after_revision_only,
+            "a tool-only change must recompute without another refresh"
         );
         Ok(())
     }
