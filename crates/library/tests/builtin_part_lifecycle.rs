@@ -23,6 +23,21 @@ fn builtin_library_listings_leave_lifecycle_unknown_without_a_cited_field() -> R
 }
 
 #[test]
+fn lifecycle_source_url_whitespace_only_is_refused() -> Result<(), String> {
+    let text = cp2102n_with_lifecycle_fields(
+        "lifecycle = \"Not recommended for new designs\"\nlifecycle_source_url = \"   \"",
+    );
+    let err = parse_part_file(&text)
+        .err()
+        .ok_or("expected whitespace-only lifecycle source url to be refused")?;
+    assert!(
+        err.contains("lifecycle source url"),
+        "unexpected error: {err}"
+    );
+    Ok(())
+}
+
+#[test]
 fn lifecycle_without_source_url_is_refused() -> Result<(), String> {
     let mut text = include_str!("../data/parts/cp2102n.toml").to_string();
     text = text.replace(
