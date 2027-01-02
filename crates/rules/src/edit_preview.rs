@@ -1176,8 +1176,11 @@ mod tests {
         );
     }
 
-    fn assert_preset_apply_preview_matches_rules(project: &Project, preset_name: &str) {
-        let preset = fab_preset(preset_name).expect("known preset");
+    fn assert_preset_apply_preview_matches_rules(
+        project: &Project,
+        preset_name: &str,
+    ) -> Result<(), String> {
+        let preset = fab_preset(preset_name).ok_or("known preset")?;
         let old_rules = project.board.rules.as_ref();
         let lines = preview_lines(project, "rules.preset_apply", &json!({"name": preset_name}));
         for key in PRESET_FAB_KEYS {
@@ -1196,10 +1199,12 @@ mod tests {
                 );
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn every_changed_fabrication_setting_has_old_and_new_in_preset_apply_preview() {
+    fn every_changed_fabrication_setting_has_old_and_new_in_preset_apply_preview()
+    -> Result<(), String> {
         let project = Project::default();
         let lines = preview_lines(
             &project,
@@ -1212,12 +1217,14 @@ mod tests {
                 .any(|l| l.starts_with("arcs:") && l.contains("true")),
             "non-numeric arcs change should appear in preview: {lines:?}"
         );
-        assert_preset_apply_preview_matches_rules(&project, "JLCPCB 1-2L");
+        assert_preset_apply_preview_matches_rules(&project, "JLCPCB 1-2L")?;
+        Ok(())
     }
 
     #[test]
-    fn unchanged_fabrication_settings_are_not_listed_in_preset_apply_preview() {
-        let preset = fab_preset("JLCPCB 1-2L").expect("known preset");
+    fn unchanged_fabrication_settings_are_not_listed_in_preset_apply_preview() -> Result<(), String>
+    {
+        let preset = fab_preset("JLCPCB 1-2L").ok_or("known preset")?;
         let mut project = Project::default();
         project.board.rules = Some(FabRules {
             min_track: preset.rules.min_track,
@@ -1240,11 +1247,13 @@ mod tests {
             lines.iter().any(|l| l.starts_with("arcs:")),
             "changed arcs should be listed: {lines:?}"
         );
-        assert_preset_apply_preview_matches_rules(&project, "JLCPCB 1-2L");
+        assert_preset_apply_preview_matches_rules(&project, "JLCPCB 1-2L")?;
+        Ok(())
     }
 
     #[test]
-    fn changed_fabrication_setting_missing_from_preview_causes_test_failure() {
+    fn changed_fabrication_setting_missing_from_preview_causes_test_failure() -> Result<(), String>
+    {
         const EVERY_FAB_FIELD: &[&str] = &[
             "min_track",
             "min_space",
@@ -1279,8 +1288,9 @@ mod tests {
         );
         for name in pcbcraft_doc::FAB_PRESET_NAMES {
             let project = Project::default();
-            assert_preset_apply_preview_matches_rules(&project, name);
+            assert_preset_apply_preview_matches_rules(&project, name)?;
         }
+        Ok(())
     }
 
     #[test]
