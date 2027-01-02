@@ -47,10 +47,19 @@ fn imported_bottom_silk_stays_on_the_back_legend_at_the_board_position() -> Resu
     let project = read_board_interchange(BOTTOM_SILK)?;
     let front = gerber_silk(&project, Layer::Front)?;
     let back = gerber_silk(&project, Layer::Back)?;
-    assert!(
-        !front.contains("X17000000Y16000000"),
-        "front legend must not carry the imported bottom silk"
-    );
+    for token in [
+        "X17000000Y14000000",
+        "X17000000Y16000000",
+        "X12000000Y14000000",
+        "X12000000Y16000000",
+        "X13000000Y14000000",
+        "X13000000Y16000000",
+    ] {
+        assert!(
+            !front.contains(token),
+            "front legend must not carry the imported bottom silk at {token}: {front}"
+        );
+    }
     assert!(
         back.contains("X17000000Y14000000"),
         "the board-space start of the line stays on bottom silk: {back}"
