@@ -2191,6 +2191,36 @@ mod tests {
     }
 
     #[test]
+    fn via_backdrill_left_strings_no_longer_fix_unit_to_mm() -> Result<(), String> {
+        const KEY: &str = "via_backdrill.left";
+        fn check_file(name: &str, value: &str) -> Result<(), String> {
+            if value.contains("{mm}") {
+                return Err(format!("{name}: {KEY} still uses a {{mm}} placeholder"));
+            }
+            if value.contains(" mm") {
+                return Err(format!("{name}: {KEY} hardcodes mm in the template"));
+            }
+            if !value.contains("{length}") {
+                return Err(format!("{name}: {KEY} should use a {{length}} placeholder"));
+            }
+            Ok(())
+        }
+        let english = Catalog::english();
+        check_file("en.json", &english.get(KEY))?;
+        for (name, text) in [
+            ("es.txt", SPANISH_ES),
+            ("de.txt", GERMAN_DE),
+            ("fr.txt", FRENCH_FR),
+            ("ja.txt", JAPANESE_JA),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let localized = Catalog::english().with_language(name, text);
+            check_file(name, &localized.get(KEY))?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn format_length_honours_project_unit() {
         let c = Catalog::english();
         assert_eq!(c.format_length(2.54, "mm"), "2.54 mm");

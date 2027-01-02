@@ -145,7 +145,8 @@ impl App {
         }
         if let Some(mm) = self.project.backdrill_stub(&via, &spec) {
             let over = mm > spec.max_stub + 1e-9;
-            let text = egui::RichText::new(t!("via_backdrill.left", mm = format!("{mm:.3}")));
+            let length = pcbcraft_text::format_length_mm(mm, unit);
+            let text = egui::RichText::new(t!("via_backdrill.left", length = length.as_str()));
             ui.label(if over {
                 text.color(ui.visuals().warn_fg_color)
             } else {
