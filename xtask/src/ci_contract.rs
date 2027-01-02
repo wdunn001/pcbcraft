@@ -738,7 +738,8 @@ mod tests {
 
     #[test]
     fn reshoot_doc_states_vulkan_driver_required() {
-        let ok = "Run site/scripts/reshoot.sh. It needs a Vulkan driver.\n";
+        let ok =
+            "Run site/scripts/reshoot.sh. It needs a Vulkan driver; software Mesa is enough.\n";
         assert!(site_reshoot_vulkan_doc(ok).is_ok());
         let bad = "Run site/scripts/reshoot.sh after npm ci.\n";
         assert!(site_reshoot_vulkan_doc(bad).is_err());
