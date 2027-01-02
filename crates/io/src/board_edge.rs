@@ -197,6 +197,10 @@ struct DxfRawSeg {
     mid: Option<Point>,
 }
 
+/// Chains Edge-layer segments into one closed loop. Valid outlines are a single
+/// cycle: each vertex has degree two, so greedy extension from any edge is
+/// unique once its direction is fixed. Only the first segment and both
+/// orientations are tried.
 fn chain_raw_segments(raw: &[DxfRawSeg]) -> Result<Vec<DxfRawSeg>, String> {
     let try_from = |start: usize, flip: bool| -> Option<Vec<DxfRawSeg>> {
         let mut unused: Vec<usize> = (0..raw.len()).filter(|&i| i != start).collect();
@@ -227,11 +231,9 @@ fn chain_raw_segments(raw: &[DxfRawSeg]) -> Result<Vec<DxfRawSeg>, String> {
         }
         Some(chain)
     };
-    for start in 0..raw.len() {
-        for flip in [false, true] {
-            if let Some(chain) = try_from(start, flip) {
-                return Ok(chain);
-            }
+    for flip in [false, true] {
+        if let Some(chain) = try_from(0, flip) {
+            return Ok(chain);
         }
     }
     Err("edge segments do not form one closed loop".into())
@@ -422,6 +424,28 @@ mod tests {
         assert!(matches!(imported.0, DxfOutlineSource::Polyline(0)));
         assert_eq!(imported.1.len(), 4);
         assert!(imported.2.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn chain_raw_segments_closes_from_segment_zero_in_either_direction() -> Result<(), String> {
+        let seg = |a: Point, b: Point| DxfRawSeg { a, b, mid: None };
+        let p = Point::new;
+        let raw = vec![
+            seg(p(12.0, 0.0), p(0.0, 0.0)),
+            seg(p(12.0, 0.0), p(12.0, 9.0)),
+            seg(p(12.0, 9.0), p(0.0, 9.0)),
+            seg(p(0.0, 9.0), p(0.0, 0.0)),
+        ];
+        let chained = chain_raw_segments(&raw)?;
+        assert_eq!(chained.len(), 4);
+        assert!(
+            points_close(
+                chained.first().ok_or("empty chain")?.a,
+                chained.last().ok_or("empty chain")?.b
+            ),
+            "chained loop must close"
+        );
         Ok(())
     }
 
