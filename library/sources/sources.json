@@ -46,6 +46,17 @@
       "categories": ["3d-models"],
       "trust": "reviewed",
       "description": "Community 3D models, fetched per part on request, never bundled."
+    },
+    {
+      "id": "celestial-library",
+      "name": "Celestial library",
+      "kind": "git",
+      "url": "https://github.com/issus/altium-library",
+      "licence": "Own terms: free to use in any design, the files may not be sold, credit the source",
+      "maintainer": "Mark Harris",
+      "categories": ["symbols", "footprints", "3d-models"],
+      "trust": "unreviewed",
+      "description": "Symbols and footprints with 3D models, off until switched on, fetched per part on request, never bundled."
     }
   ]
 }

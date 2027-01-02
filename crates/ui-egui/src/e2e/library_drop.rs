@@ -198,6 +198,39 @@ fn a_newcomer_imports_a_binary_library_file_by_its_path() -> Result<(), String> 
 }
 
 #[test]
+fn a_newcomer_imports_a_binary_symbol_file_with_the_button() -> Result<(), String> {
+    let folder = story_folder("import-binary-part")?;
+    std::fs::write(folder.join("IC_16PIN.SchLib"), BINARY_SYMBOLS).map_err(|e| e.to_string())?;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.change_tab(Tab::Library);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Import symbol/footprint file")?;
+    tap_id(&ctx, &mut app, "button:Choose file")?;
+    chooser_goes_to(&ctx, &mut app, &folder)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let row = on_screen_names(&ctx, &app)
+        .into_iter()
+        .find(|n| n.starts_with("button:") && n.ends_with(".SchLib"))
+        .ok_or("the chooser does not list the binary symbol file")?;
+    tap_id(&ctx, &mut app, &row)?;
+    tap_id(&ctx, &mut app, "button:Add this file")?;
+    assert!(
+        app.project
+            .library
+            .symbols
+            .iter()
+            .any(|s| s.name == "IC_16PIN"),
+        "{}",
+        app.message
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_drops_a_part_model_file_and_reads_what_it_lacks() -> Result<(), String> {
     const FULL: &str = include_str!("../../../library/tests/fixtures/part_model/current.xml");
     const OLD: &str = include_str!("../../../library/tests/fixtures/part_model/first_edition.xml");

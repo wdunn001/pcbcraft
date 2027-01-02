@@ -14,7 +14,10 @@
 
 #![cfg(test)]
 
-use crate::ui_kit::rows::{Finding, Severity, TreeRow, finding_row, list_row, tree_row};
+use crate::ui_kit::rows::{
+    Finding, OutputLineStatus, OutputLogLine, Severity, TreeRow, finding_row, list_row,
+    output_log_row, tree_row,
+};
 use crate::ui_kit::testing::{context, frame};
 use egui::{Color32, Event, Modifiers, PointerButton, pos2};
 
@@ -146,5 +149,59 @@ fn a_newcomer_browses_the_layers_tree_and_the_findings_list() -> Result<(), Stri
         list_rect.height()
     );
 
+    Ok(())
+}
+
+/// A long output folder path fits a narrow Output row with an ellipsis.
+#[test]
+fn long_output_folder_path_fits_narrow_row_with_ellipsis_or_wrap() -> Result<(), String> {
+    let ctx = context(true);
+    let folder =
+        "/projects/demo-board/rev3/fabrication/outputs/run-2026-01-02/all-gerbers-exported";
+    assert_eq!(
+        folder.len(),
+        folder.chars().count(),
+        "the path is plain ASCII for this test"
+    );
+    let line = OutputLogLine {
+        at_secs: 45_000,
+        status: OutputLineStatus::Ok,
+        text: folder,
+    };
+    let mut row_rect = egui::Rect::NOTHING;
+    let out = frame(&ctx, vec![], |ui| {
+        ui.set_width(220.0);
+        row_rect = output_log_row(ui, &line).rect;
+    });
+    let mut saw_message = false;
+    let mut elided = false;
+    for shape in &out.shapes {
+        let egui::Shape::Text(t) = &shape.shape else {
+            continue;
+        };
+        if !t.galley.text().starts_with('/') {
+            continue;
+        }
+        saw_message = true;
+        if t.galley.elided {
+            elided = true;
+        }
+        let bounds = t.galley.rect.translate(t.pos.to_vec2());
+        let clip = shape.clip_rect;
+        let spills = bounds.max.x > clip.max.x + 1.0 || bounds.min.x < clip.min.x - 1.0;
+        assert!(
+            !spills || t.galley.elided,
+            "output message painted past its clip without an ellipsis"
+        );
+        assert!(
+            bounds.max.x <= row_rect.max.x + 1.0,
+            "output message ran past the row right edge"
+        );
+    }
+    assert!(saw_message, "the output row did not paint the folder path");
+    assert!(
+        elided,
+        "a path this long in a 220 point row should show an ellipsis"
+    );
     Ok(())
 }

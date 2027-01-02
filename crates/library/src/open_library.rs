@@ -73,6 +73,7 @@ pub enum FetchError {
 /// - `crates/library/src/web_transport.rs`
 /// - `crates/ui-egui/src/e2e/distributor_match.rs`
 /// - `crates/ui-egui/src/e2e/support.rs`
+/// - `crates/ui-egui/src/e2e/celestial.rs`
 /// - `crates/ui-egui/src/e2e/footprint_keepout.rs`
 /// - `crates/ui-egui/src/e2e/multi_pad.rs`
 /// - `crates/ui-egui/src/e2e/shared_library.rs`
@@ -207,7 +208,7 @@ pub enum CardScope {
 }
 
 /// Letters and digits only, lower case: `LQFP-64_10x10` and `lqfp 64 10x10` read the same.
-fn squash(text: &str) -> String {
+pub(crate) fn squash(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -285,7 +286,7 @@ struct CommitAnswer {
     id: String,
 }
 
-fn pct(text: &str) -> String {
+pub(crate) fn pct(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     for b in text.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {

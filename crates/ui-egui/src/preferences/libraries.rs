@@ -4,19 +4,19 @@
 //! (`library_workspace/sources.rs`) and on the Libraries tab of Preferences
 //! (`preferences/libraries_tab.rs`). The four app wide sources are the ones the library list
 //! already filters by: Built in, This project, Installed and the Open library. A linked folder
-//! that is off keeps a `folder:<path>` name and a distributor a `distributor:<name>` name,
-//! which this module leaves alone.
+//! that is off keeps a `folder:<path>` name and a distributor a `distributor:<name>` name, and
+//! a source that starts off keeps an `on:<name>` name; this module leaves all three alone.
 //! Local rules: the names of sources that are off are kept, so they stay off after a restart.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/library_dock.rs (`Dock::hide_*`)
-//! - crates/ui-egui/src/library_workspace/sources.rs (`FOLDER_PREFIX`, `DISTRIBUTOR_PREFIX`)
+//! - crates/ui-egui/src/library_workspace/sources.rs (`FOLDER_PREFIX`, `DISTRIBUTOR_PREFIX`, `OPTED_IN_PREFIX`)
 //!
 //! # Do not
 //! - Draw anything here; the Sources page owns the controls.
 
 use crate::App;
-use crate::library_workspace::sources::{DISTRIBUTOR_PREFIX, FOLDER_PREFIX};
+use crate::library_workspace::sources::{DISTRIBUTOR_PREFIX, FOLDER_PREFIX, OPTED_IN_PREFIX};
 
 /// Stored names of the four sources, in the order of the list.
 const SOURCES: [&str; 4] = ["built_in", "project", "installed", "online"];
@@ -79,7 +79,11 @@ impl App {
             self.preferences
                 .library_sources_off
                 .iter()
-                .filter(|n| n.starts_with(FOLDER_PREFIX) || n.starts_with(DISTRIBUTOR_PREFIX))
+                .filter(|n| {
+                    [FOLDER_PREFIX, DISTRIBUTOR_PREFIX, OPTED_IN_PREFIX]
+                        .iter()
+                        .any(|p| n.starts_with(p))
+                })
                 .cloned(),
         );
         if now != self.preferences.library_sources_off {

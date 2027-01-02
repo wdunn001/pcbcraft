@@ -21,7 +21,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 /// Hosts the open library source reads from.
-const HOSTS: &[&str] = &["gitlab.com", "raw.githubusercontent.com"];
+const HOSTS: &[&str] = &["gitlab.com", "api.github.com", "raw.githubusercontent.com"];
 /// Seconds to wait when the host asks for a pause and names no time.
 const DEFAULT_PAUSE_SECS: u64 = 30;
 
