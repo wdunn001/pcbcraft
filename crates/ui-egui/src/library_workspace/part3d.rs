@@ -113,27 +113,36 @@ impl Part3d {
     /// - Wrap the sentence in markup; a screen reader reads it as it comes.
     pub(crate) fn load_line(&self) -> String {
         if self.source == ModelSource::None {
-            let why = self.failure.clone().unwrap_or_else(|| {
-                "this part has no model file and no body could be generated".to_owned()
-            });
-            return format!("No model: {why}.");
+            let why = self
+                .failure
+                .clone()
+                .unwrap_or_else(|| pcbcraft_text::t!("libws.part3d.no_model_default"));
+            return pcbcraft_text::t!("libws.part3d.no_model", why = why);
         }
         let from = match (&self.source, &self.failure) {
-            (ModelSource::File, _) => "Model file loaded".to_owned(),
+            (ModelSource::File, _) => pcbcraft_text::t!("libws.part3d.from_file"),
             (ModelSource::Generated, Some(why)) => {
-                format!("Model file did not load: {why}; generated body shown")
+                pcbcraft_text::t!("libws.part3d.from_fallback", why = why)
             }
-            _ => "Generated body shown".to_owned(),
+            _ => pcbcraft_text::t!("libws.part3d.from_generated"),
         };
         let [lo, hi] = self.bounds;
         let licence = if self.licence.is_empty() {
-            "Licence: none stated.".to_owned()
+            pcbcraft_text::t!("libws.part3d.licence_none")
         } else {
-            format!("Licence: {}.", self.licence)
+            pcbcraft_text::t!("libws.part3d.licence", licence = self.licence)
         };
-        format!(
-            "{from}. {} triangles. Bounding box x {:.1} to {:.1} mm, y {:.1} to {:.1} mm, z {:.1} to {:.1} mm. {licence}",
-            self.triangles, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]
+        pcbcraft_text::t!(
+            "libws.part3d.load_line",
+            from = from,
+            triangles = self.triangles,
+            x_min = format!("{:.1}", lo[0]),
+            x_max = format!("{:.1}", hi[0]),
+            y_min = format!("{:.1}", lo[1]),
+            y_max = format!("{:.1}", hi[1]),
+            z_min = format!("{:.1}", lo[2]),
+            z_max = format!("{:.1}", hi[2]),
+            licence = licence
         )
     }
 

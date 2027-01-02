@@ -3100,13 +3100,75 @@ pub mod scan {
                     }
                     i += 1;
                 }
-                if !opens_catalog_macro_key_literal(before) {
-                    out.push(lit);
+                if !opens_catalog_macro_key_literal(before) && !is_dotted_key_template(&lit) {
+                    out.push(strip_format_placeholders(&lit));
                 }
             }
             i += 1;
         }
         out
+    }
+
+    /// Replace `{...}` format placeholders with spaces, preserving escaped `{{` and `}}`.
+    fn strip_format_placeholders(template: &str) -> String {
+        let mut out = String::with_capacity(template.len());
+        let mut chars = template.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '{' {
+                if chars.peek() == Some(&'{') {
+                    out.push('{');
+                    chars.next();
+                    continue;
+                }
+                for next in chars.by_ref() {
+                    if next == '}' {
+                        break;
+                    }
+                }
+                out.push(' ');
+            } else if c == '}' && chars.peek() == Some(&'}') {
+                out.push('}');
+                chars.next();
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// True when `template` with `{...}` removed is a key or ID template like
+    /// `help.group.{id}` or `part-record-{id}` (contains `.`, `:`, `/`, `-`, or `_`
+    /// and no whitespace).
+    fn is_dotted_key_template(template: &str) -> bool {
+        let mut compact = String::new();
+        let mut had_placeholder = false;
+        let mut chars = template.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '{' {
+                if chars.peek() == Some(&'{') {
+                    compact.push('{');
+                    chars.next();
+                    continue;
+                }
+                had_placeholder = true;
+                for next in chars.by_ref() {
+                    if next == '}' {
+                        break;
+                    }
+                }
+            } else if c == '}' && chars.peek() == Some(&'}') {
+                compact.push('}');
+            } else {
+                compact.push(c);
+            }
+        }
+        let has_sep = compact.contains('.')
+            || (had_placeholder && compact.chars().any(|c| matches!(c, ':' | '/' | '-' | '_')));
+        has_sep
+            && !compact.chars().any(char::is_whitespace)
+            && compact
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '/' | '_' | '-'))
     }
 
     fn user_visible_literals_after_call(after_call: &str) -> Vec<String> {
@@ -3123,12 +3185,429 @@ pub mod scan {
         Vec::new()
     }
 
-    /// User-visible string literals in production code, for a whole file.
-    pub fn file_ui_literal_excerpts(source: &str) -> Vec<String> {
-        let code = without_cfg_test_items(source);
+    struct HelperFn {
+        file: String,
+        stem: String,
+        name: String,
+        is_method: bool,
+        literals: Vec<String>,
+    }
+
+    fn skip_non_code_at(bytes: &[u8], i: &mut usize) -> bool {
+        if *i + 1 < bytes.len() && bytes[*i] == b'/' && bytes[*i + 1] == b'/' {
+            *i += 2;
+            while *i < bytes.len() && bytes[*i] != b'\n' {
+                *i += 1;
+            }
+            return true;
+        }
+        if *i + 1 < bytes.len() && bytes[*i] == b'/' && bytes[*i + 1] == b'*' {
+            *i += 2;
+            while *i + 1 < bytes.len() && !(bytes[*i] == b'*' && bytes[*i + 1] == b'/') {
+                *i += 1;
+            }
+            *i = (*i + 2).min(bytes.len());
+            return true;
+        }
+        let mut dummy = BracketNestScan {
+            in_block_comment: false,
+            open_string: None,
+        };
+        try_skip_literal(bytes, i, &mut dummy)
+    }
+
+    /// Match a balanced `(...)` or `{...}` span in `text` starting at `open` while
+    /// skipping strings and comments, returning the slice inside the delimiters.
+    fn balanced_delimited_code(text: &str, open: u8, close: u8) -> Option<&str> {
+        let bytes = text.as_bytes();
+        if bytes.first() != Some(&open) {
+            return None;
+        }
+        let mut depth = 1usize;
+        let mut i = 1usize;
+        while i < bytes.len() {
+            if skip_non_code_at(bytes, &mut i) {
+                continue;
+            }
+            if bytes[i] == open {
+                depth += 1;
+            } else if bytes[i] == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&text[1..i]);
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
+    fn file_module_stem(file_path: &str) -> String {
+        let normalized = file_path.replace('\\', "/");
+        if let Some(dir) = normalized.strip_suffix("/mod.rs") {
+            return dir.rsplit('/').next().unwrap_or("mod").to_owned();
+        }
+        let file = normalized.rsplit('/').next().unwrap_or(&normalized);
+        file.strip_suffix(".rs").unwrap_or(file).to_owned()
+    }
+
+    fn same_dir(a: &str, b: &str) -> bool {
+        if a.is_empty() || b.is_empty() {
+            return false;
+        }
+        let dir_a = a.rsplit_once('/').map_or("", |(d, _)| d);
+        let dir_b = b.rsplit_once('/').map_or("", |(d, _)| d);
+        !dir_a.is_empty() && dir_a == dir_b
+    }
+
+    fn is_ident_byte(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_'
+    }
+
+    fn is_text_return_type(ret: &str) -> bool {
+        let ret = ret.trim();
+        matches!(
+            ret,
+            "String"
+                | "&str"
+                | "&'static str"
+                | "Option<String>"
+                | "Option<&str>"
+                | "Option<&'static str>"
+                | "Cow<'_, str>"
+                | "std::borrow::Cow<'_, str>"
+        ) || (ret.starts_with('&') && ret.ends_with("str"))
+    }
+
+    fn helper_params_are_method(params: &str) -> bool {
+        let p = params.trim_start();
+        p.starts_with("&self")
+            || p.starts_with("&mut self")
+            || p == "self"
+            || p.starts_with("self:")
+            || p.starts_with("self,")
+            || p.starts_with("mut self")
+    }
+
+    fn skip_ws(bytes: &[u8], i: &mut usize) {
+        while *i < bytes.len() && bytes[*i].is_ascii_whitespace() {
+            *i += 1;
+        }
+    }
+
+    fn skip_generics(bytes: &[u8], i: &mut usize) {
+        if *i >= bytes.len() || bytes[*i] != b'<' {
+            return;
+        }
+        let mut depth = 1usize;
+        *i += 1;
+        while *i < bytes.len() && depth > 0 {
+            if bytes[*i] == b'<' {
+                depth += 1;
+            } else if bytes[*i] == b'>' {
+                depth -= 1;
+            }
+            *i += 1;
+        }
+    }
+
+    /// Scan `body` for `format!` templates/args and returned string literals.
+    fn helper_body_user_visible_literals(body: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let bytes = body.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            if bytes[i] == b'\'' {
+                skip_char_literal_or_lifetime(bytes, &mut i);
+                continue;
+            }
+            if body[i..].starts_with("format!") && (i == 0 || !is_ident_byte(bytes[i - 1])) {
+                let after = &body[i + "format!".len()..];
+                let trimmed = after.trim_start();
+                if let Some(inner) = balanced_delimited_code(trimmed, b'(', b')') {
+                    for lit in format_macro_user_visible_literals(inner) {
+                        if looks_like_words(&lit) {
+                            out.push(lit);
+                        }
+                    }
+                    let offset = body.len() - after.len() + (after.len() - trimmed.len()) + 1;
+                    i = offset;
+                    continue;
+                }
+            }
+            if bytes[i] == b'"' {
+                let start = i;
+                if let Some(lit) = first_string_literal(&body[start..]) {
+                    let mut end = start + 1;
+                    let _ = advance_normal_string(bytes, &mut end);
+                    let before = body[..start].trim_end();
+                    let after = body[end..].trim_start();
+                    let is_pattern = after.starts_with("=>") || after.starts_with('|');
+                    let has_return_kw = before.strip_suffix("return").is_some_and(|head| {
+                        head.chars()
+                            .next_back()
+                            .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+                    });
+                    let in_return_pos = before.ends_with("=>")
+                        || has_return_kw
+                        || before.ends_with("unwrap_or(")
+                        || before.ends_with("unwrap_or_else(||")
+                        || after.starts_with(".to_owned()")
+                        || after.starts_with(".to_string()")
+                        || after.starts_with(".into()")
+                        || ((before.ends_with('{') || before.ends_with("else {"))
+                            && after.starts_with('}'));
+                    if !is_pattern
+                        && in_return_pos
+                        && !is_dotted_key_template(&lit)
+                        && looks_like_words(&lit)
+                    {
+                        out.push(lit);
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Extract string-returning helper functions and their built literals from `code`.
+    fn extract_helper_fns(file_path: &str, code: &str) -> Vec<HelperFn> {
+        let mut out = Vec::new();
+        let bytes = code.as_bytes();
+        let stem = file_module_stem(file_path);
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if skip_non_code_at(bytes, &mut i) {
+                continue;
+            }
+            let at_fn = code[i..].starts_with("fn")
+                && (i == 0 || !is_ident_byte(bytes[i - 1]))
+                && bytes.get(i + 2).is_some_and(|b| b.is_ascii_whitespace());
+            if !at_fn {
+                i += 1;
+                continue;
+            }
+            let mut j = i + 2;
+            skip_ws(bytes, &mut j);
+            let name_start = j;
+            while j < bytes.len() && is_ident_byte(bytes[j]) {
+                j += 1;
+            }
+            let name = &code[name_start..j];
+            if name.is_empty() {
+                i += 2;
+                continue;
+            }
+            skip_ws(bytes, &mut j);
+            skip_generics(bytes, &mut j);
+            skip_ws(bytes, &mut j);
+            let Some(params) = balanced_delimited_code(&code[j..], b'(', b')') else {
+                i = j;
+                continue;
+            };
+            let is_method = helper_params_are_method(params);
+            j += params.len() + 2;
+            let sig_start = j;
+            let mut brace_at = None;
+            while j < bytes.len() {
+                if skip_non_code_at(bytes, &mut j) {
+                    continue;
+                }
+                if bytes[j] == b';' {
+                    break;
+                }
+                if bytes[j] == b'{' {
+                    brace_at = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            let Some(brace) = brace_at else {
+                i = j + 1;
+                continue;
+            };
+            let sig = &code[sig_start..brace];
+            let Some((_, ret_tail)) = sig.split_once("->") else {
+                i = brace + 1;
+                continue;
+            };
+            let ret = ret_tail.split("where").next().unwrap_or(ret_tail).trim();
+            if !is_text_return_type(ret) {
+                i = brace + 1;
+                continue;
+            }
+            let Some(body) = balanced_delimited_code(&code[brace..], b'{', b'}') else {
+                i = brace + 1;
+                continue;
+            };
+            let literals = helper_body_user_visible_literals(body);
+            if !literals.is_empty() {
+                out.push(HelperFn {
+                    file: file_path.to_owned(),
+                    stem: stem.clone(),
+                    name: name.to_owned(),
+                    is_method,
+                    literals,
+                });
+            }
+            i = brace + 1;
+        }
+        out
+    }
+
+    fn helper_matches_call(
+        file_path: &str,
+        code: &str,
+        sep: &str,
+        qualifier: &str,
+        ident: &str,
+        helper: &HelperFn,
+    ) -> bool {
+        if helper.name != ident {
+            return false;
+        }
+        match sep {
+            "." => {
+                helper.is_method
+                    && (helper.file == file_path
+                        || same_dir(file_path, &helper.file)
+                        || (!helper.stem.is_empty() && code.contains(&helper.stem)))
+            }
+            "::" => {
+                !helper.is_method
+                    && ((qualifier == "Self" && helper.file == file_path)
+                        || helper.stem == qualifier)
+            }
+            _ => !helper.is_method && helper.file == file_path,
+        }
+    }
+
+    fn is_catalog_lookup_call(ident: &str) -> bool {
+        matches!(ident, "t" | "lookup" | "plural_format" | "get")
+    }
+
+    /// Scan a UI call's argument expression for helper functions that build user-visible text.
+    fn ui_call_helper_excerpts(
+        file_path: &str,
+        code: &str,
+        call: &str,
+        arg: &str,
+        helpers: &[HelperFn],
+    ) -> Vec<String> {
+        let mut found = Vec::new();
+        let bytes = arg.as_bytes();
+        let mut i = 0usize;
+        let mut depth = 0usize;
+        while i < bytes.len() {
+            if skip_non_code_at(bytes, &mut i) {
+                continue;
+            }
+            if depth == 0 && bytes[i] == b'|' && bytes.get(i + 1) != Some(&b'|') {
+                break;
+            }
+            match bytes[i] {
+                b'(' | b'{' | b'[' => {
+                    depth += 1;
+                    i += 1;
+                    continue;
+                }
+                b')' | b'}' | b']' => {
+                    depth = depth.saturating_sub(1);
+                    i += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            if is_ident_byte(bytes[i]) {
+                let start = i;
+                while i < bytes.len() && is_ident_byte(bytes[i]) {
+                    i += 1;
+                }
+                let ident = &arg[start..i];
+                let mut k = i;
+                let is_macro = bytes.get(k) == Some(&b'!');
+                if is_macro {
+                    k += 1;
+                }
+                skip_ws(bytes, &mut k);
+                if bytes.get(k) == Some(&b'(') {
+                    if is_catalog_lookup_call(ident)
+                        && let Some(inner) = balanced_delimited_code(&arg[k..], b'(', b')')
+                    {
+                        i = k + inner.len() + 2;
+                        continue;
+                    }
+                    if !is_macro {
+                        let before = arg[..start].trim_end();
+                        let (sep, qualifier) = if before.ends_with('.') {
+                            (".", "")
+                        } else if let Some(prefix) = before.strip_suffix("::") {
+                            let q = prefix
+                                .trim_end()
+                                .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                                .next()
+                                .unwrap_or("");
+                            ("::", q)
+                        } else {
+                            ("", "")
+                        };
+                        let mut matched: Vec<&HelperFn> = helpers
+                            .iter()
+                            .filter(|h| {
+                                helper_matches_call(file_path, code, sep, qualifier, ident, h)
+                            })
+                            .collect();
+                        if sep.is_empty() && matched.is_empty() {
+                            matched = helpers
+                                .iter()
+                                .filter(|h| {
+                                    !h.is_method
+                                        && h.name == ident
+                                        && (same_dir(file_path, &h.file)
+                                            || code.contains(&format!("::{ident}")))
+                                })
+                                .collect();
+                        }
+                        if let Some(helper) = matched.first()
+                            && let Some(lit) = helper.literals.first()
+                        {
+                            let short: String = lit.chars().take(48).collect();
+                            found.push(format!("{call}{ident}(...): \"{short}\""));
+                        }
+                    }
+                }
+                continue;
+            }
+            i += 1;
+        }
+        found
+    }
+
+    fn file_ui_literal_excerpts_in(
+        file_path: &str,
+        code: &str,
+        helpers: &[HelperFn],
+    ) -> Vec<String> {
         let mut found = Vec::new();
         for call in UI_TEXT_CALLS {
-            let mut rest: &str = code.as_str();
+            let mut rest: &str = code;
             while let Some(at) = rest.find(call) {
                 let after = &rest[at + call.len()..];
                 for lit in user_visible_literals_after_call(after) {
@@ -3137,10 +3616,14 @@ pub mod scan {
                         found.push(format!("{call}\"{short}\""));
                     }
                 }
+                if let Some(arg) = balanced_delimited_code(&rest[at + call.len() - 1..], b'(', b')')
+                {
+                    found.extend(ui_call_helper_excerpts(file_path, code, call, arg, helpers));
+                }
                 rest = &rest[at + call.len()..];
             }
         }
-        let mut rest: &str = code.as_str();
+        let mut rest: &str = code;
         const WINDOW: &str = "Window::new(";
         while let Some(at) = rest.find(WINDOW) {
             let after = &rest[at + WINDOW.len()..];
@@ -3150,6 +3633,13 @@ pub mod scan {
             rest = &rest[at + WINDOW.len()..];
         }
         found
+    }
+
+    /// User-visible string literals in production code, for a whole file.
+    pub fn file_ui_literal_excerpts(source: &str) -> Vec<String> {
+        let code = without_cfg_test_items(source);
+        let helpers = extract_helper_fns("", &code);
+        file_ui_literal_excerpts_in("", &code, &helpers)
     }
 
     /// The `file function` pairs listed in `strings/converted-fns.txt`.
@@ -3292,16 +3782,26 @@ pub mod scan {
         files: &[(String, String)],
     ) -> Vec<String> {
         let mut out = Vec::new();
-        for (file, source) in files {
-            if file.starts_with("e2e/") {
-                continue;
-            }
+        let stripped: Vec<(&str, String)> = files
+            .iter()
+            .filter(|(file, _)| !file.starts_with("e2e/"))
+            .map(|(file, source)| (file.as_str(), without_cfg_test_items(source)))
+            .collect();
+        let mut helpers = Vec::new();
+        for (file, code) in &stripped {
+            helpers.extend(extract_helper_fns(file, code));
+        }
+        for (file, code) in &stripped {
+            let source = files
+                .iter()
+                .find(|(name, _)| name == file)
+                .map_or("", |(_, s)| s.as_str());
             for key in referenced_keys(source) {
                 if !english_keys.contains(&key) {
                     out.push(format!("{file}: key `{key}` is not in en.json"));
                 }
             }
-            for hit in file_ui_literal_excerpts(source) {
+            for hit in file_ui_literal_excerpts_in(file, code, &helpers) {
                 out.push(format!(
                     "{file}: literal text outside the catalog near `{hit}`"
                 ));
@@ -4131,6 +4631,90 @@ fn page(ui: &u8) {
         assert!(
             hits.iter().any(|h| h.contains("Window::new")),
             "expected a window title literal, got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn scanner_fails_on_helper_built_user_visible_string() {
+        let same_file = r#"
+fn range_caption(min: f64, max: f64) -> String {
+    format!("{min:.0} to {max:.0} Hz")
+}
+fn draw_plot(ui: &mut egui::Ui) {
+    ui.label(egui::RichText::new(range_caption(1000.0, 100000000.0)).weak());
+}
+"#;
+        let single_hits = scan::file_ui_literal_excerpts(same_file);
+        assert!(
+            single_hits.iter().any(|h| h.contains("range_caption")),
+            "same-file helper-built text should be flagged: {single_hits:?}"
+        );
+
+        let files = vec![
+            (
+                "plot/axis.rs".into(),
+                r#"
+impl AxisConfig {
+    pub(crate) fn range_caption(&self) -> String {
+        format!("{:.0} to {:.0} {}", self.min, self.max, self.label)
+    }
+}
+"#
+                .into(),
+            ),
+            (
+                "plot/mod.rs".into(),
+                r#"
+pub(crate) mod axis;
+pub(crate) fn draw_plot(ui: &mut Ui, state: &mut PlotState) {
+    ui.label(egui::RichText::new(state.x_axis.range_caption()).weak());
+}
+"#
+                .into(),
+            ),
+        ];
+        let problems = scan::problems(ENGLISH, &files);
+        assert!(
+            problems
+                .iter()
+                .any(|line| line.contains("plot/mod.rs") && line.contains("range_caption")),
+            "cross-file helper-built text should fail scan::problems: {problems:?}"
+        );
+
+        let clean_files = vec![
+            (
+                "plot/axis.rs".into(),
+                r#"
+impl AxisConfig {
+    pub(crate) fn range_caption(&self) -> String {
+        t!(
+            "sheet.sim.plot.axis_range",
+            min = format!("{:.0}", self.min),
+            max = format!("{:.0}", self.max),
+            unit = self.label.as_str()
+        )
+    }
+}
+"#
+                .into(),
+            ),
+            (
+                "plot/mod.rs".into(),
+                r#"
+pub(crate) mod axis;
+pub(crate) fn draw_plot(ui: &mut Ui, state: &mut PlotState) {
+    ui.label(egui::RichText::new(state.x_axis.range_caption()).weak());
+}
+"#
+                .into(),
+            ),
+        ];
+        let english_keys: BTreeSet<String> =
+            parse_json(ENGLISH).0.into_iter().map(|(k, _)| k).collect();
+        let clean = scan::catalog_problems(&english_keys, &clean_files);
+        assert!(
+            clean.is_empty(),
+            "catalog-backed helper should pass scan::catalog_problems: {clean:?}"
         );
     }
 

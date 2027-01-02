@@ -1001,9 +1001,13 @@ impl App {
 fn bounds(min: f64, max: f64) -> String {
     match (min > 0.0, max > 0.0) {
         (false, false) => "-".into(),
-        (true, false) => format!("{min:.1} mm and up"),
-        (false, true) => format!("up to {max:.1} mm"),
-        (true, true) => format!("{min:.1} to {max:.1} mm"),
+        (true, false) => t!("machines.rule.bounds_min", min = format!("{min:.1}")),
+        (false, true) => t!("machines.rule.bounds_max", max = format!("{max:.1}")),
+        (true, true) => t!(
+            "machines.rule.bounds_range",
+            min = format!("{min:.1}"),
+            max = format!("{max:.1}")
+        ),
     }
 }
 

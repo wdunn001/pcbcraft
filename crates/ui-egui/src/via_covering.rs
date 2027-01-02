@@ -13,32 +13,30 @@ use crate::a11y::Named;
 use pcbcraft_doc::ViaCovering;
 
 /// Menu text for a covering. "Left open" avoids clashing with the File menu.
-pub(crate) fn covering_name(c: ViaCovering) -> &'static str {
-    match c {
-        ViaCovering::Open => "Left open",
-        ViaCovering::Tented => "Tented",
-        ViaCovering::TentedCovered => "Tented and covered",
-        ViaCovering::Plugged => "Plugged",
-        ViaCovering::PluggedCovered => "Plugged and covered",
-        ViaCovering::Filled => "Filled",
-        ViaCovering::FilledCovered => "Filled and covered",
-        ViaCovering::FilledCapped => "Filled and capped",
-    }
+pub(crate) fn covering_name(c: ViaCovering) -> std::borrow::Cow<'static, str> {
+    std::borrow::Cow::Owned(match c {
+        ViaCovering::Open => t!("via_protection.covering.open"),
+        ViaCovering::Tented => t!("via_protection.covering.tented"),
+        ViaCovering::TentedCovered => t!("via_protection.covering.tented_covered"),
+        ViaCovering::Plugged => t!("via_protection.covering.plugged"),
+        ViaCovering::PluggedCovered => t!("via_protection.covering.plugged_covered"),
+        ViaCovering::Filled => t!("via_protection.covering.filled"),
+        ViaCovering::FilledCovered => t!("via_protection.covering.filled_covered"),
+        ViaCovering::FilledCapped => t!("via_protection.covering.filled_capped"),
+    })
 }
 
 /// Hover text for a covering, including the protection type when one applies.
-fn covering_help(c: ViaCovering) -> &'static str {
+fn covering_help(c: ViaCovering) -> String {
     match c {
-        ViaCovering::Open => "The solder mask opens around the hole, so the copper stays bare.",
-        ViaCovering::Tented => {
-            "Solder mask bridges over the hole. Type I of the via protection standard."
-        }
-        ViaCovering::TentedCovered => "Mask covers the hole and the ring around it. Type II.",
-        ViaCovering::Plugged => "The hole is plugged with resin or mask. Type III.",
-        ViaCovering::PluggedCovered => "Plugged, then covered by mask. Type IV.",
-        ViaCovering::Filled => "The hole is filled solid. Type V.",
-        ViaCovering::FilledCovered => "Filled, then covered by mask. Type VI.",
-        ViaCovering::FilledCapped => "Filled, then capped with copper. Type VII.",
+        ViaCovering::Open => t!("via_protection.covering.open.tip"),
+        ViaCovering::Tented => t!("via_protection.covering.tented.tip"),
+        ViaCovering::TentedCovered => t!("via_protection.covering.tented_covered.tip"),
+        ViaCovering::Plugged => t!("via_protection.covering.plugged.tip"),
+        ViaCovering::PluggedCovered => t!("via_protection.covering.plugged_covered.tip"),
+        ViaCovering::Filled => t!("via_protection.covering.filled.tip"),
+        ViaCovering::FilledCovered => t!("via_protection.covering.filled_covered.tip"),
+        ViaCovering::FilledCapped => t!("via_protection.covering.filled_capped.tip"),
     }
 }
 
@@ -82,7 +80,7 @@ impl App {
             t!("via_protection.differs")
         } else {
             own.map_or(t!("via_protection.follow_board"), |c| {
-                covering_name(c).to_string()
+                covering_name(c).into_owned()
             })
         };
         ui.add_space(10.0);

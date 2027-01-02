@@ -698,10 +698,10 @@ pub fn action_label(action: KeyAction) -> &'static str {
     spec(action).map(|s| s.label).unwrap_or("Unknown action")
 }
 
-pub fn action_tooltip(action: KeyAction) -> &'static str {
+pub fn action_tooltip(action: KeyAction) -> String {
     spec(action)
-        .map(|s| s.tooltip)
-        .unwrap_or("No description yet.")
+        .map(|s| s.tooltip.to_owned())
+        .unwrap_or_else(|| t!("prefs.keys.no_description"))
 }
 
 pub fn rebindable_actions() -> impl Iterator<Item = KeyAction> {
