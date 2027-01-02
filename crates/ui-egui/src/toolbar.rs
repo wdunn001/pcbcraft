@@ -1345,6 +1345,7 @@ fn toolbar_more_reserve_width_label_estimate(ui: &egui::Ui) -> f32 {
 mod more_overflow {
     use super::toolbar_more_reserve_width;
     use crate::ui_kit::button::{self, Kind, Size};
+    use pcbcraft_text::t;
 
     fn run_ui<T>(f: impl FnOnce(&mut egui::Ui) -> T) -> Result<T, String> {
         let ctx = egui::Context::default();
