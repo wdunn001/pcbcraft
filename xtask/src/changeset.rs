@@ -216,10 +216,10 @@ fn corrects_existing_release_note(set: &Changeset) -> bool {
 }
 
 /// Lists changed changeset paths and parses each file through `read`.
-fn parsed_changesets(
-    sets: &[&String],
+fn parsed_changesets<'a>(
+    sets: &[&'a String],
     read: &dyn Fn(&str) -> Option<String>,
-) -> Result<Vec<(&String, Changeset)>, String> {
+) -> Result<Vec<(&'a String, Changeset)>, String> {
     sets.iter()
         .map(|path| {
             let slug = path
