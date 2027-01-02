@@ -759,35 +759,15 @@ fn append_svg_drill_marks(
     }
 }
 
-/// Write the same layer as a vector SVG instead of sampling pixels.
-///
-/// The shapes go straight to SVG primitives, so the file stays exact at any
-/// zoom; dpi only sets the declared physical size.
-///
-/// # Rules
-/// - `opts.validate()` runs first, mirroring `layer_raster`.
-/// - `invert`, `outline`, `registration` and `drill_marks` follow the same
-///   order and geometry as `rasterize_shapes`.
-/// - Track-like stroke paths use round caps and joins so zoomed SVG matches PNG copper.
-///
-/// # Dependencies
-/// - crates/io/src/layers.rs
-pub fn raster_svg(p: &Project, opts: &RasterOptions) -> Result<String, String> {
-    opts.validate()?;
-    let collected = layer_shapes(p, opts.layer)?;
-    let w = p.board.width + 2.0 * opts.margin_mm;
-    let h = p.board.height + 2.0 * opts.margin_mm;
-    let invert = opts.invert;
-    let paper = svg_clear_fill(invert);
-    let ink = svg_ink_fill(invert);
-    let mut out = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}mm\" height=\"{h}mm\" viewBox=\"0 0 {w} {h}\">\n\
-         <rect width=\"{w}\" height=\"{h}\" fill=\"{paper}\"/>\n"
-    );
-    if opts.outline {
-        append_svg_outline(&mut out, p, opts, w, invert);
-    }
-    for shape in &collected.shapes {
+fn append_svg_layer_shapes(
+    out: &mut String,
+    shapes: &[Shape],
+    opts: &RasterOptions,
+    w: f64,
+    ink: &str,
+    paper: &str,
+) {
+    for shape in shapes {
         match shape {
             Shape::Polygon(points, pol) => {
                 if points.len() >= 2 {
@@ -859,11 +839,48 @@ pub fn raster_svg(p: &Project, opts: &RasterOptions) -> Result<String, String> {
                     center.y + opts.margin_mm
                 ));
             }
-            Shape::Stroke(points, width, closed, _) => {
-                append_svg_fab_stroke(&mut out, points, *width, *closed, opts, w, ink);
+            Shape::Stroke(points, width, closed, pol) => {
+                let stroke = if *pol == ShapePolarity::Positive {
+                    ink
+                } else {
+                    paper
+                };
+                append_svg_fab_stroke(out, points, *width, *closed, opts, w, stroke);
             }
         }
     }
+}
+
+/// Write the same layer as a vector SVG instead of sampling pixels.
+///
+/// The shapes go straight to SVG primitives, so the file stays exact at any
+/// zoom; dpi only sets the declared physical size.
+///
+/// # Rules
+/// - `opts.validate()` runs first, mirroring `layer_raster`.
+/// - `invert`, `outline`, `registration` and `drill_marks` follow the same
+///   order and geometry as `rasterize_shapes`.
+/// - Track-like stroke paths use round caps and joins so zoomed SVG matches PNG copper.
+/// - Stroke, polygon and circle colours follow shape polarity and `invert`.
+///
+/// # Dependencies
+/// - crates/io/src/layers.rs
+pub fn raster_svg(p: &Project, opts: &RasterOptions) -> Result<String, String> {
+    opts.validate()?;
+    let collected = layer_shapes(p, opts.layer)?;
+    let w = p.board.width + 2.0 * opts.margin_mm;
+    let h = p.board.height + 2.0 * opts.margin_mm;
+    let invert = opts.invert;
+    let paper = svg_clear_fill(invert);
+    let ink = svg_ink_fill(invert);
+    let mut out = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}mm\" height=\"{h}mm\" viewBox=\"0 0 {w} {h}\">\n\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"{paper}\"/>\n"
+    );
+    if opts.outline {
+        append_svg_outline(&mut out, p, opts, w, invert);
+    }
+    append_svg_layer_shapes(&mut out, &collected.shapes, opts, w, ink, paper);
     if let Some(reg) = opts.registration {
         append_svg_registration(&mut out, p, opts, w, reg, invert);
     }
@@ -1932,6 +1949,96 @@ mod tests {
         let p = pour_with_foreign_track()?;
         let svg = raster_svg(&p, &base_opts(FabLayer::CopperTop))?;
         assert_layer_svg_stroke_paths_use_round_caps_and_joins(&svg)
+    }
+
+    fn svg_stroke_paths_markup(markup: &str) -> Vec<&str> {
+        markup
+            .lines()
+            .filter(|line| {
+                line.contains("<path")
+                    && line.contains("fill=\"none\"")
+                    && line.contains("stroke=\"")
+            })
+            .collect()
+    }
+
+    fn svg_layer_stroke_markup(p: &Project, opts: &RasterOptions, shapes: &[Shape]) -> String {
+        let w = p.board.width + 2.0 * opts.margin_mm;
+        let ink = svg_ink_fill(opts.invert);
+        let paper = svg_clear_fill(opts.invert);
+        let mut out = String::new();
+        append_svg_layer_shapes(&mut out, shapes, opts, w, ink, paper);
+        out
+    }
+
+    fn sample_stroke_shapes(polarity: ShapePolarity, y_mm: f64) -> Vec<Shape> {
+        vec![Shape::Stroke(
+            vec![Point::new(5.0, y_mm), Point::new(25.0, y_mm)],
+            0.8,
+            false,
+            polarity,
+        )]
+    }
+
+    #[test]
+    fn a_positive_stroke_is_still_written_black() -> Result<(), String> {
+        let p = pad_project(10.0)?;
+        let opts = base_opts(FabLayer::CopperTop);
+        let markup = svg_layer_stroke_markup(
+            &p,
+            &opts,
+            &sample_stroke_shapes(ShapePolarity::Positive, 10.0),
+        );
+        let paths = svg_stroke_paths_markup(&markup);
+        assert_eq!(paths.len(), 1, "expected one stroke path: {markup}");
+        assert!(
+            paths[0].contains("stroke=\"black\""),
+            "positive stroke should use black ink: {}",
+            paths[0]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_negative_stroke_is_written_with_a_white_stroke_colour() -> Result<(), String> {
+        let p = pad_project(10.0)?;
+        let opts = base_opts(FabLayer::CopperTop);
+        let markup = svg_layer_stroke_markup(
+            &p,
+            &opts,
+            &sample_stroke_shapes(ShapePolarity::Negative, 15.0),
+        );
+        let paths = svg_stroke_paths_markup(&markup);
+        assert_eq!(paths.len(), 1, "expected one stroke path: {markup}");
+        assert!(
+            paths[0].contains("stroke=\"white\""),
+            "negative stroke should use white ink: {}",
+            paths[0]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn raster_svg_stroke_polarity_covers_both_positive_and_negative() -> Result<(), String> {
+        let p = pad_project(10.0)?;
+        let opts = base_opts(FabLayer::CopperTop);
+        let shapes = [
+            sample_stroke_shapes(ShapePolarity::Positive, 8.0),
+            sample_stroke_shapes(ShapePolarity::Negative, 18.0),
+        ]
+        .concat();
+        let markup = svg_layer_stroke_markup(&p, &opts, &shapes);
+        let paths = svg_stroke_paths_markup(&markup);
+        assert_eq!(paths.len(), 2, "expected two stroke paths: {markup}");
+        assert!(
+            paths.iter().any(|line| line.contains("stroke=\"black\"")),
+            "one stroke should be black"
+        );
+        assert!(
+            paths.iter().any(|line| line.contains("stroke=\"white\"")),
+            "one stroke should be white"
+        );
+        Ok(())
     }
 
     fn is_layer_svg_fill_path(line: &str) -> bool {
