@@ -7217,7 +7217,8 @@ pub fn specctra_dsn(p: &Project) -> Result<String, String> {
             (true, true) => "keepout",
             (true, false) => "wire_keepout",
             (false, true) => "via_keepout",
-            // The file has no word for an area that only stops pours or pads.
+            (false, false) if area.keepout.pads || area.forbid_footprints => "keepout",
+            // Pour-only areas do not block routing or placement in the file.
             (false, false) => continue,
         };
         let path: Result<Vec<String>, String> = area.outline.iter().map(point).collect();

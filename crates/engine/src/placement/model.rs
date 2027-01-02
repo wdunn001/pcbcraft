@@ -118,7 +118,15 @@ pub struct NetSpring {
 /// # Rules
 /// - `board` is the outline rectangle; the edge clearance is applied by the
 ///   steps that need it, not stored here.
-/// - `keepouts` are rectangles no cell box may overlap; they never move.
+/// A rectangle other parts must not overlap. The optional owner is the
+/// footprint that carries the zone and may lie inside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeepoutZone {
+    pub rect: Rect,
+    pub owner: Option<u64>,
+}
+
+/// - `keepouts` are zones no cell box may overlap; they never move.
 ///
 /// # Dependencies
 /// - crates/engine/src/placement/mod.rs (`place_global`, `PlacementSettings`)
@@ -133,8 +141,8 @@ pub struct Model {
     pub nets: Vec<NetSpring>,
     /// The board rectangle.
     pub board: Rect,
-    /// Rectangles that parts may not overlap.
-    pub keepouts: Vec<Rect>,
+    /// Zones that parts may not overlap.
+    pub keepouts: Vec<KeepoutZone>,
 }
 
 /// Turn an offset `turns` quarter turns: each turn maps `(x, y)` to `(-y, x)`.
@@ -355,21 +363,25 @@ pub fn build_model(
         nets.push(NetSpring { net, weight, pins });
     }
 
-    let keepouts = project
+    let mut keepouts: Vec<KeepoutZone> = project
         .board
         .rule_areas
         .iter()
         .filter(|a| a.active_keepout().is_some() && a.footprint_ref.is_none())
         .map(|a| {
             let r = a.keepout_rect();
-            Rect {
-                x0: r.x,
-                y0: r.y,
-                x1: r.x + r.width,
-                y1: r.y + r.height,
+            KeepoutZone {
+                rect: Rect {
+                    x0: r.x,
+                    y0: r.y,
+                    x1: r.x + r.width,
+                    y1: r.y + r.height,
+                },
+                owner: None,
             }
         })
         .collect();
+    keepouts.extend(footprint_placement_keepouts(project));
     Ok(Model {
         cells,
         nets,
@@ -403,6 +415,61 @@ fn board_rect(project: &Project) -> Rect {
         r.y1 = r.y1.max(p.y);
     }
     r
+}
+
+/// Keepout bboxes from placed footprints that forbid other parts inside.
+fn footprint_placement_keepouts(project: &Project) -> Vec<KeepoutZone> {
+    let mut zones = Vec::new();
+    for component in &project.components {
+        let authored = component
+            .library_footprint
+            .as_ref()
+            .and_then(|l| l.definition.rules.as_ref())
+            .map_or(&[][..], |r| r.keepouts.as_slice());
+        if authored.is_empty() {
+            continue;
+        }
+        for footprint in project
+            .board
+            .footprints
+            .iter()
+            .filter(|f| f.component == component.id)
+        {
+            for area in authored {
+                if !area.footprints {
+                    continue;
+                }
+                let outline = footprint.keepout_outline(area);
+                let Some(rect) = outline_bbox(&outline) else {
+                    continue;
+                };
+                zones.push(KeepoutZone {
+                    rect,
+                    owner: Some(footprint.id),
+                });
+            }
+        }
+    }
+    zones
+}
+
+fn outline_bbox(outline: &[pcbcraft_geom::Point]) -> Option<Rect> {
+    if outline.is_empty() {
+        return None;
+    }
+    let mut rect = Rect {
+        x0: f64::INFINITY,
+        y0: f64::INFINITY,
+        x1: f64::NEG_INFINITY,
+        y1: f64::NEG_INFINITY,
+    };
+    for p in outline {
+        rect.x0 = rect.x0.min(p.x);
+        rect.y0 = rect.y0.min(p.y);
+        rect.x1 = rect.x1.max(p.x);
+        rect.y1 = rect.y1.max(p.y);
+    }
+    Some(rect)
 }
 
 /// True for GND, VCC, VDD, VSS, VBUS, a name starting with + and a name with a

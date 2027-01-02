@@ -291,10 +291,13 @@ pub fn violations(
 
     let mut keepouts = 0;
     for ko in &model.keepouts {
-        let kx = (ko.x0 + ko.x1) / 2.0;
-        let ky = (ko.y0 + ko.y1) / 2.0;
-        let kxh = (ko.x1 - ko.x0) / 2.0;
-        let kyh = (ko.y1 - ko.y0) / 2.0;
+        if ko.owner == Some(c.id) {
+            continue;
+        }
+        let kx = (ko.rect.x0 + ko.rect.x1) / 2.0;
+        let ky = (ko.rect.y0 + ko.rect.y1) / 2.0;
+        let kxh = (ko.rect.x1 - ko.rect.x0) / 2.0;
+        let kyh = (ko.rect.y1 - ko.rect.y0) / 2.0;
         let box_ko = (kx, ky, kxh, kyh);
         if super::model::boxes_overlap(
             box_a,
@@ -405,11 +408,14 @@ pub fn cost(model: &Model, settings: &PlacementSettings) -> Result<f64, String> 
             overlap += overlap_area(box_a, (b.x, b.y, bhx, bhy), settings.clearance_mm);
         }
         for ko in &model.keepouts {
+            if ko.owner == Some(a.id) {
+                continue;
+            }
             let box_ko = (
-                (ko.x0 + ko.x1) / 2.0,
-                (ko.y0 + ko.y1) / 2.0,
-                (ko.x1 - ko.x0) / 2.0,
-                (ko.y1 - ko.y0) / 2.0,
+                (ko.rect.x0 + ko.rect.x1) / 2.0,
+                (ko.rect.y0 + ko.rect.y1) / 2.0,
+                (ko.rect.x1 - ko.rect.x0) / 2.0,
+                (ko.rect.y1 - ko.rect.y0) / 2.0,
             );
             overlap += overlap_area(box_a, box_ko, settings.clearance_mm);
         }
@@ -941,11 +947,14 @@ mod tests {
             cells: vec![square(1, 4.0, 0.0, false), square(2, -20.0, 0.0, true)],
             nets: vec![net(0, 1)],
             board: board(50.0),
-            keepouts: vec![Rect {
-                x0: -2.0,
-                y0: -5.0,
-                x1: 1.0,
-                y1: 5.0,
+            keepouts: vec![super::model::KeepoutZone {
+                rect: Rect {
+                    x0: -2.0,
+                    y0: -5.0,
+                    x1: 1.0,
+                    y1: 5.0,
+                },
+                owner: None,
             }],
         };
         let s = with_moves(11, 600);
