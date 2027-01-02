@@ -244,3 +244,36 @@ mod lifecycle_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod part_listing_tests {
+    use super::*;
+    use crate::listing::Lifecycle;
+
+    #[test]
+    fn part_listing_maps_cached_row_fields_without_reparsing() -> Result<(), String> {
+        let row = BuiltinPartListing {
+            id: "synthetic-not-in-embedded-catalog".into(),
+            manufacturer: "Test Mfg".into(),
+            mpn: "SYN-001".into(),
+            description: "Hand-built catalog row".into(),
+            dock_category: "ic_logic".into(),
+            keywords: String::new(),
+            datasheet_url: "https://example.com/datasheet".into(),
+            package_labels: vec!["Made Up Package".into()],
+            lifecycle: Lifecycle::Obsolete,
+            lifecycle_raw: "Obsolete".into(),
+            package_key: "made-up-package-key".into(),
+            symbol_name: "SyntheticSymbolName".into(),
+            footprint_name: "SyntheticFootprintName".into(),
+        };
+        let listing = part_listing(row)?;
+        assert_eq!(listing.source_ref, "synthetic-not-in-embedded-catalog");
+        assert_eq!(listing.lifecycle, Lifecycle::Obsolete);
+        assert_eq!(listing.lifecycle_raw, "Obsolete");
+        assert_eq!(listing.package_key, "made-up-package-key");
+        assert_eq!(listing.symbol, Some("SyntheticSymbolName".into()));
+        assert_eq!(listing.footprint, Some("SyntheticFootprintName".into()));
+        Ok(())
+    }
+}
