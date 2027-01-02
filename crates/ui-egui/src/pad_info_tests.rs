@@ -167,6 +167,23 @@ fn one_pad_geoms(pad: Rect, drill: Rect) -> Vec<(String, Rect, Rect)> {
     vec![("1".to_owned(), pad, drill)]
 }
 
+fn collect_painted_silk_labels(
+    pad_labels: Vec<PadLabel>,
+    silk: Color32,
+    pad_numbers: &[String],
+    words_all: &[String],
+    pins: &[PinInfo],
+) -> Result<Vec<(Rect, String)>, String> {
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |root| {
+        egui::CentralPanel::default().show(root, |ui| {
+            paint_pad_labels(ui.painter(), pad_labels, 40.0);
+        });
+    });
+    output.textures_delta.clear();
+    silk_labeled_rects(&output.shapes, silk, pad_numbers, words_all, pins)
+}
+
 #[test]
 fn a_long_pad_is_read_along_its_long_side_at_any_turn() -> Result<(), String> {
     for degrees in [0.0, 30.0, 90.0, 180.0, 270.0] {
@@ -477,6 +494,8 @@ fn label_must_fit_named_pad_and_its_drill() -> Result<(), String> {
 
 #[test]
 fn silk_name_line_collected_on_wrong_pad_fails_fit() -> Result<(), String> {
+    const PAD_PX: f32 = 120.0;
+    const CENTER_SEP_PX: f32 = 200.0;
     let silk = Color32::from_gray(200);
     let pad_numbers = words(&["1", "2"]);
     let pins = vec![
@@ -493,49 +512,47 @@ fn silk_name_line_collected_on_wrong_pad_fails_fit() -> Result<(), String> {
             electrical_type: String::new(),
         },
     ];
-    let pad1 = PadBox::of(&bar(40.0, 40.0, 0.0)).ok_or("pad1")?;
-    let pad2 = PadBox::of(&bar(40.0, 40.0, 0.0)).ok_or("pad2")?;
+    let pad1 = PadBox::of(&bar(PAD_PX, PAD_PX, 0.0)).ok_or("pad1")?;
     let pad2 = PadBox {
-        center: pad2.center + vec2(120.0, 0.0),
-        ..pad2
+        center: pad1.center + vec2(CENTER_SEP_PX, 0.0),
+        ..PadBox::of(&bar(PAD_PX, PAD_PX, 0.0)).ok_or("pad2")?
     };
-    let ctx = egui::Context::default();
-    let mut output = ctx.run_ui(egui::RawInput::default(), |root| {
-        egui::CentralPanel::default().show(root, |ui| {
-            paint_pad_labels(
-                ui.painter(),
-                vec![
-                    PadLabel {
-                        room: pad1,
-                        parts: words(&["1"]),
-                        color: silk,
-                        near: true,
-                    },
-                    PadLabel {
-                        room: pad2,
-                        parts: words(&["SCL"]),
-                        color: silk,
-                        near: true,
-                    },
-                ],
-                40.0,
-            );
-        });
-    });
-    output.textures_delta.clear();
     let words_all = words(&["1", "SCL", "SDA", "+3V3"]);
-    let labels = silk_labeled_rects(&output.shapes, silk, &pad_numbers, &words_all, &pins)?;
-    let pad1_rect = Rect::from_center_size(pad1.center, vec2(40.0, 40.0));
-    let pad2_rect = Rect::from_center_size(pad2.center, vec2(40.0, 40.0));
+    let pad1_rect = Rect::from_center_size(pad1.center, vec2(PAD_PX, PAD_PX));
+    let pad2_rect = Rect::from_center_size(pad2.center, vec2(PAD_PX, PAD_PX));
     let drill1 = pad1_rect.shrink(8.0);
     let drill2 = pad2_rect.shrink(8.0);
     let geoms = vec![
         ("1".to_owned(), pad1_rect, drill1),
         ("2".to_owned(), pad2_rect, drill2),
     ];
+    let label_on_pad = |room: PadBox, parts: &[&str]| PadLabel {
+        room,
+        parts: words(parts),
+        color: silk,
+        near: true,
+    };
+    let control = collect_painted_silk_labels(
+        vec![label_on_pad(pad1, &["1"]), label_on_pad(pad1, &["SCL"])],
+        silk,
+        &pad_numbers,
+        &words_all,
+        &pins,
+    )?;
     assert!(
-        assert_drilled_pad_silk_labels_fit(&labels, &geoms, "wrong pad").is_err(),
-        "a name line painted on pad 2 but tied to pin 1 must fail the fit check"
+        assert_drilled_pad_silk_labels_fit(&control, &geoms, "control").is_ok(),
+        "SCL on pad 1 with a large drill should pass collection and fit"
+    );
+    let wrong_pad = collect_painted_silk_labels(
+        vec![label_on_pad(pad1, &["1"]), label_on_pad(pad2, &["SCL"])],
+        silk,
+        &pad_numbers,
+        &words_all,
+        &pins,
+    )?;
+    assert!(
+        assert_drilled_pad_silk_labels_fit(&wrong_pad, &geoms, "wrong pad").is_err(),
+        "a name line painted on pad 2 but tied to pin 1 must fail the pad fit check"
     );
     Ok(())
 }
