@@ -2,13 +2,14 @@
 //!
 //! # Rules
 //! - Plain text lines only; one field change per line when both sides are known.
+//! - Region exclude and include commands name the rectangle and the exact region count.
 //! - `netclass.via_rules` with `max_vias` omitted or null previews a clear when the class had a limit.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs
 //! - crates/doc/src/fab.rs
 
-use pcbcraft_doc::{BackDrill, FabRules, NetClass, Project, fab_preset};
+use pcbcraft_doc::{BackDrill, FabRules, NetClass, Project, RuleRegion, fab_preset};
 use pcbcraft_doc::{default_pin_matrix_level, pin_matrix_key};
 use serde_json::Value;
 
@@ -489,15 +490,80 @@ fn rule_exclude_lines(project: &Project, params: &Value, exclude: bool) -> Vec<S
     }
 }
 
+fn fmt_rule_region_rect(region: RuleRegion) -> String {
+    format!(
+        "rectangle at {} {} size {} x {}",
+        fmt_mm(region.x),
+        fmt_mm(region.y),
+        fmt_mm(region.width),
+        fmt_mm(region.height)
+    )
+}
+
+fn rule_region_rect_from_params(params: &Value) -> Option<String> {
+    let (x, y, width, height) = (
+        params.get("x").and_then(Value::as_f64),
+        params.get("y").and_then(Value::as_f64),
+        params.get("width").and_then(Value::as_f64),
+        params.get("height").and_then(Value::as_f64),
+    );
+    match (x, y, width, height) {
+        (Some(x), Some(y), Some(width), Some(height)) => Some(fmt_rule_region_rect(RuleRegion {
+            x,
+            y,
+            width,
+            height,
+        })),
+        _ => None,
+    }
+}
+
+fn rule_region_lift_index(params: &Value) -> Option<usize> {
+    match params.get("index") {
+        None | Some(Value::Null) => None,
+        Some(v) => v.as_u64().map(|n| n as usize),
+    }
+}
+
 fn rule_region_lines(project: &Project, params: &Value, exclude: bool) -> Vec<String> {
     let Some(code) = params.get("code").and_then(Value::as_str) else {
         return Vec::new();
     };
+    let before = project.rule_regions.get(code).map(|v| v.len()).unwrap_or(0);
     if exclude {
-        vec![format!("{code}: add rectangular silence region")]
+        let after = before + 1;
+        let mut out = vec![format!("{code} silence regions: {before} -> {after}")];
+        if let Some(rect) = rule_region_rect_from_params(params) {
+            out.push(format!("add {rect}"));
+        }
+        out
     } else {
-        let before = project.rule_regions.get(code).map(|v| v.len()).unwrap_or(0);
-        vec![format!("{code} silence regions: {before} -> fewer")]
+        let index = rule_region_lift_index(params);
+        let after = match index {
+            None => 0,
+            Some(i) if i < before => before - 1,
+            Some(_) => before,
+        };
+        let mut out = vec![format!("{code} silence regions: {before} -> {after}")];
+        let regions = project.rule_regions.get(code);
+        match index {
+            None => {
+                if let Some(regs) = regions {
+                    for region in regs {
+                        out.push(format!("remove {}", fmt_rule_region_rect(*region)));
+                    }
+                }
+                if before == 0 {
+                    out.push(format!("lift all regions for {code}"));
+                }
+            }
+            Some(i) => {
+                if let Some(region) = regions.and_then(|regs| regs.get(i)) {
+                    out.push(format!("remove {}", fmt_rule_region_rect(*region)));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -1252,6 +1318,134 @@ mod tests {
             }),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn adding_exclude_region_shows_check_code_and_rectangle() {
+        let project = Project::default();
+        let params = json!({
+            "code": "clearance",
+            "x": 1.0,
+            "y": 2.0,
+            "width": 10.0,
+            "height": 5.0,
+        });
+        let lines = preview_lines(&project, "rules.exclude_region", &params);
+        assert!(
+            lines.iter().any(|l| {
+                l.contains("clearance") && l.contains("silence regions") && l.contains("0 -> 1")
+            }),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| {
+                l.contains("add rectangle at")
+                    && l.contains("1 mm")
+                    && l.contains("2 mm")
+                    && l.contains("10 mm")
+                    && l.contains("5 mm")
+            }),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn lifting_include_region_shows_old_and_exact_new_count() {
+        let mut project = Project::default();
+        project.rule_regions.insert(
+            "stub_length".into(),
+            vec![
+                RuleRegion {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                },
+                RuleRegion {
+                    x: 5.0,
+                    y: 5.0,
+                    width: 2.0,
+                    height: 2.0,
+                },
+            ],
+        );
+        let lines = preview_lines(
+            &project,
+            "rules.include_region",
+            &json!({"code": "stub_length", "index": 0}),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("stub_length") && l.contains("2 -> 1")),
+            "{lines:?}"
+        );
+        let lines = preview_lines(
+            &project,
+            "rules.include_region",
+            &json!({"code": "stub_length"}),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("stub_length") && l.contains("2 -> 0")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn lifting_include_region_lists_removed_rectangles() {
+        let mut project = Project::default();
+        project.rule_regions.insert(
+            "copper_short".into(),
+            vec![RuleRegion {
+                x: 3.0,
+                y: 4.0,
+                width: 6.0,
+                height: 7.0,
+            }],
+        );
+        let lines = preview_lines(
+            &project,
+            "rules.include_region",
+            &json!({"code": "copper_short", "index": 0}),
+        );
+        assert!(
+            lines.iter().any(|l| {
+                l.contains("remove rectangle at")
+                    && l.contains("3 mm")
+                    && l.contains("4 mm")
+                    && l.contains("6 mm")
+                    && l.contains("7 mm")
+            }),
+            "{lines:?}"
+        );
+        project.rule_regions.insert(
+            "copper_short".into(),
+            vec![
+                RuleRegion {
+                    x: 1.0,
+                    y: 1.0,
+                    width: 1.0,
+                    height: 1.0,
+                },
+                RuleRegion {
+                    x: 9.0,
+                    y: 9.0,
+                    width: 2.0,
+                    height: 2.0,
+                },
+            ],
+        );
+        let lines = preview_lines(
+            &project,
+            "rules.include_region",
+            &json!({"code": "copper_short"}),
+        );
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("2 -> 0"), "{lines:?}");
+        assert!(lines[1].contains("1 mm"), "{lines:?}");
+        assert!(lines[2].contains("9 mm"), "{lines:?}");
     }
 
     #[test]
