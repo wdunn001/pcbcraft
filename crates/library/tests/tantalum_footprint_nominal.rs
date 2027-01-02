@@ -1,7 +1,8 @@
 //! Tantalum molded land patterns match IPC nominal references (issue #1868).
 
+use pcbcraft_geom::Point;
 use pcbcraft_library::{
-    FootprintDefinition, Graphic, LandPatternDensity, LandPatternParams, POLAR_CAP_PINOUTS, Point,
+    FootprintDefinition, Graphic, LandPatternDensity, LandPatternParams, POLAR_CAP_PINOUTS,
     TANTALUM_CASES, generate_footprint, generate_tantalum,
 };
 
@@ -198,7 +199,7 @@ fn each_tantalum_case_a_to_d_uses_its_own_height_in_fabrication_text() -> Result
             &tantalum_params(body_l, body_w),
         )?;
         let label =
-            fab_ipc_name(&def).ok_or_else(|| "missing F.Fab fabrication name text".into())?;
+            fab_ipc_name(&def).ok_or_else(|| format!("missing F.Fab fabrication name text"))?;
         let height = fab_height_hundredths(label).ok_or("missing height field in fab text")?;
         if height != height_hundredths {
             return Err(format!(
