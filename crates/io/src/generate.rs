@@ -1823,6 +1823,44 @@ mod generate_tests {
         err.contains("on line") && err.contains("work area of profile")
     }
 
+    /// Substring spelled in a loose OR assertion when both sides are checked independently.
+    const LOOSE_WORK_AREA_CONTAINS: &str = r#".contains("work area")"#;
+    /// Substring spelled in a loose OR assertion when both sides are checked independently.
+    const LOOSE_OUTSIDE_CONTAINS: &str = r#".contains("outside")"#;
+
+    /// True when `src` ORs two independent substring checks for `"work area"` and `"outside"`.
+    fn snapmaker_work_area_source_has_loose_or_assertion(src: &str) -> bool {
+        src.match_indices("||").any(|(or_pos, _)| {
+            let start = or_pos.saturating_sub(200);
+            let end = (or_pos + 2 + 200).min(src.len());
+            let window = &src[start..end];
+            let rel_or = or_pos - start;
+            let (before, after) = window.split_at(rel_or);
+            (before.contains(LOOSE_WORK_AREA_CONTAINS) && after.contains(LOOSE_OUTSIDE_CONTAINS))
+                || (before.contains(LOOSE_OUTSIDE_CONTAINS)
+                    && after.contains(LOOSE_WORK_AREA_CONTAINS))
+        })
+    }
+
+    fn snapmaker_work_area_matcher_rejects_work_area_or_outside_alone(
+        name: &str,
+        matcher: fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let only_work_area = "panel work area limit";
+        if matcher(only_work_area) {
+            return Err(format!(
+                "{name} accepts a message that mentions only work area"
+            ));
+        }
+        let only_outside = "coordinate outside boundary";
+        if matcher(only_outside) {
+            return Err(format!(
+                "{name} accepts a message that mentions only outside"
+            ));
+        }
+        Ok(())
+    }
+
     fn outline_without_profile_artifact(settings: serde_json::Value) -> Artifact {
         Artifact {
             id: 1,
@@ -2463,10 +2501,58 @@ mod generate_tests {
     #[test]
     fn no_snapmaker_work_area_test_accepts_work_area_or_outside_alone() -> Result<(), String> {
         let src = include_str!("generate.rs");
-        let loose = [r#"err.contains("work area")"#, r#"err.contains("outside")"#].join(" || ");
-        if src.contains(&loose) {
+        if snapmaker_work_area_source_has_loose_or_assertion(src) {
             return Err("work area tests still use a loose OR assertion".into());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn loose_work_area_guard_rejects_swapped_or_operands() -> Result<(), String> {
+        let contains = ".contains";
+        let swapped = format!(r#"message{contains}("outside") || message{contains}("work area")"#);
+        if !snapmaker_work_area_source_has_loose_or_assertion(&swapped) {
+            return Err("guard must catch swapped OR operands".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn loose_work_area_guard_rejects_line_wrapped_or_operands() -> Result<(), String> {
+        let contains = ".contains";
+        let wrapped = format!("err{contains}(\"work area\")\n    || err{contains}(\"outside\")");
+        if !snapmaker_work_area_source_has_loose_or_assertion(&wrapped) {
+            return Err("guard must catch line wrapped OR operands".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn loose_work_area_guard_rejects_or_after_unrelated_lone_check() -> Result<(), String> {
+        let contains = ".contains";
+        let sample = format!(
+            "assert!({contains}(\"outside\"));\nassert!({contains}(\"work area\") || {contains}(\"outside\"));"
+        );
+        if !snapmaker_work_area_source_has_loose_or_assertion(&sample) {
+            return Err("guard must catch a loose OR after an unrelated lone check".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn overbroad_work_area_or_outside_matcher_makes_test_fail() -> Result<(), String> {
+        snapmaker_work_area_matcher_rejects_work_area_or_outside_alone(
+            "isolation",
+            snapmaker_isolation_work_area_refusal,
+        )?;
+        snapmaker_work_area_matcher_rejects_work_area_or_outside_alone(
+            "outline",
+            snapmaker_outline_work_area_refusal,
+        )?;
+        snapmaker_work_area_matcher_rejects_work_area_or_outside_alone(
+            "drill",
+            snapmaker_drill_work_area_refusal,
+        )?;
         Ok(())
     }
 
