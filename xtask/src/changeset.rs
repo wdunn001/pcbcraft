@@ -1799,6 +1799,62 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_1828_SLUG: &str = "cur-issue-1828";
+    const OUTLINE_TAB_DOC: &str = "docs/guide/en/howto/other-machines.md";
+
+    #[test]
+    fn change_file_user_visible_is_true() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1828_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1828_SLUG, &text)
+            .map_err(|e| format!("parse issue 1828 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err("issue 1828 changeset must be user_visible true (issue #2596)".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn user_doc_states_outline_tab_count_zero_to_sixteen() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = root.join(OUTLINE_TAB_DOC);
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let lower = text.to_ascii_lowercase();
+        for needle in ["whole number", "0 to 16", "refused"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "{OUTLINE_TAB_DOC} must mention {needle:?} for outline tab count (issue #2596)"
+                ));
+            }
+        }
+        if !lower.contains("snapmaker_outline") {
+            return Err(format!(
+                "{OUTLINE_TAB_DOC} must name cam.snapmaker_outline for outline tabs (issue #2596)"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn docs_field_lists_the_updated_documentation_file() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1828_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1828_SLUG, &text)
+            .map_err(|e| format!("parse issue 1828 changeset: {e}"))?;
+        if c.docs != vec![OUTLINE_TAB_DOC.to_string()] {
+            return Err(format!(
+                "issue 1828 docs must list {OUTLINE_TAB_DOC}, got {:?} (issue #2596)",
+                c.docs
+            ));
+        }
+        Ok(())
+    }
+
     const CUR_ISSUE_1381_SLUG: &str = "cur-issue-1381";
     const CUR_ISSUE_1381_CHANGESET: &str = ".changes/cur-issue-1381.md";
     const CUR_ISSUE_1381_SUMMARY: &str = "Library card tooltips no longer show while the pointer is over the star, open, add, or place buttons.";
