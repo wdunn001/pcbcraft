@@ -5,8 +5,9 @@
 //!
 //! # Rules
 //! - A name that is not on screen fails the run, so a script or page cannot drift from the app.
-//! - `{{ui:key}}` and `{{seen:Label}}` in a page must each be seen in some scene. Generated
-//!   reference text is left out: `guide-check` compares it with the catalog.
+//! - `{{ui:key}}` and `{{seen:Label}}` in the hand-written part of a page must each be seen in
+//!   some scene. Text after `GENERATED_MARKER` is not checked here; fully generated reference pages
+//!   put that marker right after the front matter, so `cargo xtask guide-check` covers their rows.
 //! - `{{ui:menu.a}}, then {{ui:menu.b}}` is a menu path and is clicked in order.
 //!
 //! # Dependencies
@@ -331,6 +332,12 @@ fn guide_pages(root: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(pages)
 }
 
+/// The part of a guide page whose `{{ui:key}}` and `{{seen:Label}}` lines scenes must cover.
+fn page_text_for_scene_coverage(page: &str) -> &str {
+    page.split_once(GENERATED_MARKER)
+        .map_or(page, |(written, _)| written)
+}
+
 /// Each `{{ui:key}}` or `{{seen:Label}}` as `(start, end, label)`.
 fn directives(
     text: &str,
@@ -495,9 +502,7 @@ fn the_user_guide_matches_the_app() -> Result<(), String> {
         }
     }
     for (name, page) in pages {
-        let text = page
-            .split_once(GENERATED_MARKER)
-            .map_or(page.as_str(), |(written, _)| written);
+        let text = page_text_for_scene_coverage(&page);
         let found = directives(text, &english).map_err(|e| format!("{name}: {e}"))?;
         for (_, _, label) in &found {
             if !was_seen(&run.seen, label) {
@@ -518,6 +523,28 @@ fn the_user_guide_matches_the_app() -> Result<(), String> {
         Ok(())
     } else {
         Err(problems.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod scene_coverage_tests {
+    use super::{GENERATED_MARKER, page_text_for_scene_coverage};
+
+    #[test]
+    fn generated_reference_tail_is_not_checked_for_scene_coverage() {
+        let page =
+            format!("Hand {{ui:menu.help}}\n\n{GENERATED_MARKER}\n\n| {{ui:menu.file}} | tip |");
+        let covered = page_text_for_scene_coverage(&page);
+        assert!(covered.contains("menu.help"));
+        assert!(!covered.contains("menu.file"));
+    }
+
+    #[test]
+    fn a_fully_generated_reference_page_has_no_scene_directives() {
+        let page =
+            format!("---\ntitle: Menus\n---\n{GENERATED_MARKER}\n\n| {{{{ui:menu.file}}}} |");
+        let covered = page_text_for_scene_coverage(&page);
+        assert!(!covered.contains("menu.file"));
     }
 }
 
