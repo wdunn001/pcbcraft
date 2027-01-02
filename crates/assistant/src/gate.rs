@@ -802,6 +802,28 @@ mod tests {
     }
 
     #[test]
+    fn component_value_describe_by_name_matches_execute_describe_title() -> Result<(), String> {
+        let design = Session::sample().map_err(|e| e.to_string())?;
+        let r1 = design
+            .project
+            .components
+            .iter()
+            .find(|c| c.reference == "R1")
+            .ok_or("the example has no R1")?
+            .id;
+        let params = json!({"id": r1, "value": "470 ohm"});
+        let by_name = describe("component.value", &params, Some(&design));
+        assert_eq!(by_name, "Set R1 to 470 ohm");
+        let through_execute = describe(
+            "execute",
+            &json!({"command": "component.value", "params": params}),
+            Some(&design),
+        );
+        assert_eq!(by_name, through_execute);
+        Ok(())
+    }
+
+    #[test]
     fn rules_edits_ask_even_in_edits_mode() {
         let call = json!({
             "command": "board.clearance.set",
