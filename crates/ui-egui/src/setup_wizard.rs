@@ -190,12 +190,11 @@ impl State {
     }
 
     fn summary_layers_label(&self) -> String {
-        let key = match self.layer_choice {
-            LayerStackChoice::One => "setup.wizard.summary.layers_one",
-            LayerStackChoice::Two => "setup.wizard.summary.layers_two",
-            LayerStackChoice::Four => "setup.wizard.summary.layers_four",
-        };
-        t!(key)
+        match self.layer_choice {
+            LayerStackChoice::One => t!("setup.wizard.summary.layers_one"),
+            LayerStackChoice::Two => t!("setup.wizard.summary.layers_two"),
+            LayerStackChoice::Four => t!("setup.wizard.summary.layers_four"),
+        }
     }
 
     fn preset_name(&self) -> Option<&'static str> {
