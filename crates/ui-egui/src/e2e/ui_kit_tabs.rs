@@ -26,7 +26,7 @@ use crate::ui_kit::segmented::{
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
 use crate::ui_kit::testing::{context, frame, key};
 use egui::accesskit::Role;
-use egui::{Color32, Key, Pos2};
+use egui::{Color32, CornerRadius, Key, Pos2, Rect, Vec2};
 
 /// The tabs page after two frames, on a screen that holds all of it: egui paints
 /// nothing for a widget that is off the screen.
@@ -81,24 +81,43 @@ fn filled_rects(out: &egui::FullOutput, fill: Color32) -> Vec<egui::Rect> {
 /// How many segmented demos the tabs gallery must paint with a visible selection.
 const SEGMENTED_GALLERY_DEMOS: usize = 3;
 
-/// Raised tracks that contain a copper segment, matching `segmented::paint`.
-fn segmented_gallery_demo_selection_count(out: &egui::FullOutput, t: &Tokens) -> usize {
+/// Segment labels painted inside each demo track on the tabs gallery page.
+const SEGMENTED_GALLERY_DEMO_LABELS: [&[&str]; SEGMENTED_GALLERY_DEMOS] =
+    [&["Top", "Bottom"], &["mm", "mil"], &["45", "90", "Free"]];
+
+fn text_center_inside_track(out: &egui::FullOutput, label: &str, track: egui::Rect) -> bool {
+    text_center(out, label).is_some_and(|p| track.contains(p))
+}
+
+/// A raised track with a copper segment and every segment label for one gallery demo.
+fn segmented_gallery_demo_has_selection(
+    out: &egui::FullOutput,
+    t: &Tokens,
+    labels: &[&str],
+) -> bool {
     let segment_height = TRACK_HEIGHT - 4.0;
-    let tracks: Vec<_> = filled_rects(out, t.raised)
-        .into_iter()
-        .filter(|r| rect_height_near(r.height(), TRACK_HEIGHT))
-        .collect();
-    let segments: Vec<_> = filled_rects(out, t.copper)
+    let copper_segments: Vec<_> = filled_rects(out, t.copper)
         .into_iter()
         .filter(|r| rect_height_near(r.height(), segment_height))
         .collect();
-    tracks
-        .iter()
-        .filter(|track| {
-            segments
+    filled_rects(out, t.raised)
+        .into_iter()
+        .filter(|r| rect_height_near(r.height(), TRACK_HEIGHT))
+        .any(|track| {
+            labels
                 .iter()
-                .any(|segment| track.contains(segment.center()))
+                .all(|label| text_center_inside_track(out, label, track))
+                && copper_segments
+                    .iter()
+                    .any(|segment| track.contains(segment.center()))
         })
+}
+
+/// Counts gallery segmented demos that paint a track, a selection, and their labels.
+fn segmented_gallery_demo_selection_count(out: &egui::FullOutput, t: &Tokens) -> usize {
+    SEGMENTED_GALLERY_DEMO_LABELS
+        .iter()
+        .filter(|labels| segmented_gallery_demo_has_selection(out, t, labels))
         .count()
 }
 
@@ -554,42 +573,102 @@ fn a_newcomer_navigates_tabs_with_arrow_keys() -> Result<(), String> {
     Ok(())
 }
 
-/// The gallery check fails when three segmented demos include one with `none_selected`
-/// that paints no segment, so only two count as having a selection.
+const GALLERY_SIDE: [Segment<'static>; 2] = [
+    Segment::text("Top", "Show the top side"),
+    Segment::text("Bottom", "Show the bottom side"),
+];
+const GALLERY_UNITS: [Segment<'static>; 2] = [
+    Segment::text("mm", "Show millimetres"),
+    Segment::text("mil", "Show thousandths of an inch"),
+];
+const GALLERY_CORNERS: [Segment<'static>; 3] = [
+    Segment::text("45", "Cut corners at 45 degrees"),
+    Segment::text("90", "Square corners"),
+    Segment::text("Free", "Any angle"),
+];
+
+fn paint_segmented_track_lookalike(ui: &mut egui::Ui, t: &Tokens, origin: Pos2) {
+    let track = Rect::from_min_size(origin, Vec2::new(120.0, TRACK_HEIGHT));
+    let segment = Rect::from_center_size(track.center(), Vec2::new(40.0, TRACK_HEIGHT - 4.0));
+    let painter = ui.painter();
+    painter.rect_filled(track, CornerRadius::same(theme::RADIUS_CONTROL), t.raised);
+    painter.rect_filled(segment, CornerRadius::same(theme::RADIUS_SEGMENT), t.copper);
+}
+
+/// Each tabs gallery segmented demo contributes exactly one to the selection count.
 #[test]
-fn segmented_gallery_check_fails_when_a_demo_loses_its_selection() -> Result<(), String> {
-    const NONE: usize = 2;
+fn segmented_selection_count_maps_one_per_segmented_demo() -> Result<(), String> {
+    for dark in [true, false] {
+        let t = Tokens::for_dark(dark);
+        let out = renders_tabs_page(dark);
+        assert_eq!(
+            segmented_gallery_demo_selection_count(&out, &t),
+            SEGMENTED_GALLERY_DEMOS,
+            "theme {:?} should map one selection count per segmented demo",
+            t.theme
+        );
+    }
+    Ok(())
+}
+
+/// A raised track lookalike without segment labels must not change the count.
+#[test]
+fn lookalike_raised_rect_does_not_inflate_selection_count() -> Result<(), String> {
     let t = Tokens::for_dark(true);
     let ctx = context(true);
-    let mut first = 0usize;
-    let mut second = 0usize;
-    let mut none_pick = NONE;
-    let pair = [
-        Segment::text("One", "first option"),
-        Segment::text("Two", "second option"),
-    ];
+    let mut seg = [0usize, 0, 1];
     let out = frame(&ctx, vec![], |ui| {
-        segmented(ui, "short-a", &mut first, &pair);
-        segmented(ui, "short-b", &mut second, &pair);
-        segmented_styled(
-            ui,
-            "short-c",
-            &mut none_pick,
-            &pair,
-            SegmentedStyle {
-                none_selected: Some(NONE),
-                ..Default::default()
-            },
-        );
+        ui.horizontal(|ui| {
+            segmented(ui, "seg-side", &mut seg[0], &GALLERY_SIDE);
+            ui.add_space(16.0);
+            segmented(ui, "seg-units", &mut seg[1], &GALLERY_UNITS);
+            ui.add_space(16.0);
+            segmented(ui, "seg-corners", &mut seg[2], &GALLERY_CORNERS);
+        });
+        paint_segmented_track_lookalike(ui, &t, Pos2::new(0.0, 80.0));
+    });
+    assert_eq!(
+        segmented_gallery_demo_selection_count(&out, &t),
+        SEGMENTED_GALLERY_DEMOS,
+        "a colour and size lookalike must not count as a fourth demo"
+    );
+    Ok(())
+}
+
+/// One demo without a painted selection plus a lookalike must not satisfy the gallery check.
+#[test]
+fn missing_demo_selection_fails_even_with_lookalike_on_screen() -> Result<(), String> {
+    const NO_CORNER_SELECTION: usize = GALLERY_CORNERS.len();
+    let t = Tokens::for_dark(true);
+    let ctx = context(true);
+    let mut seg = [0usize, 0, NO_CORNER_SELECTION];
+    let out = frame(&ctx, vec![], |ui| {
+        ui.horizontal(|ui| {
+            segmented(ui, "seg-side", &mut seg[0], &GALLERY_SIDE);
+            ui.add_space(16.0);
+            segmented(ui, "seg-units", &mut seg[1], &GALLERY_UNITS);
+            ui.add_space(16.0);
+            segmented_styled(
+                ui,
+                "seg-corners",
+                &mut seg[2],
+                &GALLERY_CORNERS,
+                SegmentedStyle {
+                    none_selected: Some(NO_CORNER_SELECTION),
+                    ..SegmentedStyle::default()
+                },
+            );
+        });
+        paint_segmented_track_lookalike(ui, &t, Pos2::new(0.0, 48.0));
     });
     assert_eq!(
         segmented_gallery_demo_selection_count(&out, &t),
         2,
-        "two of three controls should paint a track with a selected segment"
+        "only demos with a visible copper selection should count"
     );
     assert!(
         !all_segmented_gallery_demos_have_track_and_selection(&out, &t),
-        "the tabs gallery check must fail unless all three demos show a selection"
+        "the gallery check must fail when a segmented demo has no selection"
     );
     Ok(())
 }
