@@ -1306,6 +1306,106 @@ mod tests {
     }
 
     #[test]
+    fn fr_txt_has_no_tu_ton_ta_tes_or_toi() {
+        const BANNED: [&str; 5] = ["tu", "ton", "ta", "tes", "toi"];
+        for (key, value) in parse(FRENCH_FR).0 {
+            for word in value.split(|c: char| !c.is_alphabetic()) {
+                if word.is_empty() {
+                    continue;
+                }
+                let lower = word.to_lowercase();
+                assert!(
+                    !BANNED.contains(&lower.as_str()),
+                    "fr.txt key {key} still uses informal reader address ({lower})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fr_instructions_use_vous_imperative_or_infinitive_not_tu_imperative() {
+        const TOKEN_BANNED: [&str; 12] = [
+            "Choisis ",
+            " Appuie ",
+            " Tape ",
+            " Ouvre ",
+            " Commence ",
+            " Réessaie",
+            " Clique ",
+            " clique ",
+            "Sélectionne ",
+            "Dessine ",
+            " masque ce",
+            "CLIQUE POUR",
+        ];
+        const PHRASE_BANNED: [&str; 2] = ["double-clique ", "choisis-en"];
+        for (key, value) in parse(FRENCH_FR).0 {
+            let lower = value.to_lowercase();
+            for token in TOKEN_BANNED {
+                let hit = if token.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    value.contains(token)
+                } else {
+                    lower.contains(token)
+                };
+                assert!(
+                    !hit,
+                    "fr.txt key {key} still uses the tu imperative ({token})"
+                );
+            }
+            for phrase in PHRASE_BANNED {
+                assert!(
+                    !lower.contains(phrase),
+                    "fr.txt key {key} still uses the tu imperative ({phrase})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fr_string_placeholders_unchanged_after_edits() {
+        let english = Catalog::english();
+        for (key, value) in parse(FRENCH_FR).0 {
+            let base = english.get(&key);
+            assert_eq!(
+                placeholders(&base),
+                placeholders(&value),
+                "fr.txt keeps the placeholders of {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_crate_tests_updated_for_new_french_wording() {
+        let french = Catalog::english().with_language("fr", FRENCH_FR);
+        assert!(
+            french
+                .get("schematic.nets_tab.new_net.tip")
+                .contains("vous pouvez"),
+            "new_net.tip should address the reader formally"
+        );
+        assert!(
+            french
+                .get("checks.checks_view.hide_this.tip")
+                .starts_with("Vous l'avez"),
+            "hide_this.tip should open with formal Vous"
+        );
+        assert_eq!(
+            french.get("dialogs.start_home.open_one_you_worked_on"),
+            "Ouvrez un que vous avez traité récemment"
+        );
+        assert!(
+            french
+                .get("settings.settings_tab.printable_drawing_pdf.tip")
+                .contains("vous pouvez"),
+            "printable_drawing_pdf.tip should use vous pouvez"
+        );
+        assert_eq!(
+            french.get("checks.custom_heading.your_check_name"),
+            "Votre vérification : {name}"
+        );
+    }
+
+    #[test]
     fn the_compare_report_empty_hint_embeds_the_run_compare_label() {
         let run = lookup("menu.file.compare.run", &[]);
         let hint = lookup("menu.file.compare.report_empty", &[("action", &run)]);
