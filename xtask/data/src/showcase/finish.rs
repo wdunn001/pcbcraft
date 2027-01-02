@@ -338,18 +338,6 @@ fn signal_test_pad(g: &Gen, component: u64) -> Option<Point> {
     Some(fp.place(pad.offset))
 }
 
-fn capacitor_ground_pad(g: &Gen, component: u64) -> Option<Point> {
-    let gnd = g.nets.get("GND").copied()?;
-    let fp =
-        g.s.project
-            .board
-            .footprints
-            .iter()
-            .find(|f| f.component == component)?;
-    let pad = fp.pads.iter().find(|p| p.net == Some(gnd))?;
-    Some(fp.place(pad.offset))
-}
-
 /// Candidate centres for a ground stitch next to a pad, closest first.
 fn ground_via_offsets(at: Point) -> [Point; 18] {
     let ox = [0.75, 1.0, 1.25, 1.5, 1.75, 1.85, -0.75, -1.0, -1.25];
@@ -415,35 +403,6 @@ pub fn battery_testpoint_ground(g: &mut Gen) -> Res<()> {
         }
     }
     Err("test point ground stitches did not clear after 8 rounds".into())
-}
-
-/// Ground vias beside capacitor return pads that still fail `decoupling_ground_via`.
-pub fn decoupling_ground_vias(g: &mut Gen) -> Res<()> {
-    let gnd = g.nets["GND"];
-    const MAX_CENTER_MM: f64 = 0.85;
-    for _ in 0..8 {
-        let caps: Vec<u64> = pcbcraft_rules::drc(&g.s.project)
-            .iter()
-            .filter(|f| f.code == "decoupling_ground_via")
-            .flat_map(|f| f.objects.iter().copied())
-            .collect();
-        if caps.is_empty() {
-            return Ok(());
-        }
-        let mut progress = false;
-        for cid in caps {
-            let Some(at) = capacitor_ground_pad(g, cid) else {
-                continue;
-            };
-            if place_ground_via(g, gnd, at, MAX_CENTER_MM)? {
-                progress = true;
-            }
-        }
-        if !progress {
-            return Err("no room for a decoupling ground via".into());
-        }
-    }
-    Err("decoupling ground vias did not clear after 8 rounds".into())
 }
 
 /// Silkscreen and the logo layer.

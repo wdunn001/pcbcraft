@@ -35,6 +35,8 @@ pub struct Gen {
     pub s: Session,
     pub comp: BTreeMap<&'static str, u64>,
     pub nets: BTreeMap<String, u64>,
+    /// When set, board build stops at this stage; otherwise `SHOWCASE_STAGE` from the environment.
+    pub board_stage_stop: Option<&'static str>,
 }
 
 type Res<T> = Result<T, String>;
@@ -54,6 +56,13 @@ impl Gen {
             .get(reference)
             .copied()
             .ok_or_else(|| format!("unknown reference {reference}"))
+    }
+
+    /// Board build stage gate: `board_stage_stop` wins over the `SHOWCASE_STAGE` environment variable.
+    pub fn board_stage(&self) -> String {
+        self.board_stage_stop
+            .map(str::to_string)
+            .unwrap_or_else(|| std::env::var("SHOWCASE_STAGE").unwrap_or_default())
     }
 }
 
@@ -535,6 +544,7 @@ pub fn findings_variant(base: &pcbcraft_doc::Project) -> Res<pcbcraft_doc::Proje
         s: Session::default(),
         comp: BTreeMap::new(),
         nets: BTreeMap::new(),
+        board_stage_stop: None,
     };
     g.s.replace(base.clone()).map_err(|e| e.to_string())?;
     for net in ["LED0_A", "LED1_A"] {
@@ -572,6 +582,7 @@ pub fn run(root: &Path) -> Res<()> {
         s: Session::default(),
         comp: BTreeMap::new(),
         nets: BTreeMap::new(),
+        board_stage_stop: None,
     };
     build(&mut g)?;
     let out = root.join("examples").join("showcase.pcbcraft");
@@ -620,6 +631,25 @@ mod tests {
                 s: Session::default(),
                 comp: BTreeMap::new(),
                 nets: BTreeMap::new(),
+                board_stage_stop: None,
+            };
+            build(&mut g)?;
+            Ok(g.s.project.clone())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+    }
+
+    /// The showcase right after test point ground stitches and the old decoupling
+    /// via pass: built once per process for the decoupling ground via test.
+    fn after_testpoint_ground() -> Result<&'static Project, String> {
+        static CELL: OnceLock<Result<Project, String>> = OnceLock::new();
+        CELL.get_or_init(|| {
+            let mut g = Gen {
+                s: Session::default(),
+                comp: BTreeMap::new(),
+                nets: BTreeMap::new(),
+                board_stage_stop: Some("post_testpoint"),
             };
             build(&mut g)?;
             Ok(g.s.project.clone())
@@ -796,6 +826,7 @@ mod tests {
                 s: Session::default(),
                 comp: BTreeMap::new(),
                 nets: BTreeMap::new(),
+                board_stage_stop: None,
             };
             g.s.replace(shared()?.clone()).map_err(|e| e.to_string())?;
             saved_bytes(&g.s.project)?
@@ -919,6 +950,21 @@ mod tests {
 
     /// A machine follows every cut-out and cut layer, so the sample holds none
     /// that the board does not need.
+    /// Ground pours clear every `decoupling_ground_via` finding before any extra
+    /// ground via pass would run, so that pass added no vias to the sample.
+    fn showcase_ground_pours_clear_decoupling_ground_via() -> Result<(), String> {
+        let findings: Vec<_> = pcbcraft_rules::drc(after_testpoint_ground()?)
+            .iter()
+            .filter(|f| f.code == "decoupling_ground_via")
+            .map(|f| f.message.clone())
+            .collect();
+        assert!(
+            findings.is_empty(),
+            "decoupling ground via findings after pours: {findings:?}"
+        );
+        Ok(())
+    }
+
     fn showcase_has_no_cuts_inside_the_outline() -> Result<(), String> {
         let b = &shared()?.board;
         assert!(b.cutouts.is_empty(), "cut-outs: {:?}", b.cutouts);
@@ -973,6 +1019,7 @@ mod tests {
         showcase_copper_runs_at_multiples_of_45_degrees()?;
         showcase_labels_do_not_overlap()?;
         showcase_has_no_cuts_inside_the_outline()?;
+        showcase_ground_pours_clear_decoupling_ground_via()?;
         Ok(())
     }
 }
