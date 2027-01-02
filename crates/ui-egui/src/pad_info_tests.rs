@@ -5,7 +5,7 @@ fn pad_number_in_silk_text(text: &str, pad_numbers: &[String]) -> Option<String>
     let parts: Vec<&str> = text.split_whitespace().collect();
     pad_numbers
         .iter()
-        .find(|n| parts.iter().any(|p| *p == n.as_str()))
+        .find(|n| parts.contains(&n.as_str()))
         .cloned()
 }
 
