@@ -406,11 +406,10 @@ part's datasheet link. In the browser, or when the link fails, attach the PDF or
   the body, the pads reach the leads, no pads overlap, and a pad under the part has a pin row.
 - With no recommended pattern in the datasheet, leave **Pads** empty. They are worked out from the lead sizes
   and tolerances by the usual land pattern method.
-- **Save part** works only when nothing is open and all three pages are ticked as compared. A later change drops
-  the tick of that page.
+- **Save part** works only when nothing is open and every compare tick is set. A part with no circuit needs the **Pins**, **Package** and **Pads** ticks. A part with a circuit also needs the **Circuit** tick. A later change drops the tick of that page.
 - Saved parts stay on this computer, or in this browser, and are picked first the next time the same part is placed.
 
-**Read with the assistant** lets a model fill in the pins, the package sizes and the pads. It uses the
+**Read with the assistant** asks about the pins first, then the package sizes and pads, then the circuit as a third question after the sizes. It uses the
 connection chosen in Settings: a service with your own key, or a model on this computer. It works in the
 desktop app and in the browser.
 
@@ -418,7 +417,7 @@ desktop app and in the browser.
   out per question, with pictures of up to four of them when the connection takes pictures. Your design is not sent.
 - The pages are picked by their headings, so the same datasheet always gives the same pages.
 - The answer only fills in the form. A page number that was not sent is dropped, the checks run on every value
-  and the three ticks are still yours to make.
+  and every compare tick is still yours to make.
 - An answer that was cut off or is not a filled-in form is not used, and the values stay as they were.
 - A connected coding agent cannot be used for this yet; it needs a model connection.
 
@@ -438,4 +437,5 @@ The **Circuit** tab holds the parts the datasheet asks for around this one and i
 assistant** fills it in after the sizes; **Add support part** adds a row by hand. A row has two ends, each a pin
 name or `#` and a name for a point between two support parts, a size or a formula, a page and the words found there.
 A row whose words are not on its page needs your tick, a pin the part does not have stops the save, and the tab says
-how many rows of an answer could not be used. **Leave the circuit out** saves the part without one.
+how many rows of an answer could not be used. When the part keeps a circuit, tick **I compared the circuit with the
+datasheet** before **Save part** works. **Leave the circuit out** saves the part without one.

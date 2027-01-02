@@ -163,6 +163,36 @@ fn a_missing_land_pattern_is_worked_out_close_to_the_makers() -> Outcome {
 }
 
 #[test]
+fn save_part_without_circuit_requires_only_three_compare_ticks() -> Outcome {
+    let draft = read(INA180)?;
+    assert!(draft.circuit.is_none());
+    let text = facts(&draft);
+    assert!(matches!(
+        accept(&draft, &text, &Review::default()),
+        Err(AcceptError::NotReviewed(open))
+            if open.len() == 3 && !open.contains(&Section::Circuit)
+    ));
+    Ok(())
+}
+
+#[test]
+fn save_part_with_circuit_requires_circuit_compare_tick() -> Outcome {
+    let mut draft = read(INA180)?;
+    let every: Vec<u32> = (1..=draft.sheet.pages).collect();
+    let circuit = include_str!("../../fixtures/part_draft/ina180a1-circuit.json");
+    take_reply(Topic::Circuit, circuit, &every, &mut draft).map_err(|e| e.to_string())?;
+    assert!(draft.circuit.is_some());
+    let text = facts(&draft);
+    let mut review = all_ticked(&draft);
+    review.set(&draft, Section::Circuit, false);
+    assert!(matches!(
+        accept(&draft, &text, &review),
+        Err(AcceptError::NotReviewed(open)) if open == [Section::Circuit]
+    ));
+    Ok(())
+}
+
+#[test]
 fn nothing_is_accepted_before_every_section_is_ticked() -> Outcome {
     let mut draft = read(INA180)?;
     let text = facts(&draft);
