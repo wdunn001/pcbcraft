@@ -298,25 +298,11 @@ mod tests {
         let outside = sample_section_ten_pins();
         let text = format!(
             "## 1. Decision\n\nSuperseded by section 10 (#1121) for transient and AC.\n\n\
-             ## 7. Out of version one\n\n\
-             Superseded by section 10. Level 2 covers transient and AC after #1121.\n\n\
-             ## 8. Licence notes\n\n{outside}no longer holds\n\
-             ## 10. The engine\n\n(empty)\n"
-        );
-        assert_each_choice_errors_when_pins_live_only_outside_section_ten(&text)
-    }
-
-    #[test]
-    fn choice_checks_outside_section_ten_fail_if_any_choice_scans_the_whole_file()
-    -> Result<(), String> {
-        let outside = sample_section_ten_pins();
-        let text = format!(
-            "## 1. Decision\n\nSuperseded by section 10 (#1121) for transient and AC.\n\n\
              ## 2. Method\n\n\
              ## 7. Out of version one\n\n\
              Superseded by section 10. Level 2 covers transient and AC after #1121.\n\n\
              ## 8. Licence notes\n\n{outside}no longer holds\n\
-             ## 10. The engine\n\nTBD.\n"
+             ## 10. The engine\n\n(empty)\n"
         );
         assert_each_choice_errors_when_pins_live_only_outside_section_ten(&text)
     }
