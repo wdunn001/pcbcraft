@@ -838,6 +838,7 @@ pub struct FootprintCopperZone {
     pub layers: Vec<String>,
     /// Corners of the pour outline.
     pub outline: Vec<Point>,
+    /// Arc midpoints for curved sides; empty means every segment is straight.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outline_arcs: Vec<Option<Point>>,
     /// Net name from the source file.

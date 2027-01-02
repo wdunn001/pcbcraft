@@ -1044,7 +1044,9 @@ fn footprint_zone_layers(node: &Node) -> Vec<String> {
     layers
 }
 
-fn footprint_zone_polygon(node: &Node) -> Result<Option<(Vec<Point>, Vec<Option<Point>>)>, Error> {
+type ZoneOutline = (Vec<Point>, Vec<Option<Point>>);
+
+fn footprint_zone_polygon(node: &Node) -> Result<Option<ZoneOutline>, Error> {
     let polygons: Vec<&Node> = node
         .children
         .iter()
@@ -1059,7 +1061,7 @@ fn footprint_zone_polygon(node: &Node) -> Result<Option<(Vec<Point>, Vec<Option<
     footprint_polygon_pts(pts)
 }
 
-fn footprint_polygon_pts(pts: &Node) -> Result<Option<(Vec<Point>, Vec<Option<Point>>)>, Error> {
+fn footprint_polygon_pts(pts: &Node) -> Result<Option<ZoneOutline>, Error> {
     let mut outline: Vec<Point> = Vec::new();
     let mut outline_arcs: Vec<Option<Point>> = Vec::new();
     for corner in pts.children.iter().filter(|c| c.atom.is_none()) {
