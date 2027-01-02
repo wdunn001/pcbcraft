@@ -63,8 +63,8 @@ pub(crate) struct EyeState {
     loaded_channel: Option<EyeChannelSync>,
     /// Stored bit rate last copied into `bit_rate_mbps`.
     applied_stored_bit_rate_hz: Option<Option<f64>>,
-    /// Undo depth when the current bit-rate edit burst started; cleared when the field loses focus.
-    rate_undo_anchor: Option<usize>,
+    /// True while arrow or typed edits on the bit rate are folded into one undo step.
+    rate_undo_burst: bool,
 }
 
 /// Routed pair geometry the eye page last pulled from the open design.
@@ -105,7 +105,7 @@ impl Default for EyeState {
             source_pair_name: None,
             loaded_channel: None,
             applied_stored_bit_rate_hz: None,
-            rate_undo_anchor: None,
+            rate_undo_burst: false,
         }
     }
 }
@@ -157,13 +157,13 @@ impl App {
     }
 
     /// Write the bit rate to the design when it differs from the stored value.
-    fn eye_persist_bit_rate_if_needed(&mut self) {
+    fn eye_persist_bit_rate_if_needed(&mut self) -> bool {
         let hz = self.analyze.eye.bit_rate_mbps * 1.0e6;
         if !hz.is_finite()
             || !(pcbcraft_doc::EYE_DIAGRAM_MIN_BIT_RATE_HZ..=EYE_DIAGRAM_MAX_BIT_RATE_HZ)
                 .contains(&hz)
         {
-            return;
+            return false;
         }
         let stored_hz = self
             .project
@@ -171,22 +171,24 @@ impl App {
             .bit_rate_hz
             .unwrap_or(EYE_PANEL_DEFAULT_BIT_RATE_HZ);
         if (stored_hz - hz).abs() < 1.0 {
-            return;
+            return false;
         }
         self.eye_persist_settings(self.project.eye_diagram.diff_pair_id, hz);
+        true
     }
 
     /// Record one design write for the bit rate and fold the burst into a single undo step.
     fn eye_apply_bit_rate_change(&mut self) {
-        if self.analyze.eye.rate_undo_anchor.is_none() {
-            self.analyze.eye.rate_undo_anchor = self.session.lock().ok().map(|s| s.history_len());
-        }
-        let Some(anchor) = self.analyze.eye.rate_undo_anchor else {
+        let in_burst = self.analyze.eye.rate_undo_burst;
+        if !self.eye_persist_bit_rate_if_needed() {
             return;
-        };
-        self.eye_persist_bit_rate_if_needed();
-        if let Ok(mut session) = self.session.lock() {
-            session.squash_undo_since(anchor);
+        }
+        if in_burst {
+            if let Ok(mut session) = self.session.lock() {
+                session.squash_last_undo(2);
+            }
+        } else {
+            self.analyze.eye.rate_undo_burst = true;
         }
     }
 
@@ -316,8 +318,9 @@ impl App {
                             changed = true;
                             self.eye_apply_bit_rate_change();
                         }
-                        if !rate.has_focus() {
-                            self.analyze.eye.rate_undo_anchor = None;
+                        let rate_focused = ui.memory(|m| m.has_focus(egui::Id::new("eye_rate")));
+                        if !rate_focused {
+                            self.analyze.eye.rate_undo_burst = false;
                         }
                     },
                 );
