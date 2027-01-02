@@ -290,11 +290,8 @@ fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
         )?,
         "each multi-template export button says export and names the template"
     );
-    let tsv_at = plugin_export_button_center(
-        &ctx,
-        &mut app,
-        "Export Tab-separated pin map for tooling",
-    )?;
+    let tsv_at =
+        plugin_export_button_center(&ctx, &mut app, "Export Tab-separated pin map for tooling")?;
     assert!(
         paints_while_hovering(&ctx, &mut app, tsv_at, "pin-map.tsv")?,
         "hovering the first export button names the template output file in its tooltip"
@@ -447,11 +444,7 @@ fn existing_plugins_panel_stories_still_pass() -> Result<(), String> {
     for _ in 0..4 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    plugin_export_button_center(
-        &ctx,
-        &mut app,
-        "Export Tab-separated pin map for tooling",
-    )?;
+    plugin_export_button_center(&ctx, &mut app, "Export Tab-separated pin map for tooling")?;
     plugin_export_button_center(
         &ctx,
         &mut app,
