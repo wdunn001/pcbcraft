@@ -4,5 +4,5 @@ area: text
 issues: [3749]
 user_visible: false
 docs: [crates/text/src/lib.rs]
-summary: Brazilian Portuguese copy now uses footprint and encapsulamento for separate PCB and package ideas.
+summary: Document when pt-BR copy uses footprint versus encapsulamento and add tests that guard the split.
 ---
