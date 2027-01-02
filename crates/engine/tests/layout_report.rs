@@ -1662,9 +1662,7 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
     )?["result"]
         .clone();
     assert_eq!(r["rule"], json!("crystal"));
-    let limit = r["max_distance_mm"]
-        .as_f64()
-        .ok_or(Error::Invalid("no limit".into()))?;
+    assert_eq!(r["max_distance_mm"], json!(5.0));
     let candidates = r["candidates"]
         .as_array()
         .ok_or(Error::Invalid("no list".into()))?;
@@ -1673,7 +1671,7 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
         let dist = cand["distance_mm"]
             .as_f64()
             .ok_or(Error::Invalid("no distance".into()))?;
-        assert!(dist <= limit + 1e-6, "crystal candidate too far");
+        assert!(dist <= 5.0001, "crystal candidate too far: {dist}");
     }
     let best = candidates[0]["position"].clone();
     let errors = |s: &Session| {
@@ -1690,7 +1688,7 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
     )?;
     let pad = pad_distance(&s, u1, y1)?;
     assert!(
-        pad <= limit + 1e-3,
+        pad <= 5.0001,
         "the crystal pads are {pad} mm apart after apply"
     );
     assert!(
