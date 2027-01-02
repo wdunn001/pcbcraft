@@ -33,6 +33,7 @@ mod ci_select;
 #[cfg(test)]
 mod commands;
 mod coverage;
+mod deny_advisory_policy;
 mod doc_check;
 mod doc_cosim_interface;
 mod doc_cosim_protocol;
@@ -947,6 +948,7 @@ fn deny() -> Result<(), String> {
     if !has_cargo_subcommand("deny") {
         return Err("cargo-deny is not installed: cargo install --locked cargo-deny".into());
     }
+    deny_advisory_policy::check(&root()?)?;
     cargo(&["deny", "--workspace", "--all-features", "check"])
 }
 

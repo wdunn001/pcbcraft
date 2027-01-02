@@ -8,6 +8,7 @@
 //! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
 //! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
+//! - zbus 4 deadlock advisory ignores in `deny.toml` track `Cargo.lock` (`deny_advisory_policy.rs`).
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -17,6 +18,9 @@
 //! - .github/workflows/build-dist.yml
 //! - docs/ci.md
 //! - rust-toolchain.toml
+//! - Cargo.lock
+//! - deny.toml
+//! - xtask/src/deny_advisory_policy.rs
 //!
 //! # Do not
 //! - Pull in a YAML parser; use the same line-based style as the workflow lint.
@@ -60,9 +64,10 @@ pub fn check(root: &Path) -> Result<(), String> {
     standalone_test_packages_file(root)?;
     site_screenshot_doc(&ci_doc)?;
     guide_test_paths_in_changes(&ci_yml)?;
+    crate::deny_advisory_policy::check(root)?;
 
     println!(
-        "ci-contract: gate, nightly packages, screenshots, draft release, site reshoot doc and local toolchain match docs"
+        "ci-contract: gate, nightly packages, screenshots, draft release, site reshoot doc, zbus advisory policy and local toolchain match docs"
     );
     Ok(())
 }
