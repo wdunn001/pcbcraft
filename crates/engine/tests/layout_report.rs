@@ -1675,27 +1675,31 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
             .ok_or(Error::Invalid("no distance".into()))?;
         assert!(dist <= limit + 1e-6, "crystal candidate too far");
     }
-    let best = candidates[0]["position"].clone();
     let errors = |s: &Session| {
         pcbcraft_rules::drc(&s.project)
             .iter()
             .filter(|f| f.severity == "error")
             .count()
     };
+    let starting = s.project.clone();
     let before = errors(&s);
-    s.execute(
-        "layout.place_apply",
-        json!({"component": y1, "position": best}),
-        None,
-    )?;
-    let pad = pad_distance(&s, u1, y1)?;
-    assert!(
-        pad <= limit + 1e-3,
-        "the crystal pads are {pad} mm apart after apply"
-    );
-    assert!(
-        errors(&s) <= before,
-        "applying the candidate added an error"
-    );
+    for cand in candidates {
+        s.project = starting.clone();
+        let position = cand["position"].clone();
+        s.execute(
+            "layout.place_apply",
+            json!({"component": y1, "position": position}),
+            None,
+        )?;
+        let pad = pad_distance(&s, u1, y1)?;
+        assert!(
+            pad <= limit + 1e-3,
+            "the crystal pads are {pad} mm apart after apply"
+        );
+        assert!(
+            errors(&s) <= before,
+            "applying the candidate added an error"
+        );
+    }
     Ok(())
 }
