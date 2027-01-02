@@ -135,7 +135,7 @@ fn canvas_contains_text_near_mark(
 
 fn output_with_text_at(ctx: &egui::Context, label: &str, pos: egui::Pos2) -> egui::FullOutput {
     use egui::epaint::TextShape;
-    let galley = ctx.fonts(|fonts| {
+    let galley = ctx.fonts_mut(|fonts| {
         fonts.layout_no_wrap(
             label.to_owned(),
             egui::FontId::default(),
