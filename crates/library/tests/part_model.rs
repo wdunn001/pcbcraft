@@ -301,6 +301,68 @@ fn repeated_pin_note_lists_number_and_terminal_together() -> Result<(), Boxed> {
 }
 
 #[test]
+fn a_row_without_terminal_name_has_no_gap_before_semicolon() -> Result<(), Boxed> {
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(!note.contains("at terminal"));
+    assert!(note.ends_with("; that use is ignored."));
+    Ok(())
+}
+
+#[test]
+fn repeated_pin_note_still_includes_pin_number() -> Result<(), Boxed> {
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert_eq!(
+        note,
+        "The pin table repeats pin number 1; that use is ignored."
+    );
+    Ok(())
+}
+
+#[test]
+fn repeated_pin_note_includes_package_id_when_file_has_one() -> Result<(), Boxed> {
+    let rows = r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalNumber>1</TerminalNumber></TerminalMap>"#;
+    let xml = format!(
+        r#"<PartModel>
+      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
+      <PackageTerminalMap><PackageID>PKG1</PackageID>{rows}</PackageTerminalMap>
+    </PartModel>"#
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert_eq!(
+        note,
+        "The pin table for package PKG1 repeats pin number 1; that use is ignored."
+    );
+    Ok(())
+}
+
+#[test]
+fn repeated_pin_note_with_terminal_name_is_unchanged() -> Result<(), Boxed> {
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert_eq!(
+        note,
+        "The pin table repeats pin number 1 at terminal B; that use is ignored."
+    );
+    Ok(())
+}
+
+#[test]
 fn repeated_pin_note_names_package_id_when_present() -> Result<(), Boxed> {
     let rows = r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
         <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#;

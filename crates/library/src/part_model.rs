@@ -468,18 +468,35 @@ fn terminal_in_repeat_pin_note(name: &str) -> String {
 }
 
 /// One note for an ignored reuse of a pin number in the same table.
+///
+/// When the row has no terminal name, the note names only the pin number (and package id when
+/// present), not an empty "at terminal" phrase.
 fn repeat_pin_note(package_id: &str, pin: &str, terminal: &str) -> String {
-    let terminal = terminal_in_repeat_pin_note(terminal);
-    if package_id.is_empty() {
-        format!(
-            "The pin table repeats pin number {} at terminal {}; that use is ignored.",
-            pin, terminal
-        )
+    if terminal.is_empty() {
+        if package_id.is_empty() {
+            format!(
+                "The pin table repeats pin number {}; that use is ignored.",
+                pin
+            )
+        } else {
+            format!(
+                "The pin table for package {} repeats pin number {}; that use is ignored.",
+                package_id, pin
+            )
+        }
     } else {
-        format!(
-            "The pin table for package {} repeats pin number {} at terminal {}; that use is ignored.",
-            package_id, pin, terminal
-        )
+        let terminal = terminal_in_repeat_pin_note(terminal);
+        if package_id.is_empty() {
+            format!(
+                "The pin table repeats pin number {} at terminal {}; that use is ignored.",
+                pin, terminal
+            )
+        } else {
+            format!(
+                "The pin table for package {} repeats pin number {} at terminal {}; that use is ignored.",
+                package_id, pin, terminal
+            )
+        }
     }
 }
 
