@@ -22,6 +22,54 @@ fn silk_label_rects(
         .collect()
 }
 
+fn pin_silk_label_words(pin: &PinInfo) -> Vec<String> {
+    let net = pin.net.clone().unwrap_or_default();
+    [pin.number.clone(), pin.name.clone(), net]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn silk_label_rects_on_pad(
+    shapes: &[egui::epaint::ClippedShape],
+    silk: Color32,
+    words: &[String],
+    pad: Rect,
+) -> Vec<Rect> {
+    silk_label_rects(shapes, silk, words)
+        .into_iter()
+        .filter(|label| pad.expand(2.0).contains_rect(*label))
+        .collect()
+}
+
+/// Every header pin must have silk text on its own pad, not merely enough labels total.
+fn assert_each_header_pin_has_silk_label_on_its_pad(
+    shapes: &[egui::epaint::ClippedShape],
+    silk: Color32,
+    pin_pads: &[(PinInfo, Rect)],
+    at: &str,
+) -> Result<(), String> {
+    for (pin, pad_rect) in pin_pads {
+        let words = pin_silk_label_words(pin);
+        if silk_label_rects_on_pad(shapes, silk, &words, *pad_rect).is_empty() {
+            return Err(format!(
+                "header pin {} has no silk label on its pad at {at}",
+                pin.number
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn test_pin(number: &str, name: &str, net: Option<&str>) -> PinInfo {
+    PinInfo {
+        number: number.to_owned(),
+        name: name.to_owned(),
+        net: net.map(str::to_owned),
+        electrical_type: String::new(),
+    }
+}
+
 fn assert_drilled_pad_silk_labels_fit(
     labels: &[Rect],
     pads: &[Rect],
@@ -63,6 +111,25 @@ fn assert_drilled_pad_silk_labels_nonempty(
     assert_drilled_pad_silk_labels_fit(labels, pads, drills, at)
 }
 
+fn pad_screen_rect(
+    footprint: &pcbcraft_doc::Footprint,
+    pad: &pcbcraft_doc::Pad,
+    camera: Camera,
+    screen: Rect,
+    holes: bool,
+) -> Rect {
+    let mut r = Rect::NOTHING;
+    let pts = if holes {
+        pad.drill_outline_points()
+    } else {
+        pad.outline_points()
+    };
+    for p in pts {
+        r.extend_with(camera.screen(footprint.place(p), screen));
+    }
+    r
+}
+
 fn footprint_pad_screen_rects(
     footprint: &pcbcraft_doc::Footprint,
     camera: Camera,
@@ -72,20 +139,38 @@ fn footprint_pad_screen_rects(
     footprint
         .pads
         .iter()
-        .map(|pad| {
-            let mut r = Rect::NOTHING;
-            let pts = if holes {
-                pad.drill_outline_points()
-            } else {
-                pad.outline_points()
-            };
-            for p in pts {
-                r.extend_with(camera.screen(footprint.place(p), screen));
-            }
-            r
-        })
+        .map(|pad| pad_screen_rect(footprint, pad, camera, screen, holes))
         .filter(|r| r.is_positive())
         .collect()
+}
+
+/// One screen pad per header pin; errors when a pin is missing or has no on-screen outline.
+fn header_pin_pads(
+    footprint: &pcbcraft_doc::Footprint,
+    pins: &[PinInfo],
+    camera: Camera,
+    screen: Rect,
+) -> Result<Vec<(PinInfo, Rect)>, String> {
+    if pins.is_empty() {
+        return Err("header has no pins to check".into());
+    }
+    let mut pin_pads = Vec::with_capacity(pins.len());
+    for pin in pins {
+        let pad = footprint
+            .pads
+            .iter()
+            .find(|p| p.number == pin.number)
+            .ok_or_else(|| format!("header pin {} has no matching footprint pad", pin.number))?;
+        let pad_rect = pad_screen_rect(footprint, pad, camera, screen, false);
+        if !pad_rect.is_positive() {
+            return Err(format!(
+                "header pin {} pad outline is off-screen at the current view",
+                pin.number
+            ));
+        }
+        pin_pads.push((pin.clone(), pad_rect));
+    }
+    Ok(pin_pads)
 }
 
 fn bar(width: f32, height: f32, degrees: f32) -> Vec<Pos2> {
@@ -321,8 +406,16 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
         .filter(|s| !s.is_empty())
         .collect();
     let silk = app.art().silk;
+    let component = project
+        .components
+        .iter()
+        .find(|c| c.id == header)
+        .ok_or("no header component")?;
+    let pins = pin_rows(&project, component);
+    if pins.is_empty() {
+        return Err("showcase debug header has no pins".into());
+    }
     let screen = Rect::from_min_max(Pos2::ZERO, Pos2::new(900.0, 900.0));
-    let mut most = 0;
     for zoom in [3.0, 8.0, 20.0, 46.0, 100.0, 300.0] {
         for turns in 0..4 {
             for mirror in [false, true] {
@@ -345,14 +438,224 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
                 let labels = silk_label_rects(&output.shapes, silk, &strings);
                 let at = format!("zoom {zoom}, {turns} turns, mirrored {mirror}");
                 assert_drilled_pad_silk_labels_fit(&labels, &pads, &drills, &at)?;
-                most = most.max(labels.len());
+                if zoom >= 100.0 {
+                    for pin in &pins {
+                        let pad = footprint
+                            .pads
+                            .iter()
+                            .find(|p| p.number == pin.number)
+                            .ok_or_else(|| {
+                                format!("header pin {} has no matching footprint pad", pin.number)
+                            })?;
+                        let pin_camera = Camera {
+                            mirror,
+                            turns,
+                            up: false,
+                            center: footprint.place(pad.offset),
+                            zoom,
+                        };
+                        let ctx = egui::Context::default();
+                        let mut pin_output = ctx.run_ui(egui::RawInput::default(), |root| {
+                            egui::CentralPanel::default().show(root, |ui| {
+                                app.paint_board(ui.painter(), screen, pin_camera, &project);
+                            });
+                        });
+                        pin_output.textures_delta.clear();
+                        let pin_pads = header_pin_pads(
+                            &footprint,
+                            std::slice::from_ref(pin),
+                            pin_camera,
+                            screen,
+                        )?;
+                        assert_each_header_pin_has_silk_label_on_its_pad(
+                            &pin_output.shapes,
+                            silk,
+                            &pin_pads,
+                            &at,
+                        )?;
+                    }
+                }
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn zoomed_in_each_header_pin_pad_has_its_own_silk_label() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    assert!(app.open_showcase(), "the showcase opens");
+    let mut project = app.project.clone();
+    let header = project
+        .components
+        .iter()
+        .find(|c| c.reference == "J3")
+        .map(|c| c.id)
+        .ok_or("no debug header")?;
+    project.board.footprints.retain(|f| f.component == header);
+    let footprint = project
+        .board
+        .footprints
+        .first()
+        .ok_or("no footprint")?
+        .clone();
+    let component = project
+        .components
+        .iter()
+        .find(|c| c.id == header)
+        .ok_or("no header component")?;
+    let pins = pin_rows(&project, component);
+    let silk = app.art().silk;
+    let screen = Rect::from_min_max(Pos2::ZERO, Pos2::new(900.0, 900.0));
+    let camera = Camera {
+        mirror: false,
+        turns: 0,
+        up: false,
+        center: footprint.position,
+        zoom: 300.0,
+    };
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |root| {
+        egui::CentralPanel::default().show(root, |ui| {
+            app.paint_board(ui.painter(), screen, camera, &project);
+        });
+    });
+    output.textures_delta.clear();
+    if pins.is_empty() {
+        return Err("showcase debug header has no pins".into());
+    }
+    let pin_pads = header_pin_pads(&footprint, &pins, camera, screen)?;
+    let at = "zoom 300";
+    assert_each_header_pin_has_silk_label_on_its_pad(&output.shapes, silk, &pin_pads, at)?;
+    Ok(())
+}
+
+#[test]
+fn header_pin_pads_errors_when_the_pin_list_is_empty() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    assert!(app.open_showcase(), "the showcase opens");
+    let mut project = app.project.clone();
+    let header = project
+        .components
+        .iter()
+        .find(|c| c.reference == "J3")
+        .map(|c| c.id)
+        .ok_or("no debug header")?;
+    project.board.footprints.retain(|f| f.component == header);
+    let footprint = project
+        .board
+        .footprints
+        .first()
+        .ok_or("no footprint")?
+        .clone();
+    let screen = Rect::from_min_max(Pos2::ZERO, Pos2::new(900.0, 900.0));
+    let camera = Camera {
+        mirror: false,
+        turns: 0,
+        up: false,
+        center: footprint.position,
+        zoom: 100.0,
+    };
+    let Err(err) = header_pin_pads(&footprint, &[], camera, screen) else {
+        return Err("an empty pin list must not count as checked".into());
+    };
+    assert_eq!(err, "header has no pins to check");
+    Ok(())
+}
+
+#[test]
+fn header_pin_pads_errors_when_a_pin_has_no_matching_footprint_pad() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    assert!(app.open_showcase(), "the showcase opens");
+    let mut project = app.project.clone();
+    let header = project
+        .components
+        .iter()
+        .find(|c| c.reference == "J3")
+        .map(|c| c.id)
+        .ok_or("no debug header")?;
+    project.board.footprints.retain(|f| f.component == header);
+    let footprint = project
+        .board
+        .footprints
+        .first()
+        .ok_or("no footprint")?
+        .clone();
+    let screen = Rect::from_min_max(Pos2::ZERO, Pos2::new(900.0, 900.0));
+    let camera = Camera {
+        mirror: false,
+        turns: 0,
+        up: false,
+        center: footprint.position,
+        zoom: 100.0,
+    };
+    let orphan = test_pin("99", "NONE", None);
+    let Err(err) = header_pin_pads(&footprint, &[orphan], camera, screen) else {
+        return Err("a pin with no footprint pad must not pass".into());
+    };
     assert!(
-        most >= 7,
-        "zoomed in, every header pin carries a silk label: {most}"
+        err.contains("header pin 99") && err.contains("no matching footprint pad"),
+        "unexpected error: {err}"
     );
+    Ok(())
+}
+
+#[test]
+fn fails_when_any_header_pin_lacks_a_label_despite_extra_silk_lines_elsewhere() -> Result<(), String>
+{
+    let silk = Color32::from_rgb(210, 220, 230);
+    let pad1 = Rect::from_center_size(Pos2::new(120.0, 120.0), vec2(48.0, 48.0));
+    let pad2 = Rect::from_center_size(Pos2::new(220.0, 120.0), vec2(48.0, 48.0));
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |root| {
+        egui::CentralPanel::default().show(root, |ui| {
+            let p = ui.painter();
+            let font = egui::FontId::proportional(14.0);
+            for word in ["1", "3V3", "TP"] {
+                p.text(
+                    pad1.center(),
+                    egui::Align2::CENTER_CENTER,
+                    word,
+                    font.clone(),
+                    silk,
+                );
+            }
+        });
+    });
+    output.textures_delta.clear();
+    let pin_pads = [
+        (test_pin("1", "3V3", Some("3V3")), pad1),
+        (test_pin("2", "GND", Some("GND")), pad2),
+    ];
+    let Err(err) = assert_each_header_pin_has_silk_label_on_its_pad(
+        &output.shapes,
+        silk,
+        &pin_pads,
+        "fixture",
+    ) else {
+        return Err("pin 2 missing its silk label should fail the per-pin check".into());
+    };
+    assert!(
+        err.contains("header pin 2") && err.contains("has no silk label on its pad"),
+        "extra silk on pin 1 must not hide a missing pin 2 label: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn failure_message_names_the_missing_pin_and_matches_per_pin_check() -> Result<(), String> {
+    let silk = Color32::from_rgb(210, 220, 230);
+    let pad = Rect::from_center_size(Pos2::new(80.0, 80.0), vec2(40.0, 40.0));
+    let pin_pads = [(test_pin("5", "UART_TX", Some("UART_TX")), pad)];
+    let Err(err) =
+        assert_each_header_pin_has_silk_label_on_its_pad(&[], silk, &pin_pads, "zoom 100")
+    else {
+        return Err("missing silk on the only pin should fail".into());
+    };
+    assert_eq!(err, "header pin 5 has no silk label on its pad at zoom 100");
     Ok(())
 }
 
