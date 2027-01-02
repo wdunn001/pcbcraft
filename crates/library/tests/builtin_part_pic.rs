@@ -70,7 +70,7 @@ fn assert_pad_size(
 }
 
 // DS41190G, pin diagram, page 4.
-const PIC12F675: &str = "VDD GP5/T1CKI/OSC1/CLKIN GP4/AN3/T1G/OSC2/CLKOUT GP3/~MCLR/VPP \
+const PIC12F675: &str = "VDD GP5/T1CKI/OSC1/CLKIN GP4/AN3/~T1G/OSC2/CLKOUT GP3/~MCLR/VPP \
     GP2/AN2/T0CKI/INT/COUT GP1/AN1/CIN-/VREF/ICSPCLK GP0/AN0/CIN+/ICSPDAT VSS";
 
 // DS40044F, pin diagram, page 2.
@@ -80,8 +80,8 @@ const PIC16F628A: &str = "RA2/AN2/VREF RA3/AN3/CMP1 RA4/T0CKI/CMP2 RA5/~MCLR/VPP
 
 // DS39632E, 28-pin diagram, page 4.
 const PIC18F2550: &str = "~MCLR/VPP/RE3 RA0/AN0 RA1/AN1 RA2/AN2/VREF-/CVREF RA3/AN3/VREF+ \
-    RA4/T0CKI/C1OUT/RCV RA5/AN4/SS/HLVDIN/C2OUT VSS OSC1/CLKI OSC2/CLKO/RA6 RC0/T1OSO/T13CKI \
-    RC1/T1OSI/CCP2/UOE RC2/CCP1 VUSB RC4/D-/VM RC5/D+/VP RC6/TX/CK RC7/RX/DT/SDO VSS VDD \
+    RA4/T0CKI/C1OUT/RCV RA5/AN4/~SS/HLVDIN/C2OUT VSS OSC1/CLKI OSC2/CLKO/RA6 RC0/T1OSO/T13CKI \
+    RC1/T1OSI/CCP2/~UOE RC2/CCP1 VUSB RC4/D-/VM RC5/D+/VP RC6/TX/CK RC7/RX/DT/SDO VSS VDD \
     RB0/AN12/INT0/FLT0/SDI/SDA RB1/AN10/INT1/SCK/SCL RB2/AN8/INT2/VMO RB3/AN9/CCP2/VPO \
     RB4/AN11/KBI0 RB5/KBI1/PGM RB6/KBI2/PGC RB7/KBI3/PGD";
 
@@ -134,6 +134,157 @@ fn pic16f628a_pins_carry_the_datasheet_names() -> Result<(), String> {
 fn pic18f2550_pins_carry_the_datasheet_names() -> Result<(), String> {
     assert_pinout("pic18f2550", "dip28", PIC18F2550)?;
     assert_pinout("pic18f2550", "soic28", PIC18F2550)
+}
+
+/// Pin-diagram checks for issue #2589: DS39632E page 4 (~SS, ~UOE) and DS41190G page 4 (~T1G).
+const PIC_OVERBAR_PIN_DIAGRAM: &[(&str, &str, &str, &str)] = &[
+    (
+        "pic18f2550",
+        "DS39632E",
+        "28-pin PDIP, SOIC pin diagram, page 4",
+        "~SS",
+    ),
+    (
+        "pic18f2550",
+        "DS39632E",
+        "28-pin PDIP, SOIC pin diagram, page 4",
+        "~UOE",
+    ),
+    ("pic12f675", "DS41190G", "8-pin pin diagram, page 4", "~T1G"),
+];
+
+fn pin_name_segments(name: &str) -> impl Iterator<Item = &str> {
+    name.split('/')
+}
+
+#[test]
+fn ss_uoe_and_t1g_verified_against_maker_datasheet_overbars() -> Result<(), String> {
+    for (id, revision, pinout, marked_segment) in PIC_OVERBAR_PIN_DIAGRAM {
+        let file = load_builtin(id)?;
+        assert_eq!(
+            file.datasheet.revision, *revision,
+            "{id} still cites the datasheet edition used for the pin diagram"
+        );
+        let packages: Vec<_> = file.package.iter().collect();
+        assert!(
+            packages.iter().any(|pkg| pkg.pinout == *pinout),
+            "{id} must cite {pinout:?} on at least one package"
+        );
+        let bare = marked_segment
+            .strip_prefix('~')
+            .ok_or_else(|| format!("expected a marked segment, got {marked_segment:?}"))?;
+        let mut saw = false;
+        for pkg in &file.package {
+            for pin in &pkg.pin {
+                if pin_name_segments(&pin.name).any(|s| s == bare) {
+                    return Err(format!(
+                        "{id} {} pin {} still lists bare {bare} in {:?}",
+                        pkg.id, pin.number, pin.name
+                    ));
+                }
+                if pin_name_segments(&pin.name).any(|s| s == *marked_segment) {
+                    saw = true;
+                }
+            }
+        }
+        assert!(saw, "{id} never lists {marked_segment} on any package pin");
+    }
+    Ok(())
+}
+
+#[test]
+fn overbar_signals_use_tilde_in_every_package_pin_name_in_part_toml() -> Result<(), String> {
+    for (id, _, _, marked) in PIC_OVERBAR_PIN_DIAGRAM {
+        let file = load_builtin(id)?;
+        for pkg in &file.package {
+            let count = pkg
+                .pin
+                .iter()
+                .filter(|pin| pin_name_segments(&pin.name).any(|s| s == *marked))
+                .count();
+            assert!(
+                count >= 1,
+                "{id} {} must list {marked} on at least one pin",
+                pkg.id
+            );
+            for pin in &pkg.pin {
+                if pin_name_segments(&pin.name).any(|s| s == *marked) {
+                    continue;
+                }
+                let bare = marked.strip_prefix('~').unwrap_or(marked);
+                assert!(
+                    !pin_name_segments(&pin.name).any(|s| s == bare),
+                    "{id} {} pin {} must not spell {bare} without ~ in {:?}",
+                    pkg.id,
+                    pin.number,
+                    pin.name
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn signals_without_overbar_stay_unchanged_in_part_toml() -> Result<(), String> {
+    let file = load_builtin("pic18f2550")?;
+    for pkg in &file.package {
+        for pin in &pkg.pin {
+            let name = &pin.name;
+            assert!(
+                !name.contains("/SS/"),
+                "pic18f2550 {} pin {} must use ~SS when SS is listed",
+                pkg.id,
+                pin.number
+            );
+            assert!(
+                !name.ends_with("/SS"),
+                "pic18f2550 {} pin {} must use ~SS when SS is listed",
+                pkg.id,
+                pin.number
+            );
+            assert!(
+                !name.ends_with("/UOE"),
+                "pic18f2550 {} pin {} must use ~UOE when UOE is listed",
+                pkg.id,
+                pin.number
+            );
+            if name.contains("HLVDIN") {
+                assert!(
+                    pin_name_segments(name).any(|s| s == "HLVDIN"),
+                    "HLVDIN must stay unmarked on {:?}",
+                    name
+                );
+            }
+        }
+    }
+    let f675 = load_builtin("pic12f675")?;
+    for pkg in &f675.package {
+        for pin in &pkg.pin {
+            let name = &pin.name;
+            if name.contains("MCLR") {
+                assert!(
+                    pin_name_segments(name).any(|s| s == "~MCLR"),
+                    "pic12f675 {} pin {} must still mark ~MCLR ({name})",
+                    pkg.id,
+                    pin.number,
+                );
+            }
+            if pin_name_segments(name).any(|s| s == "T1G") {
+                return Err(format!(
+                    "pic12f675 {} pin {} lists bare T1G in {name}",
+                    pkg.id, pin.number
+                ));
+            }
+            if pin_name_segments(name).any(|s| s == "AN3") {
+                assert!(
+                    !pin_name_segments(name).any(|s| s == "~AN3"),
+                    "AN3 must stay unmarked on {name}"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]
