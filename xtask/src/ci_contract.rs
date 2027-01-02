@@ -8,6 +8,7 @@
 //! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
 //! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
+//! - The unit test row of `docs/ci.md` must name `swatch_page_renders_both_themes` with `shots::docs`.
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -59,10 +60,11 @@ pub fn check(root: &Path) -> Result<(), String> {
     local_toolchain_lists_rustfmt(root)?;
     standalone_test_packages_file(root)?;
     site_screenshot_doc(&ci_doc)?;
+    shot_harness_unit_test_doc(&ci_doc)?;
     guide_test_paths_in_changes(&ci_yml)?;
 
     println!(
-        "ci-contract: gate, nightly packages, screenshots, draft release, site reshoot doc and local toolchain match docs"
+        "ci-contract: gate, nightly packages, screenshots, draft release, site reshoot doc, shot harness unit tests and local toolchain match docs"
     );
     Ok(())
 }
@@ -195,6 +197,19 @@ fn site_screenshot_doc(ci_doc: &str) -> Result<(), String> {
     } else {
         Err(format!(
             "{CI_DOC} must document the site screenshot flow (`{RESHOOT}`)"
+        ))
+    }
+}
+
+/// The unit test table row must list both GPU shot harness tests CI runs with the guide shots.
+fn shot_harness_unit_test_doc(ci_doc: &str) -> Result<(), String> {
+    const DOCS_SHOTS: &str = "shots::docs";
+    const SWATCH_SHOT: &str = "swatch_page_renders_both_themes";
+    if ci_doc.contains(DOCS_SHOTS) && ci_doc.contains(SWATCH_SHOT) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{CI_DOC} unit test row must name `{DOCS_SHOTS}` and `{SWATCH_SHOT}`"
         ))
     }
 }
@@ -681,6 +696,14 @@ mod tests {
     fn site_screenshot_doc_requires_reshoot_script() {
         assert!(site_screenshot_doc("Run site/scripts/reshoot.sh after npm ci.\n").is_ok());
         assert!(site_screenshot_doc("xvfb-run cargo xtask screenshots\n").is_err());
+    }
+
+    #[test]
+    fn shot_harness_unit_test_doc_lists_docs_and_swatch_page_shots() {
+        let ok = "including `shots::docs` and `swatch_page_renders_both_themes`\n";
+        assert!(shot_harness_unit_test_doc(ok).is_ok());
+        assert!(shot_harness_unit_test_doc("including `shots::docs`\n").is_err());
+        assert!(shot_harness_unit_test_doc("swatch_page_renders_both_themes\n").is_err());
     }
 
     #[test]
