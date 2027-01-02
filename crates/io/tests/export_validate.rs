@@ -247,6 +247,24 @@ fn odb_validation_rejects_a_package_when_a_copper_feature_file_is_missing() -> R
 }
 
 #[test]
+fn odb_validation_rejects_a_package_when_an_inner_copper_feature_file_is_missing()
+-> Result<(), String> {
+    let bytes = odb_package(&four_layer_odb_project()?)?;
+    validate_odb_package(&bytes)?;
+    let prefix = job_prefix(&bytes)?;
+    let missing = format!("{prefix}features/in1_cu");
+    let trimmed = odb_zip_without_entries(&bytes, &[missing.as_str()])?;
+    let err = validate_odb_package(&trimmed)
+        .err()
+        .ok_or("a copper layer file is required for every matrix row")?;
+    assert!(
+        err.contains(&missing),
+        "missing inner layer files are named in the error: {err}"
+    );
+    Ok(())
+}
+
+#[test]
 fn rejects_copper_layer_replaced_by_unrelated_features_entry() -> Result<(), String> {
     let bytes = odb_package(&sample_odb_project()?)?;
     let prefix = job_prefix(&bytes)?;
