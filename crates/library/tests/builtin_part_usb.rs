@@ -298,10 +298,14 @@ fn land_test_doc_comment(test_fn: &str) -> Result<String, String> {
         if trimmed.is_empty() {
             continue;
         }
-        let Some(rest) = trimmed.strip_prefix("///") else {
-            break;
-        };
-        lines.push(rest.trim());
+        if let Some(rest) = trimmed.strip_prefix("///") {
+            lines.push(rest.trim());
+            continue;
+        }
+        if trimmed.starts_with("#[") {
+            continue;
+        }
+        break;
     }
     lines.reverse();
     if lines.is_empty() {
