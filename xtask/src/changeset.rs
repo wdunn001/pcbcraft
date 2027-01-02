@@ -1688,4 +1688,75 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("issue 1381 changeset should pass check: {e}"))?;
         Ok(())
     }
+
+    const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
+    const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
+    const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";
+
+    const CUR_ISSUE_3562_SLUG: &str = "cur-issue-3562";
+    const CUR_ISSUE_3562_CHANGESET: &str = ".changes/cur-issue-3562.md";
+
+    #[test]
+    fn cur_issue_3255_marked_user_visible() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3255_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3255_SLUG, &text)
+            .map_err(|e| format!("parse issue 3255 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 3255 changeset must be user_visible for release notes (issue #3562)".into(),
+            );
+        }
+        if c.issues != [3255] {
+            return Err(format!(
+                "issue 3255 changeset must list issue 3255, not {:?} (issue #3562)",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3255_docs_line_still_valid() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3255_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3255_SLUG, &text)
+            .map_err(|e| format!("parse issue 3255 changeset: {e}"))?;
+        if c.docs_reason.as_deref() != Some(CUR_ISSUE_3255_NA_DOCS) {
+            return Err(format!(
+                "issue 3255 docs must be n/a with {CUR_ISSUE_3255_NA_DOCS:?}, got {:?} (issue #3562)",
+                c.docs_reason
+            ));
+        }
+        if !text.contains(CUR_ISSUE_3255_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_3255_NA_DOCS:?} (issue #3562)",
+                path.display()
+            ));
+        }
+        let pr = files(&[CUR_ISSUE_3255_CHANGESET]);
+        let read = |p: &str| (p == CUR_ISSUE_3255_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3255 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3562_change_note_checks_pass() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3562_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_3562_SLUG, &text)
+            .map_err(|e| format!("parse issue 3562 changeset: {e}"))?;
+        let pr = files(&[CUR_ISSUE_3562_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| (p == CUR_ISSUE_3562_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3562 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 }
