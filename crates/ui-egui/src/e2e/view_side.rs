@@ -341,6 +341,8 @@ fn board_camera(mirror: bool, turns: u8) -> Camera {
     }
 }
 
+/// Layout screen mapping matches `board_view_screen` for the pan, zoom and rectangle in
+/// `crates/io-gerber-checks/tests/footprint_handedness.rs`.
 #[test]
 fn footprint_handedness_layout_screen_matches_the_board_camera() {
     let rect_center = pcbcraft_geom::view::HANDEDNESS_LAYOUT_RECT_CENTER;
