@@ -4,11 +4,11 @@
  "family": {
   "value": "sot",
   "words": "SOT-23",
-  "page": 40
+  "page": 4
  },
  "pin_count": {
   "value": 5,
-  "page": 40
+  "page": 4
  },
  "package": {
   "pitch": {

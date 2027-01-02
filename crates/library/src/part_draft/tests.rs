@@ -23,8 +23,8 @@ fn read(json: &str) -> Result<PartDraft, String> {
     serde_json::from_str(json).map_err(|e| e.to_string())
 }
 
-/// Page text that holds exactly the facts of a draft on the pages it names.
-pub(crate) fn facts(draft: &PartDraft) -> SheetText {
+/// The plain text of each page, with the draft's facts on the page they cite.
+fn fact_page_text(draft: &PartDraft) -> Vec<String> {
     let mut pages = vec![String::new(); draft.sheet.pages as usize];
     let mut put = |page: Option<u32>, text: String| {
         if let Some(slot) = page.and_then(|p| pages.get_mut(p as usize - 1)) {
@@ -61,7 +61,37 @@ pub(crate) fn facts(draft: &PartDraft) -> SheetText {
             put(input.page, input.value.to_string());
         }
     }
-    SheetText::new(pages)
+    pages
+}
+
+fn stamp_heading(pages: &mut [String], page: Option<u32>, heading: &str) {
+    let Some(slot) = page.and_then(|p| pages.get_mut(p as usize - 1)) else {
+        return;
+    };
+    let key = heading.trim().to_lowercase();
+    if !slot.to_lowercase().contains(&key) {
+        slot.insert_str(0, &format!("{heading}\n"));
+    }
+}
+
+/// Stand-in datasheet pages sent to `question`, with titles `pick_pages` can score.
+fn datasheet_pages(draft: &PartDraft) -> Vec<String> {
+    let mut pages = fact_page_text(draft);
+    for pin in &draft.pins {
+        stamp_heading(&mut pages, pin.page, "Pin Configuration and Functions");
+    }
+    for field in F::PACKAGE {
+        stamp_heading(&mut pages, draft.field(field).page, "Package outline");
+    }
+    for field in F::LAND {
+        stamp_heading(&mut pages, draft.field(field).page, "Land pattern");
+    }
+    pages
+}
+
+/// Page text that holds exactly the facts of a draft on the pages it names.
+pub(crate) fn facts(draft: &PartDraft) -> SheetText {
+    SheetText::new(fact_page_text(draft))
 }
 
 pub(crate) fn all_ticked(draft: &PartDraft) -> Review {
@@ -355,11 +385,43 @@ fn blank(draft: &PartDraft) -> PartDraft {
 fn written_answers_fill_in_four_parts_that_pass_the_checks() -> Outcome {
     for (json, pins, package) in REPLIES {
         let wanted = read(json)?;
-        let every: Vec<u32> = (1..=wanted.sheet.pages).collect();
+        let pages = datasheet_pages(&wanted);
         let mut draft = blank(&wanted);
-        take_reply(Topic::Pins, pins, &every, &mut draft).map_err(|e| e.to_string())?;
-        take_reply(Topic::Package, package, &every, &mut draft).map_err(|e| e.to_string())?;
+        let pins_sent = question(Topic::Pins, &draft, &pages).pages;
+        take_reply(Topic::Pins, pins, &pins_sent, &mut draft).map_err(|e| e.to_string())?;
+        let package_sent = question(Topic::Package, &draft, &pages).pages;
+        for page in [
+            wanted.package.family.page,
+            wanted.package.pin_count.page,
+            wanted.package.sides.page,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(
+                package_sent.contains(&page),
+                "{} package question must send page {page}",
+                wanted.mpn
+            );
+        }
+        take_reply(Topic::Package, package, &package_sent, &mut draft)
+            .map_err(|e| e.to_string())?;
         assert_eq!(draft.pins, wanted.pins, "{}", wanted.mpn);
+        assert_eq!(
+            draft.package.family.page, wanted.package.family.page,
+            "{} family page",
+            wanted.mpn
+        );
+        assert_eq!(
+            draft.package.pin_count.page, wanted.package.pin_count.page,
+            "{} pin_count page",
+            wanted.mpn
+        );
+        assert_eq!(
+            draft.package.sides.page, wanted.package.sides.page,
+            "{} sides page",
+            wanted.mpn
+        );
         for field in F::PACKAGE.into_iter().chain(F::LAND) {
             assert_eq!(
                 draft.field(field).value,
@@ -380,6 +442,24 @@ fn written_answers_fill_in_four_parts_that_pass_the_checks() -> Outcome {
             Err(AcceptError::NotReviewed(_))
         ));
     }
+    Ok(())
+}
+
+#[test]
+fn replay_fails_when_question_omits_page_cited_by_saved_reply() -> Outcome {
+    let (json, pins, _) = REPLIES[0];
+    let wanted = read(json)?;
+    let pages = datasheet_pages(&wanted);
+    let mut draft = blank(&wanted);
+    let mut sent = question(Topic::Pins, &draft, &pages).pages;
+    assert!(
+        sent.contains(&4),
+        "fixture pins must cite a page question selects"
+    );
+    sent.retain(|p| *p != 4);
+    take_reply(Topic::Pins, pins, &sent, &mut draft).map_err(|e| e.to_string())?;
+    assert_ne!(draft.pins, wanted.pins);
+    assert!(draft.pins.iter().any(|p| p.page.is_none()));
     Ok(())
 }
 
@@ -672,7 +752,9 @@ fn the_question_holds_the_right_pages_and_closes_their_tags() -> Outcome {
         pins.pages.len(),
         "a page cannot end its own block"
     );
-    assert_eq!(pick_pages(Topic::Package, &draft, &pages), [40, 41]);
+    let package = pick_pages(Topic::Package, &draft, &pages);
+    assert!(package.contains(&4), "{package:?}");
+    assert_eq!(package, [4, 40, 41]);
     assert_eq!(pick_pages(Topic::Pins, &draft, &[]), [0u32; 0]);
     Ok(())
 }

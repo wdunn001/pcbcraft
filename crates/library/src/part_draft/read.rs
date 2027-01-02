@@ -142,6 +142,7 @@ fn package_words(draft: &PartDraft) -> Vec<String> {
 /// # Rules
 /// - Counts words only, so the same datasheet always gives the same pages.
 /// - A contents page, full of dotted lines, is passed over.
+/// - The package question also sends pin-table pages from the pin topic, not contents pages or pin-table continuations, so family and pin count on a pin table page are not dropped.
 pub fn pick_pages(topic: Topic, draft: &PartDraft, pages: &[String]) -> Vec<u32> {
     let hints = package_words(draft);
     let mut scored: Vec<(u32, usize)> = pages
@@ -183,6 +184,22 @@ pub fn pick_pages(topic: Topic, draft: &PartDraft, pages: &[String]) -> Vec<u32>
         // A long pin table runs on to the next page, which may not repeat the heading.
         if topic == Topic::Pins {
             take(i + 1, &mut picked);
+        }
+    }
+    if topic == Topic::Package {
+        for (i, page) in pages.iter().enumerate() {
+            let lower = page.to_lowercase();
+            if lower.matches("....").count() > 8 {
+                continue;
+            }
+            let score: u32 = words(Topic::Pins)
+                .iter()
+                .filter(|(word, _)| lower.contains(word))
+                .map(|(_, points)| points)
+                .sum();
+            if score > 0 {
+                take(i, &mut picked);
+            }
         }
     }
     picked.sort_unstable();
