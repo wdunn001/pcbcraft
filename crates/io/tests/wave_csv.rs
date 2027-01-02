@@ -75,27 +75,7 @@ fn csv_roundtrip_1000_rows() -> Result<(), String> {
     let amps: Vec<f64> = volts.iter().map(|v| v / -7.0).collect();
     let waves = set(&times, &volts, &amps)?;
     let read = read_wave_csv(&write_wave_csv(&waves)?)?;
-    if read.waves().len() != 2 {
-        return Err("two series were written".to_string());
-    }
-    for (before, after) in waves.waves().iter().zip(read.waves()) {
-        if before.name() != after.name() || before.unit() != after.unit() {
-            return Err(format!("{} came back as {}", before.name(), after.name()));
-        }
-        if after.values().len() != 1000 {
-            return Err(format!("{} rows", after.values().len()));
-        }
-        for (k, (want, got)) in before.values().iter().zip(after.values()).enumerate() {
-            let time = after.time(k).unwrap_or(f64::NAN);
-            let want_time = before.time(k).unwrap_or(f64::NAN);
-            if (got - want).abs() > ROUNDTRIP_REL_EPS * want.abs()
-                || (time - want_time).abs() > ROUNDTRIP_REL_EPS * want_time.abs()
-            {
-                return Err(format!("row {k}: {time} {got}"));
-            }
-        }
-    }
-    Ok(())
+    assert_waves_match(&waves, &read)
 }
 
 #[test]
@@ -199,6 +179,32 @@ fn csv_reads_main_style_header_with_paren_in_name() -> Result<(), String> {
         return Err(format!("{} ({})", wave.name(), wave.unit()));
     }
     Ok(())
+}
+
+#[test]
+fn a_quoted_waveform_name_with_lone_cr_round_trips_with_unit_and_samples() -> Result<(), String> {
+    let name = "probe\rline";
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        name,
+        "V",
+        vec![0.0, 1e-3],
+        vec![0.0, 1.0],
+    )?)?;
+    assert_waves_match(&waves, &read_wave_csv(&write_wave_csv(&waves)?)?)
+}
+
+#[test]
+fn a_quoted_waveform_name_with_crlf_round_trips_with_unit_and_samples() -> Result<(), String> {
+    let name = "probe\r\nline";
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        name,
+        "V",
+        vec![0.0, 1e-3],
+        vec![0.0, 1.0],
+    )?)?;
+    assert_waves_match(&waves, &read_wave_csv(&write_wave_csv(&waves)?)?)
 }
 
 #[test]

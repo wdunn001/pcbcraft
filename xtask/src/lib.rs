@@ -22,6 +22,7 @@
 //! - xtask/src/commands.rs
 //! - xtask/src/test_partition.rs
 //! - xtask/src/e2e_budget.rs
+//! - xtask/src/time_limits.rs
 //! - xtask/src/main.rs
 //!
 //! # Do not
@@ -54,6 +55,7 @@ mod status_refresh_doc;
 mod status_schema;
 mod test_partition;
 mod test_standards;
+mod time_limits;
 mod tooltips;
 mod wcag_doc;
 
@@ -90,6 +92,7 @@ pub(crate) const USAGE: &str = "usage: cargo xtask <command>
   i18n         [--write] localization gate: key parity, placeholders, literals, pseudo-locale, fonts
   coverage     [--bless] [--base REF] [--no-run] tests under cargo-llvm-cov, per-crate table, gate and ratchet
   e2e          full a_newcomer suite plus the tooltip and story coverage gate
+  time-limits  fail on every test time limit the CI test jobs went over (a CI job that does not block)
   changeset    check | require | list: judge a pull request's change file, require one for product changes, or print them as JSON
   changelog    [--version X] print the unreleased change files as a changelog section, or archive them
   showcase     regenerate the sample projects in examples/ from engine commands
@@ -308,8 +311,7 @@ fn fmt() -> Result<(), String> {
 
 /// Six-hundred-part 3D software render gate (issue 721).
 fn board3d_bench() -> Result<(), String> {
-    run_env(
-        "cargo",
+    hard_limits(
         &[
             "test",
             "-p",
@@ -338,17 +340,29 @@ fn clippy() -> Result<(), String> {
 }
 
 fn bench() -> Result<(), String> {
-    cargo(&[
-        "test",
-        "--release",
-        "--locked",
-        "-p",
-        "pcbcraft-ui-egui",
-        "--lib",
-        "--",
-        "--ignored",
-        "large_board_",
-    ])
+    hard_limits(
+        &[
+            "test",
+            "--release",
+            "--locked",
+            "-p",
+            "pcbcraft-ui-egui",
+            "--lib",
+            "--",
+            "--ignored",
+            "large_board_",
+        ],
+        &[],
+    )
+}
+
+/// Runs a bench: its time limits are hard, because a person runs it on a quiet machine.
+fn hard_limits(args: &[&str], envs: &[(&str, &str)]) -> Result<(), String> {
+    let slow_log = time_limits::fresh_log(&root()?.join("target").join("slow"))?;
+    let mut envs = envs.to_vec();
+    envs.push((pcbcraft_clock::SLOW_LOG, &slow_log));
+    run_env("cargo", args, &envs)?;
+    time_limits::fail_on(&time_limits::read_log(&slow_log))
 }
 
 /// Runs `cargo test` in the standalone datasheet spike crate (issue #368).
@@ -399,7 +413,11 @@ fn test(without_stories: bool) -> Result<(), String> {
             args.extend(["-E", &filter]);
         }
         println!("plan: {}", plan.reason);
-        let ran = run_env("cargo", &args, &pinned);
+        let slow_log = time_limits::fresh_log(&root()?.join("target").join("slow"))?;
+        let mut envs = pinned.clone();
+        envs.push((pcbcraft_clock::SLOW_LOG, &slow_log));
+        let ran = run_env("cargo", &args, &envs);
+        time_limits::warn(&time_limits::read_log(&slow_log));
         if without_stories {
             record_tests("unit.txt")?;
             record_all_tests(&test_partition::scope_filter(&plan))?;
@@ -651,12 +669,15 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
     let walk = dir.join("walk.log");
     let _ = std::fs::remove_file(&touch);
     let _ = std::fs::remove_file(&walk);
+    // Beside the other logs, so the upload of a shard's logs takes it along.
+    let slow_log = time_limits::fresh_log(&dir)?;
     let touch_log = touch.to_string_lossy();
     let walk_log = walk.to_string_lossy();
     let mut envs = vec![
         SOURCE_DATE,
         ("PCBCRAFT_E2E_TOUCH_LOG", &*touch_log),
         ("PCBCRAFT_E2E_WALK_LOG", &*walk_log),
+        (pcbcraft_clock::SLOW_LOG, &slow_log),
     ];
     let Some(filter) = test_partition::e2e_filter(plan) else {
         println!("e2e: this change needs no story");
@@ -677,7 +698,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
         if shard.is_some() {
             return Err("--shard needs cargo-nextest".into());
         }
-        return run_env(
+        let ran = run_env(
             "cargo",
             &[
                 "test",
@@ -689,10 +710,13 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
                 "e2e_audit_walk_",
                 "the_ui_suite_leaves_the_real_configuration_folder_untouched_",
                 "the_library_stories_leave_the_real_configuration_folder_untouched",
+                "the_library_editor_stories_leave_the_real_configuration_folder_untouched",
                 "the_library_dock_stories_leave_the_real_configuration_folder_untouched",
             ],
             &envs,
         );
+        time_limits::warn(&time_limits::read_log(&slow_log));
+        return ran;
     }
     let mut args = vec![
         "nextest",
@@ -709,6 +733,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
         args.extend(["--partition", partition]);
     }
     let ran = run_env("cargo", &args, &envs);
+    time_limits::warn(&time_limits::read_log(&slow_log));
     if let Some(part) = shard {
         let number = part.split('/').next().unwrap_or_default();
         record_tests(&format!("e2e-{number}.txt"))?;
@@ -742,8 +767,21 @@ fn e2e_merged_gate(plan: &ci_select::Plan) -> Result<(), String> {
         ci_select::Stories::Some(_) => Some(target.join("e2e-baseline").join("touched.log")),
         ci_select::Stories::All | ci_select::Stories::None => None,
     };
-    e2e_budget::check_gate(plan, &target.join("e2e-shards"))?;
+    time_limits::warn(&e2e_budget::check_gate(plan, &target.join("e2e-shards"))?);
     e2e_gate(&dir, baseline.as_deref())
+}
+
+/// Fails on every time limit the test jobs went over. CI runs this in a job that does
+/// not block a merge.
+fn time_limits_gate(plan: &ci_select::Plan) -> Result<(), String> {
+    let logs = root()?.join("target").join(time_limits::CI_LOGS);
+    let mut slow = time_limits::noted(&logs)?;
+    // A shard that failed may have left no report; the E2E gate answers for that.
+    let e2e = logs.join("e2e");
+    if e2e.is_dir() {
+        slow.extend(e2e_budget::check_gate(plan, &e2e)?);
+    }
+    time_limits::fail_on(&slow)
 }
 
 /// The control coverage gate over `touched.log` and `walk.log` of `dir`.
@@ -1459,6 +1497,7 @@ pub fn run() -> Result<(), String> {
         "bench" => bench()?,
         "coverage" => coverage::run(&root()?, args.get(1..).unwrap_or(&[]))?,
         "e2e" => e2e(args.get(1..).unwrap_or(&[]))?,
+        "time-limits" => time_limits_gate(&ci_plan()?)?,
         "ci-select" => ci_select_run(args.get(1..).unwrap_or(&[]))?,
         "test-standards" => test_standards::run(&root()?, args.get(1..).unwrap_or(&[]))?,
         "a11y" => a11y_gate()?,
