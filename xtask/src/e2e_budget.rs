@@ -18,7 +18,8 @@ const HOSTED_SLOW_PERIOD_SECS: u64 = 60;
 /// The page walks, by full test path: nextest writes that path as the JUnit `name`
 /// and matches it in `test(=...)` filters.
 const SLOW_WALK: &[&str] = &[
-    "e2e::audit::e2e_audit_walk_tabs",
+    "e2e::audit::e2e_audit_walk_files",
+    "e2e::audit::e2e_audit_walk_schematic",
     "e2e::audit::e2e_audit_walk_pcb",
     "e2e::audit::e2e_audit_walk_board",
     "e2e::audit::e2e_audit_walk_checks",
@@ -39,6 +40,7 @@ const SLOW_CONFIG_PROOF: &[&str] = &[
 /// The tests the split replaced, by full test path.
 const RETIRED_SLOW: &[&str] = &[
     "e2e::audit::e2e_audit_walk",
+    "e2e::audit::e2e_audit_walk_tabs",
     "tests::the_ui_suite_leaves_the_real_configuration_folder_untouched",
 ];
 
@@ -211,8 +213,9 @@ mod tests {
     use super::*;
 
     /// Every slow test of a full run as nextest reports it, with a time inside its budget.
-    const WITHIN_BUDGET: [(&str, f64); 12] = [
-        ("e2e::audit::e2e_audit_walk_tabs", 85.0),
+    const WITHIN_BUDGET: [(&str, f64); 13] = [
+        ("e2e::audit::e2e_audit_walk_files", 85.0),
+        ("e2e::audit::e2e_audit_walk_schematic", 85.0),
         ("e2e::audit::e2e_audit_walk_pcb", 85.0),
         ("e2e::audit::e2e_audit_walk_board", 85.0),
         ("e2e::audit::e2e_audit_walk_checks", 85.0),

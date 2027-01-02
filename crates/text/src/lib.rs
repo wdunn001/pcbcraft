@@ -1306,6 +1306,26 @@ mod tests {
     }
 
     #[test]
+    fn the_compare_report_empty_hint_embeds_the_run_compare_label() {
+        let run = lookup("menu.file.compare.run", &[]);
+        let hint = lookup("menu.file.compare.report_empty", &[("action", &run)]);
+        assert!(
+            hint.contains(&run),
+            "the empty compare report hint should name the Run compare control: {hint}"
+        );
+        for (tag, catalog) in [("de", GERMAN_DE), ("es", SPANISH_ES), ("fr", FRENCH_FR)] {
+            let localized = Catalog::english().with_language(tag, catalog);
+            let run_label = localized.get("menu.file.compare.run");
+            let hint_label =
+                localized.format("menu.file.compare.report_empty", &[("action", &run_label)]);
+            assert!(
+                hint_label.contains(&run_label),
+                "{tag} empty compare report hint should name the run control: {hint_label}"
+            );
+        }
+    }
+
+    #[test]
     fn german_distributor_strings_use_informal_address() {
         let german = Catalog::english().with_language("de", GERMAN_DE);
         let tip = german.get("libws.sources.row.distributor.tip");

@@ -74,7 +74,7 @@
   "menu.file.compare.baseline.tip": "The saved design you want to diff against; your open design is the newer side.",
   "menu.file.compare.legend": "Legend: green tint means added, amber tint means changed. Removed items appear in the text report only.",
   "menu.file.compare.report_window": "Compare report",
-  "menu.file.compare.report_empty": "Run compare first to build a report.",
+  "menu.file.compare.report_empty": "{action} first to build a report.",
   "menu.file.project_settings": "Project settings…",
   "menu.file.project_settings.tip": "Open the rules, stackup, net classes, machines and title block that travel with this design.",
   "menu.file.design_block_save": "Save design block…",

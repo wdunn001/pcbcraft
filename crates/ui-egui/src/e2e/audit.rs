@@ -350,7 +350,8 @@ pub(crate) fn analyze_entry(name: &str) -> Option<analyze::Entry> {
 /// with the Findings sheet open are in different shards, so neither hovers both.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WalkShard {
-    Tabs,
+    Files,
+    Schematic,
     Pcb,
     Board,
     Checks,
@@ -361,8 +362,9 @@ pub(crate) enum WalkShard {
 }
 
 impl WalkShard {
-    pub(crate) const ALL: [Self; 8] = [
-        Self::Tabs,
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Files,
+        Self::Schematic,
         Self::Pcb,
         Self::Board,
         Self::Checks,
@@ -379,10 +381,8 @@ impl WalkShard {
 
     fn pages(self) -> &'static [(&'static str, Option<&'static str>, Option<Tab>)] {
         match self {
-            Self::Tabs => &[
-                ("files", None, Some(Tab::Files)),
-                ("schematic", None, Some(Tab::Schematic)),
-            ],
+            Self::Files => &[("files", None, Some(Tab::Files))],
+            Self::Schematic => &[("schematic", None, Some(Tab::Schematic))],
             Self::Pcb => &[("pcb", None, Some(Tab::Pcb))],
             Self::Board => &[
                 ("3d", None, Some(Tab::Board3d)),
@@ -712,10 +712,16 @@ fn e2e_audit_walk_shard(shard: WalkShard) -> Result<(), String> {
     Ok(())
 }
 
-/// Part of `cargo xtask e2e`: Files and Schematic. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Files. Target under 90 s on hosted runners.
 #[test]
-fn e2e_audit_walk_tabs() -> Result<(), String> {
-    e2e_audit_walk_shard(WalkShard::Tabs)
+fn e2e_audit_walk_files() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Files)
+}
+
+/// Part of `cargo xtask e2e`: Schematic. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_schematic() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Schematic)
 }
 
 /// Part of `cargo xtask e2e`: Layout canvas. Target under 90 s on hosted runners.

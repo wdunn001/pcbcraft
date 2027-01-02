@@ -11,7 +11,12 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 
 # Split walk shards: each stays under half of its slow cap on hosted runners.
 [[profile.ci.overrides]]
-filter = "test(=e2e::audit::e2e_audit_walk_tabs)"
+filter = "test(=e2e::audit::e2e_audit_walk_files)"
+priority = 100
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+[[profile.ci.overrides]]
+filter = "test(=e2e::audit::e2e_audit_walk_schematic)"
 priority = 100
 slow-timeout = { period = "60s", terminate-after = 3 }
 

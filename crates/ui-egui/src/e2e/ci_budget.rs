@@ -3,10 +3,11 @@
 //! # Contract
 //! - `.config/nextest.toml` lists a `[[profile.ci.overrides]]` row per slow test.
 //! - `xtask/src/e2e_budget.rs` reads JUnit reports in the E2E gate against those caps.
-use super::audit::WalkShard;
+use super::audit::{WalkShard, walk_page_specs};
 
-const WALK_TESTS: [&str; 8] = [
-    "e2e::audit::e2e_audit_walk_tabs",
+const WALK_TESTS: [&str; 9] = [
+    "e2e::audit::e2e_audit_walk_files",
+    "e2e::audit::e2e_audit_walk_schematic",
     "e2e::audit::e2e_audit_walk_pcb",
     "e2e::audit::e2e_audit_walk_board",
     "e2e::audit::e2e_audit_walk_checks",
@@ -23,9 +24,10 @@ const CONFIG_PROOF_TESTS: [&str; 4] = [
     "e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched",
 ];
 
-const RETIRED_SLOW_TESTS: [&str; 2] = [
+const RETIRED_SLOW_TESTS: [&str; 3] = [
     "tests::the_ui_suite_leaves_the_real_configuration_folder_untouched",
     "e2e_audit_walk",
+    "e2e::audit::e2e_audit_walk_tabs",
 ];
 
 const MAX_PAGES_PER_WALK_SHARD: usize = 12;
@@ -39,6 +41,37 @@ fn repo_root() -> Result<std::path::PathBuf, String> {
 
 fn expected_filter(full_name: &str) -> String {
     format!("test(={full_name})")
+}
+
+#[test]
+fn walk_shards_keep_files_then_schematic_first_with_one_page_each() -> Result<(), String> {
+    let specs = walk_page_specs();
+    let first = specs.first().ok_or("walk_page_specs is empty")?;
+    let second = specs
+        .get(1)
+        .ok_or("walk_page_specs has fewer than two pages")?;
+    if first.0 != "files" {
+        return Err(format!("first walk page is `{}`, want files", first.0));
+    }
+    if second.0 != "schematic" {
+        return Err(format!(
+            "second walk page is `{}`, want schematic",
+            second.0
+        ));
+    }
+    if WalkShard::Files.page_count() != 1 {
+        return Err(format!(
+            "Files shard paints {} pages, want 1",
+            WalkShard::Files.page_count()
+        ));
+    }
+    if WalkShard::Schematic.page_count() != 1 {
+        return Err(format!(
+            "Schematic shard paints {} pages, want 1",
+            WalkShard::Schematic.page_count()
+        ));
+    }
+    Ok(())
 }
 
 #[test]

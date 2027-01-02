@@ -854,6 +854,7 @@ impl App {
             return;
         };
         self.drag = None;
+        self.clear_selection_move_plan();
         match press.action {
             ClickAction::BoxSelect => {
                 self.edit.box_from = None;

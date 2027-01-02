@@ -6271,7 +6271,10 @@ impl App {
                         if let Some(diff) = &self.compare_diff {
                             ui.monospace(diff.to_text());
                         } else {
-                            ui.label(t!("menu.file.compare.report_empty"));
+                            ui.label(t!(
+                                "menu.file.compare.report_empty",
+                                action = t!("menu.file.compare.run")
+                            ));
                         }
                     });
                 });
