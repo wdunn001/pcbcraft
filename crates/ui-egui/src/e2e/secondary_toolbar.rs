@@ -414,6 +414,91 @@ fn manufacture_tab_shows_correct_tools() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_on_a_narrow_window_reads_the_manufacture_tool_bar_from_icons_and_tooltips()
+-> Result<(), String> {
+    let (ctx, mut app, folder, want) = manufacture_app("narrow-bar")?;
+    app.select_subject(want);
+    app.panel_enabled = true;
+    let wide = egui::Vec2::new(1280.0, 900.0);
+    let narrow = egui::Vec2::new(640.0, 900.0);
+    let bar_labels = [
+        "Generate all",
+        "Add output",
+        "Panelize",
+        "Machine picker",
+        "Run",
+        "Export",
+    ];
+    REPLAY_SCREEN.with(|cell| cell.set(Some((wide.x, wide.y))));
+    let wide_ok = (|| {
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        for label in bar_labels {
+            assert!(
+                paints_on_tool_strip(&ctx, &mut app, label)?,
+                "a wide window still paints {label} on the Manufacture row"
+            );
+        }
+        Ok::<(), String>(())
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    wide_ok?;
+
+    REPLAY_SCREEN.with(|cell| cell.set(Some((narrow.x, narrow.y))));
+    let result = (|| {
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        for label in bar_labels {
+            assert!(
+                !paints_on_tool_strip(&ctx, &mut app, label)?,
+                "below 860 points the Manufacture row is icon only, not {label}"
+            );
+        }
+        assert!(
+            !paints_on_tool_strip(&ctx, &mut app, "Preview")?,
+            "below 860 points Preview drops its word label and keeps the checkbox"
+        );
+        let names = toolbar_control_names(&ctx, &mut app)?;
+        for want in [
+            "Generate all",
+            "Add output",
+            "Panelize",
+            "Machine picker",
+            "Run",
+            "Export",
+            "Preview",
+        ] {
+            assert!(
+                names.iter().any(|name| name == want),
+                "{want} stays named on a narrow Manufacture row: {names:?}"
+            );
+        }
+        let tips = [
+            ("button:Generate all", "out of date fabrication"),
+            ("button:Add output", "Add a top copper plot"),
+            ("button:Panelize", "panel settings"),
+            ("button:Machine picker", "Machines list"),
+            ("button:Run", "selected output"),
+            ("button:Export", "selected output"),
+            ("checkbox:Preview", "plot preview"),
+        ];
+        for (id, needle) in tips {
+            let at = control_center_within(&ctx, &mut app, id, 0.0, TOOL_BAR_BOTTOM)?;
+            assert!(
+                paints_while_hovering(&ctx, &mut app, at, needle)?,
+                "hovering {id} on a narrow Manufacture row shows its tooltip"
+            );
+        }
+        Ok(())
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    let _ = std::fs::remove_dir_all(folder);
+    result
+}
+
+#[test]
 fn active_tool_has_copper_styling() -> Result<(), String> {
     let (ctx, mut app) = sample_app();
     app.change_tab(Tab::Pcb);
