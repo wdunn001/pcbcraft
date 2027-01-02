@@ -3944,6 +3944,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
+ "rustls",
  "ureq",
 ]
 

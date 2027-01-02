@@ -15,6 +15,7 @@
 //! - crates/assistant/src/provider.rs (ModelKeyStore, Transport)
 //! - crates/library/src/credentials.rs (KeyStore, for distributor keys)
 //! - apps/pcbcraft-web/src/browser_fetch.rs (the same fetch pattern for the library)
+//! - apps/pcbcraft-web/src/fetch_outcome.rs (Stop and abort error text)
 //!
 //! # Do not
 //! - Log a key or a request header, or follow a redirect to another host with the key.
@@ -22,6 +23,7 @@ use pcbcraft_assistant::{
     Done, HttpRequest, HttpResponse, KeptIn, Key, ModelKeyStore, Transport, USER_CANCELLED,
 };
 use pcbcraft_library::credentials::{CredentialError, KeyStore};
+use pcbcraft_web::fetch_outcome::pending_fetch_error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use wasm_bindgen::{JsCast, JsValue};
@@ -197,6 +199,7 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, String> {
     if let Some(watch) = request.cancel.clone() {
         watch_cancel(watch, watch_finished, controller);
     }
+    let online = window.navigator().on_line();
     let body_err = |_: JsValue| -> String {
         if request.user_cancelled() || signal.aborted() {
             USER_CANCELLED.into()
@@ -206,15 +209,7 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, String> {
     };
     let reply = JsFuture::from(window.fetch_with_str_and_init(&request.url, &init))
         .await
-        .map_err(|_| {
-            if request.user_cancelled() || signal.aborted() {
-                USER_CANCELLED.into()
-            } else if window.navigator().on_line() {
-                "The model server did not answer. It may refuse requests from web pages, or the address is wrong.".to_string()
-            } else {
-                "The browser has no connection.".to_string()
-            }
-        })?;
+        .map_err(|_| pending_fetch_error(request.user_cancelled(), signal.aborted(), online))?;
     let response: web_sys::Response = reply.dyn_into().map_err(body_err)?;
     let status = response.status();
     let buffer = response.array_buffer().map_err(body_err)?;
