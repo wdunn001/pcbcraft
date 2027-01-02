@@ -57,9 +57,9 @@ fn place_via_and_enable_backdrill_from_bottom(
         .ok_or("the via should be on the board")?;
     app.select(Some(via));
     frame(ctx, app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Off")?;
+    authoring::tests::tap(ctx, app, "Off")?;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "From the bottom")?;
+    authoring::tests::tap(ctx, app, "From the bottom")?;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     app.refresh();
     let spec = app
