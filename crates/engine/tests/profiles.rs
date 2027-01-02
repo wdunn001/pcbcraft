@@ -1001,6 +1001,36 @@ fn oversized_profile_reports_profile_file_exceeds_8_mib() -> Result<(), Error> {
 }
 
 #[test]
+fn oversized_profile_skip_does_not_mask_utf8_read_errors() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profiles-utf8-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(profiles.join("utf8-bad.toml"), [0xff, 0xfe])
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let out = session.execute("rules.profile_list", json!({}), None)?;
+    let skipped = out["result"]["skipped"].as_array().ok_or_else(missing)?;
+    let note = skipped
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|line| line.contains("utf8-bad"))
+        .ok_or_else(|| Error::Invalid("expected skip note for invalid utf8 profile".into()))?;
+    assert!(
+        !note.contains("profile file exceeds 8 MiB"),
+        "utf8 failure must not use the profile size message: {note}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(())
+}
+
+#[test]
 fn profile_list_skips_an_oversized_user_file_with_a_message() -> Result<(), Error> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
