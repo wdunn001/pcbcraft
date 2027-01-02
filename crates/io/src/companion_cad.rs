@@ -2487,6 +2487,7 @@ mod tests {
         let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
         let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;
         let model_rel = "companion-cad/design/pkg/pkg.solidcraft";
+        let unreferenced_name = "unused.solidcraft";
         let model_dir = source_root
             .path()
             .join("companion-cad")
@@ -2495,33 +2496,68 @@ mod tests {
         std::fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
         std::fs::write(model_dir.join("pkg.solidcraft"), b"referenced")
             .map_err(|e| e.to_string())?;
+        std::fs::write(model_dir.join(unreferenced_name), b"not-copied")
+            .map_err(|e| e.to_string())?;
         let orphan_dir = source_root.path().join("companion-cad").join("orphan");
         std::fs::create_dir_all(&orphan_dir).map_err(|e| e.to_string())?;
-        std::fs::write(orphan_dir.join("unused.solidcraft"), b"not-copied")
+        std::fs::write(orphan_dir.join(unreferenced_name), b"not-copied")
             .map_err(|e| e.to_string())?;
+        assert!(
+            model_dir.join(unreferenced_name).is_file(),
+            "unreferenced companion must live beside the referenced model before Save As"
+        );
         let previous = source_root.path().join("design.pcbcraft");
         let new_design = dest_root.path().join("design.pcbcraft");
         let project = project_with_companion_model_path(model_rel)?;
         copy_companion_folder_for_relocated_save(&project, &previous, &new_design)?;
-        assert!(
-            dest_root
-                .path()
-                .join("companion-cad")
-                .join("design")
-                .join("pkg")
-                .join("pkg.solidcraft")
-                .is_file(),
+        let copied_model = dest_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg")
+            .join("pkg.solidcraft");
+        let bytes = std::fs::read(&copied_model).map_err(|e| e.to_string())?;
+        assert_eq!(
+            bytes.as_slice(),
+            b"referenced",
             "referenced companion models must copy beside the new design"
+        );
+        let sibling_copy = copied_model
+            .parent()
+            .ok_or("model parent")?
+            .join(unreferenced_name);
+        assert!(
+            !sibling_copy.exists(),
+            "save as must not copy every file in the referenced model folder"
         );
         assert!(
             !dest_root
                 .path()
                 .join("companion-cad")
                 .join("orphan")
-                .join("unused.solidcraft")
+                .join(unreferenced_name)
                 .exists(),
             "save as must not copy every file under companion-cad"
         );
+        let mut dirs = vec![dest_root.path().to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name == unreferenced_name)
+                {
+                    return Err(
+                        "save as must not copy unreferenced companions anywhere under the new design folder"
+                            .to_string(),
+                    );
+                }
+            }
+        }
         Ok(())
     }
 
