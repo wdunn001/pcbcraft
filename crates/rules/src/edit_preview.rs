@@ -111,6 +111,8 @@ pub fn is_rules_edit_command(command: &str) -> bool {
 }
 
 /// Plain lines comparing current project state with `params` for one engine command.
+///
+/// `erc.matrix_reset` lists each stored override as type pair and levels; none when the map is empty.
 pub fn preview_lines(project: &Project, command: &str, params: &Value) -> Vec<String> {
     if !is_rules_edit_command(command) {
         return Vec::new();
@@ -141,7 +143,7 @@ pub fn preview_lines(project: &Project, command: &str, params: &Value) -> Vec<St
         "rules.exclude_region" => rule_region_lines(project, params, true),
         "rules.include_region" => rule_region_lines(project, params, false),
         "erc.matrix_set" => erc_matrix_set_lines(project, params),
-        "erc.matrix_reset" => vec!["pin matrix: overrides -> default table".into()],
+        "erc.matrix_reset" => erc_matrix_reset_lines(project),
         "rules.decoupling_set" => decoupling_lines(project, params),
         "rules.crosstalk_limits" => crosstalk_lines(project, params),
         "rules.esd_max_distance_mm" => number_line(
@@ -499,6 +501,20 @@ fn rule_region_lines(project: &Project, params: &Value, exclude: bool) -> Vec<St
         let before = project.rule_regions.get(code).map(|v| v.len()).unwrap_or(0);
         vec![format!("{code} silence regions: {before} -> fewer")]
     }
+}
+
+fn erc_matrix_reset_lines(project: &Project) -> Vec<String> {
+    project
+        .pin_matrix
+        .iter()
+        .filter_map(|(key, level)| {
+            let (type_a, type_b) = key.split_once('|')?;
+            let default = default_pin_matrix_level(type_a, type_b);
+            Some(format!(
+                "pin matrix {type_a}/{type_b}: {level} -> {default}"
+            ))
+        })
+        .collect()
 }
 
 fn erc_matrix_set_lines(project: &Project, params: &Value) -> Vec<String> {
@@ -1252,6 +1268,38 @@ mod tests {
             }),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn matrix_reset_preview_lists_dropped_overrides_with_pair_and_levels() {
+        let mut project = Project::default();
+        project
+            .pin_matrix
+            .insert(pin_matrix_key("output", "output"), "warning".into());
+        project
+            .pin_matrix
+            .insert(pin_matrix_key("input", "input"), "error".into());
+        let lines = preview_lines(&project, "erc.matrix_reset", &json!({}));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("input/input") && l.contains("error") && l.contains("warning")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("output/output")
+                && l.contains("warning")
+                && l.contains("error")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn matrix_reset_preview_with_no_overrides_is_silent_about_changes() {
+        let project = Project::default();
+        let lines = preview_lines(&project, "erc.matrix_reset", &json!({}));
+        assert!(lines.is_empty(), "{lines:?}");
     }
 
     #[test]
