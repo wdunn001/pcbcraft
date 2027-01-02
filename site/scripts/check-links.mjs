@@ -210,11 +210,12 @@ export function htmlForLinkScan(html) {
   return scan;
 }
 
-export function collectLinkProblems(distDir, basePath) {
+/** Broken internal href/src in dist HTML. `prepareHtml` defaults to script-and-code stripping for the scan. */
+export function collectLinkProblems(distDir, basePath, prepareHtml = htmlForLinkScan) {
   const problems = [];
   let checked = 0;
   for (const file of walk(distDir)) {
-    const html = htmlForLinkScan(readFileSync(file, 'utf8'));
+    const html = prepareHtml(readFileSync(file, 'utf8'));
     const pagePath = distFileToPagePath(file, distDir, basePath);
     for (const m of html.matchAll(LINK_ATTR_RE)) {
       const link = m[1];
@@ -419,7 +420,28 @@ test('inline_code_literal_href_and_src_are_ignored', () => {
   );
 });
 
-test('script_body_literal_href_and_src_are_ignored', () => {
+test('href_sample_in_script_body_fixture_has_leading_whitespace', () => {
+  const raw = readFileSync(join(linkFixtures, 'script-body.html'), 'utf8');
+  assert.match(raw, /'\s+href="still-ignored\/"/);
+});
+
+test('script_body_removal_off_reports_still_ignored_and_also_ignored_js', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), readFileSync(join(linkFixtures, 'script-body.html'), 'utf8'));
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/', (html) => html);
+      assert.equal(problems.length, 2);
+      const joined = problems.join('\n');
+      assert.match(joined, /still-ignored\//);
+      assert.match(joined, /also-ignored\.js/);
+    },
+  );
+});
+
+test('script_body_removal_on_ignores_href_and_src_in_script_body', () => {
   withLinkFixture(
     (distDir) => {
       mkdirSync(distDir, { recursive: true });
@@ -799,6 +821,21 @@ test('demo_directory_link_passes_without_a_dist_copy', () => {
   );
 });
 
+test('non_root_base_passes_encoded_relative_link_to_existing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'foo.html'), '<a href="has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'has space.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
 test('site_home_link_passes_with_non_root_base', () => {
   withLinkFixture(
     (distDir) => {
@@ -808,6 +845,21 @@ test('site_home_link_passes_with_non_root_base', () => {
     },
     (distDir) => {
       assert.deepEqual(collectLinkProblems(distDir, '/pcbcraft/').problems, []);
+    },
+  );
+});
+
+test('non_root_base_passes_encoded_root_absolute_link_to_existing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'assets'), { recursive: true });
+      writeFileSync(join(distDir, 'assets', 'index.html'), '<a href="/pcbcraft/assets/has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'assets', 'has space.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.deepEqual(problems, []);
     },
   );
 });
@@ -859,6 +911,24 @@ test('rejects_traversal_with_non_root_base_and_percent_encoded_dotdot', () => {
     },
     '/pcbcraft/',
     (distDir) => expectTraversalRejected(distDir, '/pcbcraft/'),
+  );
+});
+
+test('non_root_base_reports_encoded_link_to_missing_file', () => {
+  const basePath = '/pcbcraft/';
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'foo.html'), '<a href="missing%20page.html">bad</a>');
+    },
+    (distDir) => {
+      const fooHtml = join(distDir, 'foo.html');
+      const { problems } = collectLinkProblems(distDir, basePath);
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(fooHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /missing%20page\.html/);
+      assert.match(problems[0], /not found in dist/);
+    },
   );
 });
 
