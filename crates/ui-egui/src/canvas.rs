@@ -3559,8 +3559,16 @@ impl App {
                         // A drilled pad carries its label over the hole.
                         let drilled = !hole_outline.is_empty();
                         let room = if drilled { &hole_outline } else { &outline };
+                        let circular = if drilled {
+                            pad.drill_capsule()
+                                .is_some_and(|c| c.start.distance(c.end) < 0.01)
+                        } else if let Some(g) = &pad.geometry {
+                            matches!(g.shape_kind(), pcbcraft_library::PadShape::Circle)
+                        } else {
+                            true
+                        };
                         let info = pad_info::pin_info(p, f.component, &pad.number, pad.net);
-                        if let Some(room) = pad_info::PadBox::of(room) {
+                        if let Some(room) = pad_info::PadBox::of(room, circular) {
                             pad_labels.push(pad_info::PadLabel {
                                 room,
                                 parts: self.pad_label_parts(&info),
