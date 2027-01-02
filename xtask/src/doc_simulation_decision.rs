@@ -3,7 +3,7 @@
 //! # Rules
 //! - Checks are pure over file text; `check` is the only place that reads the repo root.
 //! - Each #1121 choice is matched only inside section 10, with phrases long enough to avoid false passes.
-//! - The section 8 update and the `Still open in #1121` guard use the full file.
+//! - The section 8 update, the section 7 transient bullet, and the `Still open in #1121` guard use the full file.
 //!
 //! # Dependencies
 //! - docs/adr-0001-simulation.md
@@ -132,7 +132,31 @@ fn check_text(text: &str) -> Vec<String> {
         section_seven_superseded(text),
         "section 7 must mark transient and AC as superseded by section 10",
     );
+    need(
+        &mut errors,
+        section_seven_transient_engine_timing(text),
+        "section 7 transient bullet must name the vendored engine as chosen, not current app runtime",
+    );
+    need(
+        &mut errors,
+        s10.contains("changes nothing yet"),
+        "section 10 must state adoption changes nothing yet in what the app does",
+    );
     errors
+}
+
+/// Section 7 must not read as if the vendored engine is already what the app runs.
+fn section_seven_transient_engine_timing(text: &str) -> bool {
+    let Some(s7) = section_body(text, "## 7. Out of version one") else {
+        return false;
+    };
+    if s7.contains("Section 10 adopts the vendored engine") {
+        return false;
+    }
+    s7.contains("chooses the vendored engine")
+        && (s7.contains("does not run that engine yet")
+            || s7.contains("does not use that engine yet"))
+        && s7.contains("matching section 10")
 }
 
 fn section_one_scope(text: &str) -> bool {
@@ -198,7 +222,8 @@ mod tests {
     }
 
     fn sample_section_ten_pins() -> &'static str {
-        "Decided in #1121: the app takes the `dune-core` engine, with pause and resume added\n\
+        "changes nothing yet in what the app does\n\
+         Decided in #1121: the app takes the `dune-core` engine, with pause and resume added\n\
          accepts ECL-2.0 for its BSIM4 files as a licence exception\n\
          accepts the UC Berkeley terms of use of BSIM3\n\
          Levels 1 to 3 published list refused transient and AC in the app\n\
@@ -209,10 +234,11 @@ mod tests {
 
     fn sample_adr_with_section_ten(section_ten_body: &str) -> String {
         format!(
-            "## 1. Decision\n\nSuperseded by section 10.\n\n\
-             ## 7. Out of version one\n\nSuperseded by section 10.\n\n\
+            "## 1. Decision\n\nSuperseded by section 10 (#1121) for transient and AC.\n\n\
+             ## 7. Out of version one\n\n{}\n\n\
              no longer holds\n\
-             ## 10. The engine\n\n{section_ten_body}"
+             ## 10. The engine\n\n{section_ten_body}",
+            default_section_seven_scope_body()
         )
     }
 
@@ -294,8 +320,8 @@ mod tests {
     #[test]
     fn a_newcomer_is_told_when_the_supersession_note_is_missing() -> Result<(), String> {
         let text = sample_adr_with_section_ten(sample_section_ten_pins()).replace(
-            "## 1. Decision\n\nSuperseded by section 10.",
-            "## 1. Decision\n\n",
+            "Superseded by section 10 (#1121) for transient and AC.\n\n",
+            "",
         );
         let errs = check_text(&text);
         if errs.iter().any(|e| e.contains("section 1 must note")) {
@@ -402,7 +428,7 @@ mod tests {
             "Decided in #1121: the app takes the `dune-core` engine, with pause and resume added\n";
         let without_decision = adr_with_scope_sections(
             "Superseded by section 10 (#1121) for transient and AC.",
-            "Superseded by section 10. Level 2 covers transient and AC after #1121.",
+            default_section_seven_scope_body(),
         )
         .replace(decision, "");
         let sample = format!("{without_decision}\n## 11. Later\n{decision}");
@@ -414,6 +440,12 @@ mod tests {
                 "expected only a choice 1 error when the decision moved to section 11, got {errs:?}"
             ))
         }
+    }
+
+    fn default_section_seven_scope_body() -> &'static str {
+        "Superseded by section 10. Level 2 in choice 3 covers transient and AC after #1121.\n\n\
+         - Transient. Section 10 chooses the vendored engine over an in-house transient solver. \
+         The app does not run that engine yet; matching section 10.\n"
     }
 
     fn adr_with_scope_sections(section_one: &str, section_seven_body: &str) -> String {
@@ -431,7 +463,7 @@ mod tests {
     fn external_engine_transient_wording_in_section_one_fails() -> Result<(), String> {
         let sample = adr_with_scope_sections(
             "Superseded by section 10 (#1121). This leaves transient work to whichever engine the user already trusts.",
-            "Superseded by section 10. Level 2 covers transient and AC after #1121.",
+            default_section_seven_scope_body(),
         );
         let errs = check_text(&sample);
         if errs.len() == 1 && errs.iter().all(|e| e.contains("section 1 must point")) {
@@ -452,6 +484,46 @@ mod tests {
             Ok(())
         } else {
             Err(format!("expected section 7 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn section_7_names_engine_as_chosen_path_not_current_runtime() -> Result<(), String> {
+        let text = read(&crate::root()?, ADR)?;
+        if section_seven_transient_engine_timing(&text) {
+            Ok(())
+        } else {
+            Err(
+                "section 7 transient bullet must state the vendored engine is chosen, not in use"
+                    .into(),
+            )
+        }
+    }
+
+    #[test]
+    fn section_7_wording_matches_section_10_no_implied_adoption() -> Result<(), String> {
+        let good_body = "Superseded by section 10. Level 2 in choice 3 (#1121).\n\n\
+             - Transient. Section 10 chooses the vendored engine over an in-house solver. \
+             The app does not run that engine yet; matching section 10.\n";
+        let bad_body = good_body.replace(
+            "chooses the vendored engine over an in-house solver. \
+             The app does not run that engine yet; matching section 10",
+            "Section 10 adopts the vendored engine instead of a new in-house transient solver",
+        );
+        let sample = adr_with_scope_sections(
+            "Superseded by section 10 (#1121) for transient and AC.",
+            &bad_body,
+        );
+        let errs = check_text(&sample);
+        if errs
+            .iter()
+            .any(|e| e.contains("section 7 transient bullet"))
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected section 7 transient timing error for adopts wording, got {errs:?}"
+            ))
         }
     }
 }
