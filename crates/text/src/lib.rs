@@ -805,7 +805,19 @@ impl Catalog {
     }
 
     /// The text for a key with `{name}` placeholders filled in.
+    ///
+    /// When English defines `{key}.one` and `{key}.other`, a `count` argument
+    /// picks the plural form via [`Self::plural`].
     pub fn format(&self, key: &str, args: &[(&str, &str)]) -> String {
+        let one_key = format!("{key}.one");
+        let other_key = format!("{key}.other");
+        if self.english.contains_key(&one_key)
+            && self.english.contains_key(&other_key)
+            && let Some((_, count_str)) = args.iter().find(|(n, _)| *n == "count")
+            && let Ok(count) = count_str.parse::<u64>()
+        {
+            return self.plural(key, count);
+        }
         let mut text = self.get(key);
         for (name, value) in args {
             text = text.replace(&format!("{{{name}}}"), value);
@@ -3262,6 +3274,20 @@ pub mod scan {
         keys
     }
 
+    /// Whether `english_keys` lists `key`, or lists `{key}.one` and `{key}.other`
+    /// for a plural base used with `count` in [`Catalog::format`].
+    pub fn catalog_key_defined(
+        english_keys: &std::collections::BTreeSet<String>,
+        key: &str,
+    ) -> bool {
+        if english_keys.contains(key) {
+            return true;
+        }
+        let one = format!("{key}.one");
+        let other = format!("{key}.other");
+        english_keys.contains(&one) && english_keys.contains(&other)
+    }
+
     /// `t!` keys in ui sources that `english_keys` does not list, and any
     /// user-visible string literal outside the catalog. Stories under `e2e/`
     /// are skipped.
@@ -3275,7 +3301,7 @@ pub mod scan {
                 continue;
             }
             for key in referenced_keys(source) {
-                if !english_keys.contains(&key) {
+                if !catalog_key_defined(english_keys, &key) {
                     out.push(format!("{file}: key `{key}` is not in en.json"));
                 }
             }
@@ -3342,7 +3368,10 @@ mod area_tests {
             let body = scan::fn_body(&text, function)
                 .ok_or_else(|| format!("{file}: no fn {function}"))?;
             for key in scan::referenced_keys(body) {
-                assert!(english.contains(&key), "{file} {function}: key {key}");
+                assert!(
+                    scan::catalog_key_defined(&english, &key),
+                    "{file} {function}: key {key}"
+                );
             }
         }
         Ok(())
@@ -4113,6 +4142,22 @@ fn page(ui: &u8) {
     }
 
     #[test]
+    fn catalog_problems_accepts_plural_base_keys() {
+        let mut english_keys = std::collections::BTreeSet::new();
+        english_keys.insert("analyze.emc.caption.one".into());
+        english_keys.insert("analyze.emc.caption.other".into());
+        let files = vec![(
+            "analyze/emc_risks.rs".into(),
+            r#"let caption = t!("analyze.emc.caption", count = risks.len());"#.into(),
+        )];
+        assert!(scan::catalog_problems(&english_keys, &files).is_empty());
+        assert!(!scan::catalog_key_defined(
+            &english_keys,
+            "analyze.emc.missing"
+        ));
+    }
+
+    #[test]
     fn problems_checks_converted_fn_literal_violations() {
         let files = vec![(
             "lib.rs".into(),
@@ -4159,6 +4204,35 @@ fn inspector(ui: &mut egui::Ui) {
             .find("\n```\n")
             .ok_or_else(|| "CONTRIBUTING.md missing build report template closer".to_string())?;
         Ok(&rest[..end])
+    }
+
+    #[test]
+    fn caption_uses_singular_and_plural_forms() {
+        let english = Catalog::english();
+        assert!(english.defines("analyze.emc.caption.one"));
+        assert!(english.defines("analyze.emc.caption.other"));
+        assert!(!english.defines("analyze.emc.caption"));
+    }
+
+    #[test]
+    fn one_risk_reads_one_risk_ranked() {
+        let english = Catalog::english();
+        assert_eq!(english.plural("analyze.emc.caption", 1), "1 risk ranked");
+        assert_eq!(
+            lookup("analyze.emc.caption", &[("count", "1")]),
+            "1 risk ranked"
+        );
+    }
+
+    #[test]
+    fn two_or_more_risks_read_n_risks_ranked() {
+        let english = Catalog::english();
+        assert_eq!(english.plural("analyze.emc.caption", 2), "2 risks ranked");
+        assert_eq!(english.plural("analyze.emc.caption", 7), "7 risks ranked");
+        assert_eq!(
+            lookup("analyze.emc.caption", &[("count", "2")]),
+            "2 risks ranked"
+        );
     }
 
     #[test]
