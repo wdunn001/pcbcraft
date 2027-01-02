@@ -48,6 +48,8 @@ fn fabrication_sublayer(kind: usize, front: bool) -> &'static str {
         (0, false) => "B.SilkS",
         (1, true) => "F.Mask",
         (1, false) => "B.Mask",
+        (_, true) => "F.SilkS",
+        (_, false) => "B.SilkS",
     }
 }
 
@@ -296,9 +298,13 @@ impl App {
                     let fab_label = t!("props.graphic.fabrication");
                     let silk_label = t!("props.graphic.fabrication_silk");
                     let mask_label = t!("props.graphic.fabrication_mask");
+                    let (silk_tip, mask_tip) = (
+                        t!("props.graphic.fabrication_silk.tip"),
+                        t!("props.graphic.fabrication_mask.tip"),
+                    );
                     let items = [
-                        Segment::text(&silk_label, &t!("props.graphic.fabrication_silk.tip")),
-                        Segment::text(&mask_label, &t!("props.graphic.fabrication_mask.tip")),
+                        Segment::text(&silk_label, &silk_tip),
+                        Segment::text(&mask_label, &mask_tip),
                     ];
                     kind_changed = form_row(ui, FormWidth::Aside, &fab_label, None, None, |ui| {
                         segmented_styled(
