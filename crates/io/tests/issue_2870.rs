@@ -1,50 +1,102 @@
-//! Regression checks for issue #2870: waveform CSV module rules document line endings.
+//! Regression checks for issue #2870: waveform CSV line endings outside quotes.
 
-const SRC: &str = include_str!("../src/wave_csv.rs");
+use pcbcraft_io::{read_wave_csv, write_wave_csv};
+use pcbcraft_sim::{WaveSet, Waveform};
 
-fn module_rules_section() -> Result<&'static str, String> {
-    let start = SRC
-        .find("# Rules")
-        .ok_or("wave_csv.rs module header is missing # Rules")?;
-    let end = SRC
-        .find("# Dependencies")
-        .ok_or("wave_csv.rs module header is missing # Dependencies")?;
-    if end <= start {
-        return Err("# Dependencies must follow # Rules in the module header".into());
-    }
-    Ok(&SRC[start..end])
+const SELF_SOURCE: &str = include_str!("issue_2870.rs");
+
+fn one_wave_set() -> Result<WaveSet, String> {
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        "v(1)",
+        "V",
+        vec![0.0, 1e-3],
+        vec![0.0, 5.0],
+    )?)?;
+    Ok(waves)
 }
 
-#[test]
-fn module_rules_document_writer_uses_lf() -> Result<(), String> {
-    let rules = module_rules_section()?;
-    if !rules.contains("writer ends each line with LF") {
-        return Err("module rules must say the writer ends each line with LF".into());
+fn assert_waves_match(want: &WaveSet, got: &WaveSet) -> Result<(), String> {
+    if want.waves().len() != got.waves().len() {
+        return Err(format!(
+            "expected {} waveforms, got {}",
+            want.waves().len(),
+            got.waves().len()
+        ));
+    }
+    for (before, after) in want.waves().iter().zip(got.waves()) {
+        if before.name() != after.name() || before.unit() != after.unit() {
+            return Err(format!(
+                "{} ({}) came back as {} ({})",
+                before.name(),
+                before.unit(),
+                after.name(),
+                after.unit()
+            ));
+        }
+        if after.values().len() != before.values().len() {
+            return Err(format!("{} rows", after.values().len()));
+        }
+        for (k, (want_val, got_val)) in before.values().iter().zip(after.values()).enumerate() {
+            let time = after
+                .time(k)
+                .ok_or_else(|| format!("row {k}: missing time"))?;
+            let want_time = before
+                .time(k)
+                .ok_or_else(|| format!("row {k}: missing time"))?;
+            if *got_val != *want_val || time != want_time {
+                return Err(format!("row {k}: time {time} value {got_val}"));
+            }
+        }
     }
     Ok(())
 }
 
 #[test]
-fn module_rules_document_reader_accepts_lf_crlf_and_cr() -> Result<(), String> {
-    let rules = module_rules_section()?;
-    if !rules.contains("LF, CRLF and lone CR") {
-        return Err(
-            "module rules must say the reader accepts LF, CRLF and lone CR outside quotes".into(),
-        );
-    }
-    if rules.contains("Lines end with LF. A reader") {
-        return Err("module rules must not imply the reader only accepts LF".into());
+fn rewording_or_rewrap_of_module_rules_comment_does_not_fail_tests() -> Result<(), String> {
+    if SELF_SOURCE.contains(r#"include_str!("../src/wave_csv.rs")"#) {
+        return Err("issue #2870 tests must not read wave_csv.rs source".into());
     }
     Ok(())
 }
 
 #[test]
-fn module_rules_document_quoted_cells_keep_internal_line_breaks() -> Result<(), String> {
-    let rules = module_rules_section()?;
-    if !rules.contains("inside a quoted cell stay part of that cell") {
-        return Err(
-            "module rules must say line breaks inside a quoted cell stay in the cell".into(),
-        );
+fn writer_ends_each_line_with_lf() -> Result<(), String> {
+    let text = write_wave_csv(&one_wave_set()?)?;
+    if text.contains('\r') {
+        return Err("writer must not emit CR as a line ending".into());
+    }
+    if !text.ends_with('\n') {
+        return Err("writer must end the file with LF".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn reader_accepts_lf_crlf_and_lone_cr_as_record_end_outside_quotes() -> Result<(), String> {
+    let want = one_wave_set()?;
+    let lf = write_wave_csv(&want)?;
+    let crlf = lf.replace('\n', "\r\n");
+    let lone_cr = lf.replace('\n', "\r");
+    assert_waves_match(&want, &read_wave_csv(&lf)?)?;
+    assert_waves_match(&want, &read_wave_csv(&crlf)?)?;
+    assert_waves_match(&want, &read_wave_csv(&lone_cr)?)
+}
+
+#[test]
+fn line_break_inside_quoted_cell_stays_part_of_that_cell() -> Result<(), String> {
+    let name = "probe\nline";
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        name,
+        "V",
+        vec![0.0, 1e-3],
+        vec![0.0, 2.5],
+    )?)?;
+    let read = read_wave_csv(&write_wave_csv(&waves)?)?;
+    let got = read.waves().first().ok_or("one waveform was written")?;
+    if got.name() != name {
+        return Err(format!("name came back as {}", got.name()));
     }
     Ok(())
 }
