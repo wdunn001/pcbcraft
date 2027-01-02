@@ -83,6 +83,14 @@ A net or its net class can record a return path rule with `net.set_properties` o
 
 Each finding names the rule. The check looks at the nets marked fast and the two sides of a differential pair, and samples the track centre line every 0.25 mm.
 
+## rules.testpoint_ground_distance_mm and the test point checks
+
+`rules.testpoint_ground_distance_mm {"distance_mm": 2.0}` sets how close a ground pad or via must sit to a test point signal pad for the `testpoint_ground` check, from 0.1 to 50 mm. A new design uses 2 mm, and that default is not written to the saved file, so a file saved before this setting existed loads with 2 mm. The change is one undo step. A value outside the range, or one that is not a number, is refused and the design stays as it was.
+
+On a test point part, `component.field` sets or clears `Expected reading`: one voltage in volts, with an optional `V` suffix. It names what a person expects at the probe, not a measured value. Invalid text on a test point is refused. When the field is set but the text is not a voltage, `testpoint_expected_reading` reports it. When the text is valid and the DC simulation can solve the net, `testpoint_reading` compares the solved voltage to the expected value with one percent tolerance; when the pin has no net or the net is outside the solve, that finding says the reading was not checked.
+
+When the project sets `probe_min_pad_mm` or `probe_min_spacing_mm`, `testpoint_coverage` lists each board net that has no probe site large enough and spaced for those minimums. With neither parameter set, the coverage check stays quiet. Severity follows `rules.severity` (default warning) and `rules.exclude` silences a finding for particular parts or nets.
+
 ## impedance.apply_width
 
 `impedance.apply_width {"net": 3}` sets every track of a net to the width that meets the net's impedance target, solved from the stackup of the layer each track is on. A higher target needs a narrower track and a lower target a wider one, and the hint on the `impedance_target` finding says which. The whole change is one undo step. The answer lists the tracks it changed and the tracks it skipped because no width reaches the target on their layer. A net in a differential pair is refused because a pair needs a gap change. A net without a target, or with no solvable track, is refused too, and the design stays as it was. The widths come from closed form estimates, so check a controlled impedance order with the board maker.
