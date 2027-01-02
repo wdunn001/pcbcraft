@@ -12764,8 +12764,8 @@ fn toolpath_gap_findings(
     let rings = pcbcraft_io::isolation_toolpaths(p, &first)?;
     let mut segments = Vec::new();
     // The preview rings step a few microns apiece; keeping a point every eighth of the bit
-    // width keeps the pair check inside its segment limit and moves a gap by far less than
-    // a thousandth of a millimetre on straight runs.
+    // width is enough for the pair check and moves a gap by far less than a thousandth of a
+    // millimetre on straight runs.
     let keep_every = (opts.tool.diameter_mm / 8.0).max(0.01);
     for (index, full) in rings.iter().enumerate() {
         let mut ring: Vec<pcbcraft_geom::Point> = Vec::new();
