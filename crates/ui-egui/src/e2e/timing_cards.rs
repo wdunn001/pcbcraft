@@ -45,16 +45,6 @@ fn open_card(ctx: &egui::Context, app: &mut App, card: &str) -> Result<(), Strin
     Ok(())
 }
 
-fn undo(app: &mut App) -> Result<(), String> {
-    app.session
-        .lock()
-        .map_err(|_| "session is busy".to_owned())?
-        .undo()
-        .map_err(|e| e.to_string())?;
-    app.refresh();
-    Ok(())
-}
-
 fn pin_map_line(pin: &str, pad: &str) -> String {
     format!("Pin {pin} goes to pad {pad}.")
 }
@@ -155,7 +145,7 @@ fn a_newcomer_makes_a_sixteen_megahertz_crystal_from_its_card_and_places_it_on_t
     settle(&ctx, &mut app);
     assert_eq!(app.project.components.len(), before + 1);
     assert_crystal_pins_on_symbol(&app, &made.mpn, CrystalPinout::CaseOn24)?;
-    undo(&mut app)?;
+    app.tool_call("undo", json!({}));
     assert_eq!(app.project.components.len(), before, "one undo removes it");
     assert!(
         !app.project
