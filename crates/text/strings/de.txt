@@ -286,7 +286,7 @@ board.footer.the_last_measurement_press_esc.tip = Die letzte Messung. Esc drück
 board.footer.x_y_mm = {x}, {y} mm
 board.footer.x_y_mm.tip = Wohin die Maus auf der Platine zeigt, in Millimetern.
 board.footer.key_cursor_xy_mm = Cursor {x}, {y} mm
-board.footer.key_cursor_xy_mm.tip = Wohin der Tastaturcursor auf der Platine zeigt, in Millimetern.
+board.footer.key_cursor_xy_mm.tip = Wohin der Tastaturcursor auf der Platine zeigt, in Millimetern. Umschalt+Pfeiltasten bewegen ihn jeweils um zehn Rasterschritte.
 board.footer.zoom_pct = {zoom_pct}%
 board.footer.zoom_pct.tip = Wie nah die Zeichnung herangezoomt ist. Scrollen ändert das.
 board.footer.zoom_level = Zoomstufe
@@ -1271,6 +1271,9 @@ shortcut.pan_the_view = Ansicht verschieben
 shortcut.keys.middle_drag = Mittlere Taste ziehen
 shortcut.zoom_the_view = Ansicht zoomen
 shortcut.keys.scroll = Scrollen
+shortcut.switch_the_route_layer_between = Routenlage zwischen Ober- und Unterseite wechseln
+shortcut.keys.shift_arrows = Umschalt+Pfeiltasten
+shortcut.move_the_keyboard_cursor_ten = Tastaturcursor um zehn Rasterschritte bewegen
 
 command.unmapped.tip = Dieses Steuerelement führt einen Engine-Befehl aus.
 

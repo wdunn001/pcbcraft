@@ -187,6 +187,12 @@ pub(crate) fn tidy(v: f64) -> f64 {
     if r == 0.0 { 0.0 } else { r }
 }
 
+/// Millimetres from one integer raw coordinate (1/10000 mil) in a binary library file.
+pub(crate) fn raw_mm(raw: i32) -> f64 {
+    let mm = f64::from(raw) * RAW_MM;
+    tidy((mm * 1e6).round() / 1e6)
+}
+
 /// One definition read from a binary library file, with what did not come across.
 ///
 /// # Rules
