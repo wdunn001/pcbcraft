@@ -115,6 +115,14 @@ fn the_dc_solution_draws_the_load_currents() -> T {
     Ok(())
 }
 
+/// Differential impedance from `net.impedance` on the showcase USB pair today.
+const SHOWCASE_USB_DIFF_Z_OHM: f64 = 96.76;
+/// Ohms; fail before a stackup or solver tweak moves the computed pair impedance by several ohms.
+const SHOWCASE_USB_DIFF_Z_PINNED_TOLERANCE_OHM: f64 = 0.5;
+/// USB net class target (90 ohm) at 10 percent tolerance from the saved rules.
+const SHOWCASE_USB_DIFF_Z_CLASS_MIN_OHM: f64 = 81.0;
+const SHOWCASE_USB_DIFF_Z_CLASS_MAX_OHM: f64 = 99.0;
+
 #[test]
 fn the_usb_pair_computes_to_its_impedance_target() -> T {
     let result = run(&mut showcase()?, "net.impedance", json!({}))?;
@@ -126,7 +134,14 @@ fn the_usb_pair_computes_to_its_impedance_target() -> T {
             .ok_or_else(|| format!("no impedance row for {net}"))?;
         assert!((number(&row["dielectric_mm"])? - 0.0994).abs() < 1e-6);
         let ohms = number(&row["diff"]["z_diff_ohm"])?;
-        assert!((81.0..=99.0).contains(&ohms), "{net}: {ohms} ohm");
+        assert!(
+            (ohms - SHOWCASE_USB_DIFF_Z_OHM).abs() < SHOWCASE_USB_DIFF_Z_PINNED_TOLERANCE_OHM,
+            "{net}: {ohms} ohm, expected {SHOWCASE_USB_DIFF_Z_OHM} ± {SHOWCASE_USB_DIFF_Z_PINNED_TOLERANCE_OHM}"
+        );
+        assert!(
+            (SHOWCASE_USB_DIFF_Z_CLASS_MIN_OHM..=SHOWCASE_USB_DIFF_Z_CLASS_MAX_OHM).contains(&ohms),
+            "{net}: {ohms} ohm outside class band {SHOWCASE_USB_DIFF_Z_CLASS_MIN_OHM}..={SHOWCASE_USB_DIFF_Z_CLASS_MAX_OHM}"
+        );
     }
     Ok(())
 }
