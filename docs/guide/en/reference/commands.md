@@ -448,6 +448,9 @@ The commands the engine accepts. The command line and the assistant server use t
 | `profile.datasheet_list` | List highlights, notes and bookmarks the user stored for one datasheet, keyed by document hash; read only on the design | `document_hash` |
 | `profile.datasheet_remove` | Remove one stored datasheet mark by id; keyed by document hash | `document_hash`, `entry_id` |
 | `profile.datasheet_upsert` | Add or replace one highlight, note or bookmark on a datasheet in the user profile, keyed by document hash; never leaves this computer | `document_hash`, `entry` |
+| `programming.detail` | List boot pins, loading interfaces and the recovery note for the firmware microcontroller | `component` |
+| `programming.recovery.clear` | Clear the recovery note on a microcontroller | `component` |
+| `programming.recovery.set` | Record how to recover the microcontroller after a failed firmware update | `component`, `note` |
 | `project.clear_meta` | Remove one project metadata entry by key | `key` |
 | `project.compliance.set` | Choose compliance rule sets, organisation role and target markets for this design | `org_role` (optional), `rule_sets` (optional), `target_markets` (optional) |
 | `project.export_archive` | Write the whole design, including its attached text files, to a self-contained archive file that a colleague can open without any other project files | `path` |
@@ -477,6 +480,7 @@ The commands the engine accepts. The command line and the assistant server use t
 | `rules.class_pair_set` | Require a minimum clearance between two net classes, stricter than either class alone | `class_a`, `class_b`, `clearance` |
 | `rules.crosstalk_limits` | Set the limits of the parallel crosstalk and electrically long checks: the gap between parallel tracks in trace widths (default 3) and the share of the rise-time edge length above which a run is long (default one sixth); give one or both | `edge_fraction` (optional), `gap_widths` (optional) |
 | `rules.decoupling_set` | Set how close a capacitor must be to an integrated circuit power pin, for the whole project or for the power nets of one net class, and the capacitor value findings suggest; give at least one of max_distance_mm and suggested_value | `class` (optional), `max_distance_mm` (optional), `suggested_value` (optional) |
+| `rules.decoupling_table` | List every decoupling capacitor with its IC power pin, copper distance, limit and ground return gap, sorted longest loop first; loop length is supply distance plus ground return when both apply. Changes nothing |  |
 | `rules.esd_max_distance_mm` | Set the maximum board distance in millimetres from a connector signal pad to a protection device pad on the same net | `max_mm` |
 | `rules.exclude` | Silence one check code for particular design objects; a finding drops when every object it names is excluded | `code`, `ids` |
 | `rules.exclude_region` | Silence one check code inside a rectangle; a finding drops when every object it names sits within the region | `code`, `height`, `width`, `x`, `y` |

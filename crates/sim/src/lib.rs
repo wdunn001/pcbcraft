@@ -43,7 +43,9 @@ pub use scope::{
 };
 pub use simulator::{CANCEL_CHECK_STEPS, Point, SimError, Simulator, Transient};
 pub use solve::{Lu, Solution, SourceCurrent, solve_at, solve_dc};
-pub use source::{MAX_BREAKPOINTS, MAX_PWL_POINTS, Pulse, Pwl, Sine, SourceWave};
+pub use source::{
+    MAX_BREAKPOINTS, MAX_PWL_POINTS, PULSE_ZERO_EDGE_S, Pulse, Pwl, Sine, SourceWave,
+};
 pub use step::{Decision, StepController};
 pub use tran::{MAX_STEPS, Method, TranPlan, TranResult, dense_operations, plan, solve_tran};
 pub use value::{parse_inductor_value, parse_value};

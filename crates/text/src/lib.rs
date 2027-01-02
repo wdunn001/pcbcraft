@@ -1306,6 +1306,26 @@ mod tests {
     }
 
     #[test]
+    fn the_compare_report_empty_hint_embeds_the_run_compare_label() {
+        let run = lookup("menu.file.compare.run", &[]);
+        let hint = lookup("menu.file.compare.report_empty", &[("action", &run)]);
+        assert!(
+            hint.contains(&run),
+            "the empty compare report hint should name the Run compare control: {hint}"
+        );
+        for (tag, catalog) in [("de", GERMAN_DE), ("es", SPANISH_ES), ("fr", FRENCH_FR)] {
+            let localized = Catalog::english().with_language(tag, catalog);
+            let run_label = localized.get("menu.file.compare.run");
+            let hint_label =
+                localized.format("menu.file.compare.report_empty", &[("action", &run_label)]);
+            assert!(
+                hint_label.contains(&run_label),
+                "{tag} empty compare report hint should name the run control: {hint_label}"
+            );
+        }
+    }
+
+    #[test]
     fn german_distributor_strings_use_informal_address() {
         let german = Catalog::english().with_language("de", GERMAN_DE);
         let tip = german.get("libws.sources.row.distributor.tip");
@@ -2157,6 +2177,48 @@ mod tests {
     }
 
     #[test]
+    fn literal_violations_catch_menu_button_caption_and_suffix() -> Result<(), String> {
+        let menu = r#"fn demo(ui: &mut egui::Ui) { ui.menu_button("Open files", |_| {}); }"#;
+        let Some(body) = scan::fn_body(menu, "demo") else {
+            return Err("demo body missing for menu_button sample".into());
+        };
+        assert!(
+            scan::literal_violations(body)
+                .iter()
+                .any(|v| v.contains("menu_button")),
+            "menu_button literal: {:?}",
+            scan::literal_violations(body)
+        );
+
+        let caption =
+            r#"fn demo(ui: &mut egui::Ui) { ui.label(crate::fonts::caption("Status note")); }"#;
+        let Some(body) = scan::fn_body(caption, "demo") else {
+            return Err("demo body missing for caption sample".into());
+        };
+        assert!(
+            scan::literal_violations(body)
+                .iter()
+                .any(|v| v.contains("fonts::caption")),
+            "fonts::caption literal: {:?}",
+            scan::literal_violations(body)
+        );
+
+        let suffix =
+            r#"fn demo(ui: &mut egui::Ui) { ui.add(egui::DragValue::new(&mut v).suffix(" mm")); }"#;
+        let Some(body) = scan::fn_body(suffix, "demo") else {
+            return Err("demo body missing for suffix sample".into());
+        };
+        assert!(
+            scan::literal_violations(body)
+                .iter()
+                .any(|v| v.contains("suffix")),
+            "suffix literal: {:?}",
+            scan::literal_violations(body)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_bad_tag_or_the_system_tag_gives_a_working_catalog() {
         assert_eq!(Catalog::for_language("zz").tag(), "en");
         assert_eq!(match_locale("xx_XX.UTF-8"), "en");
@@ -2281,8 +2343,9 @@ mod tests {
 pub mod scan {
     /// Calls whose first argument is text a person reads (compact match for
     /// converted function bodies).
-    const TEXT_CALLS: [&str; 12] = [
+    const TEXT_CALLS: [&str; 15] = [
         "button(",
+        "menu_button(",
         "on_hover_text(",
         "on_disabled_hover_text(",
         "RichText::new(",
@@ -2294,13 +2357,16 @@ pub mod scan {
         "checkbox(",
         "tap_button(",
         "ComboBox::from_label(",
+        "fonts::caption(",
+        "suffix(",
     ];
 
     /// Same set as the localization gate in `xtask/src/i18n.rs`, plus method
     /// names that carry readable text.
-    const UI_TEXT_CALLS: [&str; 16] = [
+    const UI_TEXT_CALLS: [&str; 19] = [
         ".button(",
         ".small_button(",
+        ".menu_button(",
         ".label(",
         ".heading(",
         ".on_hover_text(",
@@ -2315,6 +2381,8 @@ pub mod scan {
         ".checkbox(",
         ".tap_button(",
         "ComboBox::from_label(",
+        "fonts::caption(",
+        ".suffix(",
     ];
 
     enum OpenString {
@@ -2700,6 +2768,71 @@ pub mod scan {
         out
     }
 
+    /// Next index of `needle` in `code` that is not inside a comment or string.
+    fn find_needle_in_code(code: &str, needle: &str, from: usize) -> Option<usize> {
+        let needle_bytes = needle.as_bytes();
+        let bytes = code.as_bytes();
+        let mut i = from;
+        while i < bytes.len() {
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                if i + 1 < bytes.len() {
+                    i += 2;
+                }
+                continue;
+            }
+            if bytes[i] == b'"' {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i] == b'\'' {
+                if bytes.get(i + 1) == Some(&b'\\') {
+                    i += 2;
+                    while i < bytes.len() && bytes[i] != b'\'' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                } else if bytes.get(i + 2) == Some(&b'\'') {
+                    i += 3;
+                } else {
+                    i += 1;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+                    {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            if i + needle_bytes.len() <= bytes.len()
+                && &bytes[i..i + needle_bytes.len()] == needle_bytes
+            {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
     fn helper_call_name_starts_at(code: &str, name_start: usize) -> bool {
         if name_start == 0 {
             return true;
@@ -2711,13 +2844,13 @@ pub mod scan {
     /// Count `{name}(` in production `source`, not the helper's own `fn` line.
     ///
     /// Only whole names count: a longer identifier whose suffix equals `name` is ignored.
+    /// Matches inside comments and string literals are ignored.
     pub fn plural_message_helper_calls(source: &str, name: &str) -> usize {
         let code = without_cfg_test_items(source);
         let needle = format!("{name}(");
         let mut count = 0usize;
         let mut from = 0usize;
-        while let Some(at) = code[from..].find(&needle) {
-            let abs = from + at;
+        while let Some(abs) = find_needle_in_code(&code, &needle, from) {
             let line_start = code[..abs].rfind('\n').map(|i| i + 1).unwrap_or(0);
             let line_end = code[abs..]
                 .find('\n')
@@ -2764,33 +2897,6 @@ pub mod scan {
         None
     }
 
-    /// Every quoted string in `source`, without escapes expanded.
-    fn quoted_string_literals(source: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let bytes = source.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'"' {
-                i += 1;
-                let mut lit = String::new();
-                while i < bytes.len() && bytes[i] != b'"' {
-                    if bytes[i] == b'\\' {
-                        i += 1;
-                        if i < bytes.len() {
-                            lit.push(bytes[i] as char);
-                        }
-                    } else {
-                        lit.push(bytes[i] as char);
-                    }
-                    i += 1;
-                }
-                out.push(lit);
-            }
-            i += 1;
-        }
-        out
-    }
-
     fn first_string_literal(after_call: &str) -> Option<String> {
         let after = after_call.trim_start();
         if !after.starts_with('"') {
@@ -2813,6 +2919,52 @@ pub mod scan {
         None
     }
 
+    /// True when the opening `"` belongs to a `t!("key")` catalog lookup, not `format!` or similar.
+    fn opens_catalog_macro_key_literal(before_open_quote: &str) -> bool {
+        let trimmed = before_open_quote.trim_end();
+        let Some(t_at) = trimmed.rfind("t!(") else {
+            return false;
+        };
+        if t_at + 3 != trimmed.len() {
+            return false;
+        }
+        let preceded_by_ident = trimmed[..t_at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        !preceded_by_ident
+    }
+
+    /// Quoted strings inside `format!(...)` args, except `t!("key")` catalog keys.
+    fn format_macro_user_visible_literals(inner: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let bytes = inner.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'"' {
+                let before = &inner[..i];
+                i += 1;
+                let mut lit = String::new();
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            lit.push(bytes[i] as char);
+                        }
+                    } else {
+                        lit.push(bytes[i] as char);
+                    }
+                    i += 1;
+                }
+                if !opens_catalog_macro_key_literal(before) {
+                    out.push(lit);
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
     fn user_visible_literals_after_call(after_call: &str) -> Vec<String> {
         let after = after_call.trim_start();
         if after.starts_with('"') {
@@ -2821,7 +2973,7 @@ pub mod scan {
         if let Some(rest) = after.strip_prefix("format!") {
             let rest = rest.trim_start();
             if let Some(inner) = balanced_parens_inside(rest) {
-                return quoted_string_literals(inner);
+                return format_macro_user_visible_literals(inner);
             }
         }
         Vec::new()
@@ -3306,6 +3458,33 @@ mod area_tests {
     }
 
     #[test]
+    fn file_ui_literal_excerpts_catch_menu_button_caption_and_suffix() {
+        let menu_hits =
+            scan::file_ui_literal_excerpts(r#"ui.menu_button("Recent projects", |ui| {});"#);
+        assert!(
+            menu_hits.iter().any(|h| h.contains("Recent")),
+            "menu_button: {menu_hits:?}"
+        );
+
+        let caption_hits =
+            scan::file_ui_literal_excerpts(r#"ui.label(fonts::caption("Section caption text"));"#);
+        assert!(
+            caption_hits.iter().any(|h| h.contains("Section")),
+            "fonts::caption: {caption_hits:?}"
+        );
+
+        let suffix_hits = scan::file_ui_literal_excerpts(
+            r#"ui.add(egui::DragValue::new(&mut v).suffix(" mm"));"#,
+        );
+        assert!(
+            suffix_hits
+                .iter()
+                .any(|h| h.contains(" mm") || h.contains("suffix")),
+            "suffix: {suffix_hits:?}"
+        );
+    }
+
+    #[test]
     fn plural_message_helper_calls_skips_the_definition_and_test_only_code() {
         let sample = r#"
 pub fn loaded_layers_message(catalog: &Catalog) -> String { String::new() }
@@ -3325,6 +3504,43 @@ mod plural_tests {
         assert_eq!(
             scan::plural_message_helper_calls(only_def, "loaded_layers_message"),
             0
+        );
+    }
+
+    #[test]
+    fn helper_name_in_line_comment_is_not_counted() {
+        let sample = "// loaded_layers_message(catalog)\nlet x = 0;\n";
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            0
+        );
+    }
+
+    #[test]
+    fn helper_name_in_block_comment_is_not_counted() {
+        let sample = "/* loaded_layers_message(catalog) */\nlet x = 0;\n";
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            0
+        );
+    }
+
+    #[test]
+    fn helper_name_in_string_literal_is_not_counted() {
+        let sample = r#"let s = "loaded_layers_message(";"#;
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            0
+        );
+    }
+
+    #[test]
+    fn real_call_on_line_with_trailing_comment_is_still_counted() {
+        let sample =
+            "let _ = loaded_layers_message(catalog, 1, \"tmp\"); // loaded_layers_message(x)\n";
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            1
         );
     }
 
@@ -3700,6 +3916,56 @@ fn page(ui: &u8) {
         assert!(
             hits.iter().any(|h| h.contains("Min track")),
             "format! templates should be scanned: {hits:?}"
+        );
+    }
+
+    #[test]
+    fn file_ui_literal_excerpts_skips_t_keys_after_a_format_template() {
+        let hits = scan::file_ui_literal_excerpts(
+            r#"ui.add(egui::DragValue::new(&mut v).suffix(format!(" {}", t!("unit.mm"))));"#,
+        );
+        assert!(
+            hits.is_empty(),
+            "catalog keys inside format! should not count as literals: {hits:?}"
+        );
+    }
+
+    #[test]
+    fn file_ui_literal_excerpts_finds_literals_in_format_arguments() {
+        let suffix = scan::file_ui_literal_excerpts(
+            r#"ui.add(egui::DragValue::new(&mut v).suffix(format!(" {}", "items")));"#,
+        );
+        assert!(
+            suffix.iter().any(|h| h.contains("items")),
+            "suffix format! word argument should be scanned: {suffix:?}"
+        );
+        let label = scan::file_ui_literal_excerpts(r#"ui.label(format!("{}", "Enabled"));"#);
+        assert!(
+            label.iter().any(|h| h.contains("Enabled")),
+            "label format! word argument should be scanned: {label:?}"
+        );
+        let button =
+            scan::file_ui_literal_excerpts(r#"ui.button(format!("{} {}", "Open", name));"#);
+        assert!(
+            button.iter().any(|h| h.contains("Open")),
+            "button format! word argument should be scanned: {button:?}"
+        );
+    }
+
+    #[test]
+    fn file_ui_literal_excerpts_finds_literals_in_nested_format() {
+        let nested =
+            scan::file_ui_literal_excerpts(r#"ui.label(format!("{}", format!("Enabled {n}")));"#);
+        assert!(
+            nested.iter().any(|h| h.contains("Enabled")),
+            "nested format! templates should be scanned: {nested:?}"
+        );
+        let branch = scan::file_ui_literal_excerpts(
+            r#"ui.button(format!("{}{}", name, if many { format!(" and {n} others") } else { String::new() }));"#,
+        );
+        assert!(
+            branch.iter().any(|h| h.contains(" and ")),
+            "format! inside format! args should be scanned: {branch:?}"
         );
     }
 

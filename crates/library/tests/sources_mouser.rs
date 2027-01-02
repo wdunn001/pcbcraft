@@ -254,6 +254,38 @@ fn null_elements_in_parts_and_price_breaks_are_skipped()
 }
 
 #[test]
+fn null_elements_in_product_attributes_are_skipped()
+-> Result<(), pcbcraft_library::sources::SourceError> {
+    let body = r#"{
+        "SearchResults": {
+            "Parts": [{
+                "ManufacturerPartNumber": "KEEP-ATTR",
+                "Manufacturer": "Acme",
+                "Description": "part with holey attributes",
+                "Availability": "7 In Stock",
+                "DataSheetUrl": "https://example.invalid/ds",
+                "ProductDetailUrl": "https://example.invalid/p",
+                "ProductAttributes": [
+                    null,
+                    {"AttributeName": "Package / Case", "AttributeValue": "SOIC-8"},
+                    null
+                ],
+                "PriceBreaks": []
+            }]
+        },
+        "Errors": []
+    }"#;
+    let parts = search_with_body("KEEP-ATTR", body)?;
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].mpn, "KEEP-ATTR");
+    assert_eq!(parts[0].manufacturer, "Acme");
+    assert_eq!(parts[0].description, "part with holey attributes");
+    assert_eq!(parts[0].stock, 7);
+    assert_eq!(parts[0].package, "SOIC-8");
+    Ok(())
+}
+
+#[test]
 fn errors_list_of_only_null_reads_as_no_errors()
 -> Result<(), pcbcraft_library::sources::SourceError> {
     let body = r#"{

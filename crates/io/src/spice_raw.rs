@@ -100,21 +100,23 @@ pub fn read_spice_raw(bytes: &[u8]) -> Result<SpiceRawPlot, String> {
 
 fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
     const BINARY_MARKERS: &[&[u8]] = &[b"\nBinary:\n", b"\nBinary:\r\n", b"\r\nBinary:\r\n"];
-    for needle in BINARY_MARKERS {
-        if let Some(at) = find_subslice(bytes, needle) {
-            let header = std::str::from_utf8(&bytes[..at])
-                .map_err(|_| "the raw header before Binary is not valid UTF-8".to_string())?
-                .to_string();
-            let start = at + needle.len();
-            if start > bytes.len() {
-                return Err("the raw file ends inside the Binary marker".to_string());
-            }
-            return Ok((header, &bytes[start..]));
-        }
+    let Some((at, needle)) = BINARY_MARKERS
+        .iter()
+        .filter_map(|needle| find_subslice(bytes, needle).map(|at| (at, *needle)))
+        .min_by_key(|(at, _)| *at)
+    else {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| "the raw file is not valid UTF-8 text".to_string())?;
+        return Ok((text.to_string(), &[]));
+    };
+    let header = std::str::from_utf8(&bytes[..at])
+        .map_err(|_| "the raw header before Binary is not valid UTF-8".to_string())?
+        .to_string();
+    let start = at + needle.len();
+    if start > bytes.len() {
+        return Err("the raw file ends inside the Binary marker".to_string());
     }
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| "the raw file is not valid UTF-8 text".to_string())?;
-    Ok((text.to_string(), &[]))
+    Ok((header, &bytes[start..]))
 }
 
 fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -468,6 +470,30 @@ fn read_f64_le(bytes: &[u8], offset: &mut usize) -> Result<f64, String> {
         return Err("a binary value is not finite".to_string());
     }
     Ok(v)
+}
+
+#[cfg(test)]
+mod split_header_tests {
+    use super::split_header;
+
+    #[test]
+    fn splits_at_the_earliest_supported_binary_marker() -> Result<(), String> {
+        let payload = b"\x00\x00\x00\x00\x00\x00\xf0?\nBinary:\n\xff";
+        let mut file = b"Plotname: t\nVariables:\n\t0\tx\ttime\r\nBinary:\r\n".to_vec();
+        file.extend_from_slice(payload);
+        let (_header, tail) = split_header(&file)?;
+        if tail.len() != payload.len() {
+            return Err(format!(
+                "split at {} payload bytes, wanted {}",
+                tail.len(),
+                payload.len()
+            ));
+        }
+        if tail != payload {
+            return Err("the binary payload does not start at the CRLF marker".to_string());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

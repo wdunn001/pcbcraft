@@ -116,6 +116,11 @@ pub(crate) fn note_recovery_store_outcome(app: &mut App, outcome: RecoveryStoreO
     }
     match outcome {
         RecoveryStoreOutcome::Stored => {
+            if let Some(prior) = app.browser_recovery_store_warning
+                && app.message == recovery_store_warning_message(prior)
+            {
+                app.message.clear();
+            }
             app.browser_recovery_store_warning = None;
         }
         _ => {
@@ -318,6 +323,10 @@ mod tests {
         );
         note_recovery_store_outcome(&mut app, RecoveryStoreOutcome::Stored);
         assert!(app.browser_recovery_store_warning.is_none());
+        assert!(
+            app.message.is_empty(),
+            "a successful recovery store must clear the stale failure text in the status line"
+        );
         Ok(())
     }
 

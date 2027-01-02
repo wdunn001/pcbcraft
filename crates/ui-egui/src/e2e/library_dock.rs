@@ -3,6 +3,11 @@
 use super::super::*;
 use super::audit;
 use super::support::*;
+use pcbcraft_library::passive_series::PassiveKind;
+
+const PASSIVE_CHIP_LABEL: &str =
+    "Show only resistors, capacitors, inductors, diodes and similar parts. Click again to clear.";
+const RESISTOR_GENERATOR_KEY: &str = "generator/resistor";
 
 fn library_tab_ctx() -> egui::Context {
     let ctx = egui::Context::default();
@@ -381,6 +386,92 @@ fn a_newcomer_narrows_the_library_with_the_chips_and_clears_them() -> Result<(),
         "the star chip keeps only starred parts"
     );
     tap_id(&ctx, &mut app, "button:More filters")?;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_from_the_library_at_the_view_centre_while_holding_shift() -> Result<(), String>
+{
+    use super::modifiers::{click, screen_of};
+    const SHIFT: egui::Modifiers = egui::Modifiers {
+        shift: true,
+        ..egui::Modifiers::NONE
+    };
+    let (ctx, mut app) = library_aside_on_schematic();
+    let pin = app
+        .project
+        .components
+        .first()
+        .and_then(|c| c.pin_position("1"))
+        .ok_or("the sample has a part with pin 1")?;
+    tap_strip(&ctx, &mut app, "icon:tool-wire")?;
+    let pin_screen = screen_of(&app, pin);
+    click(&ctx, &mut app, pin_screen, egui::Modifiers::NONE);
+    let expected = canvas::snap(app.schematic.center);
+    assert!(
+        scrolled_to_left(&ctx, &mut app, "Resistor")?,
+        "the Resistor card is visible"
+    );
+    let row = card_row_rect(&ctx, &app, "Resistor,")?;
+
+    let before = app.project.components.len();
+    let secondary = egui::PointerButton::Secondary;
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(row.center())],
+        SHIFT,
+    );
+    assert!(
+        matches!(&app.tool, Tool::Wire(Some(_))),
+        "the wire tool stays armed before Place on schematic: {:?}",
+        app.tool
+    );
+    assert!(
+        !app.wire_route.is_empty(),
+        "the wire route must still have an anchor for the angle constraint"
+    );
+    let constrained = app.constrained(expected);
+    assert!(
+        (constrained.x - expected.x).abs() > 1e-6 || (constrained.y - expected.y).abs() > 1e-6,
+        "Shift with the wire anchor must move the point off the view centre alone: {:?} vs {:?}",
+        constrained,
+        expected
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerButton {
+                pos: row.center(),
+                button: secondary,
+                pressed: true,
+                modifiers: SHIFT,
+            },
+            egui::Event::PointerButton {
+                pos: row.center(),
+                button: secondary,
+                pressed: false,
+                modifiers: SHIFT,
+            },
+        ],
+        SHIFT,
+    );
+    tap_named_holding(&ctx, &mut app, "Button Place on schematic", SHIFT)?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "Place on schematic adds one part: {}",
+        app.message
+    );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert!(
+        (placed.position.x - expected.x).abs() < 1e-6
+            && (placed.position.y - expected.y).abs() < 1e-6,
+        "Place leaves the part at the view centre with Shift held: {:?} vs {:?}",
+        placed.position,
+        expected
+    );
     Ok(())
 }
 
@@ -1358,6 +1449,190 @@ fn a_newcomer_opens_the_socket_strip_series_and_chooses_a_lead_code() -> Result<
     assert!(
         paints_text(&ctx, &mut app, "Makes SSW-005-07-G-S")?,
         "one more position than the starting four makes the part number the series table gives"
+    );
+    Ok(())
+}
+
+fn show_passive_generators(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    let chip = format!("button:{}", audit::fold_label(PASSIVE_CHIP_LABEL));
+    tap_id(ctx, app, &chip)?;
+    let steady = waits_until(ctx, app, |app| {
+        app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
+    });
+    assert!(steady, "the dock finished reading passive parts");
+    settle(ctx, app);
+    Ok(())
+}
+
+fn focus_gate_control(ctx: &egui::Context, app: &mut App, id: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let widget = audit::controls(ctx, app)
+        .into_iter()
+        .find(|c| c.enabled && c.id.as_deref() == Some(id))
+        .ok_or_else(|| format!("{id} is not on screen, or is switched off"))?
+        .widget;
+    ctx.memory_mut(|m| m.request_focus(widget));
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+fn resistor_generator_star_while_hovering(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> Result<Rect, String> {
+    let row = card_row_rect(ctx, app, "Resistor generator")?;
+    hover_at(ctx, app, row.center());
+    settle(ctx, app);
+    library_card_icon_rect(app, "star", RESISTOR_GENERATOR_KEY)
+}
+
+/// Matches the star affordance in `star_button` on a generator or series row card.
+fn generator_row_star_rect(row: Rect) -> Rect {
+    Rect::from_min_size(
+        egui::pos2(row.right() - 12.0 - 26.0, row.top() + 4.0),
+        egui::Vec2::splat(26.0),
+    )
+}
+
+/// Press on `press_at`, drag while held, and release on `release_at`.
+fn press_drag_release(
+    ctx: &egui::Context,
+    app: &mut App,
+    press_at: egui::Pos2,
+    release_at: egui::Pos2,
+) {
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(press_at)],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        ctx,
+        app,
+        vec![
+            egui::Event::PointerMoved(press_at),
+            egui::Event::PointerButton {
+                pos: press_at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(release_at)],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        ctx,
+        app,
+        vec![
+            egui::Event::PointerMoved(release_at),
+            egui::Event::PointerButton {
+                pos: release_at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        egui::Modifiers::NONE,
+    );
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+}
+
+#[test]
+fn a_newcomer_toggles_a_generator_row_with_enter_while_the_pointer_hovers_its_star()
+-> Result<(), String> {
+    let (ctx, mut app) = library_open();
+    show_passive_generators(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Resistor generator")?;
+    settle(&ctx, &mut app);
+    assert!(
+        app.dock.passive.is_open(PassiveKind::Resistor),
+        "the row opens from a first click"
+    );
+    let star = resistor_generator_star_while_hovering(&ctx, &mut app)?;
+    hover_at(&ctx, &mut app, star.center());
+    focus_gate_control(&ctx, &mut app, "button:Resistor generator")?;
+    key(&ctx, &mut app, egui::Key::Enter);
+    settle(&ctx, &mut app);
+    assert!(
+        !app.dock.passive.is_open(PassiveKind::Resistor),
+        "Enter closes the row even when the pointer rests on the star"
+    );
+    key(&ctx, &mut app, egui::Key::Enter);
+    settle(&ctx, &mut app);
+    assert!(
+        app.dock.passive.is_open(PassiveKind::Resistor),
+        "Enter opens the row again with the pointer still on the star"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_toggles_a_generator_row_with_space_while_the_pointer_hovers_its_star()
+-> Result<(), String> {
+    let (ctx, mut app) = library_open();
+    show_passive_generators(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Resistor generator")?;
+    settle(&ctx, &mut app);
+    let star = resistor_generator_star_while_hovering(&ctx, &mut app)?;
+    hover_at(&ctx, &mut app, star.center());
+    focus_gate_control(&ctx, &mut app, "button:Resistor generator")?;
+    key(&ctx, &mut app, egui::Key::Space);
+    settle(&ctx, &mut app);
+    assert!(
+        !app.dock.passive.is_open(PassiveKind::Resistor),
+        "Space closes the row even when the pointer rests on the star"
+    );
+    key(&ctx, &mut app, egui::Key::Space);
+    settle(&ctx, &mut app);
+    assert!(
+        app.dock.passive.is_open(PassiveKind::Resistor),
+        "Space opens the row again with the pointer still on the star"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_starring_a_generator_row_does_not_open_its_form() -> Result<(), String> {
+    let (ctx, mut app) = library_open();
+    show_passive_generators(&ctx, &mut app)?;
+    assert!(
+        !app.dock.passive.is_open(PassiveKind::Resistor),
+        "the resistor generator starts closed"
+    );
+    let row = card_row_rect(&ctx, &app, "Resistor generator")?;
+    let star_rect = generator_row_star_rect(row);
+    let press_on_row = egui::pos2(row.min.x + 20.0, row.center().y);
+    press_drag_release(&ctx, &mut app, press_on_row, star_rect.center());
+    settle(&ctx, &mut app);
+    assert!(
+        !app.dock.passive.is_open(PassiveKind::Resistor),
+        "a pointer release over the star must not open the generator form when the row owned the press"
+    );
+    let star = resistor_generator_star_while_hovering(&ctx, &mut app)?;
+    let starred_before = app
+        .preferences
+        .library_favourites
+        .contains(&RESISTOR_GENERATOR_KEY.to_owned());
+    tap_at(&ctx, &mut app, star.center())?;
+    settle(&ctx, &mut app);
+    let starred_after = app
+        .preferences
+        .library_favourites
+        .contains(&RESISTOR_GENERATOR_KEY.to_owned());
+    assert_ne!(
+        starred_before, starred_after,
+        "a click on the star only changes favourite"
+    );
+    assert!(
+        !app.dock.passive.is_open(PassiveKind::Resistor),
+        "a click on the star does not open the generator form"
     );
     Ok(())
 }

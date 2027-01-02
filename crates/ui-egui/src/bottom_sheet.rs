@@ -19,6 +19,8 @@ use super::*;
 use pcbcraft_doc::Id;
 use pcbcraft_rules::is_signal_integrity;
 
+#[path = "decoupling_table.rs"]
+mod decoupling_table;
 #[path = "plot/mod.rs"]
 mod plot;
 #[path = "simulation_tab.rs"]
@@ -83,10 +85,41 @@ pub(crate) struct OutputRun {
     done: usize,
     ids: Vec<Id>,
     cancelled: bool,
+    /// Set when a second start is refused; shown on the Output tab until the run ends.
+    refusal: Option<String>,
+}
+
+impl OutputRun {
+    pub(crate) fn total(&self) -> usize {
+        self.total
+    }
+
+    pub(crate) fn done(&self) -> usize {
+        self.done
+    }
+
+    pub(crate) fn ids(&self) -> &[Id] {
+        &self.ids
+    }
+
+    pub(crate) fn directory(&self) -> &str {
+        &self.directory
+    }
+
+    pub(crate) fn refusal(&self) -> Option<&str> {
+        self.refusal.as_deref()
+    }
+}
+
+/// Why a file-manager child exit counts as failure (language-neutral; translate on the UI thread).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderOpenWaitError {
+    Unavailable,
 }
 
 /// State of the bottom sheet.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct SheetState {
     pub(crate) filter: SeverityFilter,
     pub(crate) group: si_findings::FindingsGroup,
@@ -98,6 +131,9 @@ pub(crate) struct SheetState {
     pub(crate) console_detail: bool,
     /// Recent fabrication runs on the Output tab, newest last.
     pub(crate) output_lines: Vec<SheetOutputLine>,
+    /// Set while a background thread waits on the file manager child.
+    #[cfg(not(target_arch = "wasm32"))]
+    open_folder_pending: Option<std::sync::mpsc::Receiver<Result<(), FolderOpenWaitError>>>,
 }
 
 /// One finished fabrication run shown on the Output tab.
@@ -134,8 +170,19 @@ impl App {
     ///
     /// # Rules
     /// - Opens the bottom sheet on Output. `tick_sheet_output_run` does the work.
+    /// - Refuses when a batch is still writing, stores the notice on that run, and opens Output.
     pub(crate) fn begin_sheet_output_run(&mut self, ids: Vec<Id>, directory: String) {
         if ids.is_empty() {
+            return;
+        }
+        if matches!(
+            self.sheet.output_run.as_ref(),
+            Some(run) if !run.cancelled && run.done() < run.total()
+        ) {
+            if let Some(run) = self.sheet.output_run.as_mut() {
+                run.refusal = Some(t!("sheet.output_already_running"));
+            }
+            self.open_sheet(SheetTab::Output);
             return;
         }
         let total = ids.len();
@@ -145,6 +192,7 @@ impl App {
             done: 0,
             ids,
             cancelled: false,
+            refusal: None,
         });
         self.open_sheet(SheetTab::Output);
     }
@@ -177,7 +225,7 @@ impl App {
         }
         if matches!(
             self.sheet.output_run.as_ref(),
-            Some(run) if run.done >= run.total
+            Some(run) if run.done() >= run.total()
         ) {
             self.sheet.output_run = None;
             return;
@@ -185,10 +233,10 @@ impl App {
         let Some(run) = self.sheet.output_run.as_ref() else {
             return;
         };
-        let index = run.done;
-        let id = run.ids[index];
-        let directory = run.directory.clone();
-        let total = run.total;
+        let index = run.done();
+        let id = run.ids()[index];
+        let directory = run.directory().to_owned();
+        let total = run.total();
         let revision = self.revision;
         // The command reports the record id, which `run` takes for a picked object.
         let kept = (self.selected, self.selected_unit);
@@ -209,7 +257,7 @@ impl App {
             ctx.request_repaint();
             return;
         }
-        let directory = run.directory.clone();
+        let directory = run.directory().to_owned();
         self.sheet.output_run = None;
         self.sheet.output_lines.push(SheetOutputLine {
             at_secs: crate::wall_clock::unix_secs_now(),
@@ -230,12 +278,48 @@ impl App {
             self.message = t!("sheet.open_folder.no_folder");
             return;
         }
-        match open_folder_in_file_manager(&directory) {
-            Ok(()) => self.message = t!("sheet.open_folder.done"),
-            Err(reason) => {
-                self.message = t!("sheet.open_folder.failed", reason = reason);
+        #[cfg(target_arch = "wasm32")]
+        {
+            match open_folder_in_file_manager(&directory) {
+                Ok(()) => self.message = t!("sheet.open_folder.done"),
+                Err(reason) => self.message = t!("sheet.open_folder.failed", reason = reason),
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.sheet.open_folder_pending.is_some() {
+                return;
+            }
+            match start_open_folder_in_file_manager(&directory) {
+                Ok(rx) => self.sheet.open_folder_pending = Some(rx),
+                Err(reason) => self.message = t!("sheet.open_folder.failed", reason = reason),
+            }
+        }
+    }
+
+    /// Applies the result of a background file-manager launch when it is ready.
+    fn poll_open_folder_pending(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::sync::mpsc::TryRecvError;
+            use std::time::Duration;
+            let Some(rx) = self.sheet.open_folder_pending.as_ref() else {
+                return;
+            };
+            match rx.try_recv() {
+                Ok(outcome) => {
+                    self.sheet.open_folder_pending = None;
+                    self.message = folder_open_message_after_wait(outcome);
+                }
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.sheet.open_folder_pending = None;
+                }
+            }
+        }
+        let _ = ctx;
     }
 
     /// Draws the sheet at the bottom of the centre area.
@@ -246,6 +330,7 @@ impl App {
     /// # Do not
     /// Draw it across the asides; it sits under the canvas only.
     pub(crate) fn bottom_sheet(&mut self, ui: &mut egui::Ui) {
+        self.poll_open_folder_pending(ui.ctx());
         let findings = self.findings();
         let count = findings.counts();
         let open = self.region().bottom_open;
@@ -489,6 +574,7 @@ impl App {
     fn sheet_findings(&mut self, ui: &mut egui::Ui, findings: &FindingSet) {
         let filter = self.sheet.filter;
         self.checks_view(ui);
+        self.sheet_decoupling_table(ui);
         // In the body: the header row has no room for it on a narrow window.
         ui.horizontal_wrapped(|ui| self.sheet_group_select(ui, 140.0));
         self.si_group_kinds_line(ui);
@@ -868,10 +954,10 @@ impl App {
         use crate::ui_kit::button::{Size, ghost_button, secondary_button};
         let tokens = theme::tokens(ui.ctx());
         if let Some(run) = &self.sheet.output_run {
-            let progress = if run.total == 0 {
+            let progress = if run.total() == 0 {
                 0.0
             } else {
-                (run.done as f32 / run.total as f32).clamp(0.0, 1.0)
+                (run.done() as f32 / run.total() as f32).clamp(0.0, 1.0)
             };
             ui.label(crate::fonts::strong(t!("sheet.output_generating")));
             ui.add(
@@ -881,9 +967,12 @@ impl App {
             );
             ui.label(t!(
                 "sheet.output_progress",
-                done = run.done,
-                total = run.total
+                done = run.done(),
+                total = run.total()
             ));
+            if let Some(notice) = run.refusal() {
+                ui.label(egui::RichText::new(notice).color(self.muted()));
+            }
             let cancel = t!("sheet.output_cancel");
             let cancel_tip = t!("sheet.output_cancel.tip");
             if ghost_button(ui, None, &cancel, &cancel_tip, Size::Normal, true).clicked()
@@ -992,42 +1081,287 @@ fn console_lines(item: &pcbcraft_assistant::Item, detail: bool) -> Vec<String> {
     }
 }
 
+/// Opens a folder in the browser build (always unsupported).
+#[cfg(target_arch = "wasm32")]
 fn open_folder_in_file_manager(directory: &str) -> Result<(), String> {
     let path = std::path::Path::new(directory);
     if !path.is_dir() {
-        return Err(t!("sheet.open_folder.no_folder"));
+        return Err(t!("sheet.open_folder.missing", path = directory));
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = path;
-        Err(t!("sheet.open_folder.browser"))
+    let _ = path;
+    Err(t!("sheet.open_folder.browser"))
+}
+
+/// Builds the status-line message after the background thread reports how the child exited.
+#[cfg(not(target_arch = "wasm32"))]
+fn folder_open_message_after_wait(result: Result<(), FolderOpenWaitError>) -> String {
+    match result {
+        Ok(()) => t!("sheet.open_folder.done"),
+        Err(FolderOpenWaitError::Unavailable) => {
+            let reason = t!("sheet.open_folder.unavailable");
+            t!("sheet.open_folder.failed", reason = reason)
+        }
     }
-    #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
-    let ok = std::process::Command::new("xdg-open")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-    let ok = std::process::Command::new("open")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    #[cfg(all(
-        not(target_arch = "wasm32"),
-        not(target_os = "linux"),
-        not(target_os = "macos")
-    ))]
-    let ok = std::process::Command::new("explorer")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    #[cfg(not(target_arch = "wasm32"))]
-    if ok {
+}
+
+/// Spawns the host file manager on `directory` and returns a channel for its outcome.
+#[cfg(not(target_arch = "wasm32"))]
+fn start_open_folder_in_file_manager(
+    directory: &str,
+) -> Result<std::sync::mpsc::Receiver<Result<(), FolderOpenWaitError>>, String> {
+    let path = std::path::Path::new(directory);
+    if !path.is_dir() {
+        return Err(t!("sheet.open_folder.missing", path = directory));
+    }
+    launch_folder_open(file_manager_command(path), cfg!(target_os = "windows"))
+        .map_err(|_| t!("sheet.open_folder.unavailable"))
+}
+
+/// Starts a file-manager open command and returns a channel that says whether the folder opened.
+///
+/// On Windows the shell often exits with a failure code after the folder opens, so a
+/// successful `spawn` counts at once. Other hosts need a clean process exit, which a
+/// background thread waits for.
+#[cfg(not(target_arch = "wasm32"))]
+fn launch_folder_open(
+    mut command: std::process::Command,
+    windows: bool,
+) -> std::io::Result<std::sync::mpsc::Receiver<Result<(), FolderOpenWaitError>>> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if windows {
+            let _ = tx.send(Ok(()));
+        }
+        let exit = child.wait();
+        if !windows {
+            let _ = tx.send(match exit {
+                Ok(status) => outcome_after_folder_open_wait(status),
+                Err(_) => Err(FolderOpenWaitError::Unavailable),
+            });
+        }
+    });
+    Ok(rx)
+}
+
+/// Maps a file-manager child exit to the status-line reason on failure.
+#[cfg(not(target_arch = "wasm32"))]
+fn outcome_after_folder_open_wait(
+    status: std::process::ExitStatus,
+) -> Result<(), FolderOpenWaitError> {
+    if status.success() {
         Ok(())
     } else {
-        Err(t!("sheet.open_folder.unavailable"))
+        Err(FolderOpenWaitError::Unavailable)
+    }
+}
+
+#[cfg(test)]
+static SLOW_FILE_MANAGER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn file_manager_command(path: &std::path::Path) -> std::process::Command {
+    #[cfg(test)]
+    {
+        let _ = path;
+        if SLOW_FILE_MANAGER.load(std::sync::atomic::Ordering::Relaxed) {
+            #[cfg(unix)]
+            {
+                let mut cmd = std::process::Command::new("sleep");
+                cmd.arg("30");
+                return cmd;
+            }
+            #[cfg(not(unix))]
+            {
+                let mut cmd = std::process::Command::new("ping");
+                cmd.args(["-n", "31", "127.0.0.1"]);
+                return cmd;
+            }
+        }
+        #[cfg(unix)]
+        {
+            std::process::Command::new("true")
+        }
+        #[cfg(not(unix))]
+        {
+            let mut cmd = std::process::Command::new("cmd");
+            cmd.args(["/C", "exit", "0"]);
+            cmd
+        }
+    }
+    #[cfg(not(test))]
+    {
+        #[cfg(target_os = "linux")]
+        let mut cmd = std::process::Command::new("xdg-open");
+        #[cfg(target_os = "macos")]
+        let mut cmd = std::process::Command::new("open");
+        #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
+        let mut cmd = std::process::Command::new("explorer");
+        cmd.arg(path);
+        cmd
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn opening_a_folder_returns_before_the_file_manager_closes() -> Result<(), String> {
+        SLOW_FILE_MANAGER.store(true, std::sync::atomic::Ordering::Relaxed);
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = dir.path().to_string_lossy().into_owned();
+        let start = pcbcraft_clock::instant_now();
+        let _rx = start_open_folder_in_file_manager(&path)?;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "start_open_folder_in_file_manager took {elapsed:?}; it must not wait on the file manager"
+        );
+        SLOW_FILE_MANAGER.store(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    #[test]
+    fn a_nonzero_file_manager_exit_reports_unavailable() -> Result<(), String> {
+        #[cfg(unix)]
+        {
+            let status = std::process::Command::new("false")
+                .status()
+                .map_err(|e| e.to_string())?;
+            let outcome = outcome_after_folder_open_wait(status);
+            assert_eq!(
+                outcome,
+                Err(FolderOpenWaitError::Unavailable),
+                "a failed launcher must not be reported as success"
+            );
+        }
+        #[cfg(not(unix))]
+        {
+            let mut status = std::process::Command::new("cmd");
+            status.args(["/C", "exit", "1"]);
+            let status = status.status().map_err(|e| e.to_string())?;
+            let outcome = outcome_after_folder_open_wait(status);
+            assert_eq!(outcome, Err(FolderOpenWaitError::Unavailable));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_folder_open_status_line_is_fully_translated() -> Result<(), String> {
+        use std::sync::Arc;
+        use std::sync::mpsc;
+        #[cfg(unix)]
+        {
+            let status = std::process::Command::new("false")
+                .status()
+                .map_err(|e| e.to_string())?;
+            let outcome = outcome_after_folder_open_wait(status);
+            let (tx, rx) = mpsc::channel();
+            let _ = tx.send(outcome);
+            let from_channel = rx.recv().map_err(|e| e.to_string())?;
+            let german = Arc::new(pcbcraft_text::Catalog::for_language("de"));
+            pcbcraft_text::activate(&german);
+            let message = folder_open_message_after_wait(from_channel);
+            let english_unavailable =
+                pcbcraft_text::Catalog::english().get("sheet.open_folder.unavailable");
+            assert!(
+                !message.contains(&english_unavailable),
+                "the status line must not embed English when German is active: {message}"
+            );
+            assert!(
+                message.contains("Ordner konnte nicht"),
+                "the failure prefix is translated: {message}"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod open_folder_tests {
+    use super::launch_folder_open;
+    #[cfg(target_arch = "wasm32")]
+    use super::open_folder_in_file_manager;
+    #[cfg(not(target_arch = "wasm32"))]
+    use super::start_open_folder_in_file_manager;
+    use std::process::Command;
+
+    const MISSING_PROGRAM: &str = "pcbcraft-folder-open-missing-test-binary";
+
+    /// Launches `command` and waits for the outcome the status line would show.
+    fn folder_open_launch_succeeded(command: Command, windows: bool) -> bool {
+        launch_folder_open(command, windows).is_ok_and(|rx| matches!(rx.recv(), Ok(Ok(()))))
+    }
+
+    #[test]
+    fn a_missing_directory_names_the_path() -> Result<(), String> {
+        let path = std::env::temp_dir().join(format!(
+            "pcbcraft-sheet-open-missing-{}",
+            std::process::id()
+        ));
+        let text = path.to_string_lossy().into_owned();
+        let _ = std::fs::remove_dir_all(&path);
+        let err = {
+            #[cfg(target_arch = "wasm32")]
+            {
+                match open_folder_in_file_manager(&text) {
+                    Err(reason) => reason,
+                    Ok(()) => return Err("a missing directory should not open".into()),
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                match start_open_folder_in_file_manager(&text) {
+                    Err(reason) => reason,
+                    Ok(_) => return Err("a missing directory should not open".into()),
+                }
+            }
+        };
+        assert!(
+            err.contains(&text),
+            "the message should name the folder, got {err}"
+        );
+        let lower = err.to_lowercase();
+        assert!(
+            lower.contains("missing") || lower.contains("empty"),
+            "the message should say missing or empty, got {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_file_manager_binary_never_counts_as_opened() -> Result<(), String> {
+        let command = Command::new(MISSING_PROGRAM);
+        assert!(
+            !folder_open_launch_succeeded(command, true),
+            "Windows mode should report failure when the program does not exist"
+        );
+        let command = Command::new(MISSING_PROGRAM);
+        assert!(
+            !folder_open_launch_succeeded(command, false),
+            "Non-Windows mode should report failure when the program does not exist"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn windows_mode_treats_a_launched_nonzero_exit_as_opened() -> Result<(), String> {
+        assert!(
+            folder_open_launch_succeeded(Command::new("false"), true),
+            "Windows mode should count a successful spawn as opened even when the child exits with an error"
+        );
+        assert!(
+            !folder_open_launch_succeeded(Command::new("false"), false),
+            "Non-Windows mode should require a clean exit from the file manager"
+        );
+        Ok(())
     }
 }

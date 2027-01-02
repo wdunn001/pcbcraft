@@ -91,6 +91,37 @@ const GROUP_GAP: f32 = 8.0;
 /// Cap for the tool hint on the strip right so the row still fits at 1440 wide.
 const TOOLBAR_HINT_MAX: f32 = 220.0;
 
+/// How many toolbar items fit in `avail` before the rest go to More.
+///
+/// # Rules
+/// - Overflow is counted in logical bar order, so the same items are dropped in
+///   both reading directions.
+/// - `more_always` says More is drawn even when every item fits, so its width
+///   `more_w` is kept free after the last item too.
+fn toolbar_fit_count(
+    items: &[Item],
+    ui: &egui::Ui,
+    avail: f32,
+    more_w: f32,
+    more_always: bool,
+) -> usize {
+    let mut used = 0.0;
+    let mut shown = items.len();
+    for (i, item) in items.iter().enumerate() {
+        used += item.width(ui) + 2.0;
+        let reserve = if i + 1 < items.len() || more_always {
+            more_w
+        } else {
+            0.0
+        };
+        if used + reserve > avail {
+            shown = i;
+            break;
+        }
+    }
+    shown
+}
+
 /// A one-press action on what is already there, not a tool that waits for clicks.
 fn is_action(act: Act) -> bool {
     matches!(
@@ -1047,6 +1078,8 @@ impl App {
     ///
     /// # Rules
     /// - The row never scrolls or clips; items that do not fit go into More.
+    /// - Items are counted and drawn in logical bar order; under RTL the right to left
+    ///   layout mirrors the row, so the list itself is never reversed.
     /// - Options (Keepout toggles while that tool is active, Corners while Route is
     ///   active) sit at the right.
     ///
@@ -1092,20 +1125,7 @@ impl App {
         let more_label = t!("toolbar.more");
         let more_w = 2.0 * PAD + label_width(ui, &more_label) + 16.0 + 8.0;
         let avail = ui.available_width() - Self::PAGE_GUTTER - right_w - 16.0;
-        let mut used = 0.0;
-        let mut shown = items.len();
-        for (i, item) in items.iter().enumerate() {
-            used += item.width(ui) + 2.0;
-            let reserve = if i + 1 < items.len() || !hidden.is_empty() {
-                more_w
-            } else {
-                0.0
-            };
-            if used + reserve > avail {
-                shown = i;
-                break;
-            }
-        }
+        let shown = toolbar_fit_count(&items, ui, avail, more_w, !hidden.is_empty());
         let tool_ws = if self.tab == Tab::Pcb {
             "layout"
         } else {

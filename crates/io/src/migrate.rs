@@ -28,7 +28,10 @@ type Step = (u32, fn(Value) -> Result<Value, String>);
 /// `orientation::upgrade` on the typed document. Version 4 normalizes bottom-mount
 /// footprint artwork on load when the file was still at version 3
 /// (`Project::migrate_bottom_footprint_board_graphics` in `parse_project`).
-const STEPS: &[Step] = &[(1, rectangle_outline_step), (2, Ok), (3, Ok)];
+/// Version 5 stops rewriting user-chosen fabrication drawing records at
+/// `board.pdf` on every load; that rewrite runs only when the file still records
+/// format 4 or older (in `parse_project` and `migrate_loaded_project`).
+const STEPS: &[Step] = &[(1, rectangle_outline_step), (2, Ok), (3, Ok), (4, Ok)];
 
 /// Version 1 to 2: a board with no outline gets a rectangle outline built from
 /// its width and height, so the shape is the definition of the board.
@@ -110,6 +113,26 @@ fn migrate_to(value: Value, steps: &[Step], target: u32) -> Result<Value, String
     Ok(value)
 }
 
+/// Format version recorded in a design's JSON before the migration chain runs.
+pub(crate) fn file_version_in_json(text: &str) -> Result<u32, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let Some(object) = value.as_object() else {
+        return Err("a design file holds a JSON object".into());
+    };
+    if object.get("format").and_then(Value::as_str) != Some("pcbcraft") {
+        return Err("this file is not a PCBCraft design".into());
+    }
+    let Some(recorded) = object.get("version").and_then(Value::as_u64) else {
+        return Err("this design records no format version, so it cannot be read".into());
+    };
+    if recorded == 0 {
+        return Err("this design records format 0, which no PCBCraft wrote".into());
+    }
+    u32::try_from(recorded).map_err(|_| {
+        format!("this design records format {recorded}, which is not a format version")
+    })
+}
+
 /// Migrate and deserialise a design without validating it. Every reader of a
 /// design file goes through here, so none can skip a format change.
 pub(crate) fn parse_project(text: &str) -> Result<Project, String> {
@@ -122,6 +145,9 @@ pub(crate) fn parse_project(text: &str) -> Result<Project, String> {
     }
     if written.is_some_and(|v| v < 4) {
         project.migrate_bottom_footprint_board_graphics();
+    }
+    if written.is_some_and(|v| v < 5) {
+        project.migrate_legacy_pdf_fab_drawing_artifacts();
     }
     Ok(project)
 }
@@ -225,6 +251,16 @@ mod tests {
         let project = read_project(&text)?;
         assert_eq!(project.version, CURRENT_VERSION);
         assert_eq!(project.format, "pcbcraft");
+        Ok(())
+    }
+
+    #[test]
+    fn version_3_and_4_files_migrate_to_format_5() -> Result<(), String> {
+        for version in [3, 4] {
+            let text = with_version(version).to_string();
+            let project = read_project(&text)?;
+            assert_eq!(project.version, 5, "read from format {version}");
+        }
         Ok(())
     }
 
