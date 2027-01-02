@@ -703,7 +703,7 @@ fn footprint_with_body_adds_no_body_left_out_note() -> Result<(), Boxed> {
 
 fn part_model_with_pad_status(status_xml: &str) -> String {
     const ARRAY_END: &str = "</StandardArray>";
-    CURRENT.replacen(ARRAY_END, &format!("{status_xml}{ARRAY_END}"), 1)
+    CURRENT.replacen(ARRAY_END, &format!("{ARRAY_END}{status_xml}"), 1)
 }
 
 #[test]
