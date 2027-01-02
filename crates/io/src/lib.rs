@@ -12008,7 +12008,7 @@ mod tests {
             kind: "ic".into(),
             position: Point::default(),
             rotation: 0.0,
-            pins: vec![],
+            pins: vec![pcbcraft_doc::Pin::default()],
             units: vec![],
             library_symbol: None,
             library_footprint: None,
