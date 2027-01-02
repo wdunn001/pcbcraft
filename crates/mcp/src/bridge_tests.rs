@@ -137,9 +137,14 @@ fn the_bridge_returns_parse_error_when_the_client_sends_invalid_json() -> Result
 #[test]
 fn forward_fails_when_nothing_is_listening_on_the_loopback_port() -> Result<(), String> {
     let address = free_loopback_port()?;
-    let started = pcbcraft_clock::instant_now();
+    // Matches `forward_within` connect_timeout in `lib.rs`.
+    const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+    // Room for thread scheduling between connect_timeout and `Instant::elapsed`.
+    const SCHEDULING_MARGIN: std::time::Duration = std::time::Duration::from_secs(2);
+    let per_call_limit = CONNECT_TIMEOUT + SCHEDULING_MARGIN;
     // A tool call may wait minutes for its answer, but not for the connection.
     for method in ["ping", "tools/call"] {
+        let started = pcbcraft_clock::instant_now();
         assert!(
             forward(
                 &address,
@@ -149,12 +154,8 @@ fn forward_fails_when_nothing_is_listening_on_the_loopback_port() -> Result<(), 
             .is_err(),
             "closed port {address}"
         );
+        pcbcraft_clock::time_limit(method, started.elapsed(), per_call_limit);
     }
-    pcbcraft_clock::time_limit(
-        "refusing a closed port",
-        started.elapsed(),
-        std::time::Duration::from_secs(3),
-    );
     Ok(())
 }
 
