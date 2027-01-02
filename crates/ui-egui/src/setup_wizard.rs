@@ -46,9 +46,12 @@ pub(super) struct State {
     step: Step,
     width: f64,
     height: f64,
-    four_layers: bool,
-    /// Layer count when the wizard opened; stack commands run only when this differs.
-    opened_four_layers: bool,
+    /// Wizard stack choice: two layers, four layers, or none when the board stack is neither.
+    layer_preset: Option<bool>,
+    /// Stack choice when the wizard opened; stack commands run only when this differs.
+    opened_layer_preset: Option<bool>,
+    /// Copper layer count when the wizard opened; used in the summary for custom stacks.
+    opened_copper_count: u8,
     preset_index: usize,
     /// Set when the user picks a preset in the Fab preset step.
     preset_user_set: bool,
@@ -100,8 +103,9 @@ impl Default for State {
             step: Step::BoardSize,
             width: 60.0,
             height: 40.0,
-            four_layers: true,
-            opened_four_layers: true,
+            layer_preset: Some(true),
+            opened_layer_preset: Some(true),
+            opened_copper_count: 4,
             preset_index: 0,
             preset_user_set: false,
             default_clearance: 0.2,
@@ -114,11 +118,20 @@ impl Default for State {
     }
 }
 
+fn layer_preset_for_copper_count(count: u8) -> Option<bool> {
+    match count {
+        2 => Some(false),
+        4 => Some(true),
+        _ => None,
+    }
+}
+
 impl State {
     /// Opens the wizard with board size, layer count, fab preset, clearance,
     /// track width and Power or Signal class drafts copied from `project`.
     pub fn open_for_project(project: &Project) -> Self {
-        let four_layers = project.copper_layer_count() > 2;
+        let opened_copper_count = project.copper_layer_count();
+        let opened_layer_preset = layer_preset_for_copper_count(opened_copper_count);
         let preset_index = project
             .board
             .rules
@@ -131,8 +144,9 @@ impl State {
             height: project.board.height,
             default_clearance: project.board.clearance,
             default_width: project.board.track_width,
-            four_layers,
-            opened_four_layers: four_layers,
+            layer_preset: opened_layer_preset,
+            opened_layer_preset,
+            opened_copper_count,
             preset_index,
             preset_user_set: false,
             open: true,
@@ -153,7 +167,18 @@ impl State {
 
     #[cfg(test)]
     pub(crate) fn is_four_layer_draft(&self) -> bool {
-        self.four_layers
+        self.layer_preset == Some(true)
+    }
+
+    fn summary_layers_label(&self) -> String {
+        match self.layer_preset {
+            Some(false) => t!("setup.wizard.summary.layers_two"),
+            Some(true) => t!("setup.wizard.summary.layers_four"),
+            None => t!(
+                "setup.wizard.summary.layers_count",
+                count = self.opened_copper_count
+            ),
+        }
     }
 
     fn preset_name(&self) -> Option<&'static str> {
@@ -161,7 +186,7 @@ impl State {
     }
 
     fn stack_layers(&self) -> &'static [StackLayer] {
-        if self.four_layers {
+        if self.layer_preset == Some(true) {
             FOUR_LAYERS
         } else {
             TWO_LAYERS
@@ -221,7 +246,7 @@ impl State {
             command: "board.resize".into(),
             params: json!({"width": self.width, "height": self.height}),
         }];
-        if self.four_layers != self.opened_four_layers {
+        if self.layer_preset != self.opened_layer_preset {
             commands.push(Command {
                 command: "board.clear_layer_records".into(),
                 params: json!({}),
@@ -360,18 +385,18 @@ impl App {
                         let four_layers = t!("setup.wizard.four_layers");
                         ui.horizontal(|ui| {
                             if ui
-                                .selectable_label(!w.four_layers, &two_layers)
+                                .selectable_label(w.layer_preset == Some(false), &two_layers)
                                 .on_hover_text(t!("setup.wizard.two_layers.tip"))
                                 .clicked()
                             {
-                                w.four_layers = false;
+                                w.layer_preset = Some(false);
                             }
                             if ui
-                                .selectable_label(w.four_layers, &four_layers)
+                                .selectable_label(w.layer_preset == Some(true), &four_layers)
                                 .on_hover_text(t!("setup.wizard.four_layers.tip"))
                                 .clicked()
                             {
-                                w.four_layers = true;
+                                w.layer_preset = Some(true);
                             }
                         });
                     }
@@ -454,11 +479,7 @@ impl App {
                     }
                     Step::Summary => {
                         ui.label(crate::fonts::title(t!("setup.wizard.step.summary")));
-                        let layers = if w.four_layers {
-                            t!("setup.wizard.summary.layers_four")
-                        } else {
-                            t!("setup.wizard.summary.layers_two")
-                        };
+                        let layers = w.summary_layers_label();
                         ui.label(t!(
                             "setup.wizard.summary.board",
                             width = format!("{:.1}", w.width),
@@ -577,6 +598,28 @@ mod tests {
         Ok(())
     }
 
+    fn six_layer_project() -> Project {
+        let mut project = Project::default();
+        project.board.layer_records.clear();
+        for i in 1..=6 {
+            project.board.layer_records.push(pcbcraft_doc::LayerRecord {
+                name: format!("L{i}"),
+                kind: "copper".into(),
+                thickness: 0.035,
+                ..Default::default()
+            });
+            if i < 6 {
+                project.board.layer_records.push(pcbcraft_doc::LayerRecord {
+                    name: format!("P{i}"),
+                    kind: "prepreg".into(),
+                    thickness: 0.2,
+                    ..Default::default()
+                });
+            }
+        }
+        project
+    }
+
     fn netclass_add_names(commands: &[Command]) -> Vec<String> {
         commands
             .iter()
@@ -584,6 +627,66 @@ mod tests {
             .filter_map(|c| c.params.get("name").and_then(Value::as_str))
             .map(str::to_owned)
             .collect()
+    }
+
+    #[test]
+    fn open_for_project_on_six_layer_board_does_not_select_four_layers() -> Result<(), String> {
+        let project = six_layer_project();
+        assert_eq!(
+            project.copper_layer_count(),
+            6,
+            "the fixture should be a six layer board"
+        );
+        let state = State::open_for_project(&project);
+        assert!(
+            !state.is_four_layer_draft(),
+            "the layers step should not preselect four layers on a six layer board"
+        );
+        assert_eq!(
+            state.layer_preset, None,
+            "neither wizard preset should be selected for a custom stack"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn summary_on_six_layer_board_does_not_say_four_layers() -> Result<(), String> {
+        let project = six_layer_project();
+        let state = State::open_for_project(&project);
+        let summary = state.summary_layers_label();
+        assert_ne!(
+            summary,
+            t!("setup.wizard.summary.layers_four"),
+            "the summary should not claim four copper layers"
+        );
+        assert!(
+            summary.contains('6'),
+            "the summary should mention the real copper layer count: {summary}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn finish_without_layer_change_on_six_layer_board_keeps_existing_stack() -> Result<(), String> {
+        let mut session = Session::default();
+        session.project = six_layer_project();
+        let layers_before = session.project.board.layer_records.clone();
+        let state = State::open_for_project(&session.project);
+        assert!(
+            !layer_stack_commands(&state.finish_commands(&session.project)?),
+            "finish without a layer change should not replace the stack"
+        );
+        run_wizard_finish(&state, &mut session)?;
+        assert_eq!(
+            session.project.board.layer_records, layers_before,
+            "the recorded stack should match what was there before finish"
+        );
+        assert_eq!(
+            session.project.copper_layer_count(),
+            6,
+            "the board should stay six layers"
+        );
+        Ok(())
     }
 
     #[test]
