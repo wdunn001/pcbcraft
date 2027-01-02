@@ -2075,14 +2075,16 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     }
     let copper_layers = p.copper_layers();
     let mut copper_feats: BTreeMap<String, Feat> = BTreeMap::new();
+    let mut copper_feat_owner: BTreeMap<String, String> = BTreeMap::new();
     for layer in &copper_layers {
         let key = fab_layers::odb_features_key(p, *layer);
-        let layer_name = p.layer_name(*layer);
-        if copper_feats.contains_key(&key) {
+        let layer_name = p.layer_name(*layer).to_string();
+        if let Some(first_name) = copper_feat_owner.get(&key) {
             return Err(format!(
-                "odb export cannot map copper layer \"{layer_name}\" to features/{key}: another layer already uses that key"
+                "odb export cannot map copper layers \"{first_name}\" and \"{layer_name}\" to features/{key}: both layers use that key"
             ));
         }
+        copper_feat_owner.insert(key.clone(), layer_name);
         copper_feats.insert(key, Feat::new());
     }
     fn copper_feat<'a>(
@@ -11829,8 +11831,8 @@ mod tests {
     }
 
     #[test]
-    fn odb_export_refuses_two_copper_layers_that_share_a_features_key_after_rewrite()
-    -> Result<(), String> {
+    fn odb_layer_name_collision_error_names_both_copper_layers_and_shared_key() -> Result<(), String>
+    {
         let mut project = Project::default();
         project.board.layer_records = vec![
             pcbcraft_doc::LayerRecord {
@@ -11859,8 +11861,16 @@ mod tests {
             .err()
             .ok_or("two rewritten layer names must not share one features key")?;
         assert!(
-            err.contains("a b") || err.contains("a/b"),
-            "refusal must name the layer: {err}"
+            err.contains("a/b"),
+            "refusal must name the first clashing layer: {err}"
+        );
+        assert!(
+            err.contains("a b"),
+            "refusal must name the second clashing layer: {err}"
+        );
+        assert!(
+            err.contains("a_b"),
+            "refusal must name the shared features key: {err}"
         );
         Ok(())
     }
