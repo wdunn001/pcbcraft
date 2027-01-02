@@ -780,19 +780,34 @@ fn resolution_above_1000000000_is_refused_with_message() -> Result<(), Box<dyn s
 
 #[test]
 fn session_routes_honour_mm_inch_mil_and_cm_resolution() -> Result<(), Box<dyn std::error::Error>> {
-    let cases: [(&str, &str, f64); 4] = [
-        ("mm 1000", "TOP 1000 1500 0 0 0", 1.5),
-        ("inch 1000", "TOP 1000 1000 0 0 0", 25.4),
-        ("mil 1000", "TOP 1000 1000 0 0 0", 0.0254),
-        ("cm 1000", "TOP 1000 1000 0 0 0", 10.0),
+    let cases: [(&str, &str, f64, f64, f64); 4] = [
+        ("mm 1000", "TOP 1000 1500 2000 3000 4000", 1.5, 2.0, 1.0),
+        ("inch 1000", "TOP 500 1000 2000 3000 4000", 25.4, 50.8, 12.7),
+        (
+            "mil 1000",
+            "TOP 1000 1000 2000 3000 4000",
+            0.0254,
+            0.0508,
+            0.0254,
+        ),
+        ("cm 1000", "TOP 1000 1000 2000 3000 4000", 10.0, 20.0, 10.0),
     ];
-    for (resolution, path, expected_x) in cases {
+    for (resolution, path, expected_x, expected_y, expected_width_mm) in cases {
         let session = session_routes_fixture(resolution, &format!("(wire (path {path}))"));
         let routes = read_session_routes(session.as_bytes())?;
         assert_eq!(routes.wires.len(), 1);
+        let wire = &routes.wires[0];
         assert!(
-            (routes.wires[0].points[0].x - expected_x).abs() < 1e-6,
+            (wire.points[0].x - expected_x).abs() < 1e-6,
             "resolution {resolution} should read x as {expected_x}"
+        );
+        assert!(
+            (wire.points[0].y - expected_y).abs() < 1e-6,
+            "resolution {resolution} should read y as {expected_y}"
+        );
+        assert!(
+            (wire.width_mm - expected_width_mm).abs() < 1e-6,
+            "resolution {resolution} should read width_mm as {expected_width_mm}"
         );
     }
     assert!(
