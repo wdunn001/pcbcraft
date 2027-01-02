@@ -13,6 +13,7 @@ The design checks, as the Checks tab names them.
 | Art off board | `check.art_off_board` |
 | Aspect ratio | `check.aspect_ratio` |
 | Board edge | `check.board_edge` |
+| Cable connector filter estimate | `check.cable_filter` |
 | Clearance | `check.clearance` |
 | Copper short | `check.copper_short` |
 | Copper to edge | `check.copper_to_edge` |
@@ -68,6 +69,7 @@ The design checks, as the Checks tab names them.
 | Back-drill stub too long | `check.backdrill_stub_too_long` |
 | Single pin net | `check.single_pin_net` |
 | Stacked microvia | `check.stacked_microvia` |
+| Switching loop area estimate | `check.switching_loop` |
 | Thermal starved | `check.thermal_starved` |
 | Thermal imbalance | `check.thermal_imbalance` |
 | Track length | `check.track_length` |

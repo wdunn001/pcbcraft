@@ -659,6 +659,22 @@ mod tests {
     }
 
     #[test]
+    fn disabling_switching_loop_removes_its_entries_from_emc_risks() -> Result<(), String> {
+        let mut p = buck_with_large_loop()?;
+        p.rule_severity
+            .insert("switching_loop".into(), "off".into());
+        let loops: Vec<_> = emc_risks(&p)
+            .into_iter()
+            .filter(|r| r.kind == "switching_loop")
+            .collect();
+        assert!(
+            loops.is_empty(),
+            "disabling switching_loop must hide its EMC risks"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn an_unfiltered_cable_pin_is_listed() -> Result<(), String> {
         let p = connector_without_filter()?;
         let filters: Vec<_> = emc_risks(&p)
@@ -667,6 +683,45 @@ mod tests {
             .collect();
         assert_eq!(filters.len(), 1, "expected one cable filter risk");
         assert!(filters[0].measurement_needed);
+        Ok(())
+    }
+
+    #[test]
+    fn disabling_cable_filter_removes_its_entries_from_emc_risks() -> Result<(), String> {
+        let mut p = connector_without_filter()?;
+        p.rule_severity.insert("cable_filter".into(), "off".into());
+        let filters: Vec<_> = emc_risks(&p)
+            .into_iter()
+            .filter(|r| r.kind == "cable_filter")
+            .collect();
+        assert!(
+            filters.is_empty(),
+            "disabling cable_filter must hide its EMC risks"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn listing_switching_loop_and_cable_filter_does_not_add_unrelated_regular_check_findings()
+    -> Result<(), String> {
+        for mut p in [buck_with_large_loop()?, connector_without_filter()?] {
+            for code in ["switching_loop", "cable_filter"] {
+                assert!(
+                    crate::CHECK_CODES.iter().any(|(c, _)| *c == code),
+                    "published code {code} must be in CHECK_CODES"
+                );
+            }
+            let findings = drc(&p);
+            for f in findings {
+                assert!(
+                    f.code != "switching_loop" && f.code != "cable_filter",
+                    "DRC must not emit EMC estimate codes as regular findings"
+                );
+            }
+            p.rule_severity
+                .insert("switching_loop".into(), "off".into());
+            p.rule_severity.insert("cable_filter".into(), "off".into());
+        }
         Ok(())
     }
 
