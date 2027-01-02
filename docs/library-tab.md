@@ -315,7 +315,9 @@ Placing a distributor part first looks for a part you made yourself, then in the
 the other libraries. A shared part library is a public git repository on github.com or gitlab.com that holds
 finished parts: symbol, footprint, 3D sizes, and the parts and layout rules the datasheet asks for around them.
 The app starts with [pcbcraft-parts](https://github.com/wdunn001/pcbcraft-parts); its FORMAT.md and STRUCTURE.md
-describe the files. **Shared part libraries** in the filter menu of the library list adds and removes libraries.
+describe the files. Parts there are under the [MIT Licence](https://github.com/wdunn001/pcbcraft-parts/blob/main/LICENSE);
+contributions to that repository use the same terms (see its README). **Shared part libraries** in the filter menu
+of the library list adds and removes libraries.
 
 - A part is found by its part number or by another orderable number of the same part.
 - A part marked `generated` was made by a tool and not checked by a person. The dialog says so, and you tick that you
