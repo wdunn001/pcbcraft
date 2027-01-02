@@ -102,26 +102,39 @@ impl App {
             .is_none_or(|at| self.label_distance(&sheet, label, pos) <= at.distance(pos))
     }
 
-    /// A press on a label: select it and give back where it stands.
+    /// A press on a label: select it and give back the stored position the drag moves.
     pub(crate) fn label_press(&mut self, id: Id) -> Option<Point> {
-        let at = self
-            .sheet_view()
-            .labels
-            .iter()
-            .find(|l| l.id == id)
-            .map(|l| l.position)?;
+        let sheet = self.sheet_view();
+        let position = sheet.labels.iter().find(|l| l.id == id)?.position;
         self.select(Some(id));
-        Some(at)
+        Some(position)
     }
 
-    /// Where a label dragged by a press that began at `from` lands at `to`.
+    /// Stored position after a label drag from `from` to `to`.
     ///
     /// # Rules
-    /// - The shift is the pointer travel, so the label does not jump to the
-    ///   pointer; the result snaps to the grid unless `snapped` is false.
-    pub(crate) fn label_drop_point(origin: Point, from: Point, to: Point, snapped: bool) -> Point {
-        let at = origin.offset(Point::new(to.x - from.x, to.y - from.y));
-        if snapped { canvas::snap(at) } else { at }
+    /// - Pointer travel moves the painted bottom centre, so the name keeps pace
+    ///   when a pin label leaves its pin alignment.
+    /// - No pointer travel leaves the stored position unchanged.
+    /// - The result snaps to the grid unless `snapped` is false.
+    pub(crate) fn label_drop_point(
+        sheet: &Project,
+        label: &Label,
+        camera: Camera,
+        from: Point,
+        to: Point,
+        snapped: bool,
+    ) -> Point {
+        let travel = Point::new(to.x - from.x, to.y - from.y);
+        if travel.x == 0.0 && travel.y == 0.0 {
+            return label.position;
+        }
+        let spot = canvas::sheet::label_spot(sheet, label, camera);
+        let mut at = canvas::sheet::label_bottom_center(spot).offset(travel);
+        if snapped {
+            at = canvas::snap(at);
+        }
+        at
     }
 
     /// Capture scene: move the VBUS power port 24 mm right, either with the

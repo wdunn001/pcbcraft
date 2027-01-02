@@ -755,14 +755,19 @@ impl App {
             }
             (ClickAction::MovePart, Hit::NetLabel(id) | Hit::Junction(id)) => {
                 if let Some(p) = pos {
-                    let to = Self::label_drop_point(
-                        press.origin,
-                        press.from,
-                        p,
-                        !live.contains(ModAction::DragNoSnap),
-                    );
-                    let to = self.drop_on_pin(*id, to, zoom);
-                    self.label_drag_end(*id, press.origin, to);
+                    let sheet = self.sheet_view();
+                    if let Some(label) = sheet.labels.iter().find(|l| l.id == *id) {
+                        let to = Self::label_drop_point(
+                            &sheet,
+                            label,
+                            self.schematic,
+                            press.from,
+                            p,
+                            !live.contains(ModAction::DragNoSnap),
+                        );
+                        let to = self.drop_on_pin(*id, to, zoom);
+                        self.label_drag_end(*id, press.origin, to);
+                    }
                 }
             }
             (ClickAction::MovePart, _) => {
@@ -925,17 +930,27 @@ impl App {
                 }
             }
             (ClickAction::MovePart, Hit::NetLabel(id) | Hit::Junction(id)) => {
-                let to = Self::label_drop_point(press.origin, press.from, press.to, true);
-                let to = self.drop_on_pin(*id, to, self.schematic.zoom);
-                let power = visible
-                    .labels
-                    .iter()
-                    .any(|l| l.id == *id && l.kind == "power");
-                if power {
-                    // A refused drop leaves the port where it stands in the preview.
-                    let _ = visible.move_power_port(*id, to);
-                } else if let Some(l) = visible.labels.iter_mut().find(|l| l.id == *id) {
-                    l.position = to;
+                let sheet = self.sheet_view();
+                if let Some(label) = sheet.labels.iter().find(|l| l.id == *id) {
+                    let to = Self::label_drop_point(
+                        &sheet,
+                        label,
+                        self.schematic,
+                        press.from,
+                        press.to,
+                        true,
+                    );
+                    let to = self.drop_on_pin(*id, to, self.schematic.zoom);
+                    let power = visible
+                        .labels
+                        .iter()
+                        .any(|l| l.id == *id && l.kind == "power");
+                    if power {
+                        // A refused drop leaves the port where it stands in the preview.
+                        let _ = visible.move_power_port(*id, to);
+                    } else if let Some(l) = visible.labels.iter_mut().find(|l| l.id == *id) {
+                        l.position = to;
+                    }
                 }
             }
             _ => {}
