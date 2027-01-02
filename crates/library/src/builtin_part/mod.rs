@@ -45,6 +45,16 @@ pub struct BuiltinPartListing {
     pub datasheet_url: String,
     /// Human labels for each package variant.
     pub package_labels: Vec<String>,
+    /// Lifecycle from the cited file, Unknown when the field is absent.
+    pub lifecycle: Lifecycle,
+    /// Raw lifecycle text from the cited file.
+    pub lifecycle_raw: String,
+    /// Canonical package key for the first package variant.
+    pub package_key: String,
+    /// Generated symbol name for the first package variant.
+    pub symbol_name: String,
+    /// Generated footprint name for the first package variant.
+    pub footprint_name: String,
 }
 
 /// Every embedded part the catalog exposes.
@@ -62,6 +72,12 @@ pub fn catalog_listings() -> Result<&'static [BuiltinPartListing], String> {
 pub fn listing_for(id: &str) -> Result<BuiltinPartListing, String> {
     let file = load_builtin(id)?;
     let package_labels = file.package.iter().map(|p| p.label.clone()).collect();
+    let package = file
+        .package
+        .first()
+        .ok_or_else(|| format!("{} has no package", id))?;
+    let generated = generate_builtin_part(&file, &package.id)?;
+    let (lifecycle, lifecycle_raw) = lifecycle_from_cited(&file);
     Ok(BuiltinPartListing {
         id: file.part.id,
         manufacturer: file.part.manufacturer,
@@ -71,6 +87,11 @@ pub fn listing_for(id: &str) -> Result<BuiltinPartListing, String> {
         keywords: file.part.keywords,
         datasheet_url: file.datasheet.url,
         package_labels,
+        lifecycle,
+        lifecycle_raw,
+        package_key: package_key(&package.label).key,
+        symbol_name: generated.symbol.name,
+        footprint_name: generated.footprint.name,
     })
 }
 
@@ -84,13 +105,6 @@ pub fn library_listings() -> Result<Vec<PartListing>, String> {
 }
 
 fn part_listing(row: BuiltinPartListing) -> Result<PartListing, String> {
-    let file = load_builtin(&row.id)?;
-    let package = file
-        .package
-        .first()
-        .ok_or_else(|| format!("{} has no package", row.id))?;
-    let generated = generate_builtin_part(&file, &package.id)?;
-    let (lifecycle, lifecycle_raw) = lifecycle_from_cited(&file);
     let (category, source_category) = match row.dock_category.as_str() {
         "ic_regulator" => (Category::IcRegulator, "regulator"),
         "ic_analog" => (Category::IcAnalog, "analog"),
@@ -107,7 +121,7 @@ fn part_listing(row: BuiltinPartListing) -> Result<PartListing, String> {
         description: row.description,
         category,
         source_category: source_category.into(),
-        package_key: package_key(&package.label).key,
+        package_key: row.package_key,
         package_text: row.package_labels.join(", "),
         value: None,
         value_unit: None,
@@ -122,15 +136,15 @@ fn part_listing(row: BuiltinPartListing) -> Result<PartListing, String> {
         min_order_qty: None,
         order_multiple: None,
         packaging: None,
-        lifecycle,
-        lifecycle_raw,
+        lifecycle: row.lifecycle,
+        lifecycle_raw: row.lifecycle_raw,
         rohs: None,
         reach: None,
         halogen_free: None,
         moisture_level: None,
         datasheet_url: Some(row.datasheet_url),
-        symbol: Some(generated.symbol.name),
-        footprint: Some(generated.footprint.name),
+        symbol: Some(row.symbol_name),
+        footprint: Some(row.footprint_name),
         model3d: None,
         attribution: None,
     })

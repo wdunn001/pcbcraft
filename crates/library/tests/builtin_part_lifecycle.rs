@@ -1,6 +1,57 @@
 //! Lifecycle on built-in part library listings.
 use pcbcraft_library::listing::Lifecycle;
-use pcbcraft_library::{library_listings, load_builtin, parse_part_file};
+use pcbcraft_library::{catalog_listings, library_listings, load_builtin, parse_part_file};
+
+#[test]
+fn cached_catalog_row_carries_lifecycle() -> Result<(), String> {
+    let catalog = catalog_listings()?;
+    assert!(!catalog.is_empty(), "built-in catalog should list parts");
+    for row in catalog {
+        let _ = row.lifecycle;
+        if row.lifecycle_raw.is_empty() {
+            assert_eq!(
+                row.lifecycle,
+                Lifecycle::Unknown,
+                "{} should map missing lifecycle to Unknown",
+                row.id
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn library_listings_builds_rows_from_catalog_without_load_builtin() -> Result<(), String> {
+    let catalog = catalog_listings()?;
+    let listings = library_listings()?;
+    assert_eq!(catalog.len(), listings.len());
+    for row in catalog {
+        let listing = listings
+            .iter()
+            .find(|r| r.source_ref == row.id)
+            .ok_or_else(|| format!("{} should appear in library listings", row.id))?;
+        assert_eq!(listing.lifecycle, row.lifecycle);
+        assert_eq!(listing.lifecycle_raw, row.lifecycle_raw);
+    }
+    Ok(())
+}
+
+#[test]
+fn missing_lifecycle_field_lists_as_unknown() -> Result<(), String> {
+    let row = catalog_listings()?
+        .iter()
+        .find(|r| r.id == "cp2102n")
+        .ok_or("cp2102n should appear in the catalog")?;
+    assert_eq!(row.lifecycle, Lifecycle::Unknown);
+    assert!(row.lifecycle_raw.is_empty());
+    let listing = library_listings()?
+        .into_iter()
+        .find(|r| r.source_ref == "cp2102n")
+        .ok_or("cp2102n should appear in library listings")?;
+    assert_eq!(listing.lifecycle, Lifecycle::Unknown);
+    assert!(listing.lifecycle_raw.is_empty());
+    Ok(())
+}
 
 #[test]
 fn builtin_library_listings_leave_lifecycle_unknown_without_a_cited_field() -> Result<(), String> {
