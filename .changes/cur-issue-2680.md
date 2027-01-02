@@ -1,8 +1,8 @@
 ---
-type: docs
+type: fix
 area: library
 issues: [2680]
-user_visible: false
+user_visible: true
 docs: [crates/library/src/footprint_generate.rs, crates/library/tests/tantalum_footprint_nominal.rs, docs/kicad-libraries.md, ATTRIBUTION.md]
-summary: Tantalum molded pad docs cite checkable reference footprints; tests compare pads to those fixtures and to documented nominal values.
+summary: Molded tantalum land pads match the cited reference footprint geometry for cases A to D.
 ---
