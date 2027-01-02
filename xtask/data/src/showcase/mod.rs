@@ -634,7 +634,10 @@ mod tests {
         static CELL: OnceLock<Result<Project, String>> = OnceLock::new();
         CELL.get_or_init(|| {
             // This crate has a single integration test, so the stage env is safe here.
-            std::env::set_var("SHOWCASE_STAGE", "post_testpoint");
+            // SAFETY: One integration test; `OnceLock` runs this closure once per process.
+            unsafe {
+                std::env::set_var("SHOWCASE_STAGE", "post_testpoint");
+            }
             let out = (|| {
                 let mut g = Gen {
                     s: Session::default(),
@@ -644,7 +647,10 @@ mod tests {
                 build(&mut g)?;
                 Ok(g.s.project.clone())
             })();
-            std::env::remove_var("SHOWCASE_STAGE");
+            // SAFETY: Same process and single init as `set_var` above.
+            unsafe {
+                std::env::remove_var("SHOWCASE_STAGE");
+            }
             out
         })
         .as_ref()
