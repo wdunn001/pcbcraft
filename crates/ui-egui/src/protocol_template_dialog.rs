@@ -1239,11 +1239,17 @@ mod tests {
         let text = include_str!("../../engine/profiles/i2c.toml");
         let doc = interface_profile_from_toml(text)?;
         let scope = vec!["I2C_SDA".to_owned(), "I2C_SCL".to_owned()];
-        let board = scope.clone();
+        let board = vec![
+            "I2C_SDA".to_owned(),
+            "I2C_SCL".to_owned(),
+            "SDA".to_owned(),
+            "SCL".to_owned(),
+        ];
         let targets = companion_target_nets("pull_up", &doc, &scope, &board);
-        assert!(
-            !targets.iter().any(|n| n == "SDA" || n == "SCL"),
-            "placement keys must use board net names, not profile legs: {targets:?}"
+        assert_eq!(
+            targets,
+            vec!["I2C_SCL".to_owned(), "I2C_SDA".to_owned()],
+            "one pull up target per scoped prefixed line, not bare bus legs: {targets:?}"
         );
         Ok(())
     }
