@@ -4732,7 +4732,7 @@ mod part_record_filter_tests {
         use super::{Card, Entry};
         let ctx = egui::Context::default();
         let mut ids = Vec::new();
-        ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let (cards, _, _) = app.dock_gather_cards(ui, query);
             ids = cards
                 .into_iter()
@@ -4742,6 +4742,7 @@ mod part_record_filter_tests {
                 })
                 .collect();
         });
+        output.textures_delta.clear();
         ids
     }
 
