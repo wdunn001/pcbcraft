@@ -720,7 +720,7 @@ fn paints_text_in_more_menu_narrow(
     let menu = analyze_more_menu_rect(ctx, app)?;
     let needle = needle.to_owned();
     let found = std::cell::Cell::new(false);
-    replay_frame(ctx, app, NARROW_TOOLBAR.x, NARROW_TOOLBAR.y, move |ui| {
+    replay_frame(ctx, app, NARROW_TOOLBAR.x, NARROW_TOOLBAR.y, |ui| {
         let shapes = more_menu_layer_text_shapes(ui.ctx(), popup);
         found.set(more_menu_layer_text_contains(&shapes, menu, &needle));
     });
