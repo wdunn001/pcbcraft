@@ -85,6 +85,7 @@ pub(crate) const USAGE: &str = "usage: cargo xtask <command>
   docs check   documentation standard: paths, trait implementation lists, AGENTS.md, missing-docs ratchet
   guide-check  user guide: ui directives, shots, prose, links, coverage ratchet; --write-reference regenerates reference pages
   deny         cargo-deny licenses, advisories, bans and sources
+  third-party-licenses  check | write: THIRD-PARTY-LICENSES.txt vs Cargo.lock, or regenerate from metadata
   msrv         check the workspace with the declared rust-version toolchain
   bless-parity regenerate the reference-project parity goldens
   strings      extract | check: list text catalog keys, or fail on a bad catalog
@@ -1475,6 +1476,9 @@ pub fn run() -> Result<(), String> {
         "guide-check" => guide_check::run(args.get(1..).unwrap_or(&[]))?,
         "tooltips" => tooltips::run(args.get(1..).unwrap_or(&[]))?,
         "deny" => deny()?,
+        "third-party-licenses" => {
+            third_party_licenses::run(&root()?, args.get(1..).unwrap_or(&[]))?;
+        }
         "msrv" => msrv()?,
         "strings" => strings(args.get(1).map(String::as_str))?,
         "showcase" => data_task("showcase")?,
