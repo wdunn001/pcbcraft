@@ -5,8 +5,9 @@
 //! - A STEP model inside a footprint file is converted and stored with the footprint. When it
 //!   cannot be, the footprint still arrives and the notes say the model did not.
 //! - Every note of the readers goes back to the caller with the name of its definition.
-//! - PartModel imports keep unlike geometry under a new name with a note, link symbols to the
-//!   footprint this import stored, and add or change no library entry when identical content is imported again
+//! - PartModel imports list rename notes before reader notes, keep renames when the list is
+//!   capped, keep unlike geometry under a new name with a note, link symbols to the footprint
+//!   this import stored, and add or change no library entry when identical content is imported again
 //!   under the same name or a numbered copy (`name_2`, and so on) that already matches.
 //!   Revision and undo still advance with the caller's batch step.
 //!
@@ -80,7 +81,8 @@ pub(super) fn add_part_model(p: &mut Project, xml: &str) -> Result<Added, Error>
     }
     let mut written_symbol_names = Vec::new();
     let mut written_footprint_names = Vec::new();
-    let mut notes = found.missing;
+    let reader_notes = found.missing;
+    let mut rename_notes = Vec::new();
     let mut footprint_alias: BTreeMap<String, String> = BTreeMap::new();
     for mut footprint in found.footprints {
         let from_file = footprint.name.clone();
@@ -88,7 +90,7 @@ pub(super) fn add_part_model(p: &mut Project, xml: &str) -> Result<Added, Error>
         footprint.name = plan.stored_name.clone();
         footprint_alias.insert(from_file, footprint.name.clone());
         if let Some(note) = plan.note {
-            notes.push(note);
+            rename_notes.push(note);
         }
         if plan.write {
             written_footprint_names.push(footprint.name.clone());
@@ -101,7 +103,7 @@ pub(super) fn add_part_model(p: &mut Project, xml: &str) -> Result<Added, Error>
         }
         let plan = plan_symbol_import(p, &symbol)?;
         if let Some(note) = plan.note {
-            notes.push(note);
+            rename_notes.push(note);
         }
         if plan.write {
             symbol.name = plan.stored_name.clone();
@@ -112,8 +114,22 @@ pub(super) fn add_part_model(p: &mut Project, xml: &str) -> Result<Added, Error>
     }
     let mut names = written_symbol_names;
     names.extend(written_footprint_names);
-    notes.truncate(MAX_NOTES);
+    let notes = part_model_notes(rename_notes, reader_notes);
     Ok(Added { names, notes })
+}
+
+/// Merge rename and reader notes for a PartModel import, capped at [`MAX_NOTES`].
+///
+/// # Rules
+/// - Rename notes are listed before reader notes.
+/// - When the list is cut, reader notes drop first so at least one rename note stays when present.
+fn part_model_notes(mut rename_notes: Vec<String>, mut reader_notes: Vec<String>) -> Vec<String> {
+    rename_notes.truncate(MAX_NOTES);
+    let room = MAX_NOTES.saturating_sub(rename_notes.len());
+    reader_notes.truncate(room);
+    let mut notes = rename_notes;
+    notes.extend(reader_notes);
+    notes
 }
 
 /// Whether a footprint from a PartModel file should be written and under which name.
@@ -383,6 +399,64 @@ mod tests {
             .ok_or_else(|| format!("no model: {}", out["result"]["notes"]))?;
         assert!(!model.embedded.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn rename_notes_come_before_reader_notes_in_import_result() -> Result<(), String> {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let file = read_part_model(FULL).map_err(|e| e.to_string())?;
+        let mut decoy = file
+            .footprints
+            .first()
+            .ok_or("fixture part model has no footprint")?
+            .clone();
+        decoy
+            .pads
+            .get_mut(0)
+            .ok_or("fixture footprint has no pads")?
+            .position
+            .x = 999.0;
+        let mut s = Session::default();
+        s.project.library.footprints.push(decoy);
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        let notes = out["result"]["notes"]
+            .as_array()
+            .ok_or("import result should list notes as an array")?;
+        let first = notes
+            .first()
+            .and_then(Value::as_str)
+            .ok_or("import with a rename should return at least one note")?;
+        assert!(
+            first.contains("stored as DR5_2"),
+            "expected the first note to be the rename, got {first}"
+        );
+        let joined = notes
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            joined.contains("power pins"),
+            "expected reader notes after the rename note, got {joined}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rename_note_kept_when_notes_cut_to_limit() {
+        let rename = vec!["DR5: stored as DR5_2.".to_owned()];
+        let reader = (0..MAX_NOTES)
+            .map(|n| format!("reader note {n}"))
+            .collect::<Vec<_>>();
+        let notes = part_model_notes(rename, reader);
+        assert_eq!(notes.len(), MAX_NOTES);
+        assert!(
+            notes[0].contains("DR5_2"),
+            "rename note should stay when reader notes are cut: {:?}",
+            notes
+        );
     }
 
     #[test]

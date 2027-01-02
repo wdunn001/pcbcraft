@@ -254,6 +254,44 @@ fn a_newcomer_drops_a_part_model_file_and_reads_what_it_lacks() -> Result<(), St
 }
 
 #[test]
+fn import_message_shows_new_name_when_reader_notes_and_rename() -> Result<(), String> {
+    const FULL: &str = include_str!("../../../library/tests/fixtures/part_model/current.xml");
+    let file = pcbcraft_library::part_model::read_part_model(FULL).map_err(|e| e.to_string())?;
+    let mut decoy = file
+        .footprints
+        .first()
+        .ok_or("fixture part model has no footprint")?
+        .clone();
+    decoy
+        .pads
+        .get_mut(0)
+        .ok_or("fixture footprint has no pads")?
+        .position
+        .x = 999.0;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    shared
+        .lock()
+        .map_err(|_| "session lock".to_string())?
+        .project
+        .library
+        .footprints
+        .push(decoy);
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    drop_file(&ctx, &mut app, "TEST100.xml", FULL);
+    assert_eq!(app.project.library.footprints.len(), 2, "{}", app.message);
+    assert!(
+        app.message.contains("DR5_2"),
+        "the first note should name the stored footprint: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_imports_a_part_model_file_with_the_button() -> Result<(), String> {
     const FULL: &str = include_str!("../../../library/tests/fixtures/part_model/current.xml");
     let folder = story_folder("import-part-model")?;
