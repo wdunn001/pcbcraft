@@ -1213,6 +1213,7 @@ check.diffpair_impedance = Impédance de paire différentielle
 check.diffpair_skew = Déséquilibre de paire différentielle
 check.impedance_target = Cible d'impédance
 check.missing_companion = Composants associés présents
+check.missing_companion.tip = Décochez pour ne plus signaler les règles associées enregistrées et les contrôles de profil. Les avertissements pull-up open-drain ont leur propre ligne.
 check.peripheral_instance_conflict = Conflit de périphérique
 check.stub_length = Longueur de dérivation
 check.keepout = Zone interdite

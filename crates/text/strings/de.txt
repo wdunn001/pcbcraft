@@ -1193,6 +1193,7 @@ check.diffpair_impedance = Impedanz des Differenzialpaars
 check.diffpair_skew = Laufzeitversatz der Differenzialpaare
 check.impedance_target = Impedanzziel
 check.missing_companion = Begleitbauteile vorhanden
+check.missing_companion.tip = Deaktivieren, damit gespeicherte Begleitregeln und Profilprüfungen nicht melden. Open-Drain-Pull-up-Warnungen haben eine eigene Zeile.
 check.peripheral_instance_conflict = Peripheriekonflikt
 check.stub_length = Stichleitungslänge
 check.keepout = Sperrbereich

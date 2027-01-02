@@ -325,9 +325,9 @@ fn checks(entries: &[(String, String)]) -> String {
     )
 }
 
-/// Whether a catalog key is a check name (`check.<name>`, not `checks.*`).
+/// Whether a catalog key is a check name (`check.<name>`, not `checks.*` or `.tip`).
 fn is_check_key(key: &str) -> bool {
-    key.starts_with("check.") && !key.starts_with("checks.")
+    key.starts_with("check.") && !key.starts_with("checks.") && !key.ends_with(".tip")
 }
 
 /// Generated end of the settings page: the fields of the Project settings window.
@@ -453,6 +453,11 @@ mod tests {
             ("shortcut.keys.scroll", "Scroll"),
             ("shortcut.context.pcb_tab", "pcb tab"),
             ("check.clearance", "Clearance"),
+            ("check.missing_companion", "Companion parts present"),
+            (
+                "check.missing_companion.tip",
+                "Untick to stop stored companion rules and profile checks from reporting.",
+            ),
             ("check.unrouted", "Unrouted"),
             ("checks.measure.part_count_above", "More parts than"),
             ("board.tool_strip.route", "Route"),
@@ -494,6 +499,8 @@ mod tests {
             .map(|p| p.as_str())
             .unwrap_or("");
         assert_eq!(count(page, "check.clearance"), 1);
+        assert_eq!(count(page, "check.missing_companion"), 1);
+        assert_eq!(count(page, "check.missing_companion.tip"), 0);
         assert_eq!(count(page, "check.unrouted"), 1);
         assert_eq!(count(page, "checks.measure.part_count_above"), 0);
     }

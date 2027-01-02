@@ -1589,6 +1589,7 @@
   "check.stub_length": "Stub length",
   "check.peripheral_instance_conflict": "Peripheral conflict",
   "check.missing_companion": "Companion parts present",
+  "check.missing_companion.tip": "Untick to stop stored companion rules and profile checks from reporting. Open-drain pull-up warnings use their own check row.",
   "check.companion_value": "Companion part values",
   "check.companion_far": "Companion parts close by",
   "check.sense_shared": "Sense tracks carry nothing else",

@@ -35,6 +35,7 @@ use crate::ui_kit::select::select;
 use crate::ui_kit::tab_bar::TabItem;
 use crate::{App, fonts, human_code, theme};
 use pcbcraft_rules::CHECK_CODES;
+use pcbcraft_rules::SIGNAL_INTEGRITY_CODES;
 use pcbcraft_rules::is_signal_integrity;
 use pcbcraft_text::t;
 use serde_json::json;
@@ -107,13 +108,8 @@ fn rule_codes() -> Vec<&'static str> {
     CHECK_CODES.iter().map(|(code, _)| *code).collect()
 }
 
-/// Signal integrity checks listed as their own group on the Rules tab.
-const SIGNAL_INTEGRITY_RULES: [&str; 10] = [
-    "impedance_target",
-    "return_path",
-    "parallel_crosstalk",
-    "stub_length",
-    "testpoint_coverage",
+/// Rules tab rows grouped with signal integrity but not listed in `SIGNAL_INTEGRITY_CODES`.
+const SIGNAL_INTEGRITY_GROUP_EXTRA: &[&str] = &[
     "testpoint_ground",
     "testpoint_expected_reading",
     "testpoint_reading",
@@ -121,8 +117,29 @@ const SIGNAL_INTEGRITY_RULES: [&str; 10] = [
     "missing_companion",
 ];
 
+/// Every code shown under the Signal integrity heading on the Rules tab.
+fn signal_integrity_rule_rows() -> Vec<&'static str> {
+    let mut rows: Vec<&'static str> = SIGNAL_INTEGRITY_CODES.to_vec();
+    for code in SIGNAL_INTEGRITY_GROUP_EXTRA {
+        if !rows.contains(code) {
+            rows.push(code);
+        }
+    }
+    rows
+}
+
 fn is_signal_integrity_rule(code: &str) -> bool {
-    SIGNAL_INTEGRITY_RULES.contains(&code)
+    SIGNAL_INTEGRITY_CODES.contains(&code) || SIGNAL_INTEGRITY_GROUP_EXTRA.contains(&code)
+}
+
+/// Tooltip for a rule row on switch; uses `check.<code>.tip` when the catalog defines one.
+fn rule_on_tip(code: &str, name: &str) -> String {
+    let key = format!("check.{code}.tip");
+    let specific = pcbcraft_text::lookup(&key, &[]);
+    if specific != key {
+        return specific;
+    }
+    t!("rules.dialog.rules.on.tip", name = name.to_lowercase())
 }
 
 /// Most findings drawn at once; the rest are counted in a line under the list.
@@ -421,7 +438,8 @@ impl App {
         self.rules_dialog.filter = filter;
         ui.add_space(theme::SPACE[1]);
         let mut any = false;
-        let show_group = SIGNAL_INTEGRITY_RULES.iter().any(|code| {
+        let si_rows = signal_integrity_rule_rows();
+        let show_group = si_rows.iter().any(|code| {
             let level = self.project.rule_severity.get(*code).map(String::as_str);
             match filter {
                 1 => level.is_some(),
@@ -449,7 +467,7 @@ impl App {
             ui.label(fonts::section_caption(&group).color(muted))
                 .on_hover_text(&group_tip);
             ui.add_space(theme::SPACE[0]);
-            for code in SIGNAL_INTEGRITY_RULES {
+            for code in &si_rows {
                 if row(ui, code) {
                     any = true;
                 }
@@ -481,7 +499,7 @@ impl App {
                 ui,
                 &mut on,
                 &t!("rules.dialog.rules.on", name = name),
-                &t!("rules.dialog.rules.on.tip", name = name.to_lowercase()),
+                &rule_on_tip(code, &name),
             )
             .changed()
             {
@@ -579,25 +597,29 @@ mod tests {
     /// subset. The function returns exactly the engine's CHECK_CODES, so any
     /// new check appears here without touching this window.
     #[test]
-    fn signal_integrity_group_lists_ten_rule_rows() -> Result<(), String> {
-        assert_eq!(
-            SIGNAL_INTEGRITY_RULES,
-            [
-                "impedance_target",
-                "return_path",
-                "parallel_crosstalk",
-                "stub_length",
-                "testpoint_coverage",
-                "testpoint_ground",
-                "testpoint_expected_reading",
-                "testpoint_reading",
-                "peripheral_instance_conflict",
-                "missing_companion",
-            ]
-        );
-        for code in SIGNAL_INTEGRITY_RULES {
+    fn every_signal_integrity_code_has_a_dialog_row() -> Result<(), String> {
+        let rows = signal_integrity_rule_rows();
+        for code in SIGNAL_INTEGRITY_CODES {
             assert!(
-                CHECK_CODES.iter().any(|(c, _)| *c == code),
+                rows.contains(code),
+                "the Signal integrity group must list engine SI code {code}"
+            );
+        }
+        for code in [
+            "testpoint_ground",
+            "testpoint_expected_reading",
+            "testpoint_reading",
+            "peripheral_instance_conflict",
+            "missing_companion",
+        ] {
+            assert!(
+                rows.contains(&code),
+                "the Signal integrity group must list {code}"
+            );
+        }
+        for code in &rows {
+            assert!(
+                CHECK_CODES.iter().any(|(c, _)| *c == *code),
                 "the group only lists published checks: {code}"
             );
         }

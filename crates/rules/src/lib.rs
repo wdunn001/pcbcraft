@@ -3729,9 +3729,9 @@ fn fab_findings(project: &Project, board: &Board) -> Vec<Finding> {
 mod tests {
     use super::*;
     use pcbcraft_doc::{
-        BackDrill, BackDrillFrom, Component, CopperZone, FabRules, Footprint, Label, LayerRecord,
-        LibraryFootprint, LibrarySymbol, Net, NoConnectFlag, Pad, Pin, PinRef, Track, Via,
-        component_template,
+        BackDrill, BackDrillFrom, CompanionRule, Component, CopperZone, FabRules, Footprint, Label,
+        LayerRecord, LibraryFootprint, LibrarySymbol, Net, NoConnectFlag, Pad, Pin, PinRef, Track,
+        Via, component_template,
     };
     use pcbcraft_library::{Drill, FootprintDefinition, FootprintPad, SymbolDefinition};
 
@@ -4410,6 +4410,58 @@ mod tests {
         assert!(!erc(&p).iter().any(|f| f.code == "missing_decoupling"));
         Ok(())
     }
+    #[test]
+    fn erc_alone_reports_a_stored_companion_rule() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 1,
+            name: "CUSTOM_BUS".into(),
+            ..Default::default()
+        });
+        p.companion_rules.push(CompanionRule {
+            id: "t1".into(),
+            name: "need R".into(),
+            net_patterns: vec!["CUSTOM_*".into()],
+            required_kind: "resistor".into(),
+            value_min: Some("100".into()),
+            value_max: Some("150".into()),
+            before_kind: None,
+            anchor_kind: None,
+            sink_kind: None,
+            count: None,
+            exactly: None,
+            role: None,
+            finding_code: Some("missing_series_resistor".into()),
+        });
+        p.validate()?;
+        assert!(
+            erc(&p).iter().any(|f| f.code == "missing_series_resistor"),
+            "erc must evaluate companion rules stored on the project"
+        );
+        p.nets.push(Net {
+            id: 2,
+            name: "CUSTOM_GND".into(),
+            ..Default::default()
+        });
+        let mut r1 = component_template("resistor", 10, "R1".into(), Point::default())
+            .ok_or("resistor template missing")?;
+        r1.value = "120".into();
+        for pin in &mut r1.pins {
+            pin.net = Some(match pin.number.as_str() {
+                "1" => 1,
+                "2" => 2,
+                _ => continue,
+            });
+        }
+        p.components.push(r1);
+        p.validate()?;
+        assert!(
+            !erc(&p).iter().any(|f| f.code == "missing_series_resistor"),
+            "a matching resistor clears the stored rule finding"
+        );
+        Ok(())
+    }
+
     #[test]
     fn erc_reports_missing_pullup_for_two_open_collectors() -> Result<(), String> {
         let mut p = Project::default();

@@ -1682,6 +1682,7 @@ check.diffpair_impedance = Impedancia de par diferencial
 check.diffpair_skew = Skew de par diferencial
 check.impedance_target = Objetivo de impedancia
 check.missing_companion = Componentes auxiliares presentes
+check.missing_companion.tip = Desmarca para dejar de informar reglas auxiliares guardadas y comprobaciones de perfil. Las advertencias de pull-up en drenaje abierto tienen su propia fila.
 check.peripheral_instance_conflict = Conflicto de periférico
 check.stub_length = Longitud de derivación
 check.keepout = Zona prohibida
