@@ -1,7 +1,7 @@
 //! Assistant approval for design rules, net classes and check severity (issue #1339).
 
 use pcbcraft_assistant::{Mode, RULES_EDIT_REASON, Verdict, request, tool_rules_edit_detail};
-use pcbcraft_engine::Session;
+use pcbcraft_engine::{Command, Session};
 use serde_json::{Value, json};
 
 #[test]
@@ -282,6 +282,99 @@ fn profile_apply_detail_in_a_batch_sees_the_nets_created_before_it() -> Result<(
     let lines: Vec<String> = detail.lines().map(str::to_string).collect();
     has(&lines, "class USB nets: none -> USB_D+, USB_D-");
     has(&lines, "pair USB target_impedance: not set -> 90 ohm");
+    Ok(())
+}
+
+/// Class id that `netclass.add` with `params` would allocate on `session`.
+fn netclass_id_after_preview_add(session: &Session, params: Value) -> Result<u64, String> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("class name")?
+        .to_string();
+    let project = session
+        .preview(&[Command {
+            command: "netclass.add".into(),
+            params,
+        }])
+        .map_err(|e| e.to_string())?;
+    project
+        .net_classes
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.id)
+        .ok_or("class missing after preview add".to_string())
+}
+
+#[test]
+fn each_command_is_previewed_after_prior_commands_in_batch() -> Result<(), String> {
+    let session = Session::sample().map_err(|e| e.to_string())?;
+    let add = json!({"name": "BATCH3770", "clearance": 0.2, "width": 0.25});
+    let class = netclass_id_after_preview_add(&session, add.clone())?;
+    let args = json!({"commands": [
+        {"command": "netclass.add", "params": add},
+        {"command": "netclass.set", "params": {"class": class, "width": 0.5}},
+    ]});
+    let detail = tool_rules_edit_detail("batch", &args, &session).ok_or("rules detail")?;
+    assert!(
+        !detail.contains("unknown"),
+        "the second command must see the new class: {detail}"
+    );
+    Ok(())
+}
+
+#[test]
+fn add_class_then_set_width_shows_class_name_and_old_and_new_width() -> Result<(), String> {
+    let session = Session::sample().map_err(|e| e.to_string())?;
+    let add = json!({"name": "BATCH3770", "clearance": 0.2, "width": 0.25});
+    let class = netclass_id_after_preview_add(&session, add.clone())?;
+    let args = json!({"commands": [
+        {"command": "netclass.add", "params": add},
+        {"command": "netclass.set", "params": {"class": class, "width": 0.5}},
+    ]});
+    let detail = tool_rules_edit_detail("batch", &args, &session).ok_or("rules detail")?;
+    assert!(detail.contains("BATCH3770"), "class name: {detail}");
+    assert!(
+        detail.contains("width") && detail.contains("0.25") && detail.contains("0.5"),
+        "old and new width: {detail}"
+    );
+    Ok(())
+}
+
+#[test]
+fn two_edits_of_same_value_second_starts_from_first_new_value() -> Result<(), String> {
+    let session = Session::sample().map_err(|e| e.to_string())?;
+    let first = session.project.board.clearance + 0.05;
+    let second = first + 0.05;
+    let args = json!({"commands": [
+        {"command": "board.clearance.set", "params": {"clearance": first}},
+        {"command": "board.clearance.set", "params": {"clearance": second}},
+    ]});
+    let detail = tool_rules_edit_detail("batch", &args, &session).ok_or("rules detail")?;
+    let lines: Vec<&str> = detail.lines().filter(|l| l.contains("clearance")).collect();
+    assert_eq!(lines.len(), 2, "one line per edit: {detail}");
+    assert!(
+        lines[1].contains(&format!("{first}")),
+        "second edit starts from the first new value: {}",
+        lines[1]
+    );
+    Ok(())
+}
+
+#[test]
+fn building_the_preview_does_not_change_the_design() -> Result<(), String> {
+    let session = Session::sample().map_err(|e| e.to_string())?;
+    let add = json!({"name": "BATCH3770", "clearance": 0.2, "width": 0.25});
+    let class = netclass_id_after_preview_add(&session, add.clone())?;
+    let args = json!({"commands": [
+        {"command": "netclass.add", "params": add},
+        {"command": "netclass.set", "params": {"class": class, "width": 0.5}},
+    ]});
+    let before = session.project.clone();
+    let revision = session.revision;
+    let _ = tool_rules_edit_detail("batch", &args, &session);
+    assert_eq!(session.project, before, "preview must not edit the design");
+    assert_eq!(session.revision, revision, "preview must not bump revision");
     Ok(())
 }
 

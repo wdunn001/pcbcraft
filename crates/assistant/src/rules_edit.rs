@@ -53,11 +53,14 @@ pub fn tool_rules_edit_detail(tool: &str, args: &Value, session: &Session) -> Op
                 Err(e) => lines.push(format!("interface profile: no preview, {e}")),
             }
         } else if is_rules_edit_command(&command.command) {
-            lines.extend(preview_lines(
-                &session.project,
-                &command.command,
-                &command.params,
-            ));
+            let project = match session.preview(commands.get(..at).unwrap_or_default()) {
+                Ok(project) => project,
+                Err(error) => {
+                    lines.push(format!("{}: no preview, {error}", command.command));
+                    continue;
+                }
+            };
+            lines.extend(preview_lines(&project, &command.command, &command.params));
         }
     }
     if lines.is_empty() {
