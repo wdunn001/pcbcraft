@@ -829,6 +829,12 @@ mod tests {
                 other => return Err(format!("unexpected HC-49 symbol pin {other}")),
             };
             let stem = pin.stem_end();
+            if stem.x.is_nan() {
+                return Err(format!("pin {} stem end x is not finite", pin.name));
+            }
+            if stem.y.is_nan() {
+                return Err(format!("pin {} stem end y is not finite", pin.name));
+            }
             if (stem.x - plate_x).abs() >= 1e-6 {
                 return Err(format!("pin {} stem must end at the plate", pin.name));
             }
@@ -1357,6 +1363,61 @@ mod tests {
     #[test]
     fn hc49_symbol_pins_touch_the_crystal_plates() -> Result<(), String> {
         hc49_symbol_pins_touch_the_crystal_plates_passes_with_current_symbol()
+    }
+
+    #[test]
+    fn nan_stem_end_x_fails_hc49_symbol_pins_touch_the_crystal_plates() -> Result<(), String> {
+        let mut symbol = sample_hc49_crystal_symbol()?;
+        let pin = symbol
+            .pins
+            .iter_mut()
+            .find(|p| p.name == "X1")
+            .ok_or_else(|| "pin X1 missing".to_string())?;
+        pin.position.x = f64::NAN;
+        if assert_hc49_pin_stems_touch_plate_graphics(&symbol).is_ok() {
+            return Err("NaN stem end x must fail the HC-49 plate touch check".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nan_stem_end_y_fails_hc49_symbol_pins_touch_the_crystal_plates() -> Result<(), String> {
+        let mut symbol = sample_hc49_crystal_symbol()?;
+        let pin = symbol
+            .pins
+            .iter_mut()
+            .find(|p| p.name == "X1")
+            .ok_or_else(|| "pin X1 missing".to_string())?;
+        pin.position.y = f64::NAN;
+        if assert_hc49_pin_stems_touch_plate_graphics(&symbol).is_ok() {
+            return Err("NaN stem end y must fail the HC-49 plate touch check".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn plate_x_and_y_limits_still_apply_for_hc49_symbol_pins() -> Result<(), String> {
+        let mut off_plate_x = sample_hc49_crystal_symbol()?;
+        let pin = off_plate_x
+            .pins
+            .iter_mut()
+            .find(|p| p.name == "X1")
+            .ok_or_else(|| "pin X1 missing".to_string())?;
+        pin.position.x += 0.5;
+        if assert_hc49_pin_stems_touch_plate_graphics(&off_plate_x).is_ok() {
+            return Err("stem end x off the plate must fail the HC-49 plate touch check".into());
+        }
+        let mut off_plate_y = sample_hc49_crystal_symbol()?;
+        let pin = off_plate_y
+            .pins
+            .iter_mut()
+            .find(|p| p.name == "X1")
+            .ok_or_else(|| "pin X1 missing".to_string())?;
+        pin.position.y = 5.0;
+        if assert_hc49_pin_stems_touch_plate_graphics(&off_plate_y).is_ok() {
+            return Err("stem end y off the plate must fail the HC-49 plate touch check".into());
+        }
+        Ok(())
     }
 
     #[test]
