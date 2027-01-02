@@ -1295,7 +1295,7 @@ mod tests {
     #[test]
     fn empty_drill_output_uses_the_shared_marker_constant() -> Result<(), String> {
         let text = empty_drill(&test_profile())?;
-        assert!(text.contains(&format!("; {EMPTY_DRILL_MARKER}")), "{text}");
+        assert!(text.contains(&format!("({EMPTY_DRILL_MARKER})")), "{text}");
         Ok(())
     }
 }
