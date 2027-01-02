@@ -2164,7 +2164,7 @@ mod mark_tests {
         ];
         let distance = 1.0;
         let off = offset_vertices_outward(&ring, distance);
-        const NINETY_DEG_CORNER_LEN: f64 = f64::consts::SQRT_2;
+        const NINETY_DEG_CORNER_LEN: f64 = std::f64::consts::SQRT_2;
         for i in 0..ring.len() {
             let len = offset_length_at(&ring, &off, i);
             assert!(
