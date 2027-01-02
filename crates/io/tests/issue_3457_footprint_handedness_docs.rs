@@ -4,7 +4,7 @@ const VIEW_SIDE: &str = include_str!("../../ui-egui/src/e2e/view_side.rs");
 const GERBER_HANDEDNESS_PATH: &str = "crates/io-gerber-checks/tests/footprint_handedness.rs";
 const IO_HANDEDNESS_PATH: &str = "crates/io/tests/footprint_handedness.rs";
 
-fn doc_before_fn(src: &str, fn_name: &str) -> Result<&str, String> {
+fn doc_before_fn<'a>(src: &'a str, fn_name: &str) -> Result<&'a str, String> {
     let needle = format!("fn {fn_name}(");
     let idx = src
         .find(&needle)
