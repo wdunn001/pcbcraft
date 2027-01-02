@@ -2,7 +2,7 @@
 type: fix
 area: library
 issues: [3214]
-user_visible: false
+user_visible: true
 docs: n/a: depth limit documented in part_model.rs doc blocks only
-summary: PartModel import rejects XML whose elements nest deeper than a fixed cap before parsing.
+summary: Importing a part model file whose elements nest too deeply is now refused.
 ---
