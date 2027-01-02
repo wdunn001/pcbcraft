@@ -3,9 +3,10 @@
 //! # Rules
 //! - Only surface footprints with exactly two pads, both surface mount, on the
 //!   part side. Body span along pads must stay within a 1206-sized envelope.
-//! - Per pad, on its copper layer: sum track widths once per connected path that
-//!   leaves the pad copper, plus solid pour credit or thermal spoke width when
-//!   poured copper covers the pad.
+//! - Per pad, on its copper layer: sum the width of each track segment that
+//!   crosses the pad outline from inside to outside, reached through wholly
+//!   inside segments, plus solid pour credit or thermal spoke width when poured
+//!   copper covers the pad. A straight track through the pad counts once.
 //! - One warning when the heavier connection is several times the lighter one.
 //! - Code `thermal_imbalance`, default severity `warning` through
 //!   `Project::rule_severity`. Objects are the footprint id.
@@ -149,8 +150,10 @@ fn in_or_on_pad(point: Point, outline: &[Point]) -> bool {
     inside(point, outline) || on_outline_boundary(point, outline, PAD_EDGE_TOUCH_MM)
 }
 
-fn track_wholly_inside_pad(outline: &[Point], track: &Track) -> bool {
-    in_or_on_pad(track.start, outline) && in_or_on_pad(track.end, outline)
+fn segment_crosses_pad_outline(outline: &[Point], track: &Track) -> bool {
+    let start_in = in_or_on_pad(track.start, outline);
+    let end_in = in_or_on_pad(track.end, outline);
+    start_in != end_in
 }
 
 fn tracks_share_endpoint(a: &Track, b: &Track) -> bool {
@@ -167,7 +170,57 @@ fn track_touches_pad(pad_item: &super::Copper, track: &Track, items: &[super::Co
         .any(|c| touching(pad_item, c))
 }
 
-/// Sum track widths for copper that leaves the pad, once per connected path.
+fn shared_junction_on_pad(outline: &[Point], a: &Track, b: &Track) -> Option<Point> {
+    let pairs = [
+        (a.start, b.start),
+        (a.start, b.end),
+        (a.end, b.start),
+        (a.end, b.end),
+    ];
+    pairs.into_iter().find_map(|(p, q)| {
+        if p.distance(q) < ENDPOINT_MERGE_MM && in_or_on_pad(p, outline) {
+            Some(p)
+        } else {
+            None
+        }
+    })
+}
+
+fn other_endpoint(track: &Track, junction: Point) -> Point {
+    if track.start.distance(junction) < ENDPOINT_MERGE_MM {
+        track.end
+    } else {
+        track.start
+    }
+}
+
+/// Two outline crossings that meet on the pad and continue straight through count once.
+fn through_pad_outline_double_count(crossing: &[&Track], outline: &[Point]) -> f64 {
+    let mut extra = 0.0;
+    for (i, left) in crossing.iter().enumerate() {
+        for right in crossing.iter().skip(i + 1) {
+            if (left.width - right.width).abs() > 1e-9 {
+                continue;
+            }
+            let Some(junction) = shared_junction_on_pad(outline, left, right) else {
+                continue;
+            };
+            let out_a = other_endpoint(left, junction);
+            let out_b = other_endpoint(right, junction);
+            if in_or_on_pad(out_a, outline) || in_or_on_pad(out_b, outline) {
+                continue;
+            }
+            let va = Point::new(out_a.x - junction.x, out_a.y - junction.y);
+            let vb = Point::new(out_b.x - junction.x, out_b.y - junction.y);
+            if va.x * vb.x + va.y * vb.y < -1e-12 {
+                extra += left.width;
+            }
+        }
+    }
+    extra
+}
+
+/// Sum track widths for each segment that crosses the pad outline from the pad side.
 fn track_width_sum(
     project: &Project,
     footprint: &Footprint,
@@ -194,44 +247,30 @@ fn track_width_sum(
     if touching.is_empty() {
         return 0.0;
     }
-    let mut visited: HashSet<u64> = HashSet::new();
-    let mut sum = 0.0;
+    let mut seen = HashSet::new();
+    let mut queue = VecDeque::new();
     for &seed in &touching {
-        if visited.contains(&seed) {
-            continue;
-        }
-        let mut component = HashSet::new();
-        let mut queue = VecDeque::from([seed]);
-        while let Some(id) = queue.pop_front() {
-            if !component.insert(id) {
-                continue;
-            }
-            let Some(track) = layer_tracks.iter().find(|t| t.id == id) else {
-                continue;
-            };
-            for other in &layer_tracks {
-                if other.id != id && tracks_share_endpoint(track, other) {
-                    queue.push_back(other.id);
-                }
-            }
-        }
-        visited.extend(&component);
-        let leaves_pad = component.iter().any(|id| {
-            layer_tracks
-                .iter()
-                .find(|t| t.id == *id)
-                .is_some_and(|t| !track_wholly_inside_pad(&outline, t))
-        });
-        if !leaves_pad {
-            continue;
-        }
-        let width = component
-            .iter()
-            .filter_map(|id| layer_tracks.iter().find(|t| t.id == *id))
-            .map(|t| t.width)
-            .fold(0.0f64, f64::max);
-        sum += width;
+        queue.push_back(seed);
     }
+    let mut crossing = Vec::new();
+    while let Some(id) = queue.pop_front() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(track) = layer_tracks.iter().find(|t| t.id == id) else {
+            continue;
+        };
+        if segment_crosses_pad_outline(&outline, track) {
+            crossing.push(*track);
+        }
+        for other in &layer_tracks {
+            if other.id != id && tracks_share_endpoint(track, other) {
+                queue.push_back(other.id);
+            }
+        }
+    }
+    let mut sum = crossing.iter().map(|t| t.width).sum::<f64>();
+    sum -= through_pad_outline_double_count(&crossing, &outline);
     sum
 }
 

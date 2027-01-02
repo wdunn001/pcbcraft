@@ -332,7 +332,13 @@ fn segments_wholly_inside_pad_do_not_add_extra_width() -> Result<(), String> {
     p.board
         .tracks
         .push(thin_track(32, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
-    for (id, x0, x1) in [(40, 25.55, 25.62), (41, 25.62, 25.69), (42, 25.69, 25.76)] {
+    for (id, x0, x1) in [
+        (40, 25.55, 25.62),
+        (41, 25.62, 25.69),
+        (42, 25.69, 25.76),
+        (43, 25.76, 25.83),
+        (44, 25.83, 25.90),
+    ] {
         p.board.tracks.push(thin_track(
             id,
             2,
@@ -343,7 +349,7 @@ fn segments_wholly_inside_pad_do_not_add_extra_width() -> Result<(), String> {
     p.validate().map_err(|e| e.to_string())?;
     assert!(
         imbalance_hits(&drc(&p)).is_empty(),
-        "stubs wholly inside pad 2 must not inflate its joined copper width"
+        "stubs wholly inside pad 2 must not inflate its joined copper width; summing every touching segment would warn here"
     );
     Ok(())
 }
@@ -398,24 +404,34 @@ fn short_segments_inside_pad_matches_single_segment() -> Result<(), String> {
         .board
         .tracks
         .push(thin_track(31, 1, pad1, Point::new(pad1.x - 5.0, pad1.y)));
-    let chain = [
-        (pad2, Point::new(26.05, at.y)),
-        (Point::new(26.05, at.y), Point::new(26.35, at.y)),
-        (Point::new(26.35, at.y), Point::new(26.65, at.y)),
-        (Point::new(26.65, at.y), Point::new(pad2.x + 5.0, pad2.y)),
+    let inside_chain = [
+        (pad2, Point::new(25.90, at.y)),
+        (Point::new(25.90, at.y), Point::new(25.97, at.y)),
+        (Point::new(25.97, at.y), Point::new(26.04, at.y)),
+        (Point::new(26.04, at.y), Point::new(26.11, at.y)),
+        (Point::new(26.11, at.y), Point::new(26.18, at.y)),
     ];
-    for (id, (a, b)) in chain.iter().enumerate() {
+    for (id, (a, b)) in inside_chain.iter().enumerate() {
         split
             .board
             .tracks
             .push(thin_track(50 + id as u64, 2, *a, *b));
     }
+    split.board.tracks.push(thin_track(
+        56,
+        2,
+        Point::new(26.18, at.y),
+        Point::new(pad2.x + 5.0, pad2.y),
+    ));
     single.validate().map_err(|e| e.to_string())?;
     split.validate().map_err(|e| e.to_string())?;
-    assert_eq!(
-        imbalance_hits(&drc(&single)).len(),
-        imbalance_hits(&drc(&split)).len(),
-        "many short segments inside the pad should match one long exit track"
+    assert!(
+        imbalance_hits(&drc(&single)).is_empty(),
+        "one exit track on each pad should stay quiet"
+    );
+    assert!(
+        imbalance_hits(&drc(&split)).is_empty(),
+        "many short segments wholly inside pad 2 should match one exit; summing every touching segment would warn here"
     );
     Ok(())
 }
