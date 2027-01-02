@@ -209,12 +209,42 @@ test('an_unknown_feature_id_fails_the_build', () => {
   );
 });
 
-test('library_part_3d_doc_matches_the_viewport', () => {
+function librarySectionText() {
   const text = readFileSync(here('../../docs/page-layouts.md'), 'utf8');
-  const library = text.slice(text.indexOf('### Library'), text.indexOf('### Schematic'));
+  return text.slice(text.indexOf('### Library'), text.indexOf('### Schematic'));
+}
+
+test('library_part_3d_doc_matches_the_viewport', () => {
+  const library = librarySectionText();
   assert.ok(
     library.includes('view-only gold outline edge') && library.includes('soft ground shadow'),
     'page-layouts Library should say the part 3D viewport has the edge and shadow',
+  );
+});
+
+test('library_docs_name_top_front_side_and_reset_view', () => {
+  const library = librarySectionText();
+  for (const label of ['Top view', 'Front', 'Side', 'Reset view']) {
+    assert.ok(
+      library.includes(label),
+      `page-layouts Library should name ${label} on the part 3D preset row`,
+    );
+  }
+});
+
+test('library_docs_do_not_claim_same_presets_as_layout_3d', () => {
+  const library = librarySectionText();
+  assert.ok(
+    !/like Layout 3D/i.test(library),
+    'page-layouts Library should not say the part 3D presets work like Layout 3D',
+  );
+  assert.ok(
+    !library.includes('Isometric'),
+    'page-layouts Library should not assign Layout Isometric to the part 3D row',
+  );
+  assert.ok(
+    !/\bBottom\b/.test(library),
+    'page-layouts Library should not assign Layout Bottom to the part 3D row',
   );
 });
 
