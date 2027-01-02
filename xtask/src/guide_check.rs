@@ -1168,7 +1168,10 @@ mod tests {
         let words = sample_words(21);
         let line = format!("- {words}.");
         let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
-        assert!(errors.iter().any(|m| m.contains("sentence has")));
+        assert!(
+            errors.iter().any(|m| m.contains("sentence has 21 words")),
+            "{errors:?}"
+        );
     }
 
     #[test]
@@ -1176,7 +1179,10 @@ mod tests {
         let words = sample_words(21);
         let line = format!("* {words}.");
         let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
-        assert!(errors.iter().any(|m| m.contains("sentence has")));
+        assert!(
+            errors.iter().any(|m| m.contains("sentence has 21 words")),
+            "{errors:?}"
+        );
     }
 
     #[test]
@@ -1184,7 +1190,10 @@ mod tests {
         let words = sample_words(21);
         let line = format!("+ {words}.");
         let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
-        assert!(errors.iter().any(|m| m.contains("sentence has")));
+        assert!(
+            errors.iter().any(|m| m.contains("sentence has 21 words")),
+            "{errors:?}"
+        );
     }
 
     #[test]
