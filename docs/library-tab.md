@@ -144,7 +144,7 @@ button, Add distributor key, which opens that page.
 
 ## Searching distributors
 
-With a key stored and its switch on, the part search in the dock also asks that distributor after you pause typing. Its cards are listed first
+With a key stored and its switch on, the part search in the dock also asks that distributor after you pause typing. While that pause runs it names the source and says it is searching. Its cards are listed first
 and name it as their source, with stock and the first price break. Every part in an answer has its
 own card, and keeps it after the part is placed, so the same card places it again.
 

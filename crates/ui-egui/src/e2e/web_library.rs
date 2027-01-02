@@ -10,14 +10,45 @@ use pcbcraft_library::server_sources::ServerKind;
 use pcbcraft_library::web_http::{HttpDispatch, WEB_HOSTS, WebHttp};
 use pcbcraft_library::web_transport::{Dispatch, WebTransport};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 type Asked = Arc<Mutex<Vec<HttpRequest>>>;
 type KeywordQueries = Arc<Mutex<Vec<String>>>;
 
+/// Holds a Digi-Key keyword `start` on the worker until the story releases it.
+struct KeywordHold {
+    released: Mutex<bool>,
+    cvar: Condvar,
+}
+
+impl KeywordHold {
+    fn new(released: bool) -> Arc<Self> {
+        Arc::new(Self {
+            released: Mutex::new(released),
+            cvar: Condvar::new(),
+        })
+    }
+
+    fn release(&self) -> Result<(), String> {
+        let mut guard = self.released.lock().map_err(|e| e.to_string())?;
+        *guard = true;
+        self.cvar.notify_all();
+        Ok(())
+    }
+
+    fn wait_release(&self) -> Result<(), String> {
+        let mut guard = self.released.lock().map_err(|e| e.to_string())?;
+        while !*guard {
+            guard = self.cvar.wait(guard).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
 struct Page {
     asked: Asked,
     keywords: KeywordQueries,
+    keyword_hold: Arc<KeywordHold>,
 }
 
 /// Contract: crates/library/src/web_http.rs
@@ -28,6 +59,7 @@ impl HttpDispatch for Page {
         }
         if request.url.ends_with("/search/keyword") {
             record_keyword_query(&self.keywords, &request.body);
+            let _ = self.keyword_hold.wait_release();
         }
     }
 }
@@ -66,6 +98,10 @@ struct Web {
 }
 
 fn web(store: Arc<MemoryKeyStore>) -> Web {
+    web_with_keyword_hold(store, KeywordHold::new(true))
+}
+
+fn web_with_keyword_hold(store: Arc<MemoryKeyStore>, keyword_hold: Arc<KeywordHold>) -> Web {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let offline = Arc::new(AtomicBool::new(false));
     let asked = Asked::default();
@@ -74,6 +110,7 @@ fn web(store: Arc<MemoryKeyStore>) -> Web {
         Box::new(Page {
             asked: asked.clone(),
             keywords: keywords.clone(),
+            keyword_hold: keyword_hold.clone(),
         }),
         WEB_HOSTS,
         offline.clone(),
@@ -141,6 +178,23 @@ impl Web {
             .lock()
             .map(|q| q.clone())
             .map_err(|e| e.to_string())
+    }
+
+    fn waits_for_keywords(&mut self, want: impl Fn(&[String]) -> bool) -> bool {
+        let started = pcbcraft_clock::instant_now();
+        loop {
+            frame(&self.ctx, &mut self.app, vec![], egui::Modifiers::NONE);
+            if self
+                .keyword_queries()
+                .ok()
+                .is_some_and(|q| want(q.as_slice()))
+            {
+                return true;
+            }
+            if started.elapsed() > WORKER_ANSWER_LIMIT {
+                return false;
+            }
+        }
     }
 
     fn reply(&mut self, request: &HttpRequest) -> Result<(), String> {
@@ -268,13 +322,17 @@ fn a_newcomer_on_the_web_opens_the_digikey_key_card_when_wanted() -> Result<(), 
 }
 
 #[test]
-fn a_newcomer_on_the_web_waits_while_typing_after_a_partial_search() -> Result<(), String> {
+fn a_newcomer_never_sees_a_wait_note_from_a_stale_answer() -> Result<(), String> {
     const PREFIX: &str = "RC";
     const FINISHED: &str = "RC0603FR";
-    let mut web = web(stored(&[
-        (keys::DIGIKEY_CLIENT_ID, "fake-id"),
-        (keys::DIGIKEY_CLIENT_SECRET, "fake-secret"),
-    ])?);
+    let keyword_hold = KeywordHold::new(false);
+    let mut web = web_with_keyword_hold(
+        stored(&[
+            (keys::DIGIKEY_CLIENT_ID, "fake-id"),
+            (keys::DIGIKEY_CLIENT_SECRET, "fake-secret"),
+        ])?,
+        keyword_hold.clone(),
+    );
     web.frames(4);
     for ch in PREFIX.chars() {
         web.push_search_char(ch)?;
@@ -290,38 +348,32 @@ fn a_newcomer_on_the_web_waits_while_typing_after_a_partial_search() -> Result<(
         "Digi-Key signs in before it searches"
     );
     web.answer_matching(|r| r.url.ends_with("/oauth2/token"))?;
-    let keywords = web.keywords.clone();
     assert!(
-        waits_until(&web.ctx, &mut web.app, |_| {
-            keywords
-                .lock()
-                .ok()
-                .is_some_and(|q| q.iter().any(|s| s == PREFIX))
-        }),
-        "the prefix keyword search is dispatched after the pause"
+        web.waits_for_keywords(|q| q.iter().any(|s| s == PREFIX)),
+        "the prefix keyword search is held on the worker until the story lets it go"
     );
-    for (i, ch) in "0603FR".chars().enumerate() {
+    const SUFFIX: &str = "0603FR";
+    let suffix_len = SUFFIX.chars().count();
+    for (i, ch) in SUFFIX.chars().enumerate() {
         web.push_search_char(ch)?;
-        if i == 2 {
+        if i == 0 {
             web.answer_matching(|r| r.url.ends_with("/search/keyword"))?;
+            keyword_hold.release()?;
             web.frames(4);
             assert!(
                 !paints_text_tall(&web.ctx, &mut web.app, "Waiting for the reply.")?,
                 "a stale partial answer does not leave the dock on a wait note"
             );
         }
-        let queries = web.keyword_queries()?;
-        assert_eq!(
-            queries,
-            vec![PREFIX.to_owned()],
-            "no keyword search goes out for a half-typed part number"
-        );
+        if i + 1 < suffix_len {
+            assert!(
+                web.waits_for_keywords(|q| q == [PREFIX]),
+                "no keyword search goes out for a half-typed part number"
+            );
+        }
     }
-    web.frames(30);
-    let queries = web.keyword_queries()?;
-    assert_eq!(
-        queries,
-        vec![PREFIX.to_owned(), FINISHED.to_owned()],
+    assert!(
+        web.waits_for_keywords(|q| q == [PREFIX, FINISHED]),
         "only the prefix and the finished part number were searched"
     );
     Ok(())

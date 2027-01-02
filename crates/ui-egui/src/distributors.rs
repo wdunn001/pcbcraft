@@ -577,6 +577,7 @@ impl App {
     /// - With no key stored the only thing drawn is one button that opens the Sources page.
     /// - No search runs with no key, offline, or for a query shorter than two letters.
     /// - A new search waits until the query has been still for [`SEARCH_DEBOUNCE_SECS`].
+    /// - While that pause runs, the dock names the sources as searching.
     pub(super) fn distributor_parts(&mut self, ui: &mut egui::Ui) -> Vec<(PartResult, String)> {
         let Some((http, _)) = self.distributors.access.clone() else {
             return Vec::new();
@@ -684,7 +685,11 @@ impl App {
             }
         }
         let unfinished = !http.blocks() && !answered;
-        if self.distributors.asked.is_some() || unfinished {
+        let waiting_to_ask = !answered
+            && self.distributors.asked.is_none()
+            && http.waiting() == 0
+            && !debounce_ready;
+        if self.distributors.asked.is_some() || unfinished || waiting_to_ask {
             note(ui, &t!("library.dock.source.searching", name = names));
         }
         if unfinished {
