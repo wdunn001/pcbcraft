@@ -4,6 +4,7 @@
 //! - Records are hand-entered from public manufacturer pages; no vendor CAD files ship in the repo.
 //! - Listings represent a configurable series, not a fully built part number.
 //! - Listing lifecycle is Unknown unless the series row cites a lifecycle phrase.
+//! - Summary JSON omits `lifecycle` on a series row when that field is empty.
 //!
 //! # Dependencies
 //! - crates/library/data/connectors/catalog.toml
@@ -25,7 +26,7 @@ pub struct ConnectorSeriesRecord {
     pub pitch_mm: f64,
     pub drawing_url: String,
     /// Lifecycle phrase when cited from a distributor or manufacturer page.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lifecycle: String,
 }
 
@@ -67,8 +68,12 @@ impl ConnectorCatalog {
     /// Summary for `library.catalog` and MCP clients.
     pub fn summary_json() -> Result<serde_json::Value, String> {
         let catalog = Self::embedded()?;
-        serde_json::to_value(catalog).map_err(|e| e.to_string())
+        catalog_summary_value(catalog)
     }
+}
+
+fn catalog_summary_value(catalog: &ConnectorCatalog) -> Result<serde_json::Value, String> {
+    serde_json::to_value(catalog).map_err(|e| e.to_string())
 }
 
 fn lifecycle_from_series(series: &ConnectorSeriesRecord) -> (Lifecycle, String) {
@@ -230,6 +235,67 @@ mod tests {
                 listing.source_ref
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_has_no_lifecycle_key_when_series_lifecycle_is_empty() -> Result<(), String> {
+        let summary = ConnectorCatalog::summary_json()?;
+        let series = summary
+            .get("series")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| "summary should include a series array".to_string())?;
+        assert!(!series.is_empty());
+        for entry in series {
+            assert!(
+                entry.get("lifecycle").is_none(),
+                "series object should omit lifecycle when uncited: {entry}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_keeps_lifecycle_key_and_text_when_series_has_lifecycle() -> Result<(), String> {
+        let catalog = ConnectorCatalog {
+            manufacturer: "Example".into(),
+            source_id: "example-connectors".into(),
+            verify_note: String::new(),
+            permission_status: "not_requested".into(),
+            series: vec![
+                ConnectorSeriesRecord {
+                    id: "plain".into(),
+                    prefix: "PLN".into(),
+                    description: "no lifecycle".into(),
+                    family: "demo".into(),
+                    pitch_mm: 2.54,
+                    drawing_url: "https://example.test/plain".into(),
+                    lifecycle: String::new(),
+                },
+                ConnectorSeriesRecord {
+                    id: "cited".into(),
+                    prefix: "CIT".into(),
+                    description: "cited lifecycle".into(),
+                    family: "demo".into(),
+                    pitch_mm: 2.54,
+                    drawing_url: "https://example.test/cited".into(),
+                    lifecycle: "Not recommended for new designs".into(),
+                },
+            ],
+        };
+        let summary = catalog_summary_value(&catalog)?;
+        let series = summary
+            .get("series")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| "summary should include a series array".to_string())?;
+        assert_eq!(series.len(), 2);
+        assert!(series[0].get("lifecycle").is_none());
+        assert_eq!(
+            series[1]
+                .get("lifecycle")
+                .and_then(serde_json::Value::as_str),
+            Some("Not recommended for new designs")
+        );
         Ok(())
     }
 
