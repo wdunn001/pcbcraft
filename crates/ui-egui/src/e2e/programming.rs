@@ -5,6 +5,19 @@ use super::support::*;
 use pcbcraft_doc::{Net, Pin, Project};
 use pcbcraft_geom::Point;
 
+fn firmware_project_without_loading_entries() -> Project {
+    let mut project = firmware_project();
+    if let Some(file) = project
+        .files
+        .iter_mut()
+        .find(|f| f.name.ends_with(".mcu.toml"))
+        && let Some(pos) = file.data.find("[[loading]]")
+    {
+        file.data = file.data[..pos].trim_end().to_string();
+    }
+    project
+}
+
 fn firmware_project_with_programming_pins() -> Result<Project, String> {
     let mut project = firmware_project();
     let mcu = project
@@ -125,6 +138,36 @@ fn select_firmware_mcu(app: &mut App, shared: &pcbcraft_mcp::SharedSession) -> R
         .ok_or("the project has the microcontroller")?;
     app.selected = Some(id);
     app.load_properties();
+    Ok(())
+}
+
+#[test]
+fn properties_panel_does_not_mark_loading_reachable_without_loading_entries() -> Result<(), String>
+{
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    install_project(
+        &mut app,
+        &shared,
+        firmware_project_without_loading_entries(),
+    )?;
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        scroll_properties_until_text(&ctx, &mut app, &t!("props.mcu_programming.loading_none"),)?,
+        "the panel names the missing loading interfaces"
+    );
+    assert!(
+        scroll_properties_until_text(&ctx, &mut app, &t!("props.mcu_programming.unreachable"))?,
+        "the panel must not treat loading as reachable"
+    );
+    assert!(
+        !scroll_properties_until_text(&ctx, &mut app, &t!("props.mcu_programming.reachable"))?,
+        "the reachable label must not appear"
+    );
     Ok(())
 }
 

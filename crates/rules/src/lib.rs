@@ -216,6 +216,7 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("testpoint_reading", "warning"),
     ("peripheral_instance_conflict", "error"),
     ("peripheral_loading_unreachable", "warning"),
+    ("peripheral_loading_not_checked", "warning"),
     ("missing_companion", "warning"),
     ("companion_value", "error"),
     ("companion_far", "warning"),
