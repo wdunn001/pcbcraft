@@ -1575,6 +1575,33 @@ pub(crate) fn paints_text_tall(
     paints_text(ctx, app, needle)
 }
 
+/// Like [`paints_text`], but only counts text whose centre lies in the Properties
+/// column (`PROPERTIES_LEFT` and right) and inside the shape clip rectangle.
+/// Matching is by position, not paint layer: text outside Properties does not match.
+pub(crate) fn paints_text_in_properties(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<bool, String> {
+    let _tall = TallScope::enter();
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        if output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let center = text.pos + text.galley.size() / 2.0;
+                text.galley.text().contains(needle)
+                    && center.x >= PROPERTIES_LEFT
+                    && shape.clip_rect.contains(center)
+            } else {
+                false
+            }
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Like [`paints_text_tall`], but only counts text whose centre lies inside the
 /// `dialog_id` area and inside the shape clip rectangle.
 /// Matching is by position, not paint layer: background text in the same rectangle also matches.
