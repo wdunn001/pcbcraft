@@ -2,7 +2,8 @@
 //!
 //! # Rules
 //! - Shown only for the microcontroller named in the firmware design.
-//! - Recovery text commits on focus loss through `programming.recovery.set`.
+//! - Recovery text commits on focus loss through `programming.recovery.set`; a failed
+//!   commit keeps the draft in the field and shows the engine reason in the status line.
 //!
 //! # Dependencies
 //! - crates/doc/src/programming.rs `programming_detail`
@@ -18,6 +19,26 @@ use pcbcraft_doc::Component;
 use pcbcraft_doc::firmware_design::load_firmware_context;
 use pcbcraft_doc::programming::programming_detail;
 use serde_json::json;
+
+/// Whether a recovery-note commit attempt updated the design revision.
+pub(crate) fn recovery_note_commit_succeeded(revision_before: u64, revision_after: u64) -> bool {
+    revision_before != revision_after
+}
+
+fn keep_or_drop_recovery_draft(
+    ui: &mut egui::Ui,
+    field_id: egui::Id,
+    buffer: &str,
+    commit_succeeded: bool,
+) {
+    ui.data_mut(|d| {
+        if commit_succeeded {
+            d.remove::<String>(field_id);
+        } else {
+            d.insert_temp(field_id, buffer.to_owned());
+        }
+    });
+}
 
 pub(crate) fn mcu_programming_section(app: &mut App, ui: &mut egui::Ui, c: &Component) {
     let Some(detail) = load_firmware_context(&app.project)
@@ -109,19 +130,48 @@ pub(crate) fn mcu_programming_section(app: &mut App, ui: &mut egui::Ui, c: &Comp
                 ui.data_mut(|d| d.insert_temp(field_id, buffer.clone()));
             }
             if response.lost_focus() {
-                ui.data_mut(|d| d.remove::<String>(field_id));
                 let trimmed = buffer.trim();
+                let revision_before = app.revision;
                 if trimmed.is_empty() && !current.is_empty() {
                     app.run("programming.recovery.clear", json!({"component": c.id}));
+                    keep_or_drop_recovery_draft(
+                        ui,
+                        field_id,
+                        &buffer,
+                        recovery_note_commit_succeeded(revision_before, app.revision),
+                    );
                 } else if !trimmed.is_empty() && trimmed != current {
                     app.run(
                         "programming.recovery.set",
                         json!({"component": c.id, "note": trimmed}),
                     );
+                    keep_or_drop_recovery_draft(
+                        ui,
+                        field_id,
+                        &buffer,
+                        recovery_note_commit_succeeded(revision_before, app.revision),
+                    );
+                } else {
+                    ui.data_mut(|d| d.remove::<String>(field_id));
                 }
-            } else if !response.has_focus() && !response.changed() {
+            } else if !response.has_focus() && !response.changed() && buffer.trim() == current {
                 ui.data_mut(|d| d.remove::<String>(field_id));
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recovery_note_commit_succeeded;
+
+    #[test]
+    fn recovery_note_commit_succeeded_when_revision_changes() {
+        assert!(recovery_note_commit_succeeded(1, 2));
+    }
+
+    #[test]
+    fn recovery_note_unchanged_when_revision_is_stale() {
+        assert!(!recovery_note_commit_succeeded(3, 3));
+    }
 }

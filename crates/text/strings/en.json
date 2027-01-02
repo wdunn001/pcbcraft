@@ -3333,7 +3333,7 @@
   "props.mcu_programming.col_net": "Net",
   "props.mcu_programming.reachable": "reachable",
   "props.mcu_programming.recovery": "Recovery after a failed update",
-  "props.mcu_programming.recovery.tip": "Steps you take when firmware programming fails, saved with the project.",
+  "props.mcu_programming.recovery.tip": "Steps when firmware programming fails, saved with the project. The note may be 1 to 2048 bytes.",
   "props.regulator": "Regulator",
   "props.regulator.tip": "Thermal check inputs for a linear regulator. Fill every value before fabrication; checks use the junction temperature model in Help.",
   "props.regulator.vin": "Input voltage (V)",
