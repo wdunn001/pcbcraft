@@ -184,11 +184,12 @@ export function htmlForLinkScan(html) {
   return scan;
 }
 
-export function collectLinkProblems(distDir, basePath) {
+/** Broken internal href/src in dist HTML. `prepareHtml` defaults to script-and-code stripping for the scan. */
+export function collectLinkProblems(distDir, basePath, prepareHtml = htmlForLinkScan) {
   const problems = [];
   let checked = 0;
   for (const file of walk(distDir)) {
-    const html = htmlForLinkScan(readFileSync(file, 'utf8'));
+    const html = prepareHtml(readFileSync(file, 'utf8'));
     const pagePath = distFileToPagePath(file, distDir, basePath);
     for (const m of html.matchAll(LINK_ATTR_RE)) {
       const link = m[1];
@@ -383,7 +384,28 @@ test('inline_code_literal_href_and_src_are_ignored', () => {
   );
 });
 
-test('script_body_literal_href_and_src_are_ignored', () => {
+test('href_sample_in_script_body_fixture_has_leading_whitespace', () => {
+  const raw = readFileSync(join(linkFixtures, 'script-body.html'), 'utf8');
+  assert.match(raw, /'\s+href="still-ignored\/"/);
+});
+
+test('script_body_removal_off_reports_still_ignored_and_also_ignored_js', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), readFileSync(join(linkFixtures, 'script-body.html'), 'utf8'));
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/', (html) => html);
+      assert.equal(problems.length, 2);
+      const joined = problems.join('\n');
+      assert.match(joined, /still-ignored\//);
+      assert.match(joined, /also-ignored\.js/);
+    },
+  );
+});
+
+test('script_body_removal_on_ignores_href_and_src_in_script_body', () => {
   withLinkFixture(
     (distDir) => {
       mkdirSync(distDir, { recursive: true });
