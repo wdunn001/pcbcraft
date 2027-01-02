@@ -33,7 +33,7 @@ fn settle_manufacture_outputs(ctx: &egui::Context, app: &mut App) {
 
 fn left_aside_width(ctx: &egui::Context) -> Result<f32, String> {
     crate::aside::loaded_panel_width(ctx, crate::aside::LEFT_ASIDE_ID)
-        .ok_or("the left aside should have a width after the window settles")
+        .ok_or_else(|| "the left aside should have a width after the window settles".into())
 }
 
 fn add_short_and_long_copies(
