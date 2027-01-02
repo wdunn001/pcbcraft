@@ -1689,6 +1689,68 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_2052_SLUG: &str = "cur-issue-2052";
+    const CUR_ISSUE_2052_OLD_SUMMARY: &str =
+        "Fiber laser export refuses invalid stencil kerf with the same message as stencil cut.";
+
+    #[test]
+    fn cur_issue_2052_changelog_is_refactor_not_user_visible() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2052_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2052_SLUG, &text)
+            .map_err(|e| format!("parse issue 2052 changeset: {e}"))?;
+        if c.kind != "refactor" {
+            return Err(format!(
+                "issue 2052 changeset must be type refactor, not {:?} (issue #2815)",
+                c.kind
+            ));
+        }
+        if c.user_visible {
+            return Err("issue 2052 changeset must keep user_visible false (issue #2815)".into());
+        }
+        if c.issues != [2052] {
+            return Err(format!(
+                "issue 2052 changeset must list issue 2052, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_2052_summary_describes_shared_kerf_check_without_new_behavior_claim()
+    -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2052_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2052_SLUG, &text)
+            .map_err(|e| format!("parse issue 2052 changeset: {e}"))?;
+        if c.summary == CUR_ISSUE_2052_OLD_SUMMARY {
+            return Err(
+                "issue 2052 summary must not keep the old user-visible refusal wording (issue #2815)"
+                    .into(),
+            );
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        if !lower.contains("shared") {
+            return Err(
+                "issue 2052 summary must describe a shared kerf check (issue #2815)".into(),
+            );
+        }
+        if lower.contains("refuses invalid") {
+            return Err(
+                "issue 2052 summary must not claim new refusal behavior (issue #2815)".into(),
+            );
+        }
+        if !lower.contains("unchanged") && !lower.contains("no user") {
+            return Err("issue 2052 summary must state behavior is unchanged (issue #2815)".into());
+        }
+        Ok(())
+    }
+
     const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
     const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
     const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";
