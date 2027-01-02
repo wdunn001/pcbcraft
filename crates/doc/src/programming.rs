@@ -207,6 +207,11 @@ pub fn loading_interface_lines(
         .collect()
 }
 
+/// True when one loading pin's schematic net reaches a connector or test point.
+pub fn loading_pin_reachable(project: &Project, component_id: Id, pin_ref: &str) -> bool {
+    pin_net_id(project, component_id, pin_ref).is_some_and(|net| access_point_on_net(project, net))
+}
+
 /// True when any loading pin net reaches a connector or test point.
 pub fn loading_connection_reachable(project: &Project, ctx: &FirmwareContext) -> bool {
     if ctx.mcu.loading.is_empty() {
@@ -447,6 +452,109 @@ mod tests {
             "loading: {:?}",
             detail.loading
         );
+        Ok(())
+    }
+
+    fn with_swd_header(mut project: Project) -> Result<Project, String> {
+        project.components.push(Component {
+            id: 2,
+            reference: "J1".into(),
+            value: "SWD".into(),
+            kind: "connector".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(11),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        Ok(project)
+    }
+
+    #[test]
+    fn a_pin_shows_reachable_only_when_its_net_hits_connector_or_test_point() -> Result<(), String>
+    {
+        let project = with_swd_header(firmware_fixture()?)?;
+        assert!(
+            loading_pin_reachable(&project, 1, "PA13"),
+            "a netted loading pin on SWD reaches the header"
+        );
+        assert!(
+            !loading_pin_reachable(&project, 1, "PB2"),
+            "boot pins are not loading pins"
+        );
+        let mut open = project;
+        open.components.retain(|c| c.id != 2);
+        assert!(
+            !loading_pin_reachable(&open, 1, "PA13"),
+            "without a connector the pin net is not reachable"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_net_pin_never_shows_reachable() -> Result<(), String> {
+        let mut project = with_swd_header(firmware_fixture()?)?;
+        let mcu = project
+            .components
+            .iter_mut()
+            .find(|c| c.id == 1)
+            .ok_or("the fixture has the mcu")?;
+        if let Some(pin) = mcu.pins.iter_mut().find(|p| p.name == "PA14") {
+            pin.net = None;
+        }
+        assert!(
+            loading_pin_reachable(&project, 1, "PA13"),
+            "the exposed SWD pin still reaches the header"
+        );
+        assert!(
+            !loading_pin_reachable(&project, 1, "PA14"),
+            "an open loading pin is never reachable"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_exposed_pin_and_one_open_pin_only_exposed_is_reachable() -> Result<(), String> {
+        let mut project = with_swd_header(firmware_fixture()?)?;
+        let mcu = project
+            .components
+            .iter_mut()
+            .find(|c| c.id == 1)
+            .ok_or("the fixture has the mcu")?;
+        if let Some(pin) = mcu.pins.iter_mut().find(|p| p.name == "PA14") {
+            pin.net = None;
+        }
+        let detail = programming_detail(&project, 1)?;
+        let swd = detail
+            .loading
+            .iter()
+            .find(|iface| iface.id == "swd")
+            .ok_or("the fixture lists the swd interface")?;
+        assert!(swd.reachable, "the interface still has one reachable net");
+        assert_eq!(swd.pins.len(), 2, "swd lists two loading pins");
+        assert_eq!(swd.pins[0].net, "SWD");
+        assert_eq!(swd.pins[1].net, "no net");
+        assert!(loading_pin_reachable(&project, 1, &swd.pins[0].pin));
+        assert!(!loading_pin_reachable(&project, 1, &swd.pins[1].pin));
         Ok(())
     }
 
