@@ -1689,6 +1689,87 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_2054_SLUG: &str = "cur-issue-2054";
+    const CUR_ISSUE_2054_CHANGESET: &str = ".changes/cur-issue-2054.md";
+    const CUR_ISSUE_2054_NA_REASON: &str =
+        "module rules already document the stencil kerf exception and only a test was added";
+    const FIBER_LASER_RS: &str = "crates/io/src/fiber_laser.rs";
+
+    fn parse_cur_issue_2054_changeset() -> Result<(String, Changeset), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2054_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let set = parse(CUR_ISSUE_2054_SLUG, &text)
+            .map_err(|e| format!("parse issue 2054 changeset: {e}"))?;
+        Ok((text, set))
+    }
+
+    #[test]
+    fn cur_issue_2054_docs_omits_fiber_laser_rs() -> Result<(), String> {
+        let (_, set) = parse_cur_issue_2054_changeset()?;
+        if set.docs.iter().any(|p| p == FIBER_LASER_RS) {
+            return Err(format!(
+                "issue 2054 changeset must not list {FIBER_LASER_RS} under docs (issue #3525)"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_2054_docs_na_reason_meets_minimum_length() -> Result<(), String> {
+        let (_, set) = parse_cur_issue_2054_changeset()?;
+        let reason = set
+            .docs_reason
+            .as_deref()
+            .ok_or("issue 2054 changeset must use docs: n/a: with a reason (issue #3525)")?;
+        if reason != CUR_ISSUE_2054_NA_REASON {
+            return Err(format!(
+                "expected docs reason {CUR_ISSUE_2054_NA_REASON:?}, got {reason:?} (issue #3525)"
+            ));
+        }
+        if reason.chars().count() < MIN_REASON {
+            return Err(format!(
+                "issue 2054 n/a reason must be at least {MIN_REASON} characters (issue #3525)"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_2054_changeset_passes_check_without_listed_fiber_laser_rs() -> Result<(), String> {
+        let (text, set) = parse_cur_issue_2054_changeset()?;
+        assert!(set.docs.is_empty());
+        const OLD_DOCS: &str = "docs: [crates/io/src/fiber_laser.rs]";
+        if text.contains(OLD_DOCS) {
+            return Err(format!(
+                "on-disk {CUR_ISSUE_2054_CHANGESET} must not keep {OLD_DOCS:?} (issue #3525)"
+            ));
+        }
+        let pr = files(&[CUR_ISSUE_2054_CHANGESET, "crates/io/tests/issue_2054.rs"]);
+        let read_good = {
+            let good = text.clone();
+            move |p: &str| {
+                if p == CUR_ISSUE_2054_CHANGESET {
+                    Some(good.clone())
+                } else {
+                    Some(String::new())
+                }
+            }
+        };
+        check(&pr, &[], &read_good).map_err(|e| {
+            format!("on-disk {CUR_ISSUE_2054_CHANGESET} should pass check: {e} (issue #3525)")
+        })?;
+        let bad = text.replace(&format!("docs: n/a: {CUR_ISSUE_2054_NA_REASON}"), OLD_DOCS);
+        let read_bad = move |p: &str| (p == CUR_ISSUE_2054_CHANGESET).then(|| bad.clone());
+        if check(&pr, &[], &read_bad).is_ok() {
+            return Err(format!(
+                "restored {OLD_DOCS:?} on {CUR_ISSUE_2054_CHANGESET} should fail check (issue #3525)"
+            ));
+        }
+        Ok(())
+    }
+
     const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
     const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
     const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";
