@@ -1,3 +1,4 @@
+use super::super::bottom_sheet::SheetTab;
 use super::super::*;
 use super::support::*;
 
@@ -1639,5 +1640,98 @@ fn a_newcomer_on_a_narrow_window_toggles_silk_from_the_show_menu() -> Result<(),
         !app.view3d.show_silk,
         "the menu switches the silk layer off"
     );
+    Ok(())
+}
+
+fn bottom_sheet_top(ctx: &egui::Context, open: bool) -> Result<f32, String> {
+    let id = if open {
+        "bottom-sheet-open"
+    } else {
+        "bottom-sheet"
+    };
+    egui::containers::panel::PanelState::load(ctx, egui::Id::new(id))
+        .map(|s| s.outer_rect.min.y)
+        .ok_or_else(|| format!("the sheet panel {id} never showed"))
+}
+
+fn assert_3d_footer_ends_above_sheet(
+    ctx: &egui::Context,
+    app: &App,
+    sheet_open: bool,
+) -> Result<(), String> {
+    let sheet_top = bottom_sheet_top(ctx, sheet_open)?;
+    let footer = app.view3d.footer_rect;
+    assert!(
+        footer.is_finite() && footer.height() > 0.0,
+        "the 3D footer should be painted"
+    );
+    assert!(
+        footer.max.y <= sheet_top + 1.0,
+        "the footer ends at {:.1} but the sheet starts at {:.1}",
+        footer.max.y,
+        sheet_top
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_the_3d_note_above_the_bottom_sheet() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let y = app.project.board.height / 2.0;
+    assert!(
+        app.tool_call(
+            "board.hole_place",
+            json!({ "position": { "x": 0.5, "y": y }, "diameter": 3.2 }),
+        ),
+        "the hole is drilled"
+    );
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "were not cut")?,
+        "the footer still names what the mesh left out"
+    );
+    for sheet_open in [false, true] {
+        app.region().bottom_open = sheet_open;
+        if sheet_open {
+            app.open_sheet(SheetTab::Findings);
+        }
+        for _ in 0..4 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        assert_3d_footer_ends_above_sheet(&ctx, &app, sheet_open)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_wrapped_3d_footer_stays_inside_the_view() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    for i in 0..10u8 {
+        app.view3d.push_mesh_warning(format!(
+            "Omitted feature {i}: holes, labels, or cuts the mesher skipped"
+        ));
+    }
+    let size = egui::Vec2::new(420.0, 680.0);
+    for _ in 0..5 {
+        super::support::frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let footer = app.view3d.footer_rect;
+    assert!(
+        footer.height() > 28.0,
+        "several warnings at a narrow width should wrap the footer past one line"
+    );
+    assert!(
+        footer.min.y >= app.view3d.rect.max.y - 1.0,
+        "the footer sits under the viewport, not over it"
+    );
+    assert_3d_footer_ends_above_sheet(&ctx, &app, false)?;
+    app.region().bottom_open = true;
+    app.open_sheet(SheetTab::Findings);
+    for _ in 0..4 {
+        super::support::frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    assert_3d_footer_ends_above_sheet(&ctx, &app, true)?;
     Ok(())
 }
