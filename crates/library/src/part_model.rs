@@ -1206,7 +1206,8 @@ mod pad_places_tests {
             );
             pad_places_from_land(&standard_land(&status))?;
         }
-        let unknown = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Dummy/></Pad-or-HoleStatus>";
+        let unknown =
+            "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Dummy/></Pad-or-HoleStatus>";
         match pad_places_from_land(&standard_land(unknown)) {
             Err(err) if err.contains("Dummy") => {}
             other => return Err(format!("expected unknown status error, got {other:?}")),
