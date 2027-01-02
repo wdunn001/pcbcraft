@@ -4697,6 +4697,18 @@ impl Variant {
             })
     }
 }
+
+#[cfg(test)]
+pub(crate) static PRUNE_VARIANT_LIVE_LOOKUP_BUILDS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Map each live component id to its record for variant reference pruning.
+fn live_component_lookup<'a>(components: &'a [Component]) -> BTreeMap<Id, &'a Component> {
+    #[cfg(test)]
+    PRUNE_VARIANT_LIVE_LOOKUP_BUILDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    components.iter().map(|c| (c.id, c)).collect()
+}
+
 /// One component's package swap inside an assembly variant: this build
 /// populates that component position with the named footprint instead of the
 /// one the design places.
@@ -6236,19 +6248,21 @@ impl Project {
     /// Drop variant DNP lists, omitted-part notes and footprint swaps that no
     /// longer name a component, and notes on parts this build still populates.
     pub fn prune_variant_component_refs(&mut self) {
-        let component_ids: BTreeSet<Id> = self.components.iter().map(|c| c.id).collect();
+        if self.variants.is_empty() {
+            return;
+        }
+        let live_components = live_component_lookup(&self.components);
         for variant in &mut self.variants {
-            variant.dnp.retain(|id| component_ids.contains(id));
+            variant.dnp.retain(|id| live_components.contains_key(id));
             variant
                 .footprints
-                .retain(|row| component_ids.contains(&row.component));
+                .retain(|row| live_components.contains_key(&row.component));
             let drop_note: Vec<Id> = variant
                 .omitted_parts
                 .keys()
                 .filter(|id| {
-                    self.components
-                        .iter()
-                        .find(|c| c.id == **id)
+                    live_components
+                        .get(id)
                         .is_none_or(|c| !variant.leaves_component_off(c))
                 })
                 .copied()
@@ -8849,6 +8863,126 @@ fn orthogonal_path(a: Point, b: Point, da: Point, db: Point) -> Vec<Point> {
         end,
         b,
     ]
+}
+
+#[cfg(test)]
+mod prune_variant_component_refs_tests {
+    use super::*;
+    use pcbcraft_library::OmittedPartRecord;
+    use std::sync::atomic::Ordering;
+
+    fn sample_note() -> OmittedPartRecord {
+        OmittedPartRecord {
+            reason: Some("optional".into()),
+            first_value: None,
+            risk: None,
+        }
+    }
+
+    fn component_with_id(id: Id) -> Component {
+        Component {
+            id,
+            reference: format!("R{id}"),
+            ..Component::default()
+        }
+    }
+
+    #[test]
+    fn live_component_ids_built_once_per_prune_variant_refs_call() -> Result<(), String> {
+        PRUNE_VARIANT_LIVE_LOOKUP_BUILDS.store(0, Ordering::SeqCst);
+        let note = sample_note();
+        let mut project = Project {
+            components: vec![component_with_id(10), component_with_id(20)],
+            variants: vec![
+                Variant {
+                    name: "A".into(),
+                    note: None,
+                    dnp: vec![20, 99],
+                    omitted_parts: BTreeMap::from([(20, note.clone())]),
+                    footprints: vec![],
+                },
+                Variant {
+                    name: "B".into(),
+                    note: None,
+                    dnp: vec![20, 88],
+                    omitted_parts: BTreeMap::new(),
+                    footprints: vec![FootprintOverride {
+                        component: 88,
+                        footprint: "Pkg".into(),
+                    }],
+                },
+            ],
+            ..Project::default()
+        };
+        project.prune_variant_component_refs();
+        assert_eq!(PRUNE_VARIANT_LIVE_LOOKUP_BUILDS.load(Ordering::SeqCst), 1);
+        assert_eq!(project.variants[0].dnp, vec![20]);
+        assert_eq!(project.variants[1].dnp, vec![20]);
+        assert!(project.variants[1].footprints.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn no_variants_skips_live_component_id_set() -> Result<(), String> {
+        PRUNE_VARIANT_LIVE_LOOKUP_BUILDS.store(0, Ordering::SeqCst);
+        let mut project = Project {
+            components: vec![component_with_id(1)],
+            ..Project::default()
+        };
+        project.prune_variant_component_refs();
+        assert_eq!(PRUNE_VARIANT_LIVE_LOOKUP_BUILDS.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn prune_variant_refs_keep_and_drop_behavior_unchanged() -> Result<(), String> {
+        let note = sample_note();
+        let mut dnp_field_component = component_with_id(20);
+        dnp_field_component.fields.push(ComponentField {
+            key: "DNP".into(),
+            value: "yes".into(),
+        });
+        let mut project = Project {
+            components: vec![
+                component_with_id(10),
+                dnp_field_component,
+                component_with_id(30),
+            ],
+            variants: vec![Variant {
+                name: "build".into(),
+                dnp: vec![30, 999],
+                footprints: vec![
+                    FootprintOverride {
+                        component: 999,
+                        footprint: "Stale".into(),
+                    },
+                    FootprintOverride {
+                        component: 10,
+                        footprint: "Swap".into(),
+                    },
+                ],
+                omitted_parts: BTreeMap::from([
+                    (10, note.clone()),
+                    (20, note.clone()),
+                    (30, note.clone()),
+                    (999, note),
+                ]),
+                note: None,
+            }],
+            ..Project::default()
+        };
+        project.prune_variant_component_refs();
+        let variant = project.variants.first().ok_or("expected one variant")?;
+        assert_eq!(variant.dnp, vec![30]);
+        assert_eq!(variant.footprints.len(), 1);
+        assert_eq!(variant.footprints[0].component, 10);
+        assert_eq!(variant.omitted_parts.len(), 2);
+        assert!(variant.omitted_parts.contains_key(&20));
+        assert!(variant.omitted_parts.contains_key(&30));
+        assert!(!variant.omitted_parts.contains_key(&10));
+        assert!(!variant.omitted_parts.contains_key(&999));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
