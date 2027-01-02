@@ -4,18 +4,21 @@ const SRC: &str = include_str!("../src/reader.rs");
 
 const ANTENNA_MODULE: &str = include_str!("fixtures/footprint_keepout/Antenna_Module.kicad_mod");
 
-fn doc_before(needle: &str) -> Result<&'static str, String> {
-    let idx = SRC
+fn doc_before_in(src: &str, needle: &str) -> Result<String, String> {
+    let src = src.replace("\r\n", "\n");
+    let idx = src
         .find(needle)
         .ok_or_else(|| format!("could not find {needle}"))?;
-    let head = &SRC[..idx];
+    let head = &src[..idx];
     let start = head.rfind("\n\n").map(|i| i + 2).unwrap_or(0);
-    Ok(&head[start..])
+    Ok(head[start..].to_owned())
 }
 
-#[test]
-fn custom_pad_docs_sit_above_custom_pad_polygon() -> Result<(), String> {
-    let doc = doc_before("fn custom_pad_polygon(")?;
+fn doc_before(needle: &str) -> Result<String, String> {
+    doc_before_in(SRC, needle)
+}
+
+fn assert_custom_pad_doc(doc: &str) -> Result<(), String> {
     if !doc.contains("A custom pad is supported when its primitives are exactly one filled") {
         return Err(
             "custom_pad_polygon doc must describe the single filled zero-width polygon rule".into(),
@@ -27,9 +30,7 @@ fn custom_pad_docs_sit_above_custom_pad_polygon() -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-fn footprint_keepout_docs_describe_only_keepout() -> Result<(), String> {
-    let doc = doc_before("fn footprint_keepout(")?;
+fn assert_keepout_doc(doc: &str) -> Result<(), String> {
     if !doc.contains("The keepout area a footprint `zone` node states.") {
         return Err("footprint_keepout doc must open with the keepout zone description".into());
     }
@@ -40,6 +41,68 @@ fn footprint_keepout_docs_describe_only_keepout() -> Result<(), String> {
     }
     if !doc.contains("# Rules") {
         return Err("footprint_keepout doc is missing a Rules section".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn doc_before_normalizes_crlf_before_searching_for_blank_lines() -> Result<(), String> {
+    let raw = "top\r\n\r\n/// doc paragraph\r\nfn custom_pad_polygon(\r\n";
+    let doc = doc_before_in(raw, "fn custom_pad_polygon(")?;
+    if doc.starts_with("top") {
+        return Err("doc_before must not start at the file top when blank lines use CRLF".into());
+    }
+    if !doc.contains("/// doc paragraph") {
+        return Err("doc_before must return the doc block above the needle".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn custom_pad_docs_sit_above_custom_pad_polygon() -> Result<(), String> {
+    assert_custom_pad_doc(&doc_before("fn custom_pad_polygon(")?)
+}
+
+#[test]
+fn custom_pad_docs_sit_above_custom_pad_polygon_on_crlf_source() -> Result<(), String> {
+    let crlf = SRC.replace('\n', "\r\n");
+    assert_custom_pad_doc(&doc_before_in(&crlf, "fn custom_pad_polygon(")?)
+}
+
+#[test]
+fn footprint_keepout_docs_describe_only_keepout() -> Result<(), String> {
+    assert_keepout_doc(&doc_before("fn footprint_keepout(")?)
+}
+
+#[test]
+fn footprint_keepout_docs_describe_only_keepout_on_crlf_source() -> Result<(), String> {
+    let crlf = SRC.replace('\n', "\r\n");
+    assert_keepout_doc(&doc_before_in(&crlf, "fn footprint_keepout(")?)
+}
+
+#[test]
+fn merged_doc_blocks_still_fail_custom_pad_and_keepout_placement() -> Result<(), String> {
+    const MERGED: &str = "\
+prefix\n\n\
+/// A custom pad is supported when its primitives are exactly one filled,\n\
+/// zero-width polygon that contains the pad's anchor. Its copper is then that\n\
+/// polygon alone. Anything else is recorded as unsupported.\n\
+///\n\
+/// The keepout area a footprint `zone` node states.\n\
+///\n\
+/// # Rules\n\
+/// - example\n\
+fn custom_pad_polygon(\n\
+\n\
+fn footprint_keepout(\n\
+";
+    let custom_doc = doc_before_in(MERGED, "fn custom_pad_polygon(")?;
+    if assert_custom_pad_doc(&custom_doc).is_ok() {
+        return Err("merged doc block must fail the custom pad placement checks".into());
+    }
+    let keepout_doc = doc_before_in(MERGED, "fn footprint_keepout(")?;
+    if assert_keepout_doc(&keepout_doc).is_ok() {
+        return Err("merged doc block must fail the keepout placement checks".into());
     }
     Ok(())
 }
