@@ -1337,52 +1337,12 @@ mod tests {
 
     fn vin_gnd_mid_with_inductor(value: &str) -> Project {
         let mut p = ferrite_divider_project();
-        p.components.retain(|c| c.reference != "L1");
-        p.components.push(Component {
-            id: 11,
-            reference: "L1".into(),
-            value: value.into(),
-            kind: "inductor".into(),
-            position: pcbcraft_geom::Point::default(),
-            rotation: 0.0,
-            pins: vec![
-                Pin {
-                    number: "1".into(),
-                    name: "1".into(),
-                    offset: pcbcraft_geom::Point::default(),
-                    net: Some(3),
-                    electrical_type: "passive".into(),
-                    direction: None,
-                    unit: 1,
-                    appearances: Default::default(),
-                },
-                Pin {
-                    number: "2".into(),
-                    name: "2".into(),
-                    offset: pcbcraft_geom::Point::default(),
-                    net: Some(2),
-                    electrical_type: "passive".into(),
-                    direction: None,
-                    unit: 1,
-                    appearances: Default::default(),
-                },
-            ],
-            units: vec![],
-            library_symbol: None,
-            library_footprint: None,
-            fields: vec![ComponentField {
-                key: "sim.model".into(),
-                value: "L".into(),
-            }],
-            sheet: 0,
-            compliance: Default::default(),
-            include_in_bom: true,
-            include_in_placement: true,
-            instance: Default::default(),
-            part: None,
-            prototype: Default::default(),
-            sourcing: Default::default(),
-        });
+        for c in &mut p.components {
+            if c.reference == "L1" {
+                c.value = value.into();
+                break;
+            }
+        }
         p
     }
 
