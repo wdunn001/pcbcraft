@@ -53,6 +53,7 @@ test = true
 doc = false
 
 [dev-dependencies]
+xtask-data = { path = "../../xtask/data" }
 pcbcraft-datasheet = { workspace = true, features = ["fixtures"] }
 pcbcraft-text = { workspace = true, features = ["fixture"] }
 tempfile.workspace = true

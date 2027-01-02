@@ -55,12 +55,18 @@ pub fn all(g: &mut Gen) -> Res<usize> {
         &[W::P("U1", "5"), W::X(27.4), W::Y(12.0), W::P("D1", "2")],
     )?;
     run(g, "CHG_A", SIG, &[W::P("D1", "1"), W::P("R4", "2")])?;
-    run(
-        g,
-        "PROG",
-        SIG,
-        &[W::P("U1", "4"), W::X(28.02), W::P("R3", "1")],
-    )?;
+    {
+        let r3 = crate::showcase::board::pad_at(g, "R3", "1")?;
+        let y_top = crate::showcase::layout::HEIGHT - r3.y;
+        let w = vec![
+            W::P("U1", "4"),
+            W::X(28.02),
+            W::Y(y_top),
+            W::X(r3.x),
+            W::P("R3", "1"),
+        ];
+        run(g, "PROG", SIG, &w)?;
+    }
     // Battery rail: trunk on the bottom layer. Branches end on a straight run.
     run(
         g,
@@ -150,6 +156,11 @@ pub fn all(g: &mut Gen) -> Res<usize> {
         let pin: &'static str = Box::leak(pin.into_boxed_str());
         let r: &'static str = Box::leak(format!("R{}", 10 + k).into_boxed_str());
         let net = format!("LED{k}");
+        let target = if k == 4 {
+            crate::showcase::board::pad_at(g, r, "1")?.x
+        } else {
+            target
+        };
         let mut w = vec![W::P("U3", pin), W::Y(vy), W::V];
         if lane > 0.0 {
             w.extend([W::Y(lane), W::X(target)]);
@@ -250,12 +261,20 @@ pub fn all(g: &mut Gen) -> Res<usize> {
             W::P("U5", "2"),
         ],
     )?;
-    run(
-        g,
-        "I2C_SCL",
-        SIG,
-        &[W::B, W::A(61.02, 12.95), W::Y(7.6), W::V, W::P("R8", "2")],
-    )?;
+    {
+        let r8 = crate::showcase::board::pad_at(g, "R8", "2")?;
+        let y_top = crate::showcase::layout::HEIGHT - r8.y;
+        let w = vec![
+            W::B,
+            W::A(61.02, 12.95),
+            W::Y(7.6),
+            W::V,
+            W::X(r8.x),
+            W::Y(y_top),
+            W::P("R8", "2"),
+        ];
+        run(g, "I2C_SCL", SIG, &w)?;
+    }
     run(
         g,
         "I2C_SCL",

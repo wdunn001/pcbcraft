@@ -1,4 +1,5 @@
 Part Number,Description,Quantity
+MP-05A,Resettable fuse,1
 MP-100nF,Analog supply filter,1
 MP-100nF,Flash decoupling,1
 MP-100nF,Sensor decoupling,3
@@ -20,7 +21,6 @@ MP-47uF,Battery decoupling,1
 MP-47uF,Bulk capacitor,1
 MP-51k,USB CC1 pull-down,1
 MP-51k,USB CC2 pull-down,1
-MP-500mA,Resettable fuse,1
 MP-Amber,Charge indicator,1
 MP-Amber,Status LED,2
 MP-Battery,Two-pin battery connector,1

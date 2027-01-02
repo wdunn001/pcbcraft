@@ -13,6 +13,8 @@ mod compliance_lists;
 mod registry_check;
 mod showcase;
 
+pub use showcase::layout;
+
 use std::path::{Path, PathBuf};
 
 /// The repository root, two levels above this package.

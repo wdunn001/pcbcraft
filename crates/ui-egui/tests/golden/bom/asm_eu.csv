@@ -1,4 +1,5 @@
 MPN,Reference Designators,Description,Value,Quantity,Package,Manufacturer,Supplier,Supplier Part Number
+MP-05A,F1,Resettable fuse,0.5A,1,project:Chip_1206_N,Maker,Shop,S-05A
 MP-100nF,C10,Analog supply filter,100nF,1,project:Chip_0402_N,Maker,Shop,S-100nF
 MP-100nF,C13,Flash decoupling,100nF,1,project:Chip_0402_N,Maker,Shop,S-100nF
 MP-100nF,"C14, C15, C16",Sensor decoupling,100nF,3,project:Chip_0402_N,Maker,Shop,S-100nF
@@ -20,7 +21,6 @@ MP-47uF,C2,Battery decoupling,4.7uF,1,project:Chip_0603_N,Maker,Shop,S-47uF
 MP-47uF,C11,Bulk capacitor,4.7uF,1,project:Chip_0603_N,Maker,Shop,S-47uF
 MP-51k,R1,USB CC1 pull-down,5.1k,1,project:Chip_0402_N,Maker,Shop,S-51k
 MP-51k,R2,USB CC2 pull-down,5.1k,1,project:Chip_0402_N,Maker,Shop,S-51k
-MP-500mA,F1,Resettable fuse,500 mA,1,project:Chip_1206_N,Maker,Shop,S-500mA
 MP-Amber,D1,Charge indicator,Amber,1,project:LED_0603_N,Maker,Shop,S-Amber
 MP-Amber,"D6, D7",Status LED,Amber,2,project:LED_0603_N,Maker,Shop,S-Amber
 MP-Battery,J2,Two-pin battery connector,Battery,1,project:Battery_2P_N,Maker,Shop,S-Battery
