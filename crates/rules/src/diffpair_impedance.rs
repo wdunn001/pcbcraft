@@ -2,9 +2,9 @@
 use crate::Finding;
 use crate::FindingMarkers;
 use pcbcraft_doc::{DiffPair, Id, Layer, Project, Track};
-use pcbcraft_geom::Point;
 use pcbcraft_geom::impedance as imp;
-use std::collections::{BTreeMap, BTreeSet};
+use pcbcraft_geom::{Point, point_segment};
+use std::collections::BTreeMap;
 
 fn dielectric_for(p: &Project, layer: Layer) -> (f64, f64) {
     p.dielectric_beside(&p.layer_name(layer))
@@ -53,6 +53,33 @@ fn outside_tolerance(estimated: f64, target: f64, tolerance: f64) -> bool {
 
 /// Track ends closer than this share one graph node, in millimetres.
 const NODE_MERGE_MM: f64 = 1e-6;
+/// Pad and track-body attachment slack, in millimetres.
+const ENDPOINT_ATTACH_EPS: f64 = 1e-6;
+
+struct NetPad {
+    center: Point,
+    radius: f64,
+}
+
+fn net_pads_on_net(project: &Project, net: Id) -> Vec<NetPad> {
+    let mut out = Vec::new();
+    for footprint in &project.board.footprints {
+        for pad in &footprint.pads {
+            if pad.net == Some(net) {
+                out.push(NetPad {
+                    center: footprint.pad_world_position(pad),
+                    radius: pad.bounding_radius(),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn pad_index_at(pads: &[NetPad], point: Point) -> Option<usize> {
+    pads.iter()
+        .position(|p| point.distance(p.center) <= p.radius + ENDPOINT_ATTACH_EPS)
+}
 
 fn node_index(nodes: &mut Vec<Point>, at: Point) -> usize {
     if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM) {
@@ -62,16 +89,63 @@ fn node_index(nodes: &mut Vec<Point>, at: Point) -> usize {
     nodes.len() - 1
 }
 
-fn pad_positions_on_net(project: &Project, net: Id) -> Vec<Point> {
-    let mut out = Vec::new();
-    for footprint in &project.board.footprints {
-        for pad in &footprint.pads {
-            if pad.net == Some(net) {
-                out.push(footprint.pad_world_position(pad));
-            }
+fn resolve_node(
+    nodes: &mut Vec<Point>,
+    adj: &mut Vec<Vec<(usize, f64)>>,
+    pad_to_node: &mut BTreeMap<usize, usize>,
+    pads: &[NetPad],
+    at: Point,
+) -> usize {
+    if let Some(pi) = pad_index_at(pads, at) {
+        if let Some(&n) = pad_to_node.get(&pi) {
+            return n;
         }
+        let n = nodes.len();
+        nodes.push(pads[pi].center);
+        adj.push(vec![]);
+        pad_to_node.insert(pi, n);
+        return n;
     }
-    out
+    node_index(nodes, at)
+}
+
+fn point_on_track(track: &Track, t: f64) -> Point {
+    Point::new(
+        track.start.x + t * (track.end.x - track.start.x),
+        track.start.y + t * (track.end.y - track.start.y),
+    )
+}
+
+/// Parameter along the track centreline when `point` lies on the copper body.
+fn track_body_parameter(point: Point, track: &Track) -> Option<f64> {
+    if point_segment(point, track.start, track.end) > track.width / 2.0 + ENDPOINT_ATTACH_EPS {
+        return None;
+    }
+    let dx = track.end.x - track.start.x;
+    let dy = track.end.y - track.start.y;
+    let len2 = dx * dx + dy * dy;
+    if len2 < 1e-20 {
+        return None;
+    }
+    let t = ((point.x - track.start.x) * dx + (point.y - track.start.y) * dy) / len2;
+    if t <= ENDPOINT_ATTACH_EPS || t >= 1.0 - ENDPOINT_ATTACH_EPS {
+        return None;
+    }
+    Some(t)
+}
+
+fn add_undirected_edge(
+    adj: &mut Vec<Vec<(usize, f64)>>,
+    node_count: usize,
+    a: usize,
+    b: usize,
+    len: f64,
+) {
+    if a == b || !len.is_finite() || len < 0.0 || a >= node_count || b >= node_count {
+        return;
+    }
+    adj[a].push((b, len));
+    adj[b].push((a, len));
 }
 
 /// Shortest routed length between two nodes in a tiny adjacency list.
@@ -123,41 +197,62 @@ fn net_link_path_length(project: &Project, net: Id) -> f64 {
         return 0.0;
     }
     let sum_all = tracks.iter().map(|t| t.length()).sum::<f64>();
-    let pad_pts = pad_positions_on_net(project, net);
-    if pad_pts.len() < 2 {
+    let pads = net_pads_on_net(project, net);
+    if pads.len() < 2 {
         return sum_all;
     }
     let mut nodes: Vec<Point> = vec![];
     let mut adj: Vec<Vec<(usize, f64)>> = vec![];
-    for track in &tracks {
-        let a = node_index(&mut nodes, track.start);
-        let b = node_index(&mut nodes, track.end);
-        if a >= adj.len() {
-            adj.resize(nodes.len(), vec![]);
+    let mut pad_to_node: BTreeMap<usize, usize> = BTreeMap::new();
+    let track_count = tracks.len();
+    let mut split_t: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; track_count];
+    for (i, ti) in tracks.iter().enumerate() {
+        for end in [ti.start, ti.end] {
+            for (j, tj) in tracks.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                if let Some(t) = track_body_parameter(end, tj) {
+                    split_t[j].push(t);
+                }
+            }
         }
-        if b >= adj.len() {
-            adj.resize(nodes.len(), vec![]);
-        }
-        if a == b {
-            continue;
-        }
-        let len = track.length();
-        adj[a].push((b, len));
-        adj[b].push((a, len));
     }
-    if adj.is_empty() {
+    for params in &mut split_t {
+        params.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        params.dedup_by(|a, b| (*a - *b).abs() <= ENDPOINT_ATTACH_EPS);
+    }
+    for (i, track) in tracks.iter().enumerate() {
+        for window in split_t[i].windows(2) {
+            let t0 = window[0];
+            let t1 = window[1];
+            let len = (t1 - t0) * track.length();
+            let a = resolve_node(
+                &mut nodes,
+                &mut adj,
+                &mut pad_to_node,
+                &pads,
+                point_on_track(track, t0),
+            );
+            let b = resolve_node(
+                &mut nodes,
+                &mut adj,
+                &mut pad_to_node,
+                &pads,
+                point_on_track(track, t1),
+            );
+            if adj.len() < nodes.len() {
+                adj.resize(nodes.len(), vec![]);
+            }
+            add_undirected_edge(&mut adj, nodes.len(), a, b, len);
+        }
+    }
+    if adj.is_empty() || adj.iter().all(|edges| edges.is_empty()) {
         return sum_all;
     }
-    let mut pad_nodes: BTreeSet<usize> = BTreeSet::new();
-    for at in pad_pts {
-        if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM)
-            && !adj[i].is_empty()
-        {
-            pad_nodes.insert(i);
-        }
-    }
-    let endpoints: Vec<usize> = if pad_nodes.len() >= 2 {
-        pad_nodes.into_iter().collect()
+    let pad_endpoints: Vec<usize> = pad_to_node.values().copied().collect();
+    let endpoints: Vec<usize> = if pad_endpoints.len() >= 2 {
+        pad_endpoints
     } else {
         let leaves: Vec<usize> = (0..adj.len()).filter(|i| adj[*i].len() == 1).collect();
         if leaves.len() < 2 {
@@ -165,6 +260,15 @@ fn net_link_path_length(project: &Project, net: Id) -> f64 {
         }
         leaves
     };
+    if pad_to_node.len() >= 2 {
+        for (i, &from) in endpoints.iter().enumerate() {
+            for &to in &endpoints[(i + 1)..] {
+                if graph_distance(&adj, from, to).is_none() {
+                    return sum_all;
+                }
+            }
+        }
+    }
     let mut longest = 0.0_f64;
     let mut any = false;
     for (i, &from) in endpoints.iter().enumerate() {
@@ -473,6 +577,103 @@ mod tests {
         assert!(
             (stub_len - base_len).abs() < 1e-6,
             "stub should not change channel length: {stub_len} vs {base_len}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn segments_on_middle_pad_count_full_route_length() -> Result<(), String> {
+        use pcbcraft_doc::{Footprint, Pad, component_template};
+        let mut p = Project::default();
+        p.board.thickness = 1.6;
+        p.board.er = 4.5;
+        p.nets.push(Net {
+            id: 1,
+            name: "LN".into(),
+            ..Default::default()
+        });
+        let pad_at = |p: &mut Project, component: Id, footprint: Id, at: Point| {
+            if let Some(mut c) =
+                component_template("resistor", component, format!("R{component}"), at)
+            {
+                for pin in &mut c.pins {
+                    pin.net = Some(1);
+                }
+                p.components.push(c);
+            }
+            p.board.footprints.push(Footprint {
+                preserved: pcbcraft_doc::PreservedSource::default(),
+                id: footprint,
+                component,
+                position: at,
+                rotation: 0.0,
+                locked: None,
+                side: None,
+                pads: vec![Pad {
+                    number: "1".into(),
+                    offset: Point::default(),
+                    diameter: 1.0,
+                    net: Some(1),
+                    geometry: None,
+                    castellated: Default::default(),
+                }],
+            });
+        };
+        pad_at(&mut p, 1, 11, Point::new(0.0, 10.0));
+        pad_at(&mut p, 2, 12, Point::new(10.0, 10.0));
+        pad_at(&mut p, 3, 13, Point::new(20.0, 10.0));
+        for (id, a, b) in [
+            (100, (0.0, 10.0), (9.8, 10.0)),
+            (101, (10.2, 10.0), (20.0, 10.0)),
+        ] {
+            p.board.tracks.push(Track {
+                id,
+                net: 1,
+                layer: Layer::Front,
+                width: 0.35,
+                start: Point::new(a.0, a.1),
+                end: Point::new(b.0, b.1),
+                arc: None,
+                preserved: Default::default(),
+            });
+        }
+        p.validate()?;
+        let length = net_link_path_length(&p, 1);
+        assert!(
+            (length - 19.6).abs() < 1e-6,
+            "both legs through the middle pad should sum to 19.6 mm, got {length}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stub_from_off_center_pad_end_is_excluded() -> Result<(), String> {
+        let mut p = paired_routed_project(20.0, 0.35)?;
+        let first = p
+            .board
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == 100)
+            .ok_or("missing main leg")?;
+        first.start = Point::new(10.2, 10.0);
+        p.board.tracks.push(Track {
+            id: 202,
+            net: 1,
+            layer: Layer::Front,
+            width: 0.35,
+            start: Point::new(28.0, 10.0),
+            end: Point::new(28.0, 15.0),
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.validate()?;
+        let pair = &p.board.diff_pairs[0];
+        let length = routed_channel_dims(&p, pair)
+            .ok_or("pair should yield dims")?
+            .0;
+        assert!(
+            (length - 19.8).abs() < 1e-6,
+            "stub at a T junction should not add length; got {length}"
         );
         Ok(())
     }
