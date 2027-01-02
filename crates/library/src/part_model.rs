@@ -906,16 +906,6 @@ fn footprint_box_body_or_omission(
     })
 }
 
-/// Says why no box body is produced, when the land pattern is still complete.
-fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> {
-    footprint_box_body_or_omission(package, mm).err()
-}
-
-/// The largest body the file allows, when it is a rectangle about the origin and has a height.
-fn box_body(package: Node<'_, '_>, mm: f64) -> Option<FootprintBoxBody> {
-    footprint_box_body_or_omission(package, mm).ok()
-}
-
 /// Shape name, size, turn and corner share of one pad or hole outline.
 fn outline(n: Node<'_, '_>, mm: f64) -> Result<(&'static str, Point, f64, Option<f64>), String> {
     let unread = || "a pad dimension is missing.".to_owned();
@@ -1162,7 +1152,7 @@ mod box_body_or_omission_tests {
         assert!((body.width - 3.1).abs() < 1e-9);
         assert!((body.depth - 1.7).abs() < 1e-9);
         assert!((body.height - 1.45).abs() < 1e-9);
-        assert!(box_body(package, 0.001).is_some());
+        assert!(footprint_box_body_or_omission(package, 0.001).is_ok());
         assert!(omission(package, 0.001).is_none());
         Ok(())
     }
@@ -1171,7 +1161,6 @@ mod box_body_or_omission_tests {
     fn box_body_or_omission_returns_omission_when_checks_fail() -> Result<(), String> {
         let package = package_node("<PartHeight><Maximum>1450</Maximum></PartHeight>")?;
         assert!(footprint_box_body_or_omission(package, 0.001).is_err());
-        assert!(box_body(package, 0.001).is_none());
         assert_eq!(
             omission(package, 0.001),
             Some(BoxBodyOmission::MissingPackageShape)
@@ -1212,11 +1201,6 @@ mod box_body_or_omission_tests {
         for (inner, want) in cases {
             let package = package_node(inner)?;
             assert_eq!(omission(package, 0.001), Some(want), "inner: {inner}");
-            assert_eq!(
-                box_body_omission(package, 0.001),
-                Some(want),
-                "inner: {inner}"
-            );
         }
         Ok(())
     }
