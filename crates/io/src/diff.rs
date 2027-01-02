@@ -1602,24 +1602,23 @@ mod tests {
     }
 
     #[test]
-    fn text_and_json_summaries_list_field_changes_in_stable_order() -> Result<(), String> {
+    fn field_changes_generated_out_of_sort_order_still_list_sorted_lines_in_to_text()
+    -> Result<(), String> {
         let old = minimal_project();
         let mut new = minimal_project();
         new.components[0].reference = "R9".into();
-        new.components[0].value = "2k2".into();
+        new.components[0].position = Point::new(11.0, 10.0);
         let diff = project_diff(&old, &new);
         assert_eq!(diff.changes.len(), 2);
+        assert_eq!(diff.changes[0].field.as_deref(), Some("reference"));
+        assert_eq!(diff.changes[1].field.as_deref(), Some("position"));
         let text = diff.to_text();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2, "{text}");
-        assert!(
-            lines[0].contains("reference: R1 -> R9"),
-            "first line must sort before value: {text}"
-        );
-        assert!(
-            lines[1].contains("value: 1k -> 2k2"),
-            "second line must follow reference: {text}"
-        );
+        let expected = [
+            "changed 10 component R1 position: 10.000000,10.000000 -> 11.000000,10.000000",
+            "changed 10 component R1 reference: R1 -> R9",
+        ];
+        assert_eq!(lines.as_slice(), expected, "{text}");
         let json = diff.to_json();
         assert_eq!(json.get("count").and_then(|v| v.as_u64()), Some(2));
         assert_eq!(json.get("truncated").and_then(|v| v.as_bool()), Some(false));
@@ -1636,7 +1635,7 @@ mod tests {
                     .ok_or("field string")
             })
             .collect::<Result<Vec<_>, _>>()?;
-        assert_eq!(fields, ["reference", "value"]);
+        assert_eq!(fields, ["reference", "position"]);
         Ok(())
     }
 
