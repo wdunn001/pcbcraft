@@ -7,7 +7,7 @@
 //! - Silk marks hidden under a pad opening or under the fabrication body report.
 //! - Resistors, inductors, connectors and other non-polarised kinds are skipped.
 //! - Capacitors are checked when `+`/`-` pin names or footprint text shows polarisation.
-//! - Footprint text that says non polar or unpolarised skips the capacitor even when a polar keyword appears as a substring.
+//! - Footprint text that says non polar, unpolarised, bipolar or bi-polar skips the capacitor even when a polar keyword appears as a substring.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`Component`, `Footprint`, `Pad`, `Project`)
@@ -62,6 +62,8 @@ fn footprint_text_explicitly_non_polar(text: &str) -> bool {
         "non polarized",
         "nonpolarised",
         "nonpolarized",
+        "bipolar",
+        "bi-polar",
     ]
     .iter()
     .any(|needle| text.contains(needle))
