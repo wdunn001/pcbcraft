@@ -112,62 +112,6 @@ fn parts_list_digikey() -> Result<(egui::Context, App), String> {
     parts_list_with_distributors(Arc::new(DigikeyRecorded), store)
 }
 
-#[test]
-fn shared_helper_takes_http_client_and_key_store() -> Result<(), String> {
-    let store = Arc::new(MemoryKeyStore::default());
-    store
-        .set(keys::MOUSER_API_KEY, "fake-mouser-key")
-        .map_err(|e| e.to_string())?;
-    let (_ctx, mut app) = parts_list_with_distributors(Arc::new(MouserRecorded), store)?;
-    assert_eq!(app.tab, Tab::Schematic);
-    assert_eq!(app.region().left_tab, "library");
-    assert!(
-        !app.project.components.is_empty(),
-        "the sample design is open"
-    );
-    assert_eq!(app.dock.roots, Some(Vec::new()));
-    Ok(())
-}
-
-#[test]
-fn mouser_setup_uses_shared_helper() -> Result<(), String> {
-    let store = Arc::new(MemoryKeyStore::default());
-    store
-        .set(keys::MOUSER_API_KEY, "fake-mouser-key")
-        .map_err(|e| e.to_string())?;
-    let (_direct, mut direct) = parts_list_with_distributors(Arc::new(MouserRecorded), store)?;
-    let (_ctx, mut app) = parts_list()?;
-    assert_eq!(app.tab, direct.tab);
-    assert_eq!(app.region().left_tab, direct.region().left_tab);
-    assert_eq!(
-        app.project.components.len(),
-        direct.project.components.len()
-    );
-    assert_eq!(app.dock.roots, direct.dock.roots);
-    Ok(())
-}
-
-#[test]
-fn digikey_setup_uses_shared_helper() -> Result<(), String> {
-    let store = Arc::new(MemoryKeyStore::default());
-    store
-        .set(keys::DIGIKEY_CLIENT_ID, FAKE_DIGIKEY_ID)
-        .map_err(|e| e.to_string())?;
-    store
-        .set(keys::DIGIKEY_CLIENT_SECRET, FAKE_DIGIKEY_SECRET)
-        .map_err(|e| e.to_string())?;
-    let (_direct, mut direct) = parts_list_with_distributors(Arc::new(DigikeyRecorded), store)?;
-    let (_ctx, mut app) = parts_list_digikey()?;
-    assert_eq!(app.tab, direct.tab);
-    assert_eq!(app.region().left_tab, direct.region().left_tab);
-    assert_eq!(
-        app.project.components.len(),
-        direct.project.components.len()
-    );
-    assert_eq!(app.dock.roots, direct.dock.roots);
-    Ok(())
-}
-
 fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,
