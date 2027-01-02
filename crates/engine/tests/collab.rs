@@ -76,6 +76,24 @@ fn a_rejected_command_advances_nothing_on_every_peer() -> Result<(), String> {
 }
 
 #[test]
+fn library_builtin_place_still_maps_to_board_scope() {
+    let scope = command_lock_scope(&Project::default(), "library.builtin.place", &json!({}));
+    assert_eq!(scope, "board");
+}
+
+#[test]
+fn always_board_covers_library_commands_without_builtin_place_literal() {
+    for cmd in [
+        "library.builtin.place",
+        "library.load",
+        "library.footprint.check",
+    ] {
+        let scope = command_lock_scope(&Project::default(), cmd, &json!({}));
+        assert_eq!(scope, "board", "{cmd}");
+    }
+}
+
+#[test]
 fn every_command_has_a_scope_or_takes_board() {
     for spec in pcbcraft_engine::commands() {
         let scope = command_lock_scope(&Project::default(), spec.id, &json!({}));
