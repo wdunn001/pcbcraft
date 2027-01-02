@@ -491,9 +491,9 @@ pub fn output_log_row(ui: &mut Ui, line: &OutputLogLine<'_>) -> Response {
         .style()
         .text_styles
         .get(&TextStyle::Monospace)
-        .copied()
+        .cloned()
         .unwrap_or_else(|| Role::Mono.font());
-    let time_galley = ui.painter().layout_no_wrap(&time, time_font, t.muted);
+    let time_galley = ui.painter().layout_no_wrap(time, time_font, t.muted);
     let time_x = icon_rect.max.x + 8.0;
     let time_width = time_galley.size().x;
     ui.painter().galley(
@@ -808,7 +808,7 @@ mod tests {
 
     /// The message starts after the measured time width plus the fixed gap.
     #[test]
-    fn message_x_follows_measured_time_width_plus_gap() {
+    fn message_x_follows_measured_time_width_plus_gap() -> Result<(), String> {
         let ctx = context(true);
         let at_secs = 45_300;
         let message = "Wrote files";
@@ -837,13 +837,14 @@ mod tests {
                 message_rect = Some(rect);
             }
         }
-        let time_rect = time_rect.expect("time stamp not painted");
-        let message_rect = message_rect.expect("message not painted");
+        let time_rect = time_rect.ok_or("time stamp not painted")?;
+        let message_rect = message_rect.ok_or("message not painted")?;
         let gap = message_rect.min.x - time_rect.max.x;
         assert!(
             (gap - OUTPUT_LOG_TIME_MESSAGE_GAP).abs() <= 0.6,
             "expected gap {OUTPUT_LOG_TIME_MESSAGE_GAP}, got {gap}"
         );
+        Ok(())
     }
 
     /// An Output log line is 36 high.

@@ -210,7 +210,7 @@ fn long_output_folder_path_fits_narrow_row_with_ellipsis_or_wrap() -> Result<(),
 #[test]
 fn output_log_row_time_and_message_do_not_overlap_with_larger_mono_font() -> Result<(), String> {
     let ctx = context(true);
-    ctx.style_mut(|style| {
+    ctx.style_mut_of(ctx.theme(), |style| {
         style
             .text_styles
             .insert(TextStyle::Monospace, FontId::monospace(22.0));
