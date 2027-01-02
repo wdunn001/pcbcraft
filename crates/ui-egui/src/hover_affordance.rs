@@ -453,10 +453,10 @@ mod tests {
             "the hovered part paints a steady, small set of shapes: {painted:?}"
         );
         if !cfg!(debug_assertions) {
-            assert!(
-                total / frames < std::time::Duration::from_millis(20),
-                "overlay took {:?} a frame",
-                total / frames
+            pcbcraft_clock::time_limit(
+                "one overlay frame",
+                total / frames,
+                std::time::Duration::from_millis(20),
             );
         }
         Ok(())

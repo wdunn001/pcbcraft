@@ -43,6 +43,43 @@ fn make(snap: &Value) -> Value {
     .unwrap_or(Value::Null)
 }
 
+fn minimal_generate(snap: Value) -> Value {
+    let features = "features:\n  - name: Placeholder\n    area: core\n    status: planned\n    issues: [625]\n";
+    generate(
+        &snap,
+        features,
+        "# Roadmap\n",
+        &scan_tests(&dir().join("repo")),
+        false,
+    )
+    .unwrap_or(Value::Null)
+}
+
+fn ambiguity_overlap_snapshot() -> Value {
+    json!({
+        "fetched_at": "2026-10-29T23:00:00Z",
+        "repo": DEFAULT_REPO,
+        "issues": [
+            {"number": 625, "title": "Migrated", "url": "u", "state": "open",
+             "tags_line": "**Tags:** `status:open`", "migrated_from": 782, "depends_line": ""},
+            {"number": 782, "title": "Current", "url": "u2", "state": "open",
+             "tags_line": "**Tags:** `status:open`", "migrated_from": null, "depends_line": ""},
+        ],
+        "pulls": [],
+        "runs": [],
+    })
+}
+
+fn ambiguity_warnings(doc: &Value) -> Vec<String> {
+    doc["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w.as_str().map(str::to_string))
+        .filter(|w| w.contains("both a current issue"))
+        .collect()
+}
+
 fn tags(line: &str) -> Tags {
     parse_tags(line).unwrap_or_default()
 }
@@ -359,6 +396,56 @@ fn a_current_number_that_is_also_an_old_number_resolves_to_the_current_issue() {
     );
     assert_eq!(issue(&doc, 782)["merges"].as_array().map(Vec::len), Some(1));
     assert_eq!(issue(&doc, 782)["state"], "built");
+}
+
+#[test]
+fn overlapping_issue_number_emits_one_ambiguity_warning() {
+    let mut snap = ambiguity_overlap_snapshot();
+    if let Some(list) = snap["issues"].as_array_mut()
+        && let Some(row) = list.iter_mut().find(|i| i["number"] == 625)
+    {
+        row["depends_line"] = json!("Depends on: #782");
+    }
+    let ambig = ambiguity_warnings(&minimal_generate(snap));
+    assert_eq!(ambig.len(), 1);
+    assert!(ambig[0].contains("#782"));
+}
+
+#[test]
+fn plain_issue_number_does_not_emit_ambiguity_warning() {
+    assert!(ambiguity_warnings(&make(&snapshot())).is_empty());
+}
+
+#[test]
+fn merge_issues_line_with_current_numbers_does_not_emit_ambiguity_warning() {
+    let mut snap = ambiguity_overlap_snapshot();
+    snap["pulls"] = json!([{
+        "number": 1,
+        "title": "PR",
+        "url": "p",
+        "merged_at": "2026-12-30T12:00:00Z",
+        "merge_sha": "abc",
+        "issues_line": "Issues: #782"
+    }]);
+    assert!(ambiguity_warnings(&minimal_generate(snap)).is_empty());
+}
+
+#[test]
+fn ambiguous_reference_still_resolves_to_migrated_issue() {
+    let mut snap = ambiguity_overlap_snapshot();
+    snap["pulls"] = json!([{
+        "number": 58,
+        "title": "Pre-move",
+        "url": "p",
+        "merged_at": "2026-10-29T16:00:00Z",
+        "merge_sha": "189779d",
+        "issues_line": "Issues: #782"
+    }]);
+    let doc = minimal_generate(snap);
+    assert_eq!(issue(&doc, 625)["merges"].as_array().map(Vec::len), Some(1));
+    assert_eq!(issue(&doc, 782)["merges"], json!([]));
+    let ambig = ambiguity_warnings(&doc);
+    assert_eq!(ambig.len(), 1);
 }
 
 #[test]

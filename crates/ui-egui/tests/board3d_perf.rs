@@ -26,13 +26,13 @@ fn six_hundred_parts_render_stays_within_the_baseline() -> Result<(), String> {
         let _ = pcbcraft_ui_egui::board3d::bench_render_supersample(
             &mesh, &basis, 800, 600, ss, &outline,
         );
-        let elapsed = start.elapsed().as_millis() as u64;
-        println!("{label} 3D render: {elapsed} ms (gate {limit} ms)");
-        if elapsed > limit {
-            return Err(format!(
-                "{label} 3D render took {elapsed} ms, above the {limit} ms gate (baseline {BASELINE_MS} ms + 30%)"
-            ));
-        }
+        let elapsed = start.elapsed();
+        println!("{label} 3D render: {elapsed:?} (limit {limit} ms)");
+        pcbcraft_clock::time_limit(
+            &format!("the {label} 3D render"),
+            elapsed,
+            std::time::Duration::from_millis(limit),
+        );
     }
     Ok(())
 }

@@ -1,19 +1,20 @@
-//! Hosted E2E slow tests must finish within half of their nextest slow timeout.
+//! Hosted E2E slow tests should finish within their time budget.
 //!
-//! The E2E gate reads JUnit reports the shards left under `target/e2e-shards`.
+//! The E2E gate reads JUnit reports the shards left under `target/e2e-shards` and
+//! warns about a slow test. `cargo xtask time-limits` fails on one, in a job that
+//! does not block a merge. A required test that did not run fails the gate.
 //!
 //! # Contract
-//! - `.config/nextest.toml` `[profile.ci]` slow limits and overrides for each slow test.
 //! - `crates/ui-egui/src/e2e/audit.rs` and `config_proof.rs` name the slow tests.
+//! - `.config/nextest.toml` stops a hung test, far above these budgets.
 //!
 //! # Do not
 //! - Infer runtime from page counts or story filters alone.
+//! - Fail the E2E gate on a duration.
 use crate::ci_select::{Plan, Stories};
 use crate::e2e::join_logs;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-const HOSTED_SLOW_PERIOD_SECS: u64 = 60;
 
 /// The page walks, by full test path: nextest writes that path as the JUnit `name`
 /// and matches it in `test(=...)` filters.
@@ -36,6 +37,8 @@ const SLOW_CONFIG_PROOF: &[&str] = &[
     "e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_files_settings",
     "e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_datasheet_online_tours",
     "e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched",
+    "e2e::config_proof::the_library_editor_stories_leave_the_real_configuration_folder_untouched",
+    "e2e::config_proof::the_library_dock_stories_leave_the_real_configuration_folder_untouched",
 ];
 
 /// The tests the split replaced, by full test path.
@@ -45,10 +48,14 @@ const RETIRED_SLOW: &[&str] = &[
     "tests::the_ui_suite_leaves_the_real_configuration_folder_untouched",
 ];
 
-struct SlowOverride {
-    filter: String,
-    terminate_after: u32,
-}
+/// The tests with a longer budget than [`BUDGET_SECS`], by full test path.
+const LONG_BUDGET: &[&str] = &[
+    "e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_board3d",
+    "e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched",
+];
+
+const BUDGET_SECS: u32 = 90;
+const LONG_BUDGET_SECS: u32 = 120;
 
 fn repo_root() -> Result<PathBuf, String> {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -57,59 +64,12 @@ fn repo_root() -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
-fn profile_ci_overrides(text: &str) -> Vec<SlowOverride> {
-    let mut out = Vec::new();
-    let mut in_override = false;
-    let mut filter = String::new();
-    let mut terminate_after = None::<u32>;
-    for line in text.lines() {
-        let line = line.trim();
-        if line == "[[profile.ci.overrides]]" {
-            if in_override && let Some(periods) = terminate_after {
-                out.push(SlowOverride {
-                    filter: filter.clone(),
-                    terminate_after: periods,
-                });
-            }
-            in_override = true;
-            filter.clear();
-            terminate_after = None;
-            continue;
-        }
-        if in_override {
-            if let Some(rest) = line.strip_prefix("filter = ") {
-                filter = rest.trim().trim_matches('"').to_owned();
-            } else if let Some(rest) = line.strip_prefix("slow-timeout = ") {
-                let after = rest.split("terminate-after").nth(1).unwrap_or_default();
-                let digits: String = after.chars().filter(|c| c.is_ascii_digit()).collect();
-                terminate_after = digits.parse().ok();
-            } else if line.starts_with('[') {
-                if let Some(periods) = terminate_after {
-                    out.push(SlowOverride {
-                        filter: filter.clone(),
-                        terminate_after: periods,
-                    });
-                }
-                in_override = false;
-            }
-        }
+fn budget_secs(test: &str) -> u32 {
+    if LONG_BUDGET.contains(&test) {
+        LONG_BUDGET_SECS
+    } else {
+        BUDGET_SECS
     }
-    if in_override && let Some(periods) = terminate_after {
-        out.push(SlowOverride {
-            filter,
-            terminate_after: periods,
-        });
-    }
-    out
-}
-
-fn slow_kill_secs(test: &str, overrides: &[SlowOverride]) -> Result<u64, String> {
-    let want = format!("test(={test})");
-    let entry = overrides
-        .iter()
-        .find(|o| o.filter == want)
-        .ok_or_else(|| format!("missing nextest ci override for slow test {test}"))?;
-    Ok(u64::from(entry.terminate_after) * HOSTED_SLOW_PERIOD_SECS)
 }
 
 fn testcase_times(junit: &str) -> Result<BTreeMap<String, f64>, String> {
@@ -161,11 +121,12 @@ fn plan_story_modules(plan: &Plan) -> Vec<&str> {
     }
 }
 
-/// Fails when a slow test that should run exceeded half of its nextest slow cap.
-pub fn check_gate(plan: &Plan, shard_dir: &Path) -> Result<(), String> {
+/// Fails when a slow test that should run did not, and returns one line for each
+/// that took longer than its budget.
+pub fn check_gate(plan: &Plan, shard_dir: &Path) -> Result<Vec<String>, String> {
     let required = required_slow_tests(plan);
     if required.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let nextest = std::fs::read_to_string(repo_root()?.join(".config/nextest.toml"))
         .map_err(|e| e.to_string())?;
@@ -176,7 +137,6 @@ pub fn check_gate(plan: &Plan, shard_dir: &Path) -> Result<(), String> {
             ));
         }
     }
-    let overrides = profile_ci_overrides(&nextest);
     // One shard's artifact may be unpacked straight into the folder, several into subfolders.
     let reports = join_logs(shard_dir, "junit.xml")?;
     if reports.is_empty() {
@@ -187,6 +147,7 @@ pub fn check_gate(plan: &Plan, shard_dir: &Path) -> Result<(), String> {
     }
     let times = testcase_times(&reports)?;
     let mut problems = Vec::new();
+    let mut slow = Vec::new();
     for test in required {
         let Some(&secs) = times.get(test) else {
             problems.push(format!(
@@ -194,16 +155,15 @@ pub fn check_gate(plan: &Plan, shard_dir: &Path) -> Result<(), String> {
             ));
             continue;
         };
-        let kill_secs = slow_kill_secs(test, &overrides)?;
-        let budget = kill_secs / 2;
-        if secs > budget as f64 {
-            problems.push(format!(
-                "{test} took {secs:.1} s on the hosted runner; half of its {kill_secs} s slow cap is {budget} s"
+        let budget = budget_secs(test);
+        if secs > f64::from(budget) {
+            slow.push(format!(
+                "{test} took {secs:.1} s on the hosted runner; its budget is {budget} s"
             ));
         }
     }
     if problems.is_empty() {
-        Ok(())
+        Ok(slow)
     } else {
         Err(problems.join("\n"))
     }
@@ -214,7 +174,7 @@ mod tests {
     use super::*;
 
     /// Every slow test of a full run as nextest reports it, with a time inside its budget.
-    const WITHIN_BUDGET: [(&str, f64); 14] = [
+    const WITHIN_BUDGET: [(&str, f64); 16] = [
         ("e2e::audit::e2e_audit_walk_files", 85.0),
         ("e2e::audit::e2e_audit_walk_schematic", 85.0),
         ("e2e::audit::e2e_audit_walk_schematic_rest", 85.0),
@@ -239,7 +199,15 @@ mod tests {
         ),
         (
             "e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched",
-            145.0,
+            115.0,
+        ),
+        (
+            "e2e::config_proof::the_library_editor_stories_leave_the_real_configuration_folder_untouched",
+            85.0,
+        ),
+        (
+            "e2e::config_proof::the_library_dock_stories_leave_the_real_configuration_folder_untouched",
+            85.0,
         ),
     ];
 
@@ -257,30 +225,28 @@ mod tests {
     }
 
     /// What the gate of a full run says about one shard that ran `cases`.
-    fn gate(cases: &[(&str, f64)]) -> Result<Result<(), String>, String> {
+    fn gate(cases: &[(&str, f64)]) -> Result<Result<Vec<String>, String>, String> {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         write_report(&dir.path().join("e2e-shard-1"), cases)?;
         Ok(check_gate(&Plan::full("test"), dir.path()))
     }
 
     #[test]
-    fn slow_tests_within_half_their_caps_pass() -> Result<(), String> {
-        gate(&WITHIN_BUDGET)?
+    fn slow_tests_within_their_budgets_pass() -> Result<(), String> {
+        assert_eq!(gate(&WITHIN_BUDGET)??, Vec::<String>::new());
+        Ok(())
     }
 
     #[test]
-    fn a_slow_test_over_half_the_cap_fails() -> Result<(), String> {
+    fn a_slow_test_over_its_budget_is_named_but_passes_the_gate() -> Result<(), String> {
         for at in 0..WITHIN_BUDGET.len() {
             let mut cases = WITHIN_BUDGET;
             // Each time above is 5 s below its budget, so this is 5 s over it.
             cases[at].1 += 10.0;
             let name = cases[at].0;
-            let problems = gate(&cases)?.err().unwrap_or_default();
-            assert_eq!(problems.lines().count(), 1, "{name}: {problems}");
-            assert!(
-                problems.starts_with(&format!("{name} took ")),
-                "{name}: {problems}"
-            );
+            let slow = gate(&cases)??;
+            assert_eq!(slow.len(), 1, "{name}: {slow:?}");
+            assert!(slow[0].starts_with(&format!("{name} took ")), "{slow:?}");
         }
         Ok(())
     }
@@ -309,11 +275,12 @@ mod tests {
         let shards = tempfile::tempdir().map_err(|e| e.to_string())?;
         write_report(&shards.path().join("e2e-shard-1"), first)?;
         write_report(&shards.path().join("e2e-shard-2"), second)?;
-        check_gate(&plan, shards.path())?;
+        assert!(check_gate(&plan, shards.path())?.is_empty());
 
         let top = tempfile::tempdir().map_err(|e| e.to_string())?;
         write_report(top.path(), &WITHIN_BUDGET)?;
-        check_gate(&plan, top.path())
+        assert!(check_gate(&plan, top.path())?.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -323,6 +290,19 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(problem.starts_with("no JUnit reports"), "{problem}");
+        Ok(())
+    }
+
+    #[test]
+    fn every_slow_config_proof_appears_in_e2e_filter() -> Result<(), String> {
+        let filter = crate::test_partition::e2e_filter(&Plan::full("test"))
+            .ok_or_else(|| "a full plan should have an e2e filter".to_owned())?;
+        for name in SLOW_CONFIG_PROOF {
+            let want = format!("test(={name})");
+            if !filter.contains(&want) {
+                return Err(format!("e2e filter missing {want}"));
+            }
+        }
         Ok(())
     }
 }

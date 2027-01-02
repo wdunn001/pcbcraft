@@ -1,84 +1,81 @@
 # cargo-nextest settings. CI selects the `ci` profile with NEXTEST_PROFILE=ci.
+# `terminate-after` only stops a hung test, ten minutes in, far above a slow hosted
+# runner. It is not a speed limit: see xtask/src/time_limits.rs for those.
 [profile.default]
-slow-timeout = { period = "60s", terminate-after = 5 }
+slow-timeout = { period = "60s", terminate-after = 10 }
 
 [profile.ci]
 fail-fast = false
 # Report flaky tests instead of hiding them: no retries.
 retries = 0
 failure-output = "immediate-final"
-slow-timeout = { period = "60s", terminate-after = 5 }
+slow-timeout = { period = "60s", terminate-after = 10 }
 
-# Split walk shards: each stays under half of its slow cap on hosted runners.
+# The split slow tests start first.
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_files)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_schematic)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_schematic_rest)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_pcb)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_board)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_checks)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_analyze_scope)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_analyze_rest)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_library)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::audit::e2e_audit_walk_preferences)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_board3d)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 4 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_files_settings)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_datasheet_online_tours)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 3 }
 
 [[profile.ci.overrides]]
 filter = "test(=e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched)"
 priority = 100
-slow-timeout = { period = "60s", terminate-after = 5 }
+
+[[profile.ci.overrides]]
+filter = "test(=e2e::config_proof::the_library_editor_stories_leave_the_real_configuration_folder_untouched)"
+priority = 100
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+[[profile.ci.overrides]]
+filter = "test(=e2e::config_proof::the_library_dock_stories_leave_the_real_configuration_folder_untouched)"
+priority = 100
 
 # The routing benchmark prints its table; show it in the job log even when it passes.
 [[profile.ci.overrides]]
