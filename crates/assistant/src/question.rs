@@ -34,11 +34,13 @@ impl Question {
     }
 }
 
-/// Ask `provider` one question; the answer's text goes to `done`, once.
+/// Ask `provider` one question; the answer text goes to `done` when the request ends.
 ///
 /// # Rules
 /// - Never blocks. `done` may run on another thread.
 /// - Call [`Question::cancel`] to stop; the transport sees the same flag.
+/// - After cancel, a late answer is dropped and `done` is not called.
+/// - After cancel, `done` still runs once when the result is the user-cancelled error.
 ///
 /// # Dependencies
 /// - crates/assistant/src/provider.rs
@@ -96,6 +98,43 @@ mod tests {
     use serde_json::json;
     use std::sync::mpsc::channel;
     use std::sync::{Arc, Mutex};
+
+    const SOURCE: &str = include_str!("question.rs");
+
+    fn ask_doc() -> Result<&'static str, String> {
+        let start = SOURCE
+            .find("/// Ask `provider`")
+            .ok_or("the ask doc comment is missing")?;
+        let rest = &SOURCE[start..];
+        let end = rest
+            .find("pub fn ask")
+            .ok_or("the ask function is missing")?;
+        Ok(&rest[..end])
+    }
+
+    #[test]
+    fn ask_doc_says_when_done_runs_after_cancel() -> Result<(), String> {
+        let doc = ask_doc()?;
+        if !doc.contains("user-cancelled error") {
+            return Err("ask should say done runs for the user-cancelled error".into());
+        }
+        if !doc.contains("`done` still runs") {
+            return Err("ask should say when done still runs after cancel".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ask_doc_says_late_answer_dropped_matches_module_rule() -> Result<(), String> {
+        let doc = ask_doc()?;
+        if !doc.contains("a late answer is dropped") || !doc.contains("`done` is not called") {
+            return Err("ask should say a late answer is dropped without calling done".into());
+        }
+        if !SOURCE.contains("drops a late answer") {
+            return Err("the module rule should drop a late answer after cancel".into());
+        }
+        Ok(())
+    }
 
     fn answer(body: serde_json::Value) -> Option<Result<String, String>> {
         let provider = MemProvider::new(Protocol::OpenAi, vec![Ok(body)]);
