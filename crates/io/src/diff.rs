@@ -782,7 +782,7 @@ fn diff_custom_checks(changes: &mut Vec<DesignChange>, old: &Project, new: &Proj
     );
 }
 
-fn diff_schematic_entity<T: PartialEq>(
+fn diff_id_partials<T: PartialEq>(
     changes: &mut Vec<DesignChange>,
     old_items: &[T],
     new_items: &[T],
@@ -801,17 +801,17 @@ fn diff_schematic_entity<T: PartialEq>(
 }
 
 fn diff_schematic_only(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
-    diff_schematic_entity(changes, &old.wires, &new.wires, |w| w.id, "wire");
-    diff_schematic_entity(
+    diff_id_partials(changes, &old.wires, &new.wires, |w| w.id, "wire");
+    diff_id_partials(
         changes,
         &old.drawn_wires,
         &new.drawn_wires,
         |w| w.id,
         "drawn wire",
     );
-    diff_schematic_entity(changes, &old.labels, &new.labels, |l| l.id, "label");
-    diff_schematic_entity(changes, &old.graphics, &new.graphics, |g| g.id, "graphic");
-    diff_schematic_entity(
+    diff_id_partials(changes, &old.labels, &new.labels, |l| l.id, "label");
+    diff_id_partials(changes, &old.graphics, &new.graphics, |g| g.id, "graphic");
+    diff_id_partials(
         changes,
         &old.no_connects,
         &new.no_connects,
@@ -820,68 +820,50 @@ fn diff_schematic_only(changes: &mut Vec<DesignChange>, old: &Project, new: &Pro
     );
 }
 
-fn diff_board_id_partials<T: PartialEq>(
-    changes: &mut Vec<DesignChange>,
-    old_items: &[T],
-    new_items: &[T],
-    id: impl Fn(&T) -> Id,
-    summary: &str,
-) {
-    diff_id_entities(changes, old_items, new_items, &id, |o, n| {
-        if o == n {
-            vec![]
-        } else {
-            let mut local = Vec::new();
-            push_generic_changed(&mut local, id(o), summary);
-            local
-        }
-    });
-}
-
 fn diff_board_collections(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
-    diff_board_id_partials(
+    diff_id_partials(
         changes,
         &old.board.zones,
         &new.board.zones,
         |z| z.id,
         "zone",
     );
-    diff_board_id_partials(
+    diff_id_partials(
         changes,
         &old.board.cutouts,
         &new.board.cutouts,
         |c| c.id,
         "cutout",
     );
-    diff_board_id_partials(
+    diff_id_partials(
         changes,
         &old.board.texts,
         &new.board.texts,
         |t| t.id,
         "board text",
     );
-    diff_board_id_partials(
+    diff_id_partials(
         changes,
         &old.board.holes,
         &new.board.holes,
         |h| h.id,
         "hole",
     );
-    diff_board_id_partials(
+    diff_id_partials(
         changes,
         &old.board.fiducials,
         &new.board.fiducials,
         |f| f.id,
         "fiducial",
     );
-    diff_board_id_partials(
+    diff_id_partials(
         changes,
         &old.board.netties,
         &new.board.netties,
         |n| n.id,
         "net tie",
     );
-    diff_board_id_partials(
+    diff_id_partials(
         changes,
         &old.board.datums,
         &new.board.datums,
@@ -2107,6 +2089,65 @@ mod tests {
             diff.changes
                 .iter()
                 .any(|c| c.kind == "changed" && c.object == 120)
+        );
+    }
+
+    #[test]
+    fn schematic_labels_and_board_holes_use_the_same_generic_partial_diff() {
+        use pcbcraft_doc::{Hole, Label};
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        old.labels.push(Label {
+            id: 200,
+            kind: "label".into(),
+            net: 1,
+            position: Point::new(2.0, 2.0),
+            rotation: 0.0,
+            text: String::new(),
+            style: String::new(),
+        });
+        new.labels.push(Label {
+            id: 200,
+            kind: "label".into(),
+            net: 1,
+            position: Point::new(4.0, 2.0),
+            rotation: 0.0,
+            text: String::new(),
+            style: String::new(),
+        });
+        old.board.holes.push(Hole {
+            id: 201,
+            position: Point::new(10.0, 10.0),
+            diameter: 2.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        new.board.holes.push(Hole {
+            id: 201,
+            position: Point::new(12.0, 10.0),
+            diameter: 2.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        let diff = project_diff(&old, &new);
+        assert_eq!(diff.changes.len(), 2);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| { c.kind == "changed" && c.object == 200 && c.summary == "label" }),
+            "{:?}",
+            diff.changes
+        );
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| { c.kind == "changed" && c.object == 201 && c.summary == "hole" }),
+            "{:?}",
+            diff.changes
         );
     }
 
