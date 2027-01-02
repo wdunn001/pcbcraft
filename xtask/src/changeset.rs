@@ -1942,10 +1942,17 @@ summary: The library layout change file now ends with a newline.
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let c = load_cur_issue_1841_changeset(&root)?;
         let lower = c.summary.to_ascii_lowercase();
-        for forbidden in ["every built-in", "every package", "all built-in"] {
+        for forbidden in [
+            "every built-in",
+            "every package",
+            "all built-in",
+            "every pad",
+            "all pads",
+            "each pad",
+        ] {
             if lower.contains(forbidden) {
                 return Err(format!(
-                    "issue 1841 summary must not claim full built-in package coverage ({forbidden:?}, issue #3721)"
+                    "issue 1841 summary must not claim exhaustive built-in or pad coverage ({forbidden:?}, issue #3721)"
                 ));
             }
         }
@@ -1954,21 +1961,6 @@ summary: The library layout change file now ends with a newline.
                 "issue 1841 summary must say land checks are sampled, not exhaustive (issue #3721)"
                     .into(),
             );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn summary_does_not_claim_every_pad_unless_tests_do() -> Result<(), String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let c = load_cur_issue_1841_changeset(&root)?;
-        let lower = c.summary.to_ascii_lowercase();
-        for forbidden in ["every pad", "all pads", "each pad"] {
-            if lower.contains(forbidden) {
-                return Err(format!(
-                    "issue 1841 summary must not claim every pad is checked ({forbidden:?}, issue #3721)"
-                ));
-            }
         }
         Ok(())
     }
