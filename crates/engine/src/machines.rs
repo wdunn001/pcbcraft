@@ -237,7 +237,8 @@ pub(crate) fn run_add(config: &UserConfig, p: &mut Project, a: AddParams) -> Res
 /// # Rules
 /// - Exactly one of `preset`, `profile`, `kind` or `based_on` says where the machine comes from.
 /// - `preset` and `profile` keep their id; `based_on` and `kind` get a free id made from the name.
-/// - A laser added to the project moves rivets onto the board before they are cleared from the profile.
+/// - A laser added to the project copies rivet inventory onto the board before
+///   the profile is cleared; plated boards stay plated until board rules pick rivets.
 /// - The person's folder is written before rivets are stripped so library files stay complete.
 /// - Returns the id and whether an existing project machine was replaced.
 ///
@@ -302,7 +303,7 @@ pub(crate) fn add(
     if profile.kind == "laser_galvo" && a.add_to_project && p.board.layer_connection.is_empty() {
         p.board
             .layer_connection
-            .absorb_laser_section(&profile.laser);
+            .absorb_laser_section(&profile.laser, false);
     }
     profile.validate().map_err(Error::Invalid)?;
     let id = profile.id.clone();

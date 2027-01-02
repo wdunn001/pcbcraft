@@ -20659,21 +20659,9 @@ fn run_command_part_13(
             if !a.position.valid() {
                 return Err(Error::Invalid("via position is out of range".into()));
             }
-            let class = p.net_class(a.net);
-            let diameter = a
-                .diameter
-                .or_else(|| class.and_then(|c| c.via_diameter))
-                .or_else(|| p.rivet_via_size().map(|(diameter, _)| diameter))
-                .ok_or_else(|| {
-                    Error::Invalid(
-                        "give a via diameter or classify the net with a default via size".into(),
-                    )
-                })?;
-            let drill = a
-                .drill
-                .or_else(|| class.and_then(|c| c.via_drill))
-                .or_else(|| p.rivet_via_size().map(|(_, drill)| drill))
-                .unwrap_or(0.0);
+            let (default_diameter, default_drill) = class_via_size(p, a.net)?;
+            let diameter = a.diameter.unwrap_or(default_diameter);
+            let drill = a.drill.unwrap_or(default_drill);
             if !diameter.is_finite() || diameter <= 0.0 || diameter > 100.0 {
                 return Err(Error::Invalid("via diameter must be within 0–100mm".into()));
             }
