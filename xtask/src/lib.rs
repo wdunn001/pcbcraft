@@ -1767,7 +1767,7 @@ mod strings_tests {
 
     #[test]
     fn xtask_i18n_does_not_list_export_named_missing() -> Result<(), String> {
-        use pcbcraft_text::{parse, parse_json, ENGLISH};
+        use pcbcraft_text::{ENGLISH, parse, parse_json};
         let root = super::root()?;
         let english = parse_json(ENGLISH).0;
         const KEY: &str = "plugins.panel.export_named";
