@@ -1,6 +1,12 @@
-//! A track hidden under a part, or a schematic wire under a symbol, is still
-//! selected: by clicking again, from the list of what is under the pointer,
-//! from the keyboard and from the Layers tree (#1197).
+//! End-to-end tests for picking an item buried in the canvas stack (#1197).
+//!
+//! # Rules
+//! - A board track under a part is covered by clicking again, the right-click list,
+//!   the keyboard and the Layers tree.
+//! - A schematic wire under a symbol is covered only by the right-click list.
+//!
+//! # Dependencies
+//! - crates/ui-egui/src/e2e/support.rs
 
 use super::super::*;
 use super::board::right_click;
@@ -608,21 +614,96 @@ fn a_newcomer_finds_a_covered_track_listed_under_its_net_in_the_layers_tree() ->
         paints_text_tall(&ctx, &mut app, &track_label)?,
         "the covered track stays listed under its net without a tree search"
     );
-    // Start the stack over: the tall screen above moved the canvas.
-    app.select(None);
-    for _ in 0..3 {
-        frame(&ctx, &mut app, vec![], Modifiers::NONE);
-    }
-    click_world(&ctx, &mut app, spot, Modifiers::NONE)?;
-    click_world(&ctx, &mut app, spot, Modifiers::NONE)?;
-    assert_eq!(app.selected, Some(track), "{}", app.message);
-    for _ in 0..3 {
-        frame(&ctx, &mut app, vec![], Modifiers::NONE);
-    }
+    tap_left(&ctx, &mut app, &track_label)?;
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    assert_eq!(
+        app.selected,
+        Some(track),
+        "picking the covered track in the tree selects it even when a part sits on top on the canvas"
+    );
     assert_eq!(
         app.tree.cursor.as_deref(),
         Some(format!("side:top/copper/net:{net}/track:{track}").as_str()),
         "the covered track stays under its net in the tree"
     );
+    Ok(())
+}
+
+fn pick_covered_file_doc() -> Result<String, String> {
+    let src = include_str!("pick_covered.rs");
+    let mut doc_lines = Vec::new();
+    for line in src.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("//!") {
+            doc_lines.push(rest.trim_start());
+        } else if doc_lines.is_empty() {
+            if trimmed.is_empty() {
+                continue;
+            }
+            return Err("pick_covered.rs has no file doc comment".into());
+        } else {
+            break;
+        }
+    }
+    Ok(doc_lines.join("\n"))
+}
+
+/// True when `src` defines an e2e story function named `story`.
+fn e2e_story_defined(src: &str, story: &str) -> bool {
+    let needle = format!("fn {story}(");
+    src.contains(&needle)
+}
+
+#[test]
+fn pick_covered_header_schematic_wire_lists_right_click_only() -> Result<(), String> {
+    let doc = pick_covered_file_doc()?;
+    let schematic_bullet = doc
+        .lines()
+        .find(|line| line.contains("schematic wire"))
+        .ok_or_else(|| format!("header must document schematic wire coverage: {doc}"))?;
+    if schematic_bullet.contains("only") && schematic_bullet.contains("right-click list") {
+        Ok(())
+    } else {
+        Err(format!(
+            "schematic wire bullet must say covered only via the right-click list: {schematic_bullet}"
+        ))
+    }
+}
+
+#[test]
+fn pick_covered_header_board_track_methods_have_matching_stories() -> Result<(), String> {
+    let doc = pick_covered_file_doc()?;
+    let src = include_str!("pick_covered.rs");
+    let board_methods = [
+        (
+            "clicking again",
+            "a_newcomer_clicks_again_to_reach_the_track_under_a_part",
+        ),
+        (
+            "right-click list",
+            "a_newcomer_picks_the_covered_track_from_the_right_click_list",
+        ),
+        (
+            "keyboard",
+            "a_newcomer_picks_the_covered_track_with_the_keyboard_alone",
+        ),
+        (
+            "Layers tree",
+            "a_newcomer_finds_a_covered_track_listed_under_its_net_in_the_layers_tree",
+        ),
+    ];
+    for (phrase, story) in board_methods {
+        if !doc.contains(phrase) {
+            return Err(format!("header should name board coverage for {phrase}"));
+        }
+        if !e2e_story_defined(src, story) {
+            return Err(format!("missing story {story} for {phrase}"));
+        }
+    }
+    let schematic_story =
+        "a_newcomer_picks_the_covered_wire_from_the_right_click_list_on_the_schematic";
+    if !e2e_story_defined(src, schematic_story) {
+        return Err(format!("missing schematic story {schematic_story}"));
+    }
     Ok(())
 }
