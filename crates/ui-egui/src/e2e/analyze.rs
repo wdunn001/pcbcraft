@@ -1104,17 +1104,31 @@ fn arrow_key_rate_steps_add_at_most_one_undo_step() -> Result<(), String> {
     );
     assert_eq!(
         undo_history_len(&app)?,
-        depth_before,
-        "arrow key steps should not add undo steps until the field commits"
-    );
-    tap_id(&ctx, &mut app, "spinbutton:Channel length")?;
-    for _ in 0..2 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
-    assert_eq!(
-        undo_history_len(&app)?,
         depth_before + 1,
-        "one committed rate change should add one undo step"
+        "many arrow key steps on the rate should add one undo step"
+    );
+    Ok(())
+}
+
+#[test]
+fn arrow_key_rate_steps_update_the_stored_design_before_leaving_the_field() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    let ctx = egui::Context::default();
+    open_eye_diagram(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "spinbutton:Bit rate")?;
+    for _ in 0..25 {
+        key(&ctx, &mut app, egui::Key::ArrowUp);
+    }
+    let expected_hz = app.analyze.eye.bit_rate_mbps * 1.0e6;
+    let stored = app
+        .project
+        .eye_diagram
+        .bit_rate_hz
+        .ok_or("stepping the rate should write bit_rate_hz to the design")?;
+    assert!(
+        (stored - expected_hz).abs() < 1.0,
+        "the stored bit rate should match the field while focus stays on the rate"
     );
     Ok(())
 }

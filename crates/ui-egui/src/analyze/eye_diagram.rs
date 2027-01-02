@@ -5,7 +5,7 @@
 //!
 //! Local rules: every control has a tooltip; pass or fail is always spelled out in
 //! words; method and uncertainty sentences sit beside the measurements. The bit rate
-//! field calls `eye.set_settings` when it commits, not on each arrow key step.
+//! field writes on each change and squashes the run into one undo step.
 //!
 //! # Dependencies
 //! - crates/rules/src/eye_diagram.rs (`eye_estimate`, `eye_design_channel`)
@@ -63,6 +63,8 @@ pub(crate) struct EyeState {
     loaded_channel: Option<EyeChannelSync>,
     /// Stored bit rate last copied into `bit_rate_mbps`.
     applied_stored_bit_rate_hz: Option<Option<f64>>,
+    /// Undo depth when the current bit-rate edit burst started; cleared when the field loses focus.
+    rate_undo_anchor: Option<usize>,
 }
 
 /// Routed pair geometry the eye page last pulled from the open design.
@@ -103,6 +105,7 @@ impl Default for EyeState {
             source_pair_name: None,
             loaded_channel: None,
             applied_stored_bit_rate_hz: None,
+            rate_undo_anchor: None,
         }
     }
 }
@@ -153,7 +156,7 @@ impl App {
         self.run("eye.set_settings", params);
     }
 
-    /// Write the bit rate to the design when the rate field commits, not on each arrow step.
+    /// Write the bit rate to the design when it differs from the stored value.
     fn eye_persist_bit_rate_if_needed(&mut self) {
         let hz = self.analyze.eye.bit_rate_mbps * 1.0e6;
         if !hz.is_finite()
@@ -171,6 +174,20 @@ impl App {
             return;
         }
         self.eye_persist_settings(self.project.eye_diagram.diff_pair_id, hz);
+    }
+
+    /// Record one design write for the bit rate and fold the burst into a single undo step.
+    fn eye_apply_bit_rate_change(&mut self) {
+        if self.analyze.eye.rate_undo_anchor.is_none() {
+            self.analyze.eye.rate_undo_anchor = self.session.lock().ok().map(|s| s.history_len());
+        }
+        let Some(anchor) = self.analyze.eye.rate_undo_anchor else {
+            return;
+        };
+        self.eye_persist_bit_rate_if_needed();
+        if let Ok(mut session) = self.session.lock() {
+            session.squash_undo_since(anchor);
+        }
     }
 
     /// Copy stored bit rate and routed pair dimensions from the open project into the page.
@@ -297,9 +314,10 @@ impl App {
                         );
                         if rate.changed() {
                             changed = true;
+                            self.eye_apply_bit_rate_change();
                         }
-                        if rate.lost_focus() {
-                            self.eye_persist_bit_rate_if_needed();
+                        if !rate.has_focus() {
+                            self.analyze.eye.rate_undo_anchor = None;
                         }
                     },
                 );
