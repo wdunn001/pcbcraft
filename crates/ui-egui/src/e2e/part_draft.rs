@@ -21,6 +21,20 @@ const PACKAGE_REPLY: &str =
 const CIRCUIT_REPLY: &str =
     include_str!("../../../library/fixtures/part_draft/ina180a1-circuit.json");
 
+const CIRCUIT_FIXTURE_NAME: &str = "CIRCUIT_REPLY";
+
+/// Parses the circuit JSON baked into datasheet part stories; fails with the fixture name.
+fn circuit_fixture_value(json_text: &str) -> Result<Value, String> {
+    let circuit: Value = serde_json::from_str(json_text)
+        .map_err(|e| format!("{CIRCUIT_FIXTURE_NAME}: JSON parse failed: {e}"))?;
+    if !circuit.get("parts").is_some_and(|p| p.is_array()) {
+        return Err(format!(
+            "{CIRCUIT_FIXTURE_NAME}: top-level parts array is required"
+        ));
+    }
+    Ok(circuit)
+}
+
 /// Answers the Mouser search with one part no library here has.
 struct Recorded;
 
@@ -53,7 +67,7 @@ pub(crate) fn ina180() -> Result<PartDraft, String> {
 }
 
 /// A datasheet that prints every value of `draft` on the page it names.
-pub(crate) fn sheet_for(draft: &PartDraft) -> Vec<u8> {
+pub(crate) fn sheet_for(draft: &PartDraft) -> Result<Vec<u8>, String> {
     let mut pages = vec![String::new(); draft.sheet.pages as usize];
     let mut put = |page: Option<u32>, line: String| {
         if let Some(text) = page.and_then(|p| pages.get_mut(p as usize - 1)) {
@@ -75,7 +89,7 @@ pub(crate) fn sheet_for(draft: &PartDraft) -> Vec<u8> {
             put(fact.page, format!("{}: {size}", field.label()));
         }
     }
-    let circuit: Value = serde_json::from_str(CIRCUIT_REPLY).unwrap_or_default();
+    let circuit = circuit_fixture_value(CIRCUIT_REPLY)?;
     for row in circuit["parts"].as_array().into_iter().flatten() {
         let page = row["page"].as_u64().and_then(|p| u32::try_from(p).ok());
         put(page, row["quote"].as_str().unwrap_or_default().to_owned());
@@ -98,7 +112,7 @@ pub(crate) fn sheet_for(draft: &PartDraft) -> Vec<u8> {
             text.insert_str(0, &format!("{heading}\n"));
         }
     }
-    pcbcraft_datasheet::fixtures::text_pages(&pages)
+    Ok(pcbcraft_datasheet::fixtures::text_pages(&pages))
 }
 
 /// The sample design with the distributor's row on screen.
@@ -114,7 +128,7 @@ pub(crate) fn found() -> Result<(egui::Context, App), String> {
     app.tool_call("sample_design", json!({}));
     app.dock.roots = Some(Vec::new());
     app.region().left_tab = "library".to_owned();
-    let bytes = sheet_for(&ina180()?);
+    let bytes = sheet_for(&ina180()?)?;
     app.part_draft.test_loader = Some(Arc::new(move |_| Ok(bytes.clone())));
     let ctx = egui::Context::default();
     for _ in 0..3 {
@@ -226,6 +240,38 @@ fn assert_placed_body_size_mm_matches_datasheet(
             "size_mm is [{first}, {second}], want [{width}, {length}] from the datasheet"
         ));
     }
+    Ok(())
+}
+
+#[test]
+fn invalid_circuit_fixture_json_fails_at_parse_with_fixture_name() -> Result<(), String> {
+    let err = circuit_fixture_value("{ not json")
+        .err()
+        .ok_or("invalid JSON should fail at parse")?;
+    assert!(
+        err.contains(CIRCUIT_FIXTURE_NAME),
+        "the refusal names the fixture: {err}"
+    );
+    assert!(
+        err.contains("JSON parse failed"),
+        "the refusal is a parse error: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn circuit_fixture_without_parts_array_fails_with_fixture_name() -> Result<(), String> {
+    let err = circuit_fixture_value(r#"{"name": "only inputs"}"#)
+        .err()
+        .ok_or("a fixture with no parts array should fail")?;
+    assert!(
+        err.contains(CIRCUIT_FIXTURE_NAME),
+        "the refusal names the fixture: {err}"
+    );
+    assert!(
+        err.contains("parts array"),
+        "the refusal names the missing parts array: {err}"
+    );
     Ok(())
 }
 
@@ -398,7 +444,7 @@ fn a_newcomer_attaches_the_datasheet_in_the_browser() -> Result<(), String> {
     // The person picks the file while the window waits.
     let mut host = pcbcraft_mcp::MemHost::new();
     host.open_queue
-        .push(("ina180.pdf".into(), sheet_for(&ina180()?)));
+        .push(("ina180.pdf".into(), sheet_for(&ina180()?)?));
     app.host = Box::new(host);
     let read = waits_until(&ctx, &mut app, |app| {
         app.part_draft.open.as_ref().is_some_and(|o| o.text_ready())
