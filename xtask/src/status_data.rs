@@ -1084,19 +1084,6 @@ pub fn generate(
             "{unmatched} issue references in merged pull requests match no issue"
         ));
     }
-    if resolver.ambiguous_refs > 0 {
-        let shown: Vec<String> = resolver
-            .ambiguous_examples
-            .iter()
-            .take(10)
-            .map(|n| format!("#{n}"))
-            .collect();
-        warnings.push(format!(
-            "{} issue references match both a current issue and another issue's old number ({})",
-            resolver.ambiguous_refs,
-            shown.join(", ")
-        ));
-    }
 
     // Per-issue state.
     let mut issues_out: Vec<Value> = Vec::new();
@@ -1350,6 +1337,19 @@ pub fn generate(
     if removed > 0 {
         warnings.push(format!(
             "{removed} text values had internal hosts, addresses or paths removed"
+        ));
+    }
+    if resolver.ambiguous_refs > 0 {
+        let shown: Vec<String> = resolver
+            .ambiguous_examples
+            .iter()
+            .take(10)
+            .map(|n| format!("#{n}"))
+            .collect();
+        warnings.push(format!(
+            "{} issue references match both a current issue and another issue's old number ({})",
+            resolver.ambiguous_refs,
+            shown.join(", ")
         ));
     }
     warnings.sort();
