@@ -183,10 +183,10 @@ fn segment_span(segment: &ToolpathSegmentRef) -> ([f64; 2], [f64; 2]) {
 
 /// How many segment pairs the spatial index hands to the exact gap test.
 ///
-/// `spatial_index_on_a_dense_board_does_not_compare_every_pair` checks pair count on
-/// large boards; `toolpath_gap_findings_on_a_dense_large_board_finishes_within_its_budget`
-/// times the full check on the same style of layout.
-pub fn toolpath_gap_pair_candidates(
+/// Test-only: `spatial_index_on_a_dense_board_does_not_compare_every_pair` checks pair
+/// count on large boards.
+#[cfg(test)]
+fn toolpath_gap_pair_candidates(
     segments: &[ToolpathSegmentRef],
     minimum_gap_mm: f64,
 ) -> (usize, usize) {
@@ -434,6 +434,20 @@ mod tests {
             ));
         }
         segments
+    }
+
+    #[test]
+    fn toolpath_gap_pair_candidates_is_test_only_not_public_api() {
+        let source = include_str!("toolpath_gap.rs");
+        assert!(
+            !source.contains("pub fn toolpath_gap_pair_candidates"),
+            "the pair-count helper must not be exported"
+        );
+    }
+
+    #[test]
+    fn grid_gap_test_does_not_compare_every_pair_still_passes() {
+        spatial_index_on_a_dense_board_does_not_compare_every_pair();
     }
 
     #[test]
