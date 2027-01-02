@@ -177,12 +177,12 @@ mod tests {
             let pos = header
                 .find(phrase)
                 .ok_or_else(|| format!("ranking text should mention {phrase}"))?;
-            if let Some(prev) = last_pos {
-                if pos <= prev {
-                    return Err(format!(
-                        "{phrase} should follow earlier rank steps in the header"
-                    ));
-                }
+            if let Some(prev) = last_pos
+                && pos <= prev
+            {
+                return Err(format!(
+                    "{phrase} should follow earlier rank steps in the header"
+                ));
             }
             last_pos = Some(pos);
         }
@@ -203,12 +203,12 @@ mod tests {
             let pos = rank_rule
                 .find(phrase)
                 .ok_or_else(|| format!("rank rule should mention {phrase}"))?;
-            if let Some(prev) = rule_last {
-                if pos <= prev {
-                    return Err(format!(
-                        "{phrase} should follow earlier rank steps in listing_search.rs"
-                    ));
-                }
+            if let Some(prev) = rule_last
+                && pos <= prev
+            {
+                return Err(format!(
+                    "{phrase} should follow earlier rank steps in listing_search.rs"
+                ));
             }
             rule_last = Some(pos);
         }
