@@ -780,8 +780,6 @@ pub(super) fn longest_run(path: &[Point]) -> Option<(Point, Point)> {
         .map(|w| (w[0], w[1]))
 }
 
-pub(crate) use pcbcraft_doc::net_label_run;
-
 /// Whether the canvas paints a net name on this wire.
 pub(crate) fn schematic_wire_paints_net_name(
     p: &Project,
@@ -822,7 +820,7 @@ pub(super) fn wire_name_box(
     fraction: f32,
     numbers: &[Rect],
 ) -> Option<Rect> {
-    let runs = pcbcraft_doc::wire_name_runs(path)?;
+    let mut runs = pcbcraft_doc::wire_name_runs(path)?;
     runs.find_map(|run| {
         let (start, end) = (camera.screen(run.0, rect), camera.screen(run.1, rect));
         let along = end - start;
@@ -1271,6 +1269,7 @@ pub(crate) fn power_symbol(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pcbcraft_doc::net_label_run;
 
     /// Every galley the sheet paints at `zoom`, with the title block rectangle and the title galley.
     fn painted(zoom: f32) -> Result<(Rect, Vec<(String, Rect)>), String> {

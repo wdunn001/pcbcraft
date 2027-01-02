@@ -255,14 +255,14 @@ mod tests {
     fn wire_name_rules_live_in_one_place_for_canvas_and_audit() -> Result<(), String> {
         let path = [Point::new(0.0, 0.0), Point::new(30.0, 0.0)];
         let preferred = net_label_run(&path).ok_or("a wire has a preferred run")?;
-        let mut runs: Vec<_> = wire_name_runs(&path)
+        let runs: Vec<_> = wire_name_runs(&path)
             .ok_or("a wire has runs to try")?
             .collect();
         assert_eq!(
             runs[0], preferred,
             "the first run is always the preferred one"
         );
-        assert!(runs.len() >= 1, "every segment is still reachable");
+        assert!(!runs.is_empty(), "every segment is still reachable");
         Ok(())
     }
 
