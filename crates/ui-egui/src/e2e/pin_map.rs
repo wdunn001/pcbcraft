@@ -517,11 +517,11 @@ fn a_newcomer_sees_pin_functions_once_for_the_firmware_mcu() -> Result<(), Strin
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     assert!(
-        properties_paints(&ctx, &mut app, &t!("props.mcu_pins"))?,
+        properties_paints(&ctx, &mut app, &t!("props.mcu_pins").to_uppercase())?,
         "Properties shows the MCU pin function section"
     );
     assert!(
-        !properties_paints(&ctx, &mut app, &t!("props.pins"))?,
+        !properties_paints(&ctx, &mut app, &t!("props.pins").to_uppercase())?,
         "Properties should not also show the general Pins section"
     );
     Ok(())
@@ -556,7 +556,7 @@ fn a_newcomer_still_sees_mcu_conflicts_status_and_fix_on_firmware_mcu() -> Resul
         "Fix stays on the MCU table rows"
     );
     assert!(
-        !properties_paints(&ctx, &mut app, &t!("props.pins"))?,
+        !properties_paints(&ctx, &mut app, &t!("props.pins").to_uppercase())?,
         "the general Pins section should not duplicate the MCU table"
     );
     Ok(())
@@ -585,7 +585,7 @@ fn a_newcomer_lights_a_pad_from_the_mcu_pin_table() -> Result<(), String> {
         .find(|c| c.reference == "U1")
         .map(|c| c.id)
         .ok_or("the project has the microcontroller")?;
-    tap_properties(&ctx, &mut app, "button:Pin 22")?;
+    tap_properties_text(&ctx, &mut app, "22")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let picked = app
         .pin_focus
@@ -616,16 +616,17 @@ fn a_newcomer_sees_every_pin_name_and_unassigned_rows_on_firmware_mcu() -> Resul
     for _ in 0..4 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
+    let mcu_section = t!("props.mcu_pins").to_uppercase();
     assert!(
-        properties_paints_in_section(&ctx, &mut app, &t!("props.mcu_pins"), "PA5")?,
+        properties_paints_in_section(&ctx, &mut app, &mcu_section, "PA5")?,
         "an assigned pin with a package number still shows its MCU name"
     );
     assert!(
-        properties_paints_in_section(&ctx, &mut app, &t!("props.mcu_pins"), "VDD")?,
+        properties_paints_in_section(&ctx, &mut app, &mcu_section, "VDD")?,
         "an unassigned power pin still appears in the MCU table"
     );
     assert!(
-        properties_paints_in_section(&ctx, &mut app, &t!("props.mcu_pins"), "+3V3")?,
+        properties_paints_in_section(&ctx, &mut app, &mcu_section, "+3V3")?,
         "the unassigned pin still shows its net"
     );
     Ok(())
@@ -646,11 +647,11 @@ fn a_newcomer_still_sees_the_general_pin_table_on_other_parts() -> Result<(), St
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     assert!(
-        properties_paints(&ctx, &mut app, &t!("props.pins"))?,
+        properties_paints(&ctx, &mut app, &t!("props.pins").to_uppercase())?,
         "a resistor still gets the general Pins section"
     );
     assert!(
-        !properties_paints(&ctx, &mut app, &t!("props.mcu_pins"))?,
+        !properties_paints(&ctx, &mut app, &t!("props.mcu_pins").to_uppercase())?,
         "non-firmware parts should not get the MCU-only pin function section"
     );
     Ok(())
