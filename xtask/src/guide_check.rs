@@ -1349,7 +1349,10 @@ mod tests {
     fn manufacture_bottom_sheet_documents_findings_and_output_only() -> Result<(), String> {
         let line = WINDOW_GUIDE
             .lines()
-            .find(|line| line.contains("{{ui:docks.workbench_tabs.manufacture}}"))
+            .find(|line| {
+                line.contains("bottom sheet")
+                    && line.contains("{{ui:docks.workbench_tabs.manufacture}}")
+            })
             .ok_or("window guide should mention Manufacture on the bottom sheet line")?;
         let (manufacture_part, _) = line
             .split_once(';')
