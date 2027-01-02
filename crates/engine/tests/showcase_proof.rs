@@ -64,14 +64,19 @@ fn net_classes_rules_and_fabrication_limits_are_set() -> T {
     assert_eq!(limits.min_track, Some(0.127));
     assert_eq!(limits.min_space, Some(0.127));
     assert_eq!(limits.min_drill, Some(0.2));
+    assert_eq!(limits.min_npth, Some(0.5));
+    assert_eq!(limits.min_ring_via, Some(0.1));
+    assert_eq!(limits.min_ring_pth, Some(0.13));
     let usb = p
         .net_classes
         .iter()
         .find(|c| c.name == "USB")
         .ok_or("no USB net class")?;
     assert_eq!(usb.impedance_target, Some(90.0));
+    assert_eq!(usb.impedance_tolerance_pct, Some(10.0));
     assert_eq!(usb.pair_width, Some(0.2));
     assert_eq!(usb.pair_gap, Some(0.3));
+    assert_eq!(usb.reference_layers, vec!["In1.Cu".to_string()]);
     assert_eq!(p.class_pairs.len(), 1, "one gap between two classes");
     assert_eq!(p.custom_checks.len(), 1, "one custom check");
     Ok(())
