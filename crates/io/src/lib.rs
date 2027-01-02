@@ -2075,16 +2075,14 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     }
     let copper_layers = p.copper_layers();
     let mut copper_feats: BTreeMap<String, Feat> = BTreeMap::new();
-    let mut copper_feat_owner: BTreeMap<String, String> = BTreeMap::new();
     for layer in &copper_layers {
         let key = fab_layers::odb_features_key(p, *layer);
-        let layer_name = p.layer_name(*layer).to_string();
-        if let Some(first_name) = copper_feat_owner.get(&key) {
+        let layer_name = p.layer_name(*layer);
+        if copper_feats.contains_key(&key) {
             return Err(format!(
-                "odb export cannot map copper layers \"{first_name}\" and \"{layer_name}\" to features/{key}: both layers use that key"
+                "odb export cannot map copper layer \"{layer_name}\" to features/{key}: another layer already uses that key"
             ));
         }
-        copper_feat_owner.insert(key.clone(), layer_name);
         copper_feats.insert(key, Feat::new());
     }
     fn copper_feat<'a>(

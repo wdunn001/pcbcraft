@@ -562,8 +562,16 @@ mod tests {
             .err()
             .ok_or("rewrite collision must be refused")?;
         assert!(
-            err.contains("a b") || err.contains("a/b"),
-            "refusal must name the layer: {err}"
+            err.contains("a/b"),
+            "refusal must name the first clashing layer: {err}"
+        );
+        assert!(
+            err.contains("a b"),
+            "refusal must name the second clashing layer: {err}"
+        );
+        assert!(
+            err.contains("a_b"),
+            "refusal must name the shared features key: {err}"
         );
         Ok(())
     }
