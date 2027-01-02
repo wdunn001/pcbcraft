@@ -4,6 +4,7 @@ use super::super::*;
 use super::modifiers::{click, drag, screen_of};
 use super::support::*;
 use egui::Modifiers;
+use pcbcraft_doc::Label;
 
 const DEBUG_NETS: [&str; 4] = ["SWDIO", "SWCLK", "UART_TX", "UART_RX"];
 
