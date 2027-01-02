@@ -7,6 +7,8 @@ use pcbcraft_sim::{
 
 const MS: u64 = 1_000_000_000;
 const US: u64 = 1_000_000;
+/// Corner-limit refusal test: 1 ns period, pulse width shorter than the period (~4e6 corners in 1 ms).
+const MANY_CORNERS_PULSE: &str = "pulse 0 1 0 0 0 500p 1n";
 
 fn near(what: &str, got: f64, want: f64, tolerance: f64) -> Result<(), String> {
     if (got - want).abs() <= tolerance {
@@ -335,6 +337,32 @@ fn a_run_that_stores_too_many_points_is_refused() -> Result<(), String> {
 }
 
 #[test]
+fn too_many_corners_uses_one_nanosecond_pulse_with_width_shorter_than_period() -> Result<(), String>
+{
+    let wave = SourceWave::parse(MANY_CORNERS_PULSE)?;
+    let SourceWave::Pulse(p) = wave else {
+        return Err("wanted a pulse waveform".to_string());
+    };
+    if (p.period - 1e-9).abs() > 1e-15 {
+        return Err(format!("period {} s, wanted 1 ns", p.period));
+    }
+    if p.width >= p.period {
+        return Err(format!(
+            "width {} s must be shorter than period {} s",
+            p.width, p.period
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn too_many_corners_run_refused_with_error_mentioning_corners() -> Result<(), String> {
+    let mut many_corners = build(2, vec![v("V1", 1, 1.0), r("R1", 1, 0, 1000.0)])?;
+    many_corners.set_wave("V1", SourceWave::parse(MANY_CORNERS_PULSE)?)?;
+    circuit_refusal(Dune.transient(&many_corners, US, MS).map(|_| ()), "corners")
+}
+
+#[test]
 fn every_bound_is_refused_through_the_adapter() -> Result<(), String> {
     let net = rc()?;
     circuit_refusal(
@@ -373,9 +401,6 @@ fn every_bound_is_refused_through_the_adapter() -> Result<(), String> {
     let mut pulse = build(2, vec![v("V1", 1, 9.0), r("R1", 1, 0, 1000.0)])?;
     pulse.set_wave("V1", SourceWave::parse("pulse 0 3.3 0 10n 10n 500n 0")?)?;
     circuit_refusal(Dune.transient(&pulse, 2_000, 1_000_000).map(|_| ()), "V1")?;
-    let mut many_corners = build(2, vec![v("V1", 1, 1.0), r("R1", 1, 0, 1000.0)])?;
-    many_corners.set_wave("V1", SourceWave::parse("pulse 0 1 0 0 0 1p 2p")?)?;
-    circuit_refusal(Dune.transient(&many_corners, US, MS).map(|_| ()), "corners")?;
     Ok(())
 }
 
