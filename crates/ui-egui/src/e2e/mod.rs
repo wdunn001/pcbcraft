@@ -54,6 +54,7 @@ pub(crate) mod export;
 
 mod export_packages;
 mod manufacture_findings;
+mod manufacture_output_picker_layout;
 
 mod a_newcomer_enters_regulator_values_and_sees_the_warning_clear;
 mod a_newcomer_types_a_rise_time_in_nanoseconds;
