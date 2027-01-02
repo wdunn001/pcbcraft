@@ -53,6 +53,11 @@ impl HeaderState {
         self.positions
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_custom_pin_pad_map_for_test(&self) -> bool {
+        self.pin_pad_map.is_some()
+    }
+
     pub(crate) fn is_open(&self, kind: HeaderConnectorKind) -> bool {
         self.open == Some(kind)
     }
@@ -437,6 +442,63 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::authoring::tests as authoring_tests;
+    use crate::e2e::audit::fold_label;
+    use crate::e2e::support::*;
+    use crate::{App, Preferences};
+    use pcbcraft_engine::Session;
+
+    fn settle_header_panel(ctx: &egui::Context, app: &mut App) {
+        for _ in 0..6 {
+            frame(ctx, app, vec![], egui::Modifiers::NONE);
+        }
+    }
+
+    fn dock_with_header_card() -> (egui::Context, App) {
+        let shared = pcbcraft_mcp::shared(Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.region().left_tab = "library".to_owned();
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        settle_header_panel(&ctx, &mut app);
+        (ctx, app)
+    }
+
+    fn open_pin_header_card(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+        const CONNECTOR_CHIP: &str = "Show only connectors and headers. Click again to clear.";
+        let chip = format!("button:{}", fold_label(CONNECTOR_CHIP));
+        tap_id(ctx, app, &chip)?;
+        let steady = waits_until(ctx, app, |app| {
+            app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
+        });
+        assert!(steady, "the dock finished listing connector parts");
+        settle_header_panel(ctx, app);
+        tap_id(ctx, app, "button:Pin header generator")?;
+        settle_header_panel(ctx, app);
+        Ok(())
+    }
+
+    fn press_header_chip(ctx: &egui::Context, app: &mut App, spoken: &str) -> Result<(), String> {
+        tap_named_holding(ctx, app, spoken, egui::Modifiers::NONE)?;
+        settle_header_panel(ctx, app);
+        Ok(())
+    }
+
+    fn pick_pad_for_pin(
+        ctx: &egui::Context,
+        app: &mut App,
+        pin: &str,
+        pad: &str,
+    ) -> Result<(), String> {
+        let picker = format!("ComboBox Pad driven by pin {pin}");
+        tap_named_holding(ctx, app, &picker, egui::Modifiers::NONE)?;
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+        authoring_tests::tap(ctx, app, &format!("Pad {pad}"))?;
+        settle_header_panel(ctx, app);
+        Ok(())
+    }
 
     #[test]
     fn a_pin_header_card_opens_on_ten_positions_at_2_54_mm() -> Result<(), String> {
@@ -491,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn changing_positions_clears_a_custom_pin_pad_map() -> Result<(), String> {
+    fn set_positions_clears_a_custom_pin_pad_map() -> Result<(), String> {
         let mut state = HeaderState::default();
         state.start(HeaderConnectorKind::PinHeader);
         let part = state.make(HeaderConnectorKind::PinHeader)?;
@@ -505,6 +567,49 @@ mod tests {
         let after = state.make(HeaderConnectorKind::PinHeader)?;
         assert_eq!(after.positions_per_row, 16);
         assert!(after.name.contains("1x16"));
+        Ok(())
+    }
+
+    #[test]
+    fn changing_positions_clears_a_custom_pin_pad_map() -> Result<(), String> {
+        let (ctx, mut app) = dock_with_header_card();
+        open_pin_header_card(&ctx, &mut app)?;
+        pick_pad_for_pin(&ctx, &mut app, "1", "2")?;
+        assert!(
+            app.dock.header.has_custom_pin_pad_map_for_test(),
+            "the picker should store a custom pin to pad map"
+        );
+        assert!(
+            paints_text_tall(&ctx, &mut app, "pin to pad map edited")?,
+            "the form should name the edited map before positions change"
+        );
+        press_header_chip(&ctx, &mut app, "Button 16")?;
+        assert_eq!(app.dock.header.positions_for_test(), 16);
+        assert!(
+            !app.dock.header.has_custom_pin_pad_map_for_test(),
+            "changing positions on a chip must clear a custom pin to pad map"
+        );
+        assert!(
+            paints_text_tall(
+                &ctx,
+                &mut app,
+                "Makes GEN-HDR-254-1x16-linear, pinout Linear 1 to N"
+            )?,
+            "the form should show the preset pinout after the map is cleared"
+        );
+        assert!(
+            !paints_text_tall(&ctx, &mut app, "pin to pad map edited")?,
+            "the custom map summary should be gone"
+        );
+        let before = app.project.components.len();
+        tap_id(&ctx, &mut app, "button:Place on schematic")?;
+        settle_header_panel(&ctx, &mut app);
+        assert_eq!(
+            app.project.components.len(),
+            before + 1,
+            "Place should stay enabled after positions change: {}",
+            app.message
+        );
         Ok(())
     }
 }
