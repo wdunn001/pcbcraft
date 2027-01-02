@@ -8156,11 +8156,11 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
             }
         }
         for t in &p.board.texts {
-            let spin = if t.rotation == 0.0 {
+            let extras = if t.rotation.abs() < 1e-9 {
                 String::new()
             } else {
                 format!(
-                    " transform=\"rotate({} {} {})\"",
+                    " dominant-baseline=\"text-before-edge\" transform=\"rotate({} {} {})\"",
                     -t.rotation, t.position.x, t.position.y
                 )
             };
@@ -8174,7 +8174,7 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
                 } else {
                     "#9ec5ff"
                 },
-                spin,
+                extras,
                 escape(&board_text(p, t))
             ));
         }
