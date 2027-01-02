@@ -110,8 +110,19 @@ const LINK_ATTR_RE = /\s(?:href|src)="([^"#?]*)(?:[#?][^"]*)?"/g;
 
 /** Index of the `>` that closes an HTML open tag, ignoring `>` inside quoted attribute values. */
 function indexOfOpenTagEnd(s, tagStart) {
+  if (s.startsWith('<!--', tagStart)) {
+    const end = s.indexOf('-->', tagStart + 4);
+    if (end < 0) return -1;
+    return end + 2;
+  }
   let quote = null;
   for (let i = tagStart + 1; i < s.length; i++) {
+    if (!quote && s.startsWith('<!--', i)) {
+      const end = s.indexOf('-->', i + 4);
+      if (end < 0) return -1;
+      i = end + 2;
+      continue;
+    }
     const ch = s[i];
     if (quote) {
       if (ch === quote) quote = null;
@@ -456,6 +467,53 @@ test('broken_href_on_anchor_inside_code_is_reported_when_earlier_quoted_attribut
       const { problems } = collectLinkProblems(distDir, '/');
       assert.equal(problems.length, 1);
       assert.match(problems[0], /missing-after-gt\//);
+    },
+  );
+});
+
+test('comment_with_single_quote_in_code_does_not_hide_broken_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        "<p><code><!-- don't --><a href=\"missing-after-comment-apostrophe/\">x</a></code></p>",
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /missing-after-comment-apostrophe\//);
+    },
+  );
+});
+
+test('comment_with_double_quote_in_code_does_not_hide_broken_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<p><code><!-- " --><a href="missing-after-comment-quote/">x</a></code></p>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /missing-after-comment-quote\//);
+    },
+  );
+});
+
+test('literal_href_and_src_in_inline_code_still_ignored', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'x'), { recursive: true });
+      writeFileSync(join(distDir, 'x', 'index.html'), readFileSync(join(linkFixtures, 'inline-code.html'), 'utf8'));
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
     },
   );
 });
