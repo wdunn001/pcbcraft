@@ -7,12 +7,13 @@ use super::support::*;
 use crate::draw_target::{Side, Target};
 
 const ALWAYS: [&str; 3] = ["tool-select", "tool-move", "tool-measure"];
-const COPPER: [&str; 5] = [
+const COPPER: [&str; 6] = [
     "tool-route",
     "tool-via",
     "tool-zone",
     "tool-keepout",
     "tool-pad",
+    "tool-probe",
 ];
 const DRAWING: [&str; 6] = [
     "tool-line",
@@ -29,24 +30,104 @@ const BOARD: [&str; 5] = [
     "tool-cutout",
     "tool-hole",
 ];
-const PLACEMENT: [&str; 2] = ["tool-route", "tool-fiducial"];
+const PLACEMENT: [&str; 4] = ["tool-route", "tool-fiducial", "tool-arrange", "tool-array"];
 
 fn on_row(ctx: &egui::Context, app: &mut App, tool: &str) -> bool {
     control_center_within(ctx, app, &format!("icon:{tool}"), 0.0, TOOL_BAR_BOTTOM).is_ok()
 }
 
 /// The row holds `want` beside Select, Move and Measure, and no other context tool.
-fn row_is(ctx: &egui::Context, app: &mut App, want: &[&str]) {
+fn row_check(ctx: &egui::Context, app: &mut App, want: &[&str]) -> Result<(), String> {
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     for tool in ALWAYS.iter().chain(want) {
-        assert!(on_row(ctx, app, tool), "{tool} is on the tool bar");
+        if !on_row(ctx, app, tool) {
+            return Err(format!("{tool} is on the tool bar"));
+        }
     }
     let others = [&COPPER[..], &DRAWING[..], &BOARD[..], &PLACEMENT[..]];
     for tool in others.concat() {
-        if !want.contains(&tool) {
-            assert!(!on_row(ctx, app, tool), "{tool} is not on the tool bar");
+        if !want.contains(&tool) && on_row(ctx, app, tool) {
+            return Err(format!("{tool} is not on the tool bar"));
         }
+    }
+    Ok(())
+}
+
+fn row_is(ctx: &egui::Context, app: &mut App, want: &[&str]) {
+    match row_check(ctx, app, want) {
+        Ok(()) => {}
+        Err(message) => assert!(false, "{message}"),
+    }
+}
+
+#[test]
+fn copper_story_fails_when_probe_missing_from_row() {
+    let (ctx, mut app) = pcb_app();
+    let without_probe: Vec<&str> = COPPER
+        .iter()
+        .copied()
+        .filter(|tool| *tool != "tool-probe")
+        .collect();
+    let err = match row_check(&ctx, &mut app, &without_probe) {
+        Err(message) => message,
+        Ok(()) => {
+            assert!(false, "probe is on the copper row");
+            String::new()
+        }
+    };
+    assert!(
+        err.contains("tool-probe"),
+        "the check names the tool left off the list: {err}"
+    );
+}
+
+#[test]
+fn picked_part_story_fails_when_arrange_or_array_missing_from_row() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let part = app
+        .project
+        .board
+        .footprints
+        .first()
+        .map(|f| f.id)
+        .ok_or("the practice board has a part")?;
+    app.select(Some(part));
+    let without_placement_actions: Vec<&str> = PLACEMENT
+        .iter()
+        .copied()
+        .filter(|tool| *tool != "tool-arrange" && *tool != "tool-array")
+        .collect();
+    let err = match row_check(&ctx, &mut app, &without_placement_actions) {
+        Err(message) => message,
+        Ok(()) => {
+            assert!(false, "arrange and array are on the placement row");
+            String::new()
+        }
+    };
+    assert!(
+        err.contains("tool-arrange") || err.contains("tool-array"),
+        "the check names a placement action left off the list: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn other_context_stories_fail_when_probe_arrange_or_array_on_row() {
+    let (ctx, mut app) = pcb_app();
+    app.set_target(Target::Silk(Side::Top));
+    for tool in ["tool-probe", "tool-arrange", "tool-array"] {
+        let err = match row_check(&ctx, &mut app, &[tool]) {
+            Err(message) => message,
+            Ok(()) => {
+                assert!(false, "{tool} is off the silk row");
+                String::new()
+            }
+        };
+        assert!(
+            err.contains(tool),
+            "the check names the tool that does not belong: {err}"
+        );
     }
 }
 
