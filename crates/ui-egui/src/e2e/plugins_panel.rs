@@ -25,6 +25,150 @@ fn isolated_registry() -> Result<(tempfile::TempDir, PathBuf), String> {
     Ok((dir, registry))
 }
 
+/// Two export templates whose descriptions sit just under the 256 byte manifest limit.
+fn isolated_registry_long_descriptions()
+-> Result<(tempfile::TempDir, PathBuf, String, String), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let registry = dir.path().join("registry");
+    let plugin_dir = registry.join("example-pin-map");
+    std::fs::create_dir_all(plugin_dir.join("templates")).map_err(|e| e.to_string())?;
+    let fixture = fixtures_root().join("example-pin-map");
+    std::fs::copy(
+        fixture.join("templates/pin-map.tsv.toml"),
+        plugin_dir.join("templates/pin-map.tsv.toml"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        plugin_dir.join("templates/pin-map.csv.toml"),
+        "schema = 1\nkind = \"pin_map\"\nescape = \"csv\"\nheader = \"net,reference,pin\\n\"\nrow = \"{net},{reference},{pin}\\n\"\nsort = \"net_then_reference\"\n",
+    )
+    .map_err(|e| e.to_string())?;
+    let long_a = description_bytes_near_limit("Tab-separated", "tsv tooling");
+    let long_b = description_bytes_near_limit("Comma-separated", "csv spreadsheets");
+    std::fs::write(
+        plugin_dir.join("plugin.toml"),
+        format!(
+            r#"schema = 1
+id = "example-pin-map"
+name = "Example pin map export"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+
+[[export_templates]]
+id = "pin-map-tsv"
+path = "templates/pin-map.tsv.toml"
+description = "{long_a}"
+output_name = "pin-map.tsv"
+
+[[export_templates]]
+id = "pin-map-csv"
+path = "templates/pin-map.csv.toml"
+description = "{long_b}"
+output_name = "pin-map.csv"
+"#
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((dir, registry, long_a, long_b))
+}
+
+fn description_bytes_near_limit(kind: &str, tag: &str) -> String {
+    let mut line = format!("{kind} pin map for {tag}: ");
+    while line.len() < 248 {
+        line.push('x');
+    }
+    assert!(
+        line.len() <= 256,
+        "test description must stay within the manifest byte limit"
+    );
+    line
+}
+
+const NARROW_MANUFACTURE_VIEW: egui::Vec2 = egui::Vec2::new(800.0, 900.0);
+const NARROW_LEFT_ASIDE: f32 = 240.0;
+
+struct NarrowManufactureViewport;
+
+impl NarrowManufactureViewport {
+    fn lock() -> Self {
+        REPLAY_SCREEN.with(|cell| {
+            cell.set(Some((NARROW_MANUFACTURE_VIEW.x, NARROW_MANUFACTURE_VIEW.y)));
+        });
+        Self
+    }
+}
+
+impl Drop for NarrowManufactureViewport {
+    fn drop(&mut self) {
+        REPLAY_SCREEN.with(|cell| cell.set(None));
+    }
+}
+
+fn set_narrow_manufacture_aside(ctx: &egui::Context) {
+    let saved = egui::containers::panel::PanelState {
+        outer_rect: egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(NARROW_LEFT_ASIDE, NARROW_MANUFACTURE_VIEW.y),
+        ),
+    };
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::new("left-aside"), saved));
+}
+
+fn left_aside_rect(ctx: &egui::Context) -> Result<egui::Rect, String> {
+    egui::containers::panel::PanelState::load(ctx, egui::Id::new("left-aside"))
+        .map(|state| state.outer_rect)
+        .ok_or_else(|| "the Manufacture left aside never opened".to_string())
+}
+
+fn export_label_shapes(out: &egui::FullOutput) -> Vec<(egui::Rect, bool, String)> {
+    out.shapes
+        .iter()
+        .filter_map(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else {
+                return None;
+            };
+            if !text.galley.text().starts_with("Export ") {
+                return None;
+            }
+            Some((
+                shape.clip_rect,
+                text.galley.elided,
+                text.galley.text().to_owned(),
+            ))
+        })
+        .collect()
+}
+
+fn narrow_manufacture_plugins_ready(
+    registry: &std::path::Path,
+) -> Result<(egui::Context, App), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = wired_project();
+    app.refresh();
+    app.preferences.plugin_root = registry.to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    show_tooltips_immediately(&ctx);
+    set_narrow_manufacture_aside(&ctx);
+    let _viewport = NarrowManufactureViewport::lock();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Refresh list")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    Ok((ctx, app))
+}
+
 fn isolated_registry_two_templates() -> Result<(tempfile::TempDir, PathBuf), String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let registry = dir.path().join("registry");
@@ -378,6 +522,107 @@ fn a_newcomer_reads_what_a_named_export_button_writes() -> Result<(), String> {
     assert!(
         paints_while_hovering(&ctx, &mut app, at, "pin-map.csv")?,
         "hovering a multi-template export button must name the output file, not repeat the label"
+    );
+    Ok(())
+}
+
+#[test]
+fn two_templates_near_description_limit_show_in_narrow_manufacture_panel() -> Result<(), String> {
+    let (_dir, registry, long_a, long_b) = isolated_registry_long_descriptions()?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry)?;
+    let _viewport = NarrowManufactureViewport::lock();
+    assert!(
+        paints_text(&ctx, &mut app, "Example pin map export")?,
+        "the plugin row is listed in the narrow Manufacture aside"
+    );
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let exports: Vec<_> = export_label_shapes(&out)
+        .into_iter()
+        .map(|(_, _, label)| label)
+        .collect();
+    assert_eq!(
+        exports.len(),
+        2,
+        "two multi-template export buttons should be visible: {exports:?}"
+    );
+    assert!(
+        exports.iter().any(|label| label.contains(&long_a[..24])),
+        "the first long template description should still read as an export button"
+    );
+    assert!(
+        exports.iter().any(|label| label.contains(&long_b[..24])),
+        "the second long template description should still read as an export button"
+    );
+    Ok(())
+}
+
+#[test]
+fn export_buttons_stay_inside_the_narrow_panel() -> Result<(), String> {
+    let (_dir, registry, _, _) = isolated_registry_long_descriptions()?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry)?;
+    let _viewport = NarrowManufactureViewport::lock();
+    let aside = left_aside_rect(&ctx)?;
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    for (clip, _, label) in export_label_shapes(&out) {
+        assert!(
+            aside.contains_rect(clip),
+            "export button {label} spilled outside the left aside at {clip:?} (panel {aside:?})"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn long_labels_use_ellipsis_not_hard_clip() -> Result<(), String> {
+    let (_dir, registry, _, _) = isolated_registry_long_descriptions()?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry)?;
+    let _viewport = NarrowManufactureViewport::lock();
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let shapes = export_label_shapes(&out);
+    assert!(
+        shapes.iter().any(|(_, elided, _)| *elided),
+        "at least one export label should end with an ellipsis in the narrow aside"
+    );
+    for (clip, elided, label) in shapes {
+        for shape in &out.shapes {
+            let egui::Shape::Text(text) = &shape.shape else {
+                continue;
+            };
+            if text.galley.text() != label {
+                continue;
+            }
+            let bounds = text.galley.rect.translate(text.pos.to_vec2());
+            let spills = bounds.max.x > clip.max.x + 1.0 || bounds.min.x < clip.min.x - 1.0;
+            assert!(
+                !spills || elided,
+                "export label {label} was clipped without an ellipsis"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn shortened_label_shows_full_description_in_tooltip() -> Result<(), String> {
+    let (_dir, registry, long_a, _) = isolated_registry_long_descriptions()?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry)?;
+    let _viewport = NarrowManufactureViewport::lock();
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let (clip, elided, label) = export_label_shapes(&out)
+        .into_iter()
+        .find(|(_, elided, text)| *elided && text.contains(&long_a[..20]))
+        .ok_or_else(|| "no shortened export button matched the long TSV description".to_string())?;
+    assert!(
+        elided,
+        "the tooltip test needs a shortened export label, not {label}"
+    );
+    let center = egui::pos2(
+        (clip.min.x + clip.max.x) / 2.0,
+        (clip.min.y + clip.max.y) / 2.0,
+    );
+    assert!(
+        paints_while_hovering(&ctx, &mut app, center, &long_a)?,
+        "hovering a shortened export button should show the full template description"
     );
     Ok(())
 }
