@@ -1344,6 +1344,7 @@ fn toolbar_more_reserve_width_label_estimate(ui: &egui::Ui) -> f32 {
 #[cfg(test)]
 mod more_overflow {
     use super::toolbar_more_reserve_width;
+    use crate::ui_kit::button::{self, Kind, Size};
 
     fn run_ui<T>(f: impl FnOnce(&mut egui::Ui) -> T) -> Result<T, String> {
         let ctx = egui::Context::default();
@@ -1363,16 +1364,30 @@ mod more_overflow {
     #[test]
     fn two_reserve_width_calculations_are_compared_and_difference_documented() -> Result<(), String>
     {
-        let (measured, legacy) = run_ui(|ui| {
+        let (measured, legacy, painted) = run_ui(|ui| {
+            let more_label = t!("toolbar.more");
+            let look = button::Look {
+                kind: Kind::Ghost,
+                size: Size::Normal,
+                icon: None,
+                label: &more_label,
+            };
+            let painted = button::measure(ui, &look).x + 16.0;
             (
                 toolbar_more_reserve_width(ui),
                 super::toolbar_more_reserve_width_label_estimate(ui),
+                painted,
             )
         })?;
         let delta = measured - legacy;
         assert!(
-            measured > 0.0 && legacy > 0.0,
-            "shared reserve {measured}, legacy label estimate {legacy}, delta {delta}"
+            measured > legacy,
+            "shared reserve {measured:.2} must exceed legacy label estimate {legacy:.2} (delta {delta:.2})"
+        );
+        let gap = measured - painted;
+        assert!(
+            (gap - 8.0).abs() < 0.05,
+            "shared reserve {measured:.2} must trail painted More width {painted:.2} by 8pt (gap {gap:.2})"
         );
         Ok(())
     }
