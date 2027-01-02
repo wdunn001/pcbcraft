@@ -785,7 +785,7 @@ mod tests {
             "}",
             "fn after() {}",
         ];
-        assert_eq!(block_end(&plain, 0), block_end(&with_comment, 0));
+        assert_eq!(block_end(&plain, 0), Some(3));
         assert_eq!(block_end(&with_comment, 0), Some(4));
     }
 
