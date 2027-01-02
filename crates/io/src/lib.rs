@@ -14060,7 +14060,8 @@ mod tests {
     #[test]
     fn board_text_at_ninety_degrees_appears_rotated_in_pdf() -> Result<(), String> {
         let project = project_with_rotated_graphic_text("board", 90.0, "EDGE")?;
-        let pdf = String::from_utf8_lossy(&pdf_document(&project, "pcb")?);
+        let pdf_bytes = pdf_document(&project, "pcb")?;
+        let pdf = String::from_utf8_lossy(&pdf_bytes);
         assert!(
             pdf.contains("0.000 1.000 -1.000 0.000") && pdf.contains("(EDGE)"),
             "a turned board drawing must set a ninety degree text matrix at the anchor"
@@ -14082,7 +14083,8 @@ mod tests {
     #[test]
     fn schematic_text_at_ninety_degrees_appears_rotated_in_pdf() -> Result<(), String> {
         let project = project_with_rotated_graphic_text("schematic", 90.0, "NOTE")?;
-        let pdf = String::from_utf8_lossy(&pdf_document(&project, "schematic")?);
+        let pdf_bytes = pdf_document(&project, "schematic")?;
+        let pdf = String::from_utf8_lossy(&pdf_bytes);
         assert!(
             pdf.contains("0.000 -1.000 1.000 0.000") && pdf.contains("(NOTE)"),
             "a turned sheet drawing must set a ninety degree text matrix at the anchor"
@@ -14107,7 +14109,8 @@ mod tests {
                 vector.contains(&format!("transform=\"rotate({clockwise} 10 5)\"")),
                 "{layer} SVG must use the same clockwise turn as the canvas"
             );
-            let pdf = String::from_utf8_lossy(&pdf_document(&project, view)?);
+            let pdf_bytes = pdf_document(&project, view)?;
+            let pdf = String::from_utf8_lossy(&pdf_bytes);
             assert!(
                 pdf.contains(matrix) && pdf.contains("(MARK)"),
                 "{layer} PDF must use the matching text matrix about the anchor"
