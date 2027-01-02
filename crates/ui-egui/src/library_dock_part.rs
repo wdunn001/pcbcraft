@@ -281,21 +281,27 @@ mod tests {
 
     #[test]
     fn typing_comparator_lists_only_comparator_parts() -> Result<(), String> {
-        let analog_ids: Vec<_> = builtin_part_rows("comparator")
+        const ALLOWED: &[&str] = &["lm311", "lm393"];
+        let ids: Vec<String> = builtin_part_rows("comparator")
             .into_iter()
-            .filter(|r| r.dock_category == "ic_analog")
             .map(|r| r.id)
             .collect();
-        for id in ["lm311", "lm393"] {
+        for id in ALLOWED {
             assert!(
-                analog_ids.iter().any(|row| row == id),
+                ids.iter().any(|row| row == id),
                 "comparator search lists {id}"
             );
         }
         for id in ["lm358", "lm324", "lm741", "tl071", "tl072", "tl074"] {
             assert!(
-                !analog_ids.iter().any(|row| row == id),
+                !ids.iter().any(|row| row == id),
                 "comparator search omits op amp {id}"
+            );
+        }
+        for id in &ids {
+            assert!(
+                ALLOWED.contains(&id.as_str()),
+                "comparator search returned unexpected part {id}"
             );
         }
         Ok(())
@@ -303,21 +309,24 @@ mod tests {
 
     #[test]
     fn typing_op_amp_lists_only_op_amp_parts() -> Result<(), String> {
-        let analog_ids: Vec<_> = builtin_part_rows("op amp")
+        const ALLOWED: &[&str] = &["lm358", "lm324", "lm741", "tl071", "tl072", "tl074"];
+        let ids: Vec<String> = builtin_part_rows("op amp")
             .into_iter()
-            .filter(|r| r.dock_category == "ic_analog")
             .map(|r| r.id)
             .collect();
-        for id in ["lm358", "lm324", "lm741", "tl071", "tl072", "tl074"] {
-            assert!(
-                analog_ids.iter().any(|row| row == id),
-                "op amp search lists {id}"
-            );
+        for id in ALLOWED {
+            assert!(ids.iter().any(|row| row == id), "op amp search lists {id}");
         }
         for id in ["lm311", "lm393"] {
             assert!(
-                !analog_ids.iter().any(|row| row == id),
+                !ids.iter().any(|row| row == id),
                 "op amp search omits comparator {id}"
+            );
+        }
+        for id in &ids {
+            assert!(
+                ALLOWED.contains(&id.as_str()),
+                "op amp search returned unexpected part {id}"
             );
         }
         Ok(())
