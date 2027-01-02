@@ -55,7 +55,7 @@ fn module_project() -> Result<Project, String> {
         .map(|pad| Pad {
             number: pad.number.clone(),
             offset: pad.position,
-            diameter: pad.size.x.max(pad.size.y),
+            diameter: pad.size.x.min(pad.size.y),
             net: None,
             castellated: None,
             geometry: Some(pad.clone()),
