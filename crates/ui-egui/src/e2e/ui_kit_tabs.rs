@@ -18,6 +18,7 @@
 
 #![cfg(test)]
 
+use crate::fonts::Role;
 use crate::theme::{self, SHEET_TAB_HEIGHT, Tokens};
 use crate::ui_kit::gallery::{GalleryState, Page, tabs};
 use crate::ui_kit::segmented::{
@@ -25,7 +26,7 @@ use crate::ui_kit::segmented::{
 };
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
 use crate::ui_kit::testing::{context, frame, key};
-use egui::accesskit::Role;
+use egui::epaint::{ClippedShape, TextShape};
 use egui::{Color32, Key, Pos2};
 
 /// The tabs page after two frames, on a screen that holds all of it: egui paints
@@ -61,6 +62,9 @@ fn paints_text(out: &egui::FullOutput, needle: &str) -> bool {
 }
 
 const HEIGHT_EPS: f32 = 0.6;
+
+/// Vertical item spacing below a gallery caption, matching `theme::apply_spacing`.
+const GALLERY_CAPTION_TO_STRIP_GAP: f32 = 4.0;
 
 fn rect_height_near(height: f32, want: f32) -> bool {
     (height - want).abs() <= HEIGHT_EPS
@@ -123,6 +127,40 @@ fn caption_bottom(out: &egui::FullOutput, caption: &str) -> Option<f32> {
             Some(t.pos.y + t.galley.size().y)
         })
         .max_by(|a, b| a.total_cmp(b))
+}
+
+/// Top y of the panel header strip from painted caption bottom and layout gap.
+fn panel_header_strip_top_below_caption(
+    out: &egui::FullOutput,
+    caption: &str,
+    caption_to_strip_gap: f32,
+) -> Option<f32> {
+    Some(caption_bottom(out, caption)? + caption_to_strip_gap)
+}
+
+/// Strip height from measured top y to the painted bottom rule.
+fn panel_header_gallery_strip_height(
+    out: &egui::FullOutput,
+    t: &Tokens,
+    caption: &str,
+    title: &str,
+    caption_to_strip_gap: f32,
+) -> Option<f32> {
+    let strip_top = panel_header_strip_top_below_caption(out, caption, caption_to_strip_gap)?;
+    let (title_center, title_left, title_right) = panel_header_title_band(out, caption, title)?;
+    let rule_y = panel_header_bottom_rule_y(out, t, title_center, title_left, title_right)?;
+    Some(rule_y + 0.5 - strip_top)
+}
+
+fn panel_header_gallery_strip_height_ok(
+    out: &egui::FullOutput,
+    t: &Tokens,
+    caption: &str,
+    title: &str,
+    caption_to_strip_gap: f32,
+) -> bool {
+    panel_header_gallery_strip_height(out, t, caption, title, caption_to_strip_gap)
+        .is_some_and(|height| rect_height_near(height, SHEET_TAB_HEIGHT))
 }
 
 fn has_panel_header_title_below_caption(
@@ -210,6 +248,52 @@ fn panel_header_bottom_rule_y(
     }
     best.filter(|(_, dist)| *dist <= HEIGHT_EPS)
         .map(|(mid, _)| mid)
+}
+
+/// Hand-built gallery paint with a chosen caption bottom and title center for height proofs.
+fn synthetic_panel_header_gallery_out(
+    ctx: &egui::Context,
+    t: &Tokens,
+    caption: &str,
+    title: &str,
+    caption_bottom: f32,
+    title_center: f32,
+) -> egui::FullOutput {
+    let caption_galley = ctx
+        .fonts_mut(|fonts| fonts.layout_no_wrap(caption.to_owned(), Role::Caption.font(), t.text));
+    let caption_pos = egui::pos2(100.0, caption_bottom - caption_galley.size().y);
+
+    let title_galley =
+        ctx.fonts_mut(|fonts| fonts.layout_no_wrap(title.to_owned(), Role::Strong.font(), t.text));
+    let title_size = title_galley.size();
+    let title_pos = egui::pos2(100.0, title_center - title_size.y * 0.5);
+    let title_left = title_pos.x;
+    let title_right = title_pos.x + title_size.x;
+
+    let rule_y = title_center + SHEET_TAB_HEIGHT * 0.5 - 0.5;
+    let rule = egui::Shape::LineSegment {
+        points: [
+            egui::pos2(title_left - 8.0, rule_y),
+            egui::pos2(title_right + 120.0, rule_y),
+        ],
+        stroke: egui::Stroke::new(theme::BORDER, t.line),
+    };
+
+    let clip = egui::Rect::EVERYTHING;
+    let mut out = egui::FullOutput::default();
+    out.shapes.push(ClippedShape {
+        clip_rect: clip,
+        shape: egui::Shape::Text(TextShape::new(caption_pos, caption_galley, t.text)),
+    });
+    out.shapes.push(ClippedShape {
+        clip_rect: clip,
+        shape: egui::Shape::Text(TextShape::new(title_pos, title_galley, t.text)),
+    });
+    out.shapes.push(ClippedShape {
+        clip_rect: clip,
+        shape: rule,
+    });
+    out
 }
 
 /// How many active tabs wear the 2 px copper bar.
@@ -323,7 +407,7 @@ fn has_empty_state_raised_disc(out: &egui::FullOutput, t: &Tokens) -> bool {
 fn status_button_bounds(out: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
     let update = out.platform_output.accesskit_update.as_ref()?;
     update.nodes.iter().find_map(|(_, node)| {
-        if node.role() != Role::Button || node.label() != Some(label) {
+        if node.role() != egui::accesskit::Role::Button || node.label() != Some(label) {
             return None;
         }
         let b = node.bounds()?;
@@ -418,24 +502,170 @@ fn a_newcomer_sees_panel_header_in_gallery() -> Result<(), String> {
                 t.theme
             ));
         };
-        let Some(rule_y) =
-            panel_header_bottom_rule_y(&out, &t, title_center, title_left, title_right)
-        else {
+        if panel_header_bottom_rule_y(&out, &t, title_center, title_left, title_right).is_none() {
             return Err(format!(
                 "theme {:?} missing the 1 px line rule under the panel header",
                 t.theme
             ));
-        };
-        let strip_top = title_center - SHEET_TAB_HEIGHT * 0.5;
-        let strip_bottom = rule_y + 0.5;
+        }
         assert!(
-            rect_height_near(strip_bottom - strip_top, SHEET_TAB_HEIGHT),
-            "theme {:?} panel header strip should be {} px tall, measured {:?} px from title center to bottom rule",
+            panel_header_gallery_strip_height_ok(
+                &out,
+                &t,
+                "Panel header (36)",
+                "Layers",
+                GALLERY_CAPTION_TO_STRIP_GAP,
+            ),
+            "theme {:?} panel header strip should be {} px tall from caption-based top to bottom rule, measured {:?} px",
             t.theme,
             SHEET_TAB_HEIGHT,
-            strip_bottom - strip_top
+            panel_header_gallery_strip_height(
+                &out,
+                &t,
+                "Panel header (36)",
+                "Layers",
+                GALLERY_CAPTION_TO_STRIP_GAP,
+            ),
         );
     }
+    Ok(())
+}
+
+/// Panel header strip top comes from the gallery caption bottom plus item spacing.
+#[test]
+fn a_newcomer_sees_panel_header_strip_top_from_caption_bottom() -> Result<(), String> {
+    const CAPTION: &str = "Panel header (36)";
+    for dark in [true, false] {
+        let out = renders_tabs_page(dark);
+        let Some(bottom) = caption_bottom(&out, CAPTION) else {
+            return Err(format!(
+                "theme {:?} missing caption bottom for the panel header",
+                Tokens::for_dark(dark).theme
+            ));
+        };
+        let Some(strip_top) =
+            panel_header_strip_top_below_caption(&out, CAPTION, GALLERY_CAPTION_TO_STRIP_GAP)
+        else {
+            return Err(format!(
+                "theme {:?} could not measure panel header strip top from the caption",
+                Tokens::for_dark(dark).theme
+            ));
+        };
+        assert!(
+            (strip_top - (bottom + GALLERY_CAPTION_TO_STRIP_GAP)).abs() <= HEIGHT_EPS,
+            "theme {:?} strip top {:?} should sit {:?} px below the caption bottom {:?}",
+            Tokens::for_dark(dark).theme,
+            strip_top,
+            GALLERY_CAPTION_TO_STRIP_GAP,
+            bottom
+        );
+    }
+    Ok(())
+}
+
+/// Panel header height is the gap from measured strip top to the painted bottom rule.
+#[test]
+fn a_newcomer_sees_panel_header_height_matches_paint_top_to_bottom_rule() -> Result<(), String> {
+    const CAPTION: &str = "Panel header (36)";
+    for dark in [true, false] {
+        let t = Tokens::for_dark(dark);
+        let out = renders_tabs_page(dark);
+        let Some(height) = panel_header_gallery_strip_height(
+            &out,
+            &t,
+            CAPTION,
+            "Layers",
+            GALLERY_CAPTION_TO_STRIP_GAP,
+        ) else {
+            return Err(format!(
+                "theme {:?} could not measure panel header height from paint",
+                t.theme
+            ));
+        };
+        assert!(
+            rect_height_near(height, SHEET_TAB_HEIGHT),
+            "theme {:?} panel header strip measured {:?} px, want {} px",
+            t.theme,
+            height,
+            SHEET_TAB_HEIGHT
+        );
+    }
+    Ok(())
+}
+
+/// Wrong 35 or 37 px strips fail `panel_header_gallery_strip_height_ok` while the rule is found.
+#[test]
+fn a_newcomer_sees_panel_header_height_check_fails_on_bad_strip() -> Result<(), String> {
+    const CAPTION: &str = "Panel header (36)";
+    const TITLE: &str = "Layers";
+    const TITLE_CENTER: f32 = 200.0;
+    let ctx = context(true);
+    frame(&ctx, vec![], |_| {});
+    let t = Tokens::for_dark(true);
+    let rule_y = TITLE_CENTER + SHEET_TAB_HEIGHT * 0.5 - 0.5;
+    let correct_caption_bottom = rule_y + 0.5 - GALLERY_CAPTION_TO_STRIP_GAP - SHEET_TAB_HEIGHT;
+
+    for (label, caption_bottom) in [
+        ("37 px strip", correct_caption_bottom - 1.0),
+        ("35 px strip", correct_caption_bottom + 1.0),
+    ] {
+        let out = synthetic_panel_header_gallery_out(
+            &ctx,
+            &t,
+            CAPTION,
+            TITLE,
+            caption_bottom,
+            TITLE_CENTER,
+        );
+        let Some((title_center, title_left, title_right)) =
+            panel_header_title_band(&out, CAPTION, TITLE)
+        else {
+            return Err(format!(
+                "{label}: could not locate the panel header title band"
+            ));
+        };
+        if panel_header_bottom_rule_y(&out, &t, title_center, title_left, title_right).is_none() {
+            return Err(format!(
+                "{label}: bottom rule should still match want_y when only the caption gap is wrong"
+            ));
+        }
+        let measured = panel_header_gallery_strip_height(
+            &out,
+            &t,
+            CAPTION,
+            TITLE,
+            GALLERY_CAPTION_TO_STRIP_GAP,
+        );
+        assert!(
+            !panel_header_gallery_strip_height_ok(
+                &out,
+                &t,
+                CAPTION,
+                TITLE,
+                GALLERY_CAPTION_TO_STRIP_GAP,
+            ),
+            "{label}: height check must fail when paint measures {measured:?} px",
+        );
+    }
+
+    let good = synthetic_panel_header_gallery_out(
+        &ctx,
+        &t,
+        CAPTION,
+        TITLE,
+        correct_caption_bottom,
+        TITLE_CENTER,
+    );
+    assert!(
+        panel_header_gallery_strip_height_ok(
+            &good,
+            &t,
+            CAPTION,
+            TITLE,
+            GALLERY_CAPTION_TO_STRIP_GAP,
+        ),
+        "a 36 px strip built from caption bottom plus gap should pass the gallery height check"
+    );
     Ok(())
 }
 
