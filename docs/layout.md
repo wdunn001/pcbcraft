@@ -130,8 +130,8 @@ These commands add, change and remove single copper pads from the canvases. The 
 
 - `pad.add` with `position` makes a free pad: a one-pad part (kind `test_point`, reference `TP1`, `TP2` and so on) at that board position. With `schematic_position` the part also sits on that sheet, and a board position is optional; the board pad shows on the same net. With `footprint` it adds a pad to that placed part instead, at `offset` (local) or `position` (board), and the part gains a pin with the same number.
 - Options: `number`, `shape` (circle, rect, oval, roundrect, chamfered), `width`, `height`, `rotation` (degrees), `corner_ratio` (corner radius or cut as a fraction of the shorter side), `drill`, `drill_height` (slot length; 0 is round), `side` (top, bottom or through) and `net`. A surface pad has no drill; a through-hole pad needs one smaller than the copper.
-- `pad.edit` changes one pad of a placed part by its current number; the pin follows the number and the net. `release_net` takes the pad off its net.
-- `pad.remove` removes one pad and its pin. The only pad of a free pad part removes the part. Any other part keeps at least one pad.
+- `pad.edit` changes every pad of that number on a placed part; the pin follows the number and the net. `release_net` takes them off their net. When several pads share the number, `offset` is refused; move them in the footprint.
+- `pad.remove` removes every pad of that number and its pin. The only pad of a free pad part removes the part. Any other part keeps at least one pad.
 
 ### Pad kinds
 

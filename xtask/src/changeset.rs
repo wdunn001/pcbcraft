@@ -1245,6 +1245,61 @@ summary: The library layout change file now ends with a newline.
     const CUR_ISSUE_2024_SLUG: &str = "cur-issue-2024";
     const CUR_ISSUE_2024_SUMMARY: &str = "After upgrade, part search reaches a distributor with a stored key even when the online switch was off before.";
 
+    const CUR_ISSUE_1833_SLUG: &str = "cur-issue-1833";
+    const CUR_ISSUE_1833_SUMMARY: &str =
+        "Built-in library rows no longer claim Active lifecycle without a cited part field.";
+    const CUR_ISSUE_1833_NA_DOCS: &str =
+        "docs: n/a: listing field only, no user-facing copy change";
+
+    const CUR_ISSUE_2574_SLUG: &str = "cur-issue-2574";
+    const CUR_ISSUE_2574_CHANGESET: &str = ".changes/cur-issue-2574.md";
+
+    #[test]
+    fn user_visible_is_true_in_cur_issue_1833() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1833_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1833_SLUG, &text)
+            .map_err(|e| format!("parse issue 1833 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 1833 changeset must be user_visible for release notes (issue #2574)".into(),
+            );
+        }
+        if c.summary != CUR_ISSUE_1833_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_1833_SUMMARY:?}, got {:?} (issue #2574)",
+                c.summary
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_and_docs_still_pass_change_file_checks() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1833_SLUG)?;
+        let text_1833 =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !text_1833.contains(CUR_ISSUE_1833_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_1833_NA_DOCS:?} (issue #2574)",
+                path.display()
+            ));
+        }
+        parse(CUR_ISSUE_1833_SLUG, &text_1833)
+            .map_err(|e| format!("parse issue 1833 changeset: {e}"))?;
+        let path_2574 = find_changeset_file(&root, CUR_ISSUE_2574_SLUG)?;
+        let text_2574 = std::fs::read_to_string(&path_2574)
+            .map_err(|e| format!("read {}: {e}", path_2574.display()))?;
+        let pr = files(&[CUR_ISSUE_2574_CHANGESET, "xtask/src/changeset.rs"]);
+        let read_2574 = |p: &str| (p == CUR_ISSUE_2574_CHANGESET).then(|| text_2574.clone());
+        check(&pr, &[], &read_2574)
+            .map_err(|e| format!("issue 2574 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
     const CUR_ISSUE_2032_SLUG: &str = "cur-issue-2032";
     const CUR_ISSUE_2032_SUMMARY: &str =
         "The keyboard cursor cut-out story checks the cursor stays off until K is pressed.";

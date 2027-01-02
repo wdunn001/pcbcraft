@@ -1644,6 +1644,64 @@ mod tests {
     }
 
     #[test]
+    fn all_four_catalogs_define_switch_the_route_layer_between() {
+        const KEY: &str = "shortcut.switch_the_route_layer_between";
+        for (name, blob) in [
+            ("de.txt", GERMAN_DE),
+            ("es.txt", SPANISH_ES),
+            ("fr.txt", FRENCH_FR),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let defined = parse(blob).0.iter().any(|(k, _)| k == KEY);
+            assert!(defined, "{name} should define {KEY}");
+        }
+    }
+
+    #[test]
+    fn all_four_catalogs_define_shift_arrows_and_move_ten_grid_steps_shortcuts() {
+        for key in [
+            "shortcut.keys.shift_arrows",
+            "shortcut.move_the_keyboard_cursor_ten",
+        ] {
+            for (name, blob) in [
+                ("de.txt", GERMAN_DE),
+                ("es.txt", SPANISH_ES),
+                ("fr.txt", FRENCH_FR),
+                ("pt-BR.txt", PORTUGUESE_PT_BR),
+            ] {
+                let defined = parse(blob).0.iter().any(|(k, _)| k == key);
+                assert!(defined, "{name} should define {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn footer_tip_in_four_locales_mentions_shift_arrows_and_ten_grid_steps() {
+        for (locale, blob) in [
+            ("de", GERMAN_DE),
+            ("es", SPANISH_ES),
+            ("fr", FRENCH_FR),
+            ("pt-BR", PORTUGUESE_PT_BR),
+        ] {
+            let catalog = Catalog::english().with_language(locale, blob);
+            let shift = catalog.get("shortcut.keys.shift_arrows");
+            let tip = catalog.get("board.footer.key_cursor_xy_mm.tip");
+            assert!(
+                tip.contains(&shift),
+                "{locale} footer tip should name shift+arrows like {shift}: {tip}"
+            );
+            let lower = tip.to_lowercase();
+            let mentions_ten = ["zehn", "diez", "dix", "dez"]
+                .iter()
+                .any(|word| lower.contains(word));
+            assert!(
+                mentions_ten,
+                "{locale} footer tip should mention ten grid steps: {tip}"
+            );
+        }
+    }
+
+    #[test]
     fn de_es_and_fr_start_layer_tip_matches_english_micro_meaning() {
         const KEY: &str = "board.via_span.start_layer.tip";
         let english = lookup(KEY, &[]);

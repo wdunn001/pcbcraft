@@ -553,6 +553,24 @@ mod tests {
     }
 
     #[test]
+    fn set_positions_clears_a_custom_pin_pad_map() -> Result<(), String> {
+        let mut state = HeaderState::default();
+        state.start(HeaderConnectorKind::PinHeader);
+        let part = state.make(HeaderConnectorKind::PinHeader)?;
+        let physical = header_physical_pad_labels(part.pinout, part.positions_per_row, part.rows);
+        let mut map = part.pin_pad_map.clone();
+        swap_pin_pad_on_strip(&mut map, "1", physical[1].as_str());
+        swap_pin_pad_on_strip(&mut map, "2", physical[0].as_str());
+        state.pin_pad_map = Some(map);
+        state.set_positions(16);
+        assert!(state.pin_pad_map.is_none());
+        let after = state.make(HeaderConnectorKind::PinHeader)?;
+        assert_eq!(after.positions_per_row, 16);
+        assert!(after.name.contains("1x16"));
+        Ok(())
+    }
+
+    #[test]
     fn changing_positions_clears_a_custom_pin_pad_map() -> Result<(), String> {
         let (ctx, mut app) = dock_with_header_card();
         open_pin_header_card(&ctx, &mut app)?;
