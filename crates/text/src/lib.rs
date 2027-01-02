@@ -805,7 +805,19 @@ impl Catalog {
     }
 
     /// The text for a key with `{name}` placeholders filled in.
+    ///
+    /// When English defines `{key}.one` and `{key}.other`, a `count` argument
+    /// picks the plural form via [`Self::plural`].
     pub fn format(&self, key: &str, args: &[(&str, &str)]) -> String {
+        let one_key = format!("{key}.one");
+        let other_key = format!("{key}.other");
+        if self.english.contains_key(&one_key)
+            && self.english.contains_key(&other_key)
+            && let Some((_, count_str)) = args.iter().find(|(n, _)| *n == "count")
+            && let Ok(count) = count_str.parse::<u64>()
+        {
+            return self.plural(key, count);
+        }
         let mut text = self.get(key);
         for (name, value) in args {
             text = text.replace(&format!("{{{name}}}"), value);
@@ -4159,6 +4171,35 @@ fn inspector(ui: &mut egui::Ui) {
             .find("\n```\n")
             .ok_or_else(|| "CONTRIBUTING.md missing build report template closer".to_string())?;
         Ok(&rest[..end])
+    }
+
+    #[test]
+    fn caption_uses_singular_and_plural_forms() {
+        let english = Catalog::english();
+        assert!(english.defines("analyze.emc.caption.one"));
+        assert!(english.defines("analyze.emc.caption.other"));
+        assert!(!english.defines("analyze.emc.caption"));
+    }
+
+    #[test]
+    fn one_risk_reads_one_risk_ranked() {
+        let english = Catalog::english();
+        assert_eq!(english.plural("analyze.emc.caption", 1), "1 risk ranked");
+        assert_eq!(
+            lookup("analyze.emc.caption", &[("count", "1")]),
+            "1 risk ranked"
+        );
+    }
+
+    #[test]
+    fn two_or_more_risks_read_n_risks_ranked() {
+        let english = Catalog::english();
+        assert_eq!(english.plural("analyze.emc.caption", 2), "2 risks ranked");
+        assert_eq!(english.plural("analyze.emc.caption", 7), "7 risks ranked");
+        assert_eq!(
+            lookup("analyze.emc.caption", &[("count", "2")]),
+            "2 risks ranked"
+        );
     }
 
     #[test]
