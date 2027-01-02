@@ -1084,17 +1084,158 @@ mod tests {
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+    use pcbcraft_engine::Session;
+
+    const POLYGON_SIDES: usize = 6;
+    const FLATTEN_MM: f64 = 0.02;
+
+    const TWO_CLICK_KINDS: [CutoutKind; 6] = [
+        CutoutKind::Rectangle,
+        CutoutKind::Rounded,
+        CutoutKind::Ellipse,
+        CutoutKind::Polygon,
+        CutoutKind::Ell,
+        CutoutKind::Chamfered,
+    ];
+
+    fn board_session() -> Result<Session, String> {
+        let mut session = Session::default();
+        session
+            .execute(
+                "board.set_outline",
+                json!({"points":[
+                    {"x":0.0,"y":0.0},
+                    {"x":60.0,"y":0.0},
+                    {"x":60.0,"y":40.0},
+                    {"x":0.0,"y":40.0}
+                ]}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(session)
+    }
+
+    fn closed_flat_ring(points: &[Point], arcs: &[Option<Point>]) -> Vec<Point> {
+        let mut ring = pcbcraft_doc::flatten_outline(points, arcs, FLATTEN_MM);
+        if let Some(first) = ring.first().copied() {
+            ring.push(first);
+        }
+        ring
+    }
+
+    fn flattened_cut_ring(session: &Session, id: pcbcraft_doc::Id) -> Result<Vec<Point>, String> {
+        let cut = session
+            .project
+            .board
+            .cutouts
+            .iter()
+            .find(|c| c.id == id)
+            .ok_or("the cut-out should exist".to_owned())?;
+        let (points, arcs) = cut.edges();
+        Ok(closed_flat_ring(&points, &arcs))
+    }
+
+    fn rings_match(kind: CutoutKind, preview: &[Point], cut: &[Point]) -> Result<(), String> {
+        if preview.len() != cut.len() {
+            return Err(format!(
+                "{kind:?}: preview has {} points but the cut has {}",
+                preview.len(),
+                cut.len()
+            ));
+        }
+        for (index, (a, b)) in preview.iter().zip(cut.iter()).enumerate() {
+            let gap = (a.x - b.x).abs() + (a.y - b.y).abs();
+            if gap > 1e-6 {
+                return Err(format!(
+                    "{kind:?}: point {index} differs, preview {a:?}, cut {b:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn cutout_id_from_add(out: &serde_json::Value) -> Result<pcbcraft_doc::Id, String> {
+        out["result"]["id"]
+            .as_u64()
+            .ok_or("board.cutout.add returned no id".to_owned())
+    }
+
+    fn preview_and_cut_rings(
+        kind: CutoutKind,
+        from: Point,
+        to: Point,
+    ) -> Result<(Vec<Point>, Vec<Point>), String> {
+        let params = preset(kind, POLYGON_SIDES, from, to);
+        let preview = preview_ring(kind, POLYGON_SIDES, from, to);
+        if preview.is_empty() {
+            return Err(format!("{kind:?}: the preview should not be empty"));
+        }
+        let mut session = board_session()?;
+        let out = session
+            .execute("board.cutout.add", params, None)
+            .map_err(|e| e.to_string())?;
+        let id = cutout_id_from_add(&out)?;
+        let cut = flattened_cut_ring(&session, id)?;
+        Ok((preview, cut))
+    }
 
     #[test]
-    fn the_preview_of_each_two_click_shape_is_the_shape_that_is_cut() {
+    fn each_two_click_shape_adds_cutout_via_board_cutout_add_with_same_two_points(
+    ) -> Result<(), String> {
         let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
-        let corners = |kind| preview_ring(kind, 6, from, to).len();
-        assert_eq!(corners(CutoutKind::Rectangle), 5, "four corners, closed");
-        assert_eq!(corners(CutoutKind::Ell), 7, "an L has six corners");
-        assert_eq!(corners(CutoutKind::Chamfered), 9, "eight corners, closed");
-        assert_eq!(corners(CutoutKind::Polygon), 7, "six sides, closed");
-        assert!(corners(CutoutKind::Rounded) > 9, "the corners are round");
-        assert!(corners(CutoutKind::Ellipse) > 30, "an ellipse is round");
-        assert!(preview_ring(CutoutKind::Rectangle, 6, from, from).is_empty());
+        for kind in TWO_CLICK_KINDS {
+            let params = preset(kind, POLYGON_SIDES, from, to);
+            let mut session = board_session()?;
+            session
+                .execute("board.cutout.add", params, None)
+                .map_err(|e| e.to_string())?;
+            assert_eq!(
+                session.project.board.cutouts.len(),
+                1,
+                "{kind:?}: one cut-out should be added"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preview_coordinates_match_flattened_outline_of_added_cutout() -> Result<(), String> {
+        let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        for kind in TWO_CLICK_KINDS {
+            let (preview, cut) = preview_and_cut_rings(kind, from, to)?;
+            rings_match(kind, &preview, &cut)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wrong_preview_position_or_scale_fails_despite_matching_vertex_count() -> Result<(), String> {
+        let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        let preview = preview_ring(CutoutKind::Rectangle, POLYGON_SIDES, from, to);
+        let shifted: Vec<Point> = preview
+            .iter()
+            .map(|p| Point::new(p.x + 5.0, p.y + 3.0))
+            .collect();
+        assert_eq!(
+            preview.len(),
+            shifted.len(),
+            "a shifted preview keeps the same vertex count"
+        );
+        assert!(
+            rings_match(CutoutKind::Rectangle, &preview, &shifted).is_err(),
+            "coordinate comparison must catch a moved preview"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_preview_of_each_two_click_shape_is_the_shape_that_is_cut() -> Result<(), String> {
+        let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        for kind in TWO_CLICK_KINDS {
+            let (preview, cut) = preview_and_cut_rings(kind, from, to)?;
+            rings_match(kind, &preview, &cut)?;
+        }
+        assert!(preview_ring(CutoutKind::Rectangle, POLYGON_SIDES, from, from).is_empty());
+        Ok(())
     }
 }
