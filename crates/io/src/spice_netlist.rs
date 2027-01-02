@@ -121,11 +121,23 @@ pub(crate) fn check_spice_element_names(net: &Netlist) -> Result<(), String> {
     Ok(())
 }
 
+/// Rounds to fifteen significant digits so parsed component values keep a stable SPICE form.
+fn spice_round(value: f64) -> f64 {
+    const SIG: i32 = 15;
+    if value == 0.0 {
+        return 0.0;
+    }
+    let exp = value.abs().log10().floor() as i32;
+    let factor = 10_f64.powi(SIG - 1 - exp);
+    (value * factor).round() / factor
+}
+
 /// Writes a number with no scale letters and a signed exponent of at least two digits.
 ///
 /// # Rules
 /// - SPICE reads scale letters in any case, so `1F` would be a femtofarad; none are written.
 pub fn spice_number(value: f64) -> String {
+    let value = spice_round(value);
     let plain = format!("{value:e}");
     match plain.split_once('e') {
         Some((mantissa, exponent)) => {
