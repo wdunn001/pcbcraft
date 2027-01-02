@@ -29,7 +29,7 @@ pub struct ChangeSummary {
     pub moved: Vec<(String, String)>,
     /// Objects changed in more than their position.
     pub changed: Vec<(String, String)>,
-    /// Nets added, removed or changed.
+    /// Existing nets the batch would rename, rewire or remove.
     pub nets_changed: usize,
     /// True when the board itself (size, outline, rules) would change.
     pub board_changed: bool,
@@ -199,13 +199,34 @@ fn push(list: &mut Vec<(String, String)>, more: &mut usize, entry: (String, Stri
     }
 }
 
+/// Board fields that compare in [`summarize`] for [`ChangeSummary::board_changed`].
+///
+/// Tracks, vias and zones are compared through id rows instead.
+fn board_without_layout_objects(board: &Value) -> Value {
+    let Some(obj) = board.as_object() else {
+        return board.clone();
+    };
+    let mut out = obj.clone();
+    for key in ["tracks", "vias", "zones"] {
+        out.remove(key);
+    }
+    Value::Object(out)
+}
+
 fn summarize(before: &Project, after: &Project) -> ChangeSummary {
     let (Ok(a), Ok(b)) = (serde_json::to_value(before), serde_json::to_value(after)) else {
         return ChangeSummary::default();
     };
     let (old, new) = (rows(&a), rows(&b));
+    let board_changed = match (a.get("board"), b.get("board")) {
+        (None, None) => false,
+        (Some(a_board), Some(b_board)) => {
+            board_without_layout_objects(a_board) != board_without_layout_objects(b_board)
+        }
+        _ => true,
+    };
     let mut s = ChangeSummary {
-        board_changed: a.get("board") != b.get("board"),
+        board_changed,
         total: old.len(),
         bytes_before: a.to_string().len(),
         bytes_after: b.to_string().len(),
@@ -215,7 +236,6 @@ fn summarize(before: &Project, after: &Project) -> ChangeSummary {
         let entry = (kind(name), label(row, *id));
         match old.get(&(name.clone(), *id)) {
             None if name == "nets" => {
-                s.nets_changed += 1;
                 if s.nets_added.len() < LIST_LIMIT {
                     s.nets_added.push(entry.1);
                 }
@@ -290,6 +310,10 @@ mod tests {
         )?;
         assert_eq!(dry.summary.added_counts.get("track"), Some(&1));
         assert!((dry.summary.track_mm_added - 50.0).abs() < 1e-6);
+        assert!(
+            !dry.summary.board_changed,
+            "tracks alone do not change the board"
+        );
         assert_eq!(dry.summary.untouched, 3, "R1 and its pads are unchanged");
         // `total` counts the objects before the batch: R1, its footprint and the net.
         assert_eq!(dry.summary.total, 3);
@@ -316,7 +340,25 @@ mod tests {
             None,
         )?;
         assert_eq!(dry.summary.nets_added, vec!["CLK".to_string()]);
-        assert_eq!(dry.summary.nets_changed, 1);
+        assert_eq!(dry.summary.nets_changed, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn dry_run_marks_board_resize_without_counting_new_nets_as_changed() -> Result<(), Error> {
+        let s = Session::default();
+        let resize = Command {
+            command: "board.resize".into(),
+            params: json!({"width": 80.0, "height": 50.0}),
+        };
+        let net = Command {
+            command: "net.create".into(),
+            params: json!({"name": "SIG"}),
+        };
+        let dry = s.dry_run(&[resize, net], None)?;
+        assert!(dry.summary.board_changed);
+        assert_eq!(dry.summary.nets_added, vec!["SIG".to_string()]);
+        assert_eq!(dry.summary.nets_changed, 0);
         Ok(())
     }
 

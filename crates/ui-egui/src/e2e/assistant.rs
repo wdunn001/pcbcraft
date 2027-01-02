@@ -1017,6 +1017,34 @@ fn a_delete_review_card_names_the_removed_part_without_a_duplicate_summary_line(
 }
 
 #[test]
+fn a_batch_review_card_names_board_resize_and_only_shows_nets_added_for_new_nets()
+-> Result<(), String> {
+    let mut app = with_calls(vec![batch_of(vec![
+        json!({"command": "board.resize", "params": {"width": 80.0, "height": 50.0}}),
+        json!({"command": "net.create", "params": {"name": "SIG"}}),
+        json!({"command": "net.create", "params": {"name": "CLK"}}),
+    ])]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "resize and add nets".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "Board changed")?,
+        "a batch resize names the board edit on the card"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Nets added")?,
+        "new nets stay on the added row"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "Nets changed")?,
+        "creating nets alone must not show the changed row"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_applies_a_batch_step_by_step_and_can_stop() -> Result<(), String> {
     let mut app = with_calls(vec![batch_of(vec![
         add_command("R1", 20.0),

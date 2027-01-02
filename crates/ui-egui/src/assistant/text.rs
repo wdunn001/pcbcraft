@@ -965,6 +965,14 @@ pub(super) fn review_row_nets_changed() -> String {
     t!("assistant.review.row_nets_changed")
 }
 
+pub(super) fn review_row_board() -> String {
+    t!("assistant.review.row_board")
+}
+
+pub(super) fn review_row_board_value() -> String {
+    t!("assistant.review.row_board.value")
+}
+
 pub(super) fn review_row_parts_tip() -> String {
     t!("assistant.review.row_parts.tip")
 }
@@ -1003,6 +1011,10 @@ pub(super) fn review_row_changed_tip() -> String {
 
 pub(super) fn review_row_nets_changed_tip() -> String {
     t!("assistant.review.row_nets_changed.tip")
+}
+
+pub(super) fn review_row_board_tip() -> String {
+    t!("assistant.review.row_board.tip")
 }
 
 pub(super) fn review_list() -> String {

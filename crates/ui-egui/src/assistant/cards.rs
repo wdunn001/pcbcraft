@@ -612,6 +612,14 @@ fn rows(ui: &mut egui::Ui, t: &Tokens, s: &pcbcraft_engine::ChangeSummary) {
             s.nets_changed.to_string(),
         );
     }
+    if s.board_changed {
+        row(
+            ui,
+            text::review_row_board(),
+            text::review_row_board_tip(),
+            text::review_row_board_value(),
+        );
+    }
     row(
         ui,
         text::review_row_untouched(),
