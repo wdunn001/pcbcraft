@@ -151,6 +151,7 @@ fn show_two_installed_device_symbols(
     app.dock.hide_online = true;
     app.dock.hide_installed = false;
     app.part_search.clear();
+    app.dock.kinds.insert("passive".to_owned());
     let listed = waits_until(ctx, app, |app| {
         app.dock.requests_sent > 0
             && app.dock.applied == app.dock.requests_sent
