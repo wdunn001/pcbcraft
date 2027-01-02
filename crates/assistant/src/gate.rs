@@ -568,6 +568,39 @@ mod tests {
         );
     }
 
+    fn part_save_shared_params() -> Value {
+        json!({"id": 1, "target": "shared"})
+    }
+
+    #[test]
+    fn part_save_to_shared_library_asks_on_request_in_edits_mode() {
+        let params = part_save_shared_params();
+        assert!(matches!(
+            request("part.save", &params, Mode::Edits, 0, &[]),
+            Verdict::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn part_save_to_shared_library_asks_on_execute_in_edits_mode() {
+        let via_execute = json!({
+            "command": "part.save",
+            "params": part_save_shared_params()
+        });
+        assert!(matches!(
+            request("execute", &via_execute, Mode::Edits, 0, &[]),
+            Verdict::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn part_save_to_shared_still_counts_as_library_write() {
+        let params = part_save_shared_params();
+        assert!(files_or_library("part.save", &params));
+        let via_execute = json!({"command": "part.save", "params": params});
+        assert!(files_or_library("execute", &via_execute));
+    }
+
     #[test]
     fn nested_object_parameters_with_library_paths_count_as_files() {
         let params = json!({
