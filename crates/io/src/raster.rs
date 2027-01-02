@@ -1489,32 +1489,75 @@ mod tests {
         }
     }
 
-    fn count_ink_run(img: &GrayImage) -> (u32, u32) {
+    const TEN_MM_PAD_PIXELS_LO: u32 = 393;
+    const TEN_MM_PAD_PIXELS_HI: u32 = 395;
+
+    fn ink_extent(img: &GrayImage) -> ((u32, u32), (u32, u32)) {
         let mut min_x = u32::MAX;
         let mut max_x = 0u32;
+        let mut min_y = u32::MAX;
+        let mut max_y = 0u32;
         for (x, y, px) in img.enumerate_pixels() {
             if px.0[0] < 128 {
                 min_x = min_x.min(x);
                 max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
             }
-            let _ = y;
         }
+        ((min_x, max_x), (min_y, max_y))
+    }
+
+    fn count_ink_run(img: &GrayImage) -> (u32, u32) {
+        let ((min_x, max_x), _) = ink_extent(img);
         (min_x, max_x)
     }
 
+    fn ink_span_pixels(img: &GrayImage) -> (u32, u32) {
+        let ((min_x, max_x), (min_y, max_y)) = ink_extent(img);
+        (
+            max_x.saturating_sub(min_x) + 1,
+            max_y.saturating_sub(min_y) + 1,
+        )
+    }
+
+    fn assert_ten_millimetre_pad_ink_span(img: &GrayImage) {
+        let (width, height) = ink_span_pixels(img);
+        assert!(
+            (TEN_MM_PAD_PIXELS_LO..=TEN_MM_PAD_PIXELS_HI).contains(&width),
+            "pad width in pixels was {width}"
+        );
+        assert!(
+            (TEN_MM_PAD_PIXELS_LO..=TEN_MM_PAD_PIXELS_HI).contains(&height),
+            "pad height in pixels was {height}"
+        );
+    }
+
     #[test]
-    fn a_ten_millimetre_pad_at_1000_dpi_is_394_pixels_wide() -> Result<(), String> {
+    fn a_ten_millimetre_pad_at_1000_dpi_is_about_394_pixels_wide_and_tall() -> Result<(), String> {
         let p = pad_project(10.0)?;
         let raster = layer_raster(&p, &base_opts(FabLayer::CopperTop))?;
         let RasterPixels::Grey(img) = raster.pixels else {
             return Err("expected grey".into());
         };
-        let (min_x, max_x) = count_ink_run(&img);
-        let width = max_x.saturating_sub(min_x) + 1;
-        assert!(
-            (393..=395).contains(&width),
-            "pad width in pixels was {width}"
-        );
+        assert_ten_millimetre_pad_ink_span(&img);
+        Ok(())
+    }
+
+    #[test]
+    fn a_ten_millimetre_pad_at_1000_dpi_wrong_height_fails_raster_assertion() -> Result<(), String>
+    {
+        let p = pad_project(5.0)?;
+        let raster = layer_raster(&p, &base_opts(FabLayer::CopperTop))?;
+        let RasterPixels::Grey(img) = raster.pixels else {
+            return Err("expected grey".into());
+        };
+        let (_width, height) = ink_span_pixels(&img);
+        if (TEN_MM_PAD_PIXELS_LO..=TEN_MM_PAD_PIXELS_HI).contains(&height) {
+            return Err(format!(
+                "expected a 5 mm pad height outside {TEN_MM_PAD_PIXELS_LO} to {TEN_MM_PAD_PIXELS_HI} pixels, got {height}"
+            ));
+        }
         Ok(())
     }
 
@@ -2371,12 +2414,7 @@ mod tests {
         let RasterPixels::Grey(img) = raster.pixels else {
             return Err("expected grey".into());
         };
-        let (min_x, max_x) = count_ink_run(&img);
-        let width = max_x.saturating_sub(min_x) + 1;
-        assert!(
-            (393..=395).contains(&width),
-            "pad width in pixels was {width}"
-        );
+        assert_ten_millimetre_pad_ink_span(&img);
         let fp = &p.board.footprints[0];
         let pad = &fp.pads[0];
         assert!(
