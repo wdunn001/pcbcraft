@@ -491,10 +491,7 @@ fn footprint_placement_keepouts(project: &Project) -> Vec<KeepoutZone> {
                 };
                 let cx = footprint.position.x;
                 let cy = footprint.position.y;
-                let local_corners = outline
-                    .iter()
-                    .map(|p| (p.x - cx, p.y - cy))
-                    .collect();
+                let local_corners = outline.iter().map(|p| (p.x - cx, p.y - cy)).collect();
                 zones.push(KeepoutZone {
                     rect,
                     owner: Some(footprint.id),
@@ -669,7 +666,9 @@ mod tests {
         model.cells[0].turns = 1;
         let k = keepout_box(&model, &model.keepouts[0]);
         if (k.x1 - k.x0 - 4.0).abs() > 1e-9 || (k.y1 - k.y0 - 2.0).abs() > 1e-9 {
-            return Err(format!("a quarter turn should swap the keepout width and height: {k:?}"));
+            return Err(format!(
+                "a quarter turn should swap the keepout width and height: {k:?}"
+            ));
         }
         Ok(())
     }
