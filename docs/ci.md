@@ -381,8 +381,9 @@ Site product images use a different path. After `npm ci` in `site/`, run
 headlessly (`render_the_shot_catalog` in the shot harness, `WGPU_BACKEND=vulkan`, default
 output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` to rebuild
 `site/src/assets/screens/` using the crops in `site/src/data/screens.json`. Pass
-`NAME,NAME` to render only those shots. Each shot uses a fresh settings folder and the default
-dark theme.
+`NAME,NAME` to render only those shots. Each shot uses a fresh settings folder. Shots use the
+dark theme unless their arguments ask for another, such as `--light` for `schematic-light` in
+`site/shots.json`.
 
 User guide images come from `docs/shots/guide.scenes`, not from the site shot catalog. The
 `shots::docs` test drives the window, writes PNGs under `site/src/assets/guide/` when
