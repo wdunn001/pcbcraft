@@ -57,6 +57,11 @@ fn place_via_and_enable_backdrill_from_bottom(
         .ok_or("the via should be on the board")?;
     app.select(Some(via));
     frame(ctx, app, vec![], egui::Modifiers::NONE);
+    assert!(
+        scrolled_to(ctx, app, "Back-drill")?,
+        "a chosen via offers a back-drill section: {}",
+        app.message
+    );
     authoring::tests::tap(ctx, app, "Off")?;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(ctx, app, "From the bottom")?;
@@ -89,7 +94,7 @@ fn stub_left_text_color(
         if let egui::Shape::Text(t) = &clipped.shape
             && t.galley.text() == label
         {
-            return Some(t.override_text_color.unwrap_or(t.fallback_color));
+            return t.galley.job.sections.first().map(|s| s.format.color);
         }
         None
     }))
@@ -195,29 +200,20 @@ fn in_an_mm_project_stub_left_readout_shows_mm() -> Result<(), String> {
 
 #[test]
 fn in_an_inch_project_stub_left_readout_shows_inches_with_enough_precision() -> Result<(), String> {
-    use pcbcraft_doc::LayerRecord;
     let mut app = super::workbench::fresh();
     app.tool_call("sample_design", json!({}));
-    app.project.board.layer_records = vec![
-        LayerRecord {
-            name: "F.Cu".into(),
-            kind: "copper".into(),
-            thickness: 0.035,
-            ..Default::default()
-        },
-        LayerRecord {
-            name: "Core".into(),
-            kind: "prepreg".into(),
-            thickness: 0.127,
-            ..Default::default()
-        },
-        LayerRecord {
-            name: "B.Cu".into(),
-            kind: "copper".into(),
-            thickness: 0.035,
-            ..Default::default()
-        },
-    ];
+    app.tool_call(
+        "board.set_layer_record",
+        json!({"name": "F.Cu", "kind": "copper", "thickness": 0.035}),
+    );
+    app.tool_call(
+        "board.set_layer_record",
+        json!({"name": "Core", "kind": "prepreg", "thickness": 0.127}),
+    );
+    app.tool_call(
+        "board.set_layer_record",
+        json!({"name": "B.Cu", "kind": "copper", "thickness": 0.035}),
+    );
     app.tool_call("project.set_unit", json!({"unit": "inch"}));
     let net = app.project.nets.first().map(|n| n.id).ok_or("net")?;
     app.tool_call(
@@ -243,8 +239,8 @@ fn in_an_inch_project_stub_left_readout_shows_inches_with_enough_precision() -> 
     let spec = via.backdrill.ok_or("back-drill should be on")?;
     let stub_mm = app.project.backdrill_stub(via, &spec).ok_or("stub")?;
     assert!(
-        (stub_mm - 0.127).abs() < 1e-6,
-        "the thin core should leave a 0.127 mm stub, got {stub_mm}"
+        (stub_mm - 0.162).abs() < 1e-6,
+        "the thin core should leave a 0.162 mm stub (copper plus prepreg), got {stub_mm}"
     );
     let label = stub_left_label(&app, stub_mm);
     assert_eq!(
@@ -259,8 +255,8 @@ fn in_an_inch_project_stub_left_readout_shows_inches_with_enough_precision() -> 
         "the readout should match the inch formatter"
     );
     assert!(
-        label.contains("0.00500"),
-        "a 0.127 mm stub should not read as zero inches: {label}"
+        label.contains("0.006378"),
+        "a 0.162 mm stub should not read as zero inches: {label}"
     );
     assert!(
         paints_text(&ctx, &mut app, &label)?,
@@ -299,7 +295,7 @@ fn stub_over_limit_still_shows_warning_colour() -> Result<(), String> {
     let label = stub_left_label(&app, stub_mm);
     let warn = stub_left_text_color(&ctx, &mut app, &label)?
         .ok_or_else(|| format!("stub readout should paint: {label}"))?;
-    let want = crate::theme::tokens(&ctx).gold;
+    let want = ctx.style().visuals.warn_fg_color;
     assert_eq!(
         warn, want,
         "an over-limit stub should use the warning colour"
