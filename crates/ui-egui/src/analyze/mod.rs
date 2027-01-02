@@ -275,6 +275,8 @@ pub(crate) struct State {
     pub(crate) eye: eye_diagram::EyeState,
     /// Index of the picked EMC risk row.
     pub(crate) emc_row: usize,
+    /// Ranked EMC risks for the current design revision.
+    pub(crate) emc: emc_risks::Cache,
     /// Plain sentence after a remove when nets went back to the project rules.
     pub(crate) class_notice: Option<String>,
     /// Revision when `class_notice` was set; cleared when the revision moves.
@@ -291,6 +293,7 @@ impl Default for State {
             class: 0,
             eye: eye_diagram::EyeState::default(),
             emc_row: 0,
+            emc: emc_risks::Cache::default(),
             class_notice: None,
             class_notice_revision: None,
         }

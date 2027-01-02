@@ -1251,6 +1251,55 @@ fn a_newcomer_reads_the_ranked_emc_risks() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn emc_risks_page_uses_cached_list_across_panels() -> Result<(), String> {
+    const CENTRE_MARKER: &str = "pcbcraft-emc-cache-centre-3732";
+    const PROPS_MARKER: &str = "pcbcraft-emc-cache-props-3732";
+    let _tall = TallScope::enter();
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = emc_story_board()?;
+    app.refresh();
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "EMC risks")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.analyze.emc.revision,
+        Some(app.revision),
+        "drawn panels must fill the cache before the test touches it"
+    );
+    let row = app.analyze.emc_row;
+    let risk = app
+        .analyze
+        .emc
+        .risks
+        .get_mut(row)
+        .ok_or("the story board should rank at least one risk")?;
+    risk.message.push(' ');
+    risk.message.push_str(CENTRE_MARKER);
+    risk.assumption = Some(PROPS_MARKER.to_string());
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, CENTRE_MARKER)?,
+        "the centre column must paint cached list text: {}",
+        painted(&ctx, &mut app)
+    );
+    assert!(
+        paints_text(&ctx, &mut app, PROPS_MARKER)?,
+        "the properties aside must paint cached row fields: {}",
+        painted(&ctx, &mut app)
+    );
+    Ok(())
+}
+
 fn emc_story_board() -> Result<pcbcraft_doc::Project, String> {
     use pcbcraft_doc::{Footprint, Layer, Net, Pad, Project, Track, component_template};
     use pcbcraft_geom::Point;
