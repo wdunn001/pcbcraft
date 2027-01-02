@@ -1441,6 +1441,23 @@ mod tests {
     }
 
     #[test]
+    fn offset_facing_pins_at_different_heights_net_label_run_picks_exact_segment()
+    -> Result<(), String> {
+        let pin_a = Point::new(0.0, 0.0);
+        let bend = Point::new(8.0, 0.0);
+        let upright_top = Point::new(8.0, 20.0);
+        let pin_b = Point::new(40.0, 20.0);
+        let path = [pin_a, bend, upright_top, pin_b];
+        let run = net_label_run(&path).ok_or("a facing wire at two heights has a label run")?;
+        assert_eq!(
+            run,
+            (upright_top, pin_b),
+            "the name sits on the longer level run at the far pin height"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_wire_name_never_hangs_past_its_run_or_covers_a_pin_number() -> Result<(), String> {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 400.0));
         let camera = Camera {
