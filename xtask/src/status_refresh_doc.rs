@@ -4,8 +4,8 @@
 //! - `check_all` requires prose phrases in the Status data section of `docs/ci.md`.
 //! - `fetch_snapshot_covers_documented_paths` requires each `REFRESH_PATH_NEEDLES` fragment inside `fetch_snapshot` in `xtask/src/status_data.rs`.
 //! - The doc must say issues and pulls are paged separately.
-//! - The Status data workflow bullet must say non-push deploy decisions query CI runs
-//!   outside `cargo xtask status-data --refresh`.
+//! - The Status data workflow bullet must say non-push deploy decisions query completed
+//!   push CI runs outside `cargo xtask status-data --refresh`.
 //! - Every `repos/{repo}/` path template in `fetch_snapshot` must match a `REFRESH_PATH_NEEDLES` entry.
 //! - A path matches an entry only when it is equal or adds query parameters; a sub-path is a new request.
 //!
@@ -23,6 +23,9 @@ use crate::coverage::block_end;
 const CI_DOC: &str = "docs/ci.md";
 const STATUS_DATA_HEADING: &str = "## Status data (`cargo xtask status-data`)";
 const STATUS_DATA_RS: &str = "xtask/src/status_data.rs";
+
+/// Wording in the Status data workflow bullet; must match `docs/ci.md` exactly.
+pub const DEPLOY_CI_QUERY_PHRASE: &str = "queries completed push CI runs for that commit";
 
 /// Path fragments that must appear in `fetch_snapshot` (repo prefix omitted).
 pub const REFRESH_PATH_NEEDLES: [&str; 5] = [
@@ -90,8 +93,8 @@ fn check_deploy_decision_phrases(section: &str) -> Vec<String> {
     let phrases: [(&str, &str); 3] = [
         ("non-push", "non-push events"),
         (
-            "queries completed CI workflow runs",
-            "querying CI workflow runs for deploy",
+            DEPLOY_CI_QUERY_PHRASE,
+            "querying completed push CI runs for deploy",
         ),
         (
             "outside `cargo xtask status-data --refresh`",
@@ -378,7 +381,7 @@ mod tests {
   issues and pulls on a cold cache (issues and pulls are paged separately, so each list
   needs at least one request), plus one request each for workflow runs, releases and the
   `main` branch.
-- On non-push events deploy queries completed CI workflow runs; that query is outside `cargo xtask status-data --refresh`.
+- On non-push events deploy queries completed push CI runs for that commit; that query is outside `cargo xtask status-data --refresh`.
 "#;
 
     #[test]
@@ -589,10 +592,34 @@ fn other_helper() {{
     }
 
     #[test]
+    fn ci_md_status_deploy_query_counts_push_ci_runs_only() -> Result<(), String> {
+        let section = repo_status_data_section()?;
+        assert!(
+            section.contains(DEPLOY_CI_QUERY_PHRASE),
+            "Status data section must say the deploy query counts push CI runs only"
+        );
+        assert!(
+            !section.contains("queries completed CI workflow runs"),
+            "Status data section must not say all CI workflow runs count for deploy"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn status_refresh_doc_required_phrase_matches_ci_md() -> Result<(), String> {
+        let ci = repo_ci_doc()?;
+        assert!(
+            ci.contains(DEPLOY_CI_QUERY_PHRASE),
+            "docs/ci.md must contain the deploy query phrase enforced by this module"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn workflow_bullet_says_non_push_queries_ci_runs_for_deploy() -> Result<(), String> {
         let section = repo_status_data_section()?;
         assert!(
-            section.contains("non-push") && section.contains("queries completed CI workflow runs"),
+            section.contains("non-push") && section.contains(DEPLOY_CI_QUERY_PHRASE),
             "Status data section must describe the non-push CI runs query for deploy"
         );
         Ok(())

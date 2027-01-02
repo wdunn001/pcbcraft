@@ -325,7 +325,7 @@ lines. The tracker is `wdunn001/pcbcraft`.
 - The Status data workflow runs on push to `main`, on `workflow_dispatch` from `main`,
   and on the schedule `23 */6 * * *`. A push to `main` refreshes the cache. The deploy
   job publishes that commit after CI succeeds. On non-push events the step that decides
-  deploy queries completed CI workflow runs for that commit; that query is outside `cargo xtask status-data --refresh`. A scheduled run deploys only when CI for
+  deploy queries completed push CI runs for that commit; that query is outside `cargo xtask status-data --refresh`. A scheduled run deploys only when CI for
   that commit succeeded and `status.json` changed, ignoring `generated_at`, or the
   snapshot is older than 24 hours. A manual run deploys only from `main` after CI
   succeeded. Status data and CD share the `cd` concurrency group. The deploy job also
