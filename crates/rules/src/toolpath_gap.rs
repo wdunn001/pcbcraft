@@ -220,6 +220,17 @@ pub fn toolpath_gap_findings(
     tool_diameter_mm: f64,
     clearance_mm: f64,
 ) -> Vec<Finding> {
+    gap_findings_and_compared_pairs(segments, tool_diameter_mm, clearance_mm).0
+}
+
+/// The findings of [`toolpath_gap_findings`] and how many segment pairs it measured.
+///
+/// The count lets a test notice a return to comparing every pair without reading a clock.
+fn gap_findings_and_compared_pairs(
+    segments: &[ToolpathSegmentRef],
+    tool_diameter_mm: f64,
+    clearance_mm: f64,
+) -> (Vec<Finding>, usize) {
     let minimum = tool_diameter_mm + clearance_mm;
     let margin = if minimum.is_finite() {
         minimum.max(0.0)
@@ -228,6 +239,7 @@ pub fn toolpath_gap_findings(
     };
     let grid = SegmentGrid::new(segments, margin);
     let mut result = vec![];
+    let mut compared = 0;
 
     for (i, a) in segments.iter().enumerate() {
         for &j in &grid.near[i] {
@@ -238,6 +250,7 @@ pub fn toolpath_gap_findings(
             if a.path_id == b.path_id {
                 continue;
             }
+            compared += 1;
             let dist = segment_distance(
                 pcbcraft_geom::Point::new(a.from[0], a.from[1]),
                 pcbcraft_geom::Point::new(a.to[0], a.to[1]),
@@ -262,13 +275,13 @@ pub fn toolpath_gap_findings(
                     },
                 });
                 if result.len() >= 50 {
-                    return result;
+                    return (result, compared);
                 }
             }
         }
     }
 
-    result
+    (result, compared)
 }
 
 #[cfg(test)]
@@ -444,7 +457,7 @@ mod tests {
     /// Extra segments far from the dense layout so pairwise work grows without new gaps.
     const TIMING_BOARD_FILLER_SEGMENTS: usize = 10_000;
 
-    /// Wall clock budget shared by the indexed check and the brute-force timing guard.
+    /// Wall clock budget of the indexed check; an overrun is noted, never asserted.
     const TIMING_BOARD_WALL_CLOCK: std::time::Duration = std::time::Duration::from_secs(3);
 
     /// Deliberate sub-minimum gaps used by the dense-board timing test.
@@ -532,33 +545,21 @@ mod tests {
     -> Result<(), String> {
         let segments = timing_board_segments();
         assert!(segments.len() > 4000);
-        let minimum = 0.6;
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "issue 3712 acceptance measures brute-force scan wall clock in the test profile"
-        )]
-        let brute_started = std::time::Instant::now();
-        let _hits = full_scan_count(&segments, minimum);
-        let brute_force = brute_started.elapsed();
-        assert!(
-            brute_force > TIMING_BOARD_WALL_CLOCK,
-            "a full pairwise scan took {brute_force:?}; the indexed budget is {TIMING_BOARD_WALL_CLOCK:?}"
-        );
         #[expect(
             clippy::disallowed_methods,
             reason = "host-only timing guard for issue 2254"
         )]
-        let indexed_started = std::time::Instant::now();
-        let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
-        let indexed = indexed_started.elapsed();
-        assert!(
-            indexed < TIMING_BOARD_WALL_CLOCK,
-            "the indexed check took {indexed:?}; it must finish under {TIMING_BOARD_WALL_CLOCK:?} (brute force took {brute_force:?})"
-        );
+        let started = std::time::Instant::now();
+        let (findings, compared) = gap_findings_and_compared_pairs(&segments, 0.5, 0.1);
         pcbcraft_clock::time_limit(
             "the dense board gap findings",
-            indexed,
+            started.elapsed(),
             TIMING_BOARD_WALL_CLOCK,
+        );
+        let every_pair = segments.len() * (segments.len() - 1) / 2;
+        assert!(
+            compared * 20 < every_pair,
+            "the check measured {compared} of {every_pair} pairs, so it no longer skips distant ones"
         );
         assert!(
             findings.len() >= TIMING_BOARD_KNOWN_GAPS.len(),
