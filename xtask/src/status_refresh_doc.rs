@@ -117,7 +117,7 @@ fn status_data_section(ci: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// Reports when `fetch_snapshot` no longer references a path the doc must list.
+/// Checks `fetch_snapshot` contains each `REFRESH_PATH_NEEDLES` fragment; returns problems when one is missing.
 pub fn fetch_snapshot_covers_documented_paths(status_data_rs: &str) -> Vec<String> {
     let body = match fetch_snapshot_body_for_path_check(status_data_rs) {
         Ok(b) => b,
@@ -324,6 +324,54 @@ mod tests {
             }
         }
         lines.join("\n")
+    }
+
+    fn fetch_snapshot_covers_documented_paths_doc() -> String {
+        let src = include_str!("status_refresh_doc.rs");
+        let marker = "pub fn fetch_snapshot_covers_documented_paths";
+        let fn_byte = src
+            .find(marker)
+            .unwrap_or_else(|| panic!("{marker} not found in module source"));
+        let before = &src[..fn_byte];
+        let mut doc_lines = Vec::new();
+        for line in before.lines().rev() {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("///") {
+                let text = rest.strip_prefix(' ').unwrap_or(rest);
+                doc_lines.push(text.to_string());
+            } else if t.is_empty() {
+                continue;
+            } else {
+                break;
+            }
+        }
+        doc_lines.reverse();
+        doc_lines.join("\n")
+    }
+
+    #[test]
+    fn comment_says_fetch_snapshot_is_checked_for_each_refresh_path_needles_fragment() {
+        let doc = fetch_snapshot_covers_documented_paths_doc();
+        assert!(doc.contains("fetch_snapshot"), "{doc}");
+        assert!(doc.contains("REFRESH_PATH_NEEDLES"), "{doc}");
+        assert!(
+            doc.contains("each") || doc.contains("fragment"),
+            "doc should say each needle fragment is checked: {doc}"
+        );
+    }
+
+    #[test]
+    fn comment_does_not_say_or_suggest_docs_ci_md_must_list_paths() {
+        let doc = fetch_snapshot_covers_documented_paths_doc();
+        let lower = doc.to_ascii_lowercase();
+        assert!(
+            !lower.contains("doc must list"),
+            "function doc must not say the doc lists paths: {doc}"
+        );
+        assert!(
+            !lower.contains("docs/ci.md"),
+            "function doc must not tie path checks to the markdown doc: {doc}"
+        );
     }
 
     #[test]
