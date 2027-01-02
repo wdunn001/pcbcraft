@@ -3008,7 +3008,7 @@
   "sheet.decoupling_table.not_applicable": "N/A",
   "sheet.decoupling_table.open": "Open",
   "sheet.decoupling_table.open.tip": "Select this capacitor on the board.",
-  "sheet.decoupling_table.open_named": "Open {reference} on the board",
+  "sheet.decoupling_table.open_named": "Open {reference}",
   "sheet.run_checks": "Run checks",
   "sheet.run_checks.tip": "Check the design again now.",
   "sheet.checks_ran": "Checks ran.",

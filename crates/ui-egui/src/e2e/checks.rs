@@ -1488,6 +1488,48 @@ fn shows_the_loop_caption(output: &egui::FullOutput) -> bool {
     })
 }
 
+/// The decoupling Open control uses a short accessible name that still names the capacitor.
+#[test]
+fn decoupling_open_accessible_name_at_most_three_words() -> Result<(), String> {
+    let (mut app, _) = app_with_a_decoupled_pin()?;
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    let ids = controls_tall(&ctx, &mut app);
+    let open = ids
+        .iter()
+        .find(|id| id.starts_with("button:Open C"))
+        .ok_or("the decoupling Open button is on the Checks sheet")?;
+    let label = open.strip_prefix("button:").ok_or("button id")?;
+    let words = label.split_whitespace().count();
+    assert!(
+        words <= 3,
+        "the Open accessible name should have at most three words: {label} ({words})"
+    );
+    assert!(
+        label.contains("C9"),
+        "the Open accessible name should include the capacitor reference: {label}"
+    );
+    Ok(())
+}
+
+/// Tapping the decoupling Open control uses the shortened accessible name.
+#[test]
+fn decoupling_open_tap_by_accessible_name_updated() -> Result<(), String> {
+    let (mut app, c9) = app_with_a_decoupled_pin()?;
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.selected = None;
+    tap_id(&ctx, &mut app, "button:Open C9")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.selected,
+        Some(c9),
+        "Open selects the capacitor by the shortened name"
+    );
+    Ok(())
+}
+
 /// A newcomer reads the decoupling table on the Checks sheet and opens a capacitor.
 #[test]
 fn a_newcomer_reads_the_decoupling_table_and_opens_a_capacitor() -> Result<(), String> {
@@ -1513,7 +1555,7 @@ fn a_newcomer_reads_the_decoupling_table_and_opens_a_capacitor() -> Result<(), S
         "the Loop column fits inside the table"
     );
     app.selected = None;
-    tap_id(&ctx, &mut app, "button:Open C# on the board")?;
+    tap_id(&ctx, &mut app, "button:Open C9")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(app.tab, Tab::Pcb);
     assert_eq!(
@@ -1561,7 +1603,7 @@ fn a_newcomer_scrolls_the_decoupling_table_sideways_in_a_narrow_window() -> Resu
             "scrolling sideways brings the Loop column into view"
         );
         app.selected = None;
-        tap_id(&ctx, &mut app, "button:Open C# on the board")
+        tap_id(&ctx, &mut app, "button:Open C9")
     })();
     REPLAY_SCREEN.with(|cell| cell.set(None));
     result?;
