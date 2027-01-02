@@ -943,7 +943,7 @@ summary: The library layout change file now ends with a newline.
 
     fn layer_change_summary_clauses(summary: &str) -> Vec<&str> {
         summary
-            .split(|c| c == '.' || c == ';')
+            .split(['.', ';'])
             .map(str::trim)
             .filter(|part| !part.is_empty())
             .collect()
