@@ -6359,6 +6359,7 @@
   "setup.wizard.summary.defaults": "Default gap {clearance} mm, track {width} mm.",
   "setup.wizard.summary.layers_four": "Four copper layers",
   "setup.wizard.summary.layers_two": "Two copper layers",
+  "setup.wizard.summary.layers_count": "{count} copper layers",
   "setup.wizard.summary.preset": "Preset: {name}",
   "setup.wizard.title": "Design setup",
   "setup.wizard.track_width": "Track width",
