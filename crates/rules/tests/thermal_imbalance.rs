@@ -17,6 +17,10 @@ use pcbcraft_rules::{Finding, drc};
 const CODE: &str = "thermal_imbalance";
 const FP: u64 = 10;
 const THIN: f64 = 0.2;
+/// Wide enough to imbalance against [`THIN`] when counted once, not per chord.
+const MODERATE: f64 = 0.25;
+/// Wide enough to imbalance against [`THIN`] when an arc counts once for the pad.
+const HEAVY: f64 = 1.0;
 
 fn smd_pad(number: &str, x: f64) -> FootprintPad {
     FootprintPad {
@@ -117,6 +121,40 @@ fn thin_track(id: u64, net: u64, start: Point, end: Point) -> Track {
         arc: None,
         preserved: pcbcraft_doc::PreservedSource::default(),
     }
+}
+
+fn arc_track(id: u64, net: u64, start: Point, mid: Point, end: Point, width: f64) -> Track {
+    Track {
+        id,
+        net,
+        start,
+        end,
+        width,
+        layer: Layer::Front,
+        arc: Some(mid),
+        preserved: pcbcraft_doc::PreservedSource::default(),
+    }
+}
+
+fn r1206_chip(at: Point) -> FootprintDefinition {
+    FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    }
+}
+
+fn pads_at(at: Point) -> (Point, Point) {
+    (Point::new(at.x - 0.75, at.y), Point::new(at.x + 0.75, at.y))
 }
 
 fn imbalance_hits(findings: &[Finding]) -> Vec<&Finding> {
@@ -299,6 +337,91 @@ fn a_newcomer_can_silence_the_imbalance_warning() -> Result<(), String> {
     assert!(
         imbalance_hits(&drc(&p)).is_empty(),
         "severity off silences the check like other rules"
+    );
+    Ok(())
+}
+
+#[test]
+fn arc_that_starts_on_a_pad_is_counted_for_thermal_imbalance() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let (pad1, pad2) = pads_at(at);
+    let mut p = chip_board(r1206_chip(at), "R1", at)?;
+    let far = Point::new(pad1.x - 8.0, pad1.y);
+    let mid = Point::new(pad1.x - 4.0, pad1.y + 2.5);
+    p.board.tracks.push(arc_track(40, 1, pad1, mid, far, HEAVY));
+    p.board
+        .tracks
+        .push(thin_track(41, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    let hits = imbalance_hits(&drc(&p));
+    assert_eq!(
+        hits.len(),
+        1,
+        "arc leaving pad 1 should count like a straight track: {hits:?}"
+    );
+    assert_eq!(hits[0].objects, vec![FP]);
+    Ok(())
+}
+
+#[test]
+fn arc_that_ends_on_a_pad_is_counted_for_thermal_imbalance() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let (pad1, pad2) = pads_at(at);
+    let mut p = chip_board(r1206_chip(at), "R1", at)?;
+    let far = Point::new(pad1.x - 8.0, pad1.y);
+    let mid = Point::new(pad1.x - 4.0, pad1.y + 2.5);
+    p.board.tracks.push(arc_track(40, 1, far, mid, pad1, HEAVY));
+    p.board
+        .tracks
+        .push(thin_track(41, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    let hits = imbalance_hits(&drc(&p));
+    assert_eq!(
+        hits.len(),
+        1,
+        "arc landing on pad 1 must use chords beyond the first sample: {hits:?}"
+    );
+    assert_eq!(hits[0].objects, vec![FP]);
+    Ok(())
+}
+
+#[test]
+fn all_chords_of_an_arc_are_tested_for_contact_with_the_pad() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let (pad1, pad2) = pads_at(at);
+    let mut p = chip_board(r1206_chip(at), "R1", at)?;
+    let far = Point::new(pad1.x - 8.0, pad1.y);
+    let mid = Point::new(pad1.x - 4.0, pad1.y + 2.5);
+    p.board.tracks.push(arc_track(40, 1, far, mid, pad1, HEAVY));
+    p.board
+        .tracks
+        .push(thin_track(41, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        !imbalance_hits(&drc(&p)).is_empty(),
+        "only the last arc chords touch pad 1; every chord sample must be tried"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_arc_counts_at_most_once_per_pad() -> Result<(), String> {
+    let at = Point::new(25.0, 25.0);
+    let (pad1, pad2) = pads_at(at);
+    let mut p = chip_board(r1206_chip(at), "R1", at)?;
+    let left = Point::new(pad1.x - 6.0, pad1.y);
+    let right = Point::new(pad1.x + 6.0, pad1.y);
+    let mid = Point::new(pad1.x, pad1.y + 3.0);
+    p.board
+        .tracks
+        .push(arc_track(40, 1, left, mid, right, MODERATE));
+    p.board
+        .tracks
+        .push(thin_track(41, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "several arc chords may touch pad 1 but width must apply once, not once per chord"
     );
     Ok(())
 }

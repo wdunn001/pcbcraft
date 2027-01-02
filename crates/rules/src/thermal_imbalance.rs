@@ -142,10 +142,10 @@ fn track_width_sum(
         if track.layer != layer || track.net != net {
             continue;
         }
-        let Some(track_item) = items.iter().find(|c| c.id == track.id) else {
-            continue;
-        };
-        if touching(pad_item, track_item) {
+        let touches_pad = items
+            .iter()
+            .any(|c| c.id == track.id && !c.pad && touching(pad_item, c));
+        if touches_pad {
             sum += track.width;
         }
     }
