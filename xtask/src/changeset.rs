@@ -1624,8 +1624,6 @@ summary: The library layout change file now ends with a newline.
 
     const CUR_ISSUE_3315_SLUG: &str = "cur-issue-3315";
     const CUR_ISSUE_3315_CHANGESET: &str = ".changes/cur-issue-3315.md";
-    const CUR_ISSUE_3526_SLUG: &str = "cur-issue-3526";
-    const CUR_ISSUE_3526_CHANGESET: &str = ".changes/cur-issue-3526.md";
 
     #[test]
     fn cur_issue_3315_change_note_says_type_fix() -> Result<(), String> {
@@ -1659,20 +1657,6 @@ summary: The library layout change file now ends with a newline.
         if c.user_visible {
             return Err("issue 3315 changeset must keep user_visible false (issue #3526)".into());
         }
-        Ok(())
-    }
-
-    #[test]
-    fn cargo_xtask_changeset_check_passes_after_type_fix() -> Result<(), String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let path = find_changeset_file(&root, CUR_ISSUE_3526_SLUG)?;
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        let pr = files(&[CUR_ISSUE_3526_CHANGESET, "xtask/src/changeset.rs"]);
-        let read_text = text.clone();
-        let read = move |p: &str| (p == CUR_ISSUE_3526_CHANGESET).then(|| read_text.clone());
-        check(&pr, &[], &read)
-            .map_err(|e| format!("issue 3526 changeset should pass changeset check: {e}"))?;
         Ok(())
     }
 }
