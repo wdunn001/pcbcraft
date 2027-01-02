@@ -110,13 +110,13 @@ mod tests {
                 "ninth swatch needs x<{x_right} but image width is {w}"
             ));
         }
-        let x_in_left = x_left + SWATCH_FILL_INSET;
-        let x_in_right = x_right.saturating_sub(SWATCH_FILL_INSET + 1);
-        let x_last = x_in_right.min(w.saturating_sub(1));
+        let x_scan_right = x_right.min(w.saturating_sub(1));
+        let x_band_left = x_left + SWATCH_FILL_INSET;
+        let x_band_right = x_scan_right.saturating_sub(SWATCH_FILL_INSET);
         let mut ymin = h;
         let mut ymax = 0u32;
         for y in 0..h {
-            for x in x_in_left..=x_last {
+            for x in x_band_left..=x_band_right {
                 if matches_rgb(image.get_pixel(x, y), swatch) {
                     ymin = ymin.min(y);
                     ymax = ymax.max(y);
@@ -132,8 +132,26 @@ mod tests {
                 "ninth swatch colour band is {band}px tall, expected about {SWATCH_TILE_HEIGHT}px"
             ));
         }
+        let row_y1 = ymax.min(ymin.saturating_add(SWATCH_TILE_HEIGHT - 1));
+        let mut probe_x_left = None::<u32>;
+        let mut probe_x_right = None::<u32>;
+        for x in x_left..=x_scan_right {
+            let has_copper = (ymin..=row_y1).any(|y| matches_rgb(image.get_pixel(x, y), swatch));
+            if has_copper {
+                probe_x_left = Some(probe_x_left.map_or(x, |left| left.min(x)));
+                probe_x_right = Some(probe_x_right.map_or(x, |right| right.max(x)));
+            }
+        }
+        let (Some(tile_x_left), Some(tile_x_right)) = (probe_x_left, probe_x_right) else {
+            return Err("no ninth swatch colour in the expected horizontal band".into());
+        };
+        let x_in_left = tile_x_left + SWATCH_FILL_INSET;
+        let x_last = tile_x_right.saturating_sub(SWATCH_FILL_INSET);
+        if x_in_left > x_last {
+            return Err("ninth swatch tile is too narrow to probe after inset".into());
+        }
         let ymin_at = |x: u32| -> Result<u32, String> {
-            (0..h)
+            (ymin..=row_y1)
                 .find(|&y| matches_rgb(image.get_pixel(x, y), swatch))
                 .ok_or_else(|| format!("no ninth swatch colour on column {x}"))
         };
