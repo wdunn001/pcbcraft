@@ -1811,6 +1811,24 @@ mod tests {
     }
 
     #[test]
+    fn ja_txt_defines_check_thermal_imbalance() {
+        let english = Catalog::english();
+        let japanese = Catalog::english().with_language("ja", JAPANESE_JA);
+        let label = japanese.get("check.thermal_imbalance");
+        assert_ne!(label, english.get("check.thermal_imbalance"));
+        assert_eq!(label, "熱不均衡");
+    }
+
+    #[test]
+    fn pt_br_txt_defines_check_thermal_imbalance() {
+        let english = Catalog::english();
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        let label = portuguese.get("check.thermal_imbalance");
+        assert_ne!(label, english.get("check.thermal_imbalance"));
+        assert_eq!(label, "Desequilíbrio térmico");
+    }
+
+    #[test]
     fn dotted_suffix_keys_stay_required_without_an_english_other_form() {
         let english = parse_json(ENGLISH).0;
         assert!(!locale_may_omit_plural_key(

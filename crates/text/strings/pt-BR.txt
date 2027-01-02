@@ -1483,6 +1483,7 @@ check.backdrill_stub_too_long = Stub de back-drill longo demais
 check.single_pin_net = Rede de pino único
 check.stacked_microvia = Microvia empilhada
 check.thermal_starved = Alívio térmico insuficiente
+check.thermal_imbalance = Desequilíbrio térmico
 check.track_length = Comprimento da trilha
 check.net_too_long = Rede mais longa que o máximo da classe
 check.parallel_crosstalk = Estimativa de diafonia em paralelo
