@@ -11895,11 +11895,67 @@ mod tests {
         Ok(())
     }
 
+    fn odb_export_mirror_x(x: f64, back: bool) -> f64 {
+        if back { -x } else { x }
+    }
+
+    fn odb_export_spin(rotation: f64, back: bool) -> f64 {
+        if back {
+            (180.0 + rotation).rem_euclid(360.0)
+        } else {
+            (-rotation).rem_euclid(360.0)
+        }
+    }
+
+    fn parse_odb_placed_triplet(line_prefix: &str, text: &str) -> Result<(f64, f64, f64), String> {
+        for line in text.lines() {
+            if !line.contains(line_prefix) {
+                continue;
+            }
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 8 || parts.get(3) != Some(&"P") || parts.get(4) != Some(&"R") {
+                return Err(format!("ODB placed line has unexpected tokens: {line}"));
+            }
+            let x = parts[5]
+                .parse::<f64>()
+                .map_err(|_| format!("ODB placed line has bad X: {line}"))?;
+            let y = parts[6]
+                .parse::<f64>()
+                .map_err(|_| format!("ODB placed line has bad Y: {line}"))?;
+            let rotation = parts[7]
+                .parse::<f64>()
+                .map_err(|_| format!("ODB placed line has bad rotation: {line}"))?;
+            return Ok((x, y, rotation));
+        }
+        Err(format!(
+            "ODB output has no placed line matching {line_prefix}"
+        ))
+    }
+
+    fn assert_odb_coord_close(got: f64, want: f64, label: &str) -> Result<(), String> {
+        if (got - want).abs() > 0.001 {
+            return Err(format!("{label}: got {got:.6}, want {want:.6}"));
+        }
+        Ok(())
+    }
+
     #[test]
     fn odb_package_places_back_mounted_surface_pads_on_bottom_copper_only() -> Result<(), String> {
+        const PAD_OFFSET_X: f64 = 2.0;
+        const FOOTPRINT_POS: Point = Point { x: 5.0, y: 5.0 };
+        const FOOTPRINT_ROT: f64 = 90.0;
+        const PAD_SYMBOL: &str = "S1000x1000";
+        assert!(
+            PAD_OFFSET_X.abs() > f64::EPSILON,
+            "fixture pad is offset in X"
+        );
+        assert!(
+            (FOOTPRINT_ROT % 180.0).abs() > f64::EPSILON,
+            "fixture rotation is neither 0 nor 180 degrees"
+        );
         let smd_pad = pcbcraft_doc::Pad {
             number: "1".into(),
-            offset: Point::new(0.0, 0.0),
+            offset: Point::new(PAD_OFFSET_X, 0.0),
             diameter: 1.0,
             net: None,
             castellated: None,
@@ -11907,7 +11963,7 @@ mod tests {
                 number: "1".into(),
                 pad_type: "smd".into(),
                 shape: "rect".into(),
-                position: Point::new(0.0, 0.0),
+                position: Point::new(PAD_OFFSET_X, 0.0),
                 rotation: 0.0,
                 size: Point::new(1.0, 1.0),
                 layers: vec!["F.Cu".into()],
@@ -11943,8 +11999,8 @@ mod tests {
         project.board.footprints.push(pcbcraft_doc::Footprint {
             id: 2,
             component: 1,
-            position: Point::new(5.0, 5.0),
-            rotation: 0.0,
+            position: FOOTPRINT_POS,
+            rotation: FOOTPRINT_ROT,
             locked: None,
             side: Some(pcbcraft_doc::Layer::Back),
             pads: vec![smd_pad],
@@ -11952,6 +12008,30 @@ mod tests {
         });
         crate::test_support::embed_pad_geometry(&mut project);
         project.validate()?;
+        let footprint = &project.board.footprints[0];
+        let bottom_layer =
+            pcbcraft_doc::Layer::from_index(project.copper_layer_count().saturating_sub(1))?;
+        let flip = fab_layers::copper_mirror_for_fabrication(&project, bottom_layer);
+        assert!(
+            flip,
+            "bottom copper coordinates mirror in the two-layer ODB fixture"
+        );
+        let pad_world = footprint.place(Point::new(PAD_OFFSET_X, 0.0));
+        let want_pad_x = odb_export_mirror_x(pad_world.x, flip);
+        let want_pad_y = pad_world.y;
+        let want_pad_rot = odb_export_spin(FOOTPRINT_ROT, flip);
+        let want_comp_x = odb_export_mirror_x(FOOTPRINT_POS.x, true);
+        let want_comp_y = FOOTPRINT_POS.y;
+        let want_comp_rot = odb_export_spin(FOOTPRINT_ROT, true);
+        assert!(
+            want_pad_x != pad_world.x,
+            "expected pad X uses back-side mirroring"
+        );
+        assert_ne!(
+            want_comp_rot,
+            odb_export_spin(-FOOTPRINT_ROT, true),
+            "expected rotation is not the reversed spin direction"
+        );
         let package = odb_package(&project)?;
         validate_odb_package(&package)?;
         let names = stored_zip_entry_names(&package)?;
@@ -11976,17 +12056,27 @@ mod tests {
         )
         .map_err(|_| "bottom components file is not UTF-8")?;
         assert!(
-            bottom.contains(".Symbol S1000x1000"),
+            bottom.contains(&format!(".Symbol {PAD_SYMBOL}")),
             "the back-mounted pad lands in bottom copper features"
         );
         assert!(
-            !top.contains(".Symbol S1000x1000"),
+            !top.contains(&format!(".Symbol {PAD_SYMBOL}")),
             "top copper must not plot a back-mounted surface pad"
         );
         assert!(
             comps_bottom.contains(".Component \"U1\""),
             "back-mounted parts list under components/bottom"
         );
+        let (pad_x, pad_y, pad_rot) =
+            parse_odb_placed_triplet(&format!(".Symbol {PAD_SYMBOL}"), &bottom)?;
+        assert_odb_coord_close(pad_x, want_pad_x, "bottom pad X")?;
+        assert_odb_coord_close(pad_y, want_pad_y, "bottom pad Y")?;
+        assert_odb_coord_close(pad_rot, want_pad_rot, "bottom pad rotation")?;
+        let (comp_x, comp_y, comp_rot) =
+            parse_odb_placed_triplet(".Component \"U1\"", &comps_bottom)?;
+        assert_odb_coord_close(comp_x, want_comp_x, "bottom component X")?;
+        assert_odb_coord_close(comp_y, want_comp_y, "bottom component Y")?;
+        assert_odb_coord_close(comp_rot, want_comp_rot, "bottom component rotation")?;
         Ok(())
     }
 
