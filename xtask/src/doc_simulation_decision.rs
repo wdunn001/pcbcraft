@@ -210,6 +210,7 @@ mod tests {
     fn sample_adr_with_section_ten(section_ten_body: &str) -> String {
         format!(
             "## 1. Decision\n\nSuperseded by section 10 (#1121) for transient and AC.\n\n\
+             ## 2. Method\n\n\
              ## 7. Out of version one\n\n\
              Superseded by section 10. Level 2 covers transient and AC after #1121.\n\n\
              no longer holds\n\
@@ -335,7 +336,7 @@ mod tests {
     #[test]
     fn a_newcomer_is_told_when_the_supersession_note_is_missing() -> Result<(), String> {
         let text = sample_adr_with_section_ten(sample_section_ten_pins()).replace(
-            "## 1. Decision\n\nSuperseded by section 10.",
+            "## 1. Decision\n\nSuperseded by section 10 (#1121) for transient and AC.",
             "## 1. Decision\n\n",
         );
         let errs = check_text(&text);
