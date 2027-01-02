@@ -2584,8 +2584,11 @@ mod tests {
             .join("design")
             .join("pkg");
         std::fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
-        std::fs::write(model_dir.join("pkg.solidcraft"), b"stub-without-step-sidecar-metadata")
-            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            model_dir.join("pkg.solidcraft"),
+            b"stub-without-step-sidecar-metadata",
+        )
+        .map_err(|e| e.to_string())?;
         let step_bytes = b"step-bytes-from-default-pkg-step";
         std::fs::write(model_dir.join("pkg.step"), step_bytes).map_err(|e| e.to_string())?;
         let previous = source_root.path().join("design.pcbcraft");
