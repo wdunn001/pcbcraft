@@ -4,8 +4,10 @@
 //! - Only surface footprints with exactly two pads, both surface mount, on the
 //!   part side. Body span along pads must stay within a 1206-sized envelope.
 //! - Per pad, on its copper layer: sum track widths that touch the pad, plus
-//!   solid pour credit or thermal spoke width when poured copper covers the pad.
-//! - One warning when the heavier connection is several times the lighter one.
+//!   solid pour credit or reachable thermal spoke width when poured copper
+//!   covers the pad.
+//! - One warning when the heavier connection is several times the lighter one;
+//!   thermal relief pours use a higher ratio than solid copper or tracks.
 //! - Code `thermal_imbalance`, default severity `warning` through
 //!   `Project::rule_severity`. Objects are the footprint id.
 //!
@@ -24,6 +26,8 @@ use pcbcraft_geom::Point;
 const SMALL_CHIP_MAX_MM: f64 = 3.25;
 /// Width ratio between pad connections that raises a warning.
 const CONNECTION_RATIO: f64 = 5.0;
+/// Same check when the heavier join is mostly thermal spokes into a pour.
+const RELIEF_IMBALANCE_RATIO: f64 = 6.5;
 
 /// DRC findings for uneven thermal connections on small two-pad footprints.
 pub(crate) fn thermal_imbalance_findings(project: &Project) -> Vec<Finding> {
@@ -40,21 +44,32 @@ pub(crate) fn thermal_imbalance_findings(project: &Project) -> Vec<Finding> {
             continue;
         }
         let [pad_a, pad_b] = pair_pads(footprint);
-        let Some((w_a, layer_a)) = pad_connection_width(project, footprint, pad_a, &items) else {
+        let Some((tracks_a, relief_a, layer_a)) =
+            pad_connection_width(project, footprint, pad_a, &items)
+        else {
             continue;
         };
-        let Some((w_b, _)) = pad_connection_width(project, footprint, pad_b, &items) else {
+        let Some((tracks_b, relief_b, layer_b)) =
+            pad_connection_width(project, footprint, pad_b, &items)
+        else {
             continue;
         };
-        if layer_a != project.face_layer(footprint.pad_layer(pad_b)) {
+        if layer_a != layer_b {
             continue;
         }
-        let (light, heavy, light_no, heavy_no) = if w_a <= w_b {
-            (w_a, w_b, &pad_a.number, &pad_b.number)
+        let w_a = tracks_a + relief_a;
+        let w_b = tracks_b + relief_b;
+        let (light, heavy, light_no, heavy_no, heavy_relief, heavy_tracks) = if w_a <= w_b {
+            (w_a, w_b, &pad_a.number, &pad_b.number, relief_b, tracks_b)
         } else {
-            (w_b, w_a, &pad_b.number, &pad_a.number)
+            (w_b, w_a, &pad_b.number, &pad_a.number, relief_a, tracks_a)
         };
-        if light <= 0.0 || heavy / light < CONNECTION_RATIO {
+        let ratio_limit = if heavy_relief > 0.0 && heavy_relief >= heavy_tracks {
+            RELIEF_IMBALANCE_RATIO
+        } else {
+            CONNECTION_RATIO
+        };
+        if light <= 0.0 || heavy / light < ratio_limit {
             continue;
         }
         result.push(Finding {
@@ -152,7 +167,26 @@ fn track_width_sum(
     sum
 }
 
-fn pour_width(
+fn pad_connection_width(
+    project: &Project,
+    footprint: &Footprint,
+    pad: &Pad,
+    items: &[super::Copper],
+) -> Option<(f64, f64, Layer)> {
+    if !footprint.pad_on_copper(pad, project.face_layer(footprint.pad_layer(pad))) {
+        return None;
+    }
+    let layer = project.face_layer(footprint.pad_layer(pad));
+    let tracks = track_width_sum(project, footprint, pad, layer, items);
+    let relief = relief_pour_width(project, footprint, pad, layer).ok()?;
+    let solid = solid_pour_width(project, footprint, pad, layer).ok()?;
+    if tracks + relief + solid <= 0.0 {
+        return None;
+    }
+    Some((tracks + solid, relief, layer))
+}
+
+fn solid_pour_width(
     project: &Project,
     footprint: &Footprint,
     pad: &Pad,
@@ -171,41 +205,47 @@ fn pour_width(
         .filter(|z| z.filled && z.layer == layer && z.net == net)
     {
         let settings = zone.pour_settings();
-        if settings.pad_connect == ZoneConnect::None {
+        if settings.pad_connect != ZoneConnect::Solid {
             continue;
         }
         let fill = pcbcraft_doc::zone_fill(project, zone)?;
         if !fill.contains(at) {
             continue;
         }
-        match settings.pad_connect {
-            ZoneConnect::Solid => {
-                let (w, h) = pad_size_mm(pad);
-                sum += w.max(h);
-            }
-            ZoneConnect::Relief => {
-                sum += f64::from(settings.spokes) * settings.spoke_width;
-            }
-            ZoneConnect::None => {}
-        }
+        let (w, h) = pad_size_mm(pad);
+        sum += w.max(h);
     }
     Ok(sum)
 }
 
-fn pad_connection_width(
+fn relief_pour_width(
     project: &Project,
     footprint: &Footprint,
     pad: &Pad,
-    items: &[super::Copper],
-) -> Option<(f64, Layer)> {
-    if !footprint.pad_on_copper(pad, project.face_layer(footprint.pad_layer(pad))) {
-        return None;
+    layer: Layer,
+) -> Result<f64, String> {
+    let net = pad.net.unwrap_or(0);
+    if net == 0 {
+        return Ok(0.0);
     }
-    let layer = project.face_layer(footprint.pad_layer(pad));
-    let tracks = track_width_sum(project, footprint, pad, layer, items);
-    let pours = pour_width(project, footprint, pad, layer).ok()?;
-    if tracks + pours <= 0.0 {
-        return None;
+    let at = footprint.pad_world_position(pad);
+    let mut sum = 0.0;
+    for zone in project
+        .board
+        .zones
+        .iter()
+        .filter(|z| z.filled && z.layer == layer && z.net == net)
+    {
+        let settings = zone.pour_settings();
+        if settings.pad_connect != ZoneConnect::Relief {
+            continue;
+        }
+        let fill = pcbcraft_doc::zone_fill(project, zone)?;
+        if !fill.contains(at) {
+            continue;
+        }
+        let spokes = fill.relief_spokes_at(at);
+        sum += spokes as f64 * settings.spoke_width;
     }
-    Some((tracks + pours, layer))
+    Ok(sum)
 }

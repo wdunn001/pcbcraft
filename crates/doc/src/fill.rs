@@ -48,6 +48,8 @@ pub struct ZoneFill {
     pub unconnected: bool,
     /// Spokes that reach the poured copper.
     pub spokes: usize,
+    /// Spokes that reach the pour for each thermal pad: centre and count.
+    pub relief_spokes: Vec<(Point, usize)>,
     /// Same-net pads or vias left with fewer than two spokes.
     pub starved: Vec<Id>,
 }
@@ -59,6 +61,14 @@ impl ZoneFill {
     /// True when a point falls on poured copper.
     pub fn contains(&self, point: Point) -> bool {
         poly::region_contains(&self.pieces, point)
+    }
+    /// Spokes from a pad centre that reach poured copper after reliefs.
+    pub fn relief_spokes_at(&self, center: Point) -> usize {
+        self.relief_spokes
+            .iter()
+            .find(|(c, _)| (c.x - center.x).abs() < 1e-6 && (c.y - center.y).abs() < 1e-6)
+            .map(|(_, count)| *count)
+            .unwrap_or(0)
     }
 }
 
@@ -125,6 +135,7 @@ pub fn zone_fill(project: &Project, zone: &CopperZone) -> Result<ZoneFill, Strin
         removed: 0,
         unconnected: false,
         spokes: 0,
+        relief_spokes: Vec::new(),
         starved: Vec::new(),
     };
     if !zone.filled {
@@ -347,6 +358,7 @@ fn pour(
             kept += 1;
         }
         kept_spokes += kept;
+        fill.relief_spokes.push((target.center, kept));
         if kept < MIN_SPOKES {
             fill.starved.push(target.id);
         }
