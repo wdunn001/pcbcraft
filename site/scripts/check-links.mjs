@@ -1,5 +1,6 @@
 // Link gate over the built site. Context: reads every dist/**/*.html, checks each href and src
-// that points at the built tree. Literal href/src inside inline code or script bodies is ignored.
+// that points at the built tree. HTML entities in attribute values are decoded before query,
+// fragment, and file lookup. Literal href/src inside inline code or script bodies is ignored.
 // Root-absolute paths must use SITE_BASE; relative paths resolve from the page URL.
 // External, protocol and fragment-only values are skipped.
 // Run: `SITE_BASE=/ node scripts/check-links.mjs` after `npm run build`.
@@ -99,7 +100,38 @@ export function distRelExists(distDir, rel) {
   return false;
 }
 
-const LINK_ATTR_RE = /\s(?:href|src)="([^"#?]*)(?:[#?][^"]*)?"/g;
+const LINK_ATTR_RE = /\s(?:href|src)="([^"]*)"/g;
+
+const NAMED_HTML_ENTITIES = {
+  amp: '&',
+  apos: "'",
+  gt: '>',
+  lt: '<',
+  quot: '"',
+};
+
+/** Decodes named and numeric HTML entities in a raw attribute value. */
+export function decodeHtmlEntities(raw) {
+  return raw.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]+);/g, (match, body) => {
+    if (body[0] === '#') {
+      const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      if (Number.isNaN(code)) return match;
+      return String.fromCodePoint(code);
+    }
+    const named = NAMED_HTML_ENTITIES[body];
+    return named !== undefined ? named : match;
+  });
+}
+
+/** Strips query and fragment from a decoded href or src value, leaving the path. */
+export function linkPathFromAttributeValue(decoded) {
+  let path = decoded;
+  const q = path.indexOf('?');
+  if (q >= 0) path = path.slice(0, q);
+  const h = path.indexOf('#');
+  if (h >= 0) path = path.slice(0, h);
+  return path;
+}
 
 /** HTML with script bodies removed and inline code text stripped so literal href/src examples are skipped. */
 export function htmlForLinkScan(html) {
@@ -120,7 +152,7 @@ export function collectLinkProblems(distDir, basePath) {
     const html = htmlForLinkScan(readFileSync(file, 'utf8'));
     const pagePath = distFileToPagePath(file, distDir, basePath);
     for (const m of html.matchAll(LINK_ATTR_RE)) {
-      const link = m[1];
+      const link = linkPathFromAttributeValue(decodeHtmlEntities(m[1]));
       if (shouldSkipLinkTarget(link)) continue;
       let sitePath;
       let rel;
@@ -454,6 +486,55 @@ test('malformed_percent_sequence_reports_problem_without_crashing', () => {
       assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
       assert.match(problems[0], /invalid percent-encoding/);
       assert.match(problems[0], /bad%ZZ\.html/);
+    },
+  );
+});
+
+test('entities_decoded_before_query_fragment_split_and_lookup', () => {
+  const raw = 'docs/foo&#39;bar.html?x=1#frag';
+  const decoded = decodeHtmlEntities(raw);
+  assert.equal(decoded, "docs/foo'bar.html?x=1#frag");
+  assert.equal(linkPathFromAttributeValue(decoded), "docs/foo'bar.html");
+});
+
+test('ampersand_entity_href_to_existing_ampersand_filename_passes', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="a&amp;b.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a&b.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('numeric_apostrophe_entity_href_to_existing_apostrophe_filename_passes', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="it&#39;s.html">x</a>');
+      writeFileSync(join(distDir, 'docs', "it's.html"), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('entity_href_to_missing_file_still_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="no&amp;file.html">x</a>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /no&amp;file\.html/);
     },
   );
 });
