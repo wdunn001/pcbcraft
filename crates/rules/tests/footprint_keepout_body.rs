@@ -9,7 +9,9 @@
 
 use std::collections::BTreeSet;
 
-use pcbcraft_doc::{Footprint, LibraryFootprint, Net, Pad, Pin, Project, component_template};
+use pcbcraft_doc::{
+    Footprint, Layer, LibraryFootprint, Net, Pad, Pin, Project, component_template,
+};
 use pcbcraft_geom::Point;
 use pcbcraft_library::{FootprintBoxBody, FootprintDefinition, FootprintPad, read_footprint};
 use pcbcraft_rules::drc;
@@ -196,6 +198,46 @@ fn a_pad_in_the_same_area_is_still_reported_when_only_the_pad_intrudes() -> Resu
     assert!(
         keepout_on_reference(&p, "R1"),
         "pad-only intrusion {:?}",
+        drc(&p)
+            .into_iter()
+            .filter(|f| f.code == "keepout")
+            .map(|f| f.message.clone())
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_part_on_the_opposite_side_is_quiet_for_a_one_sided_footprint_keepout() -> Result<(), String> {
+    let body = FootprintBoxBody {
+        width: 8.0,
+        depth: 8.0,
+        height: 1.0,
+    };
+    let mut p = violator_project(Point::new(52.0, 66.0), body, 4.0)?;
+    let keepouts = p.components[0]
+        .library_footprint
+        .as_mut()
+        .ok_or("module footprint")?
+        .definition
+        .rules
+        .get_or_insert_with(Default::default)
+        .keepouts
+        .iter_mut();
+    for area in keepouts {
+        area.layers = vec!["F.Cu".into()];
+    }
+    let bottom = p
+        .board
+        .footprints
+        .iter_mut()
+        .find(|f| f.component == 2)
+        .ok_or("violator footprint")?;
+    bottom.side = Some(Layer::Back);
+    p.validate()?;
+    assert!(
+        !keepout_on_reference(&p, "R1"),
+        "{:?}",
         drc(&p)
             .into_iter()
             .filter(|f| f.code == "keepout")

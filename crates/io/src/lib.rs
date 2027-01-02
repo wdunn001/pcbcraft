@@ -7236,7 +7236,16 @@ pub fn specctra_dsn(p: &Project) -> Result<String, String> {
         .iter()
         .filter(|a| a.footprint_ref.is_none())
     {
-        bump(&mut count)?;
+        let kind = match area.active_keepout() {
+            Some(keepout) => match (keepout.tracks, keepout.vias) {
+                (true, true) => "keepout",
+                (true, false) => "wire_keepout",
+                (false, true) => "via_keepout",
+                // The autorouter has no shape for pours, pads or parts alone.
+                (false, false) => continue,
+            },
+            None => "keepout",
+        };
         let layers: Vec<String> = match area.layer {
             Some(l) => vec![p.layer_name(l)],
             None => p
@@ -7251,8 +7260,9 @@ pub fn specctra_dsn(p: &Project) -> Result<String, String> {
             area.region.y + area.region.height,
         );
         for layer in layers {
+            bump(&mut count)?;
             out.push_str(&format!(
-                "    (keepout (layer {layer}) (net 0) (rect {} {}))\n",
+                "    ({kind} (layer {layer}) (net 0) (rect {} {}))\n",
                 point(&lo)?,
                 point(&hi)?
             ));

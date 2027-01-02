@@ -1097,6 +1097,30 @@ fn pad_reaches(project: &Project, footprint: &Footprint, pad: &Pad, layer: Layer
     face == layer
 }
 
+/// True when a footprint keepout on these layers can hit this part's body.
+fn footprint_body_on_keepout_layers(
+    project: &Project,
+    layers: &[Layer],
+    footprint: &Footprint,
+) -> bool {
+    let through = footprint
+        .pads
+        .iter()
+        .any(|pad| match pad.geometry.as_ref() {
+            None => false,
+            Some(g) => g.pad_type == "thru_hole" || g.layers.iter().any(|l| l == "*.Cu"),
+        });
+    if through {
+        return layers.iter().any(|&layer| {
+            footprint
+                .pads
+                .iter()
+                .any(|pad| project.pad_on_copper(footprint, pad, layer))
+        });
+    }
+    layers.contains(&project.face_layer(footprint.board_side()))
+}
+
 /// Drill-sized copper for a plated pad when the land is omitted on a layer.
 fn pad_barrel_piece(footprint: &Footprint, pad: &Pad) -> Option<Piece> {
     let hole = pad.drill_capsule().filter(|h| h.plated && h.radius > 0.0)?;
@@ -1260,6 +1284,9 @@ pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
         let piece: Piece = vec![outline];
         for other in &project.board.footprints {
             if Some(other.id) == area.owner {
+                continue;
+            }
+            if !footprint_body_on_keepout_layers(project, &area.layers, other) {
                 continue;
             }
             let Some(body_outline) = footprint_body_outline(project, other) else {
