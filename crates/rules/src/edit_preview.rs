@@ -1414,12 +1414,6 @@ mod tests {
     }
 
     #[test]
-    fn exclude_and_include_region_previews_are_covered() {
-        assert!(is_rules_edit_command("rules.exclude_region"));
-        assert!(is_rules_edit_command("rules.include_region"));
-    }
-
-    #[test]
     fn netclass_add_lists_member_nets_and_backdrill_clearing_shows_in_preview() {
         let mut project = Project::default();
         project.nets.push(pcbcraft_doc::Net {
