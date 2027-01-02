@@ -277,17 +277,30 @@ fn tantalum_molded_height_hundredths(body_l: f64, body_w: f64) -> Result<u32, St
     }
 }
 
+/// Nominal pad geometry for molded tantalum cases A to D (millimetres).
+///
+/// Source: IPC-7351B nominal land patterns for molded polarized chip capacitors
+/// (CAPMP family, density level B). Pattern names: CAPMP3216X18N (case A, EIA 3216-18),
+/// CAPMP3528X21N (case B, 3528-21), CAPMP6032X28N (case C, 6032-28), CAPMP7343X31N (case D,
+/// 7343-31). Returns pad centre offset along body length, pad length (x size), pad width
+/// (y size), and roundrect corner ratio.
+///
+/// # Rules
+/// - Body length and width must match one supported EIA metric row within 0.05 mm.
+///
+/// # Dependencies
+/// - crates/library/src/footprint_generate.rs [`tantalum_molded`]
 fn tantalum_nominal_pads(body_l: f64, body_w: f64) -> Result<(f64, f64, f64, f64), String> {
     const EPS: f64 = 0.05;
     let near = |a: f64, b: f64| (a - b).abs() <= EPS;
     if near(body_l, 3.2) && near(body_w, 1.6) {
-        Ok((1.35, 1.4, 1.35, 0.185185))
+        Ok((1.35, 1.4, 1.35, 0.185185)) // CAPMP3216X18N
     } else if near(body_l, 3.5) && near(body_w, 2.8) {
-        Ok((1.5375, 1.325, 2.35, 0.188679))
+        Ok((1.5375, 1.325, 2.35, 0.188679)) // CAPMP3528X21N
     } else if near(body_l, 6.0) && near(body_w, 3.2) {
-        Ok((2.4625, 2.075, 2.35, 0.120482))
+        Ok((2.4625, 2.075, 2.35, 0.120482)) // CAPMP6032X28N
     } else if near(body_l, 7.3) && near(body_w, 4.3) {
-        Ok((3.1125, 2.075, 2.55, 0.120482))
+        Ok((3.1125, 2.075, 2.55, 0.120482)) // CAPMP7343X31N
     } else {
         Err(format!(
             "body {body_l} x {body_w} mm is not a supported tantalum molded case"
