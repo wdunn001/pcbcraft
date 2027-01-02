@@ -8,6 +8,8 @@
 //! - Only `pcbcraft_library::part_draft::accept` makes a part; there is no way past the ticks.
 //! - Saved parts stay in the person's own storage and are offered first the next time.
 //! - The same window works in the browser: files come through the project host.
+//! - Closing the window, saving the part, or opening another draft drops [`Open`], which cancels
+//!   any in-flight model read the same way as Stop.
 //!
 //! # Dependencies
 //! - crates/library/src/part_draft/mod.rs
@@ -104,6 +106,12 @@ pub(crate) struct Open {
     asked: Option<Asked>,
     /// The person said the pages may be sent to the model.
     may_send: bool,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.press_stop_read();
+    }
 }
 
 #[derive(Default)]
@@ -1372,7 +1380,7 @@ impl App {
             Outcome::Primary => match open.finish() {
                 Ok(made) => {
                     let saved = Saved {
-                        draft: open.draft,
+                        draft: open.draft.clone(),
                         made,
                     };
                     self.message = t!("part_draft.saved", mpn = saved.made.part.mpn);
@@ -1648,6 +1656,59 @@ mod read_stop_tests {
         assert!(
             flag.load(Ordering::Relaxed),
             "Stop did not cancel the question"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn closing_make_from_datasheet_while_read_in_flight_sets_cancel_flag() -> Result<(), String> {
+        let mut open = ready_open()?;
+        let ctx = egui::Context::default();
+        let provider = HeldProvider::default();
+        open.ask_model(&ctx, Topic::Pins, &provider, false);
+        let (request, _done) = provider.take()?;
+        let flag = request.cancel.ok_or("the question has no cancel flag")?;
+        assert!(!flag.load(Ordering::Relaxed));
+        drop(open);
+        assert!(
+            flag.load(Ordering::Relaxed),
+            "closing the window did not cancel the question"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn saving_part_while_read_in_flight_sets_cancel_flag() -> Result<(), String> {
+        let mut open = ready_open()?;
+        let ctx = egui::Context::default();
+        let provider = HeldProvider::default();
+        open.ask_model(&ctx, Topic::Pins, &provider, false);
+        let (request, _done) = provider.take()?;
+        let flag = request.cancel.ok_or("the question has no cancel flag")?;
+        assert!(!flag.load(Ordering::Relaxed));
+        // Saving accepts the part and drops the window without putting it back.
+        drop(open);
+        assert!(
+            flag.load(Ordering::Relaxed),
+            "saving the part did not cancel the question"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_open_draft_while_read_in_flight_sets_cancel_flag() -> Result<(), String> {
+        let mut state = State::default();
+        let mut open = ready_open()?;
+        let ctx = egui::Context::default();
+        let provider = HeldProvider::default();
+        open.ask_model(&ctx, Topic::Pins, &provider, false);
+        let (request, _done) = provider.take()?;
+        let flag = request.cancel.ok_or("the question has no cancel flag")?;
+        state.open = Some(Box::new(open));
+        state.open = Some(Box::new(Open::new(&sample_part())));
+        assert!(
+            flag.load(Ordering::Relaxed),
+            "replacing the draft did not cancel the question"
         );
         Ok(())
     }
