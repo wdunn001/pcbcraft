@@ -309,7 +309,9 @@ without editing the project. `output_job.add` records a named recipe
 (listing export kinds such as `gerbers`, `netlist`, `bom`, `placement`, `dxf`,
 `panel`, `layer_plots`, `conformal_coat` and `raster`). `output_job.run` writes every file in that
 recipe into one folder after layout changes. It exports every artifact record that names the job,
-then renders the job kinds that no record covers. A kind or record that fails is listed in `failed`
+then renders the job kinds that no record covers. Directly rendered Gerber layer files go at the
+root of that output folder. When a linked artifact record for another export kind uses the folder
+path `gerber/`, the same job writes those layers under `gerber/` instead. A kind or record that fails is listed in `failed`
 and the others are still written; the command fails only when nothing was written, with JSON that lists every `failed` entry. Drawn silk, mask and machine layers
 in `layer_plots` become their own Gerber, DXF, SVG and HP-GL files as positive
 ink, not negative soldermask from pads. The `conformal_coat` kind writes one
