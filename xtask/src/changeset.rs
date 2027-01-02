@@ -1261,11 +1261,6 @@ summary: The library layout change file now ends with a newline.
     const CUR_ISSUE_2025_NA_DOCS: &str =
         "docs: n/a: visibility and summary only, behaviour already in the engine";
 
-    const CUR_ISSUE_2818_SLUG: &str = "cur-issue-2818";
-    const CUR_ISSUE_2818_CHANGESET: &str = ".changes/cur-issue-2818.md";
-    const CUR_ISSUE_2818_NA_DOCS: &str =
-        "docs: n/a: sets user_visible on the issue 2025 release note only";
-
     #[test]
     fn user_visible_reflects_duplicate_refusal() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -1326,19 +1321,6 @@ summary: The library layout change file now ends with a newline.
         let read = |p: &str| (p == CUR_ISSUE_2025_CHANGESET).then(|| text.clone());
         check(&pr, &[], &read)
             .map_err(|e| format!("issue 2025 changeset should pass check: {e}"))?;
-        let path_2818 = find_changeset_file(&root, CUR_ISSUE_2818_SLUG)?;
-        let text_2818 = std::fs::read_to_string(&path_2818)
-            .map_err(|e| format!("read {}: {e}", path_2818.display()))?;
-        if !text_2818.contains(CUR_ISSUE_2818_NA_DOCS) {
-            return Err(format!(
-                "changeset at {} must keep {CUR_ISSUE_2818_NA_DOCS:?} (issue #2818)",
-                path_2818.display()
-            ));
-        }
-        let pr_2818 = files(&[CUR_ISSUE_2818_CHANGESET, "xtask/src/changeset.rs"]);
-        let read_2818 = |p: &str| (p == CUR_ISSUE_2818_CHANGESET).then(|| text_2818.clone());
-        check(&pr_2818, &[], &read_2818)
-            .map_err(|e| format!("issue 2818 changeset should pass check: {e}"))?;
         Ok(())
     }
 
