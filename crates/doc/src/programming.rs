@@ -659,7 +659,7 @@ mod tests {
                 number: "1".into(),
                 name: "1".into(),
                 offset: Point::default(),
-                net: Some(31),
+                net: Some(30),
                 electrical_type: "passive".into(),
                 direction: None,
                 unit: 1,
@@ -678,15 +678,98 @@ mod tests {
             prototype: Default::default(),
             sourcing: Default::default(),
         });
+        let detail = programming_detail(&project, 1)?;
+        assert!(
+            !detail.loading_reachable,
+            "a resistor to ground must not count a connector on that ground net"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resistor_pull_up_to_3v3_does_not_link_connector_on_rail() -> Result<(), String> {
+        let mut project = swd_loading_fixture()?;
+        project.components.push(Component {
+            id: 2,
+            reference: "R1".into(),
+            value: "10k".into(),
+            kind: "resistor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::default(),
+                    net: Some(20),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::default(),
+                    net: Some(30),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
         project.nets.push(Net {
-            id: 31,
-            name: "UNRELATED".into(),
+            id: 30,
+            name: "3V3".into(),
             ..Net::default()
+        });
+        project.components.push(Component {
+            id: 3,
+            reference: "J2".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(30),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
         });
         let detail = programming_detail(&project, 1)?;
         assert!(
             !detail.loading_reachable,
-            "a resistor to ground must not count unrelated connectors"
+            "a pull-up to 3V3 must not count a connector on that rail"
         );
         Ok(())
     }
