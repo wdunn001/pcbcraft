@@ -3,6 +3,7 @@
 //! # Rules
 //! - Plain text lines only; one field change per line when both sides are known.
 //! - Region exclude and include commands name the rectangle and the exact region count.
+//! - `netclass.via_rules` with `max_vias` omitted or null previews a clear when the class had a limit.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs
@@ -779,6 +780,9 @@ fn netclass_lines(project: &Project, command: &str, params: &Value) -> Vec<Strin
     if command == "netclass.set_backdrill" {
         return netclass_backdrill_lines(project, params);
     }
+    if command == "netclass.via_rules" {
+        return netclass_via_rules_lines(project, params);
+    }
     let Some(id) = params.get("class").and_then(Value::as_u64) else {
         return Vec::new();
     };
@@ -977,6 +981,25 @@ fn reference_layers_label(value: &Value) -> String {
     } else {
         joined.join(", ")
     }
+}
+
+fn netclass_via_rules_lines(project: &Project, params: &Value) -> Vec<String> {
+    let Some(id) = params.get("class").and_then(Value::as_u64) else {
+        return Vec::new();
+    };
+    let Some(class) = project.net_classes.iter().find(|c| c.id == id) else {
+        return vec![format!("net class {id}: unknown")];
+    };
+    let prefix = format!("{} ({})", class.name, id);
+    let old = netclass_field(class, "max_vias");
+    let new = match params.get("max_vias") {
+        None | Some(Value::Null) => "not set".into(),
+        Some(v) => netclass_value_label("max_vias", v),
+    };
+    if old == new {
+        return Vec::new();
+    }
+    vec![format!("{prefix} max_vias: {old} -> {new}")]
 }
 
 fn netclass_backdrill_lines(project: &Project, params: &Value) -> Vec<String> {
