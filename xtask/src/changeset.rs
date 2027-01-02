@@ -1689,12 +1689,92 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_1882_SLUG: &str = "cur-issue-1882";
+    const CUR_ISSUE_1882_CHANGESET: &str = ".changes/cur-issue-1882.md";
+    const CUR_ISSUE_1882_NA_DOCS: &str =
+        "docs: n/a: release note correction for clock oscillator pin kinds shipped in issue 2643";
+
     const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
     const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
     const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";
 
     const CUR_ISSUE_3562_SLUG: &str = "cur-issue-3562";
     const CUR_ISSUE_3562_CHANGESET: &str = ".changes/cur-issue-3562.md";
+
+    #[test]
+    fn change_note_user_visible_is_true() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1882_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1882_SLUG, &text)
+            .map_err(|e| format!("parse issue 1882 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 1882 oscillator pin changeset must be user_visible (issue #2662)".into(),
+            );
+        }
+        if c.issues != [1882] {
+            return Err(format!(
+                "issue 1882 changeset must list issue 1882, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn docs_line_matches_user_visible_flag() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1882_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !text.contains(CUR_ISSUE_1882_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_1882_NA_DOCS:?} (issue #2662)",
+                path.display()
+            ));
+        }
+        let c = parse(CUR_ISSUE_1882_SLUG, &text)
+            .map_err(|e| format!("parse issue 1882 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err("docs line check requires user_visible true (issue #2662)".into());
+        }
+        if !c.docs.is_empty() || c.docs_reason.is_none() {
+            return Err(format!(
+                "user-visible issue 1882 note must use n/a docs with a reason, got docs {:?} (issue #2662)",
+                c.docs
+            ));
+        }
+        let pr = files(&[CUR_ISSUE_1882_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| match p {
+            CUR_ISSUE_1882_CHANGESET => Some(text.clone()),
+            "xtask/src/changeset.rs" => Some(String::new()),
+            _ => None,
+        };
+        check(&pr, &[], &read)
+            .map_err(|e| format!("on-disk {CUR_ISSUE_1882_CHANGESET} should pass check: {e}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn summary_mentions_oscillator_electrical_checks() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1882_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1882_SLUG, &text)
+            .map_err(|e| format!("parse issue 1882 changeset: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["electrical check", "newly placed", "oscillator"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 1882 summary must mention oscillator electrical checks ({needle:?}, issue #2662)"
+                ));
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn cur_issue_3255_marked_user_visible() -> Result<(), String> {
