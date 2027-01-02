@@ -1621,4 +1621,49 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("issue 1381 changeset should pass check: {e}"))?;
         Ok(())
     }
+
+    const CUR_ISSUE_3309_SLUG: &str = "cur-issue-3309";
+    const CUR_ISSUE_3309_SUMMARY: &str = "Part model import notes for repeated pin numbers say the duplicate is ignored, not that a row is dropped.";
+
+    #[test]
+    fn cur_issue_3309_marked_user_visible() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3309_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3309_SLUG, &text)
+            .map_err(|e| format!("parse issue 3309 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 3309 changeset must be user_visible for import missing list copy (issue #3527)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3309_summary_keeps_duplicate_pin_behavior() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3309_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3309_SLUG, &text)
+            .map_err(|e| format!("parse issue 3309 changeset: {e}"))?;
+        if c.summary != CUR_ISSUE_3309_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_3309_SUMMARY:?}, got {:?} (issue #3527)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["duplicate", "ignored", "row", "dropped"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 3309 summary must describe duplicate pin ignored and row not dropped ({needle:?}, issue #3527)"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
