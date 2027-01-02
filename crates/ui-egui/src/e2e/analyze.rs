@@ -1186,6 +1186,48 @@ fn arrow_key_rate_steps_add_at_most_one_undo_when_history_is_full() -> Result<()
 }
 
 #[test]
+fn an_edit_between_rate_steps_keeps_its_own_undo_step() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    let part = app
+        .project
+        .components
+        .first()
+        .ok_or("the board should have a part")?;
+    let (part_id, value_before) = (part.id, part.value.clone());
+    let ctx = egui::Context::default();
+    open_eye_diagram(&ctx, &mut app)?;
+    let depth_before = undo_history_len(&app)?;
+    tap_id(&ctx, &mut app, "spinbutton:Bit rate")?;
+    for _ in 0..3 {
+        key(&ctx, &mut app, egui::Key::ArrowUp);
+    }
+    app.run(
+        "component.value",
+        json!({"id": part_id, "value": "between-rate-steps"}),
+    );
+    for _ in 0..3 {
+        key(&ctx, &mut app, egui::Key::ArrowUp);
+    }
+    assert_eq!(
+        undo_history_len(&app)?,
+        depth_before + 3,
+        "the value edit should split the rate steps into two runs around it"
+    );
+    undo(&mut app)?;
+    assert_eq!(
+        app.project.components[0].value, "between-rate-steps",
+        "undoing the later rate steps should leave the value edit in place"
+    );
+    undo(&mut app)?;
+    assert_eq!(
+        app.project.components[0].value, value_before,
+        "the next undo should take back the value edit"
+    );
+    Ok(())
+}
+
+#[test]
 fn arrow_key_rate_steps_update_the_stored_design_before_leaving_the_field() -> Result<(), String> {
     let _tall = TallScope::enter();
     let mut app = eye_board_with_usb_pair()?;
