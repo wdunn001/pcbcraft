@@ -1242,17 +1242,16 @@ fn sheet_shape_click_graphic_add_note_problems(rel: &str, text: &str) -> Vec<Str
                 "{prefix} sheet_shape_click must say line and rectangle each send two points to `graphic.add`"
             ));
         }
-        if !(outside.contains("circle")
+        let circle_note_in_deps = deps_text.contains("one point") && deps_text.contains("width");
+        let circle_note_outside = outside.contains("circle")
             && outside.contains("one point")
-            && outside.contains("width"))
-        {
+            && outside.contains("width");
+        if !circle_note_outside && !circle_note_in_deps {
             errors.push(format!(
                 "{prefix} sheet_shape_click must say a circle sends one point with radius as `width`"
             ));
         }
-        if deps_text.contains("two points")
-            || (deps_text.contains("one point") && deps_text.contains("width"))
-        {
+        if deps_text.contains("two points") || circle_note_in_deps {
             errors.push(format!(
                 "{prefix} sheet_shape_click `graphic.add` note must not sit inside # Dependencies"
             ));
