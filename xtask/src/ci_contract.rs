@@ -9,6 +9,7 @@
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
 //! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
 //! - `docs/ci.md` must document `docs/shots/guide.scenes` and `PCBCRAFT_DOC_OUT` for user guide pictures and must not name `guide-shots.json`.
+//! - `docs/ci.md` must say site shots use the dark theme unless shot arguments request another theme.
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -60,6 +61,7 @@ pub fn check(root: &Path) -> Result<(), String> {
     local_toolchain_lists_rustfmt(root)?;
     standalone_test_packages_file(root)?;
     site_screenshot_doc(&ci_doc)?;
+    site_shot_theme_doc(&ci_doc)?;
     guide_screenshot_doc(&ci_doc)?;
     guide_test_paths_in_changes(&ci_yml)?;
 
@@ -199,6 +201,31 @@ fn site_screenshot_doc(ci_doc: &str) -> Result<(), String> {
             "{CI_DOC} must document the site screenshot flow (`{RESHOOT}`)"
         ))
     }
+}
+
+/// Fails when the Seeing UI changes section claims every site shot uses the dark theme.
+fn site_shot_theme_doc(ci_doc: &str) -> Result<(), String> {
+    const HEADING: &str = "## Seeing UI changes";
+    let Some(section) = ci_doc
+        .split(HEADING)
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+    else {
+        return Err(format!("{CI_DOC} missing section `{HEADING}`"));
+    };
+    if section.contains("the default dark theme") {
+        return Err(format!(
+            "{CI_DOC} must not say every site shot uses the default dark theme"
+        ));
+    }
+    for needle in ["unless", "`--light`", "dark theme"] {
+        if !section.contains(needle) {
+            return Err(format!(
+                "{CI_DOC} Seeing UI changes must document shot theme overrides (`{needle}`)"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The CI doc must describe guide pictures through `guide.scenes` and `PCBCRAFT_DOC_OUT`, not the removed crop catalog.
@@ -706,6 +733,17 @@ mod tests {
     fn site_screenshot_doc_requires_reshoot_script() {
         assert!(site_screenshot_doc("Run site/scripts/reshoot.sh after npm ci.\n").is_ok());
         assert!(site_screenshot_doc("xvfb-run cargo xtask screenshots\n").is_err());
+    }
+
+    #[test]
+    fn ci_doc_shots_dark_theme_unless_args_override() -> Result<(), String> {
+        let root = fixture_root();
+        site_shot_theme_doc(&read(&root, CI_DOC)?)?;
+        let ok = "## Seeing UI changes\n\nShots use the dark theme unless `--light`.\n";
+        assert!(site_shot_theme_doc(ok).is_ok());
+        let blanket = "## Seeing UI changes\n\nEach shot uses the default dark theme.\n";
+        assert!(site_shot_theme_doc(blanket).is_err());
+        Ok(())
     }
 
     #[test]
