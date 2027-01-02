@@ -46,7 +46,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "3"
-name = "GP4/AN3/T1G/OSC2/CLKOUT"
+name = "GP4/AN3/~T1G/OSC2/CLKOUT"
 kind = "bidirectional"
 
 [[package.pin]]
@@ -103,7 +103,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "3"
-name = "GP4/AN3/T1G/OSC2/CLKOUT"
+name = "GP4/AN3/~T1G/OSC2/CLKOUT"
 kind = "bidirectional"
 
 [[package.pin]]

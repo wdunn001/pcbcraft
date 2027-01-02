@@ -66,7 +66,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "7"
-name = "RA5/AN4/SS/HLVDIN/C2OUT"
+name = "RA5/AN4/~SS/HLVDIN/C2OUT"
 kind = "bidirectional"
 
 [[package.pin]]
@@ -91,7 +91,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "12"
-name = "RC1/T1OSI/CCP2/UOE"
+name = "RC1/T1OSI/CCP2/~UOE"
 kind = "bidirectional"
 
 [[package.pin]]
@@ -223,7 +223,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "7"
-name = "RA5/AN4/SS/HLVDIN/C2OUT"
+name = "RA5/AN4/~SS/HLVDIN/C2OUT"
 kind = "bidirectional"
 
 [[package.pin]]
@@ -248,7 +248,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "12"
-name = "RC1/T1OSI/CCP2/UOE"
+name = "RC1/T1OSI/CCP2/~UOE"
 kind = "bidirectional"
 
 [[package.pin]]
