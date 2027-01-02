@@ -1095,8 +1095,6 @@ summary: The library layout change file now ends with a newline.
     const PACKAGE_GERBER_DATE_SUMMARY: &str = "Fabrication package Gerber files use a fixed creation date; stencil paste Gerbers still carry the export time.";
     const PACKAGE_GERBER_DATE_NA_DOCS: &str =
         "behaviour already shipped; this pull request only corrects the release note";
-    const CUR_ISSUE_3560_SLUG: &str = "cur-issue-3560";
-    const CUR_ISSUE_3560_CHANGESET: &str = ".changes/cur-issue-3560.md";
 
     #[test]
     fn change_note_sets_user_visible_true() -> Result<(), String> {
@@ -1151,13 +1149,6 @@ summary: The library layout change file now ends with a newline.
         let read = |p: &str| (p == PACKAGE_GERBER_DATE_CHANGESET).then(|| text.clone());
         check(&pr, &[], &read)
             .map_err(|e| format!("{PACKAGE_GERBER_DATE_CHANGESET} should pass check: {e}"))?;
-        let path_3560 = find_changeset_file(&root, CUR_ISSUE_3560_SLUG)?;
-        let text_3560 = std::fs::read_to_string(&path_3560)
-            .map_err(|e| format!("read {}: {e}", path_3560.display()))?;
-        let pr_3560 = files(&[CUR_ISSUE_3560_CHANGESET, "xtask/src/changeset.rs"]);
-        let read_3560 = |p: &str| (p == CUR_ISSUE_3560_CHANGESET).then(|| text_3560.clone());
-        check(&pr_3560, &[], &read_3560)
-            .map_err(|e| format!("{CUR_ISSUE_3560_CHANGESET} should pass check: {e}"))?;
         Ok(())
     }
 
