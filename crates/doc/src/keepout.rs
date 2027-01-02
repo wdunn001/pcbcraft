@@ -40,6 +40,9 @@ pub struct KeepoutShape {
 impl KeepoutShape {
     /// True when the area keeps this kind of copper of this net off the layer.
     pub fn blocks(&self, kind: KeepoutKind, layer: Layer, net: Id) -> bool {
+        if kind == KeepoutKind::Footprints {
+            return self.keepout.forbids(kind);
+        }
         self.keepout.forbids(kind) && self.net != Some(net) && self.layers.contains(&layer)
     }
 }
@@ -90,6 +93,7 @@ pub fn keepout_shapes(project: &Project) -> Vec<KeepoutShape> {
                         vias: area.vias,
                         pads: area.pads,
                         zones: area.copper_pour,
+                        footprints: area.footprints,
                     },
                 });
             }

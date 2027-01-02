@@ -1889,12 +1889,9 @@ impl ImportCtx {
             vias: denied("vias"),
             pads: denied("pads"),
             zones: denied("copperpour"),
+            footprints: denied("footprints"),
         };
-        if !(rules.tracks || rules.vias || rules.pads || rules.zones) {
-            self.notice(
-                "keepouts that only restrict footprints were skipped",
-                "all copper kinds allowed",
-            );
+        if !(rules.tracks || rules.vias || rules.pads || rules.zones || rules.footprints) {
             return;
         }
         let (mut lo, mut hi) = (

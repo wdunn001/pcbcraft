@@ -335,6 +335,7 @@ fn keepout_hits_cover_inner_layers() -> Result<(), String> {
             vias: true,
             pads: true,
             zones: false,
+            footprints: false,
         }),
         max_height: None,
         region: RuleRegion {
