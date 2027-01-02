@@ -1,0 +1,16 @@
+{
+  "Errors": [null, null],
+  "SearchResults": {
+    "Parts": [
+      {
+        "ManufacturerPartNumber": "ONLY-MPN",
+        "Manufacturer": "Acme",
+        "Description": "part",
+        "Availability": "5 In Stock",
+        "DataSheetUrl": "",
+        "ProductDetailUrl": "",
+        "PriceBreaks": []
+      }
+    ]
+  }
+}
