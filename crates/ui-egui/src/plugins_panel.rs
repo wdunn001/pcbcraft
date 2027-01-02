@@ -51,10 +51,10 @@ fn template_export_name(template: &PluginExportTemplate) -> &str {
 }
 
 /// Visible export button label; cuts with an ellipsis when it does not fit the aside.
-fn plugin_export_button_visible_label(
+fn plugin_export_button_visible_label<'a>(
     ui: &egui::Ui,
-    full: &str,
-) -> (std::borrow::Cow<'_, str>, bool) {
+    full: &'a str,
+) -> (std::borrow::Cow<'a, str>, bool) {
     let pad = ui.style().spacing.button_padding.x;
     let room = (ui.available_width() - 2.0 * pad).max(0.0);
     let font = ui
