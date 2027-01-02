@@ -328,11 +328,71 @@ impl App {
     }
 }
 
-/// The commands of an `execute` or `batch` call; `None` for any other tool.
+/// Engine commands implied by an assistant tool call when they can be parsed.
+///
+/// Returns commands for `execute`, `batch`, `dry_run`, and for an engine command
+/// invoked under its own name. Returns `None` for other tools, when there are no
+/// commands, or when deserialization fails.
+///
+/// # Dependencies
+/// - crates/assistant/src/gate.rs (`engine_commands`)
 pub(super) fn commands_for(request: &ToolRequest) -> Option<Vec<pcbcraft_engine::Command>> {
     let list = pcbcraft_assistant::engine_commands(&request.name, &request.args);
     if list.is_empty() {
         return None;
     }
     serde_json::from_value(Value::Array(list)).ok()
+}
+
+#[cfg(test)]
+mod commands_for_docs {
+    fn production_source() -> &'static str {
+        let src = include_str!("steps.rs");
+        match src.split("#[cfg(test)]").next() {
+            Some(prod) => prod,
+            None => src,
+        }
+    }
+
+    fn commands_for_doc(src: &str) -> Result<&str, String> {
+        let marker = "pub(super) fn commands_for";
+        let start = src.find(marker).ok_or("commands_for not found")?;
+        let before = &src[..start];
+        let doc_start = before
+            .rfind("///")
+            .ok_or("commands_for doc comment not found")?;
+        Ok(&before[doc_start..])
+    }
+
+    #[test]
+    fn comment_lists_every_kind_of_call_that_returns_commands() -> Result<(), String> {
+        let doc = commands_for_doc(production_source())?;
+        for word in ["execute", "batch", "dry_run"] {
+            assert!(doc.contains(word), "doc comment should name `{word}`");
+        }
+        assert!(
+            doc.contains("own name"),
+            "doc comment should describe engine commands called by their own name"
+        );
+        assert!(
+            !doc.contains("or `batch` call; `None` for any other tool"),
+            "doc comment should not claim only execute and batch return commands"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn comment_says_when_commands_for_returns_none_including_unparseable() -> Result<(), String> {
+        let doc = commands_for_doc(production_source())?;
+        assert!(doc.contains("`None`"), "doc comment should mention None");
+        assert!(
+            doc.contains("other tool"),
+            "doc comment should say None for other tools"
+        );
+        assert!(
+            doc.contains("deserialization"),
+            "doc comment should say when commands cannot be parsed"
+        );
+        Ok(())
+    }
 }
