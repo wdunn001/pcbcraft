@@ -199,7 +199,7 @@ fn each_tantalum_case_a_to_d_uses_its_own_height_in_fabrication_text() -> Result
             &tantalum_params(body_l, body_w),
         )?;
         let label =
-            fab_ipc_name(&def).ok_or_else(|| format!("missing F.Fab fabrication name text"))?;
+            fab_ipc_name(&def).ok_or_else(|| "missing F.Fab fabrication name text".to_string())?;
         let height = fab_height_hundredths(label).ok_or("missing height field in fab text")?;
         if height != height_hundredths {
             return Err(format!(
