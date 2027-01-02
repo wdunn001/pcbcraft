@@ -1231,6 +1231,13 @@ mod preview_tests {
     #[test]
     fn the_preview_of_each_two_click_shape_is_the_shape_that_is_cut() -> Result<(), String> {
         let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        let corners = |kind| preview_ring(kind, POLYGON_SIDES, from, to).len();
+        assert_eq!(corners(CutoutKind::Rectangle), 5, "four corners, closed");
+        assert_eq!(corners(CutoutKind::Ell), 7, "an L has six corners");
+        assert_eq!(corners(CutoutKind::Chamfered), 9, "eight corners, closed");
+        assert_eq!(corners(CutoutKind::Polygon), 7, "six sides, closed");
+        assert!(corners(CutoutKind::Rounded) > 9, "the corners are round");
+        assert!(corners(CutoutKind::Ellipse) > 30, "an ellipse is round");
         for kind in TWO_CLICK_KINDS {
             let (preview, cut) = preview_and_cut_rings(kind, from, to)?;
             rings_match(kind, &preview, &cut)?;
