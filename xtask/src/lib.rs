@@ -11,6 +11,7 @@
 //! - docs/ci.md
 //! - xtask/src/ci_contract.rs
 //! - xtask/src/coverage.rs
+//! - xtask/src/deny_policy.rs
 //! - xtask/src/doc_check.rs
 //! - xtask/src/guide_check.rs
 //! - xtask/src/tooltips.rs
@@ -34,6 +35,7 @@ mod ci_select;
 #[cfg(test)]
 mod commands;
 mod coverage;
+mod deny_policy;
 mod doc_check;
 mod doc_cosim_interface;
 mod doc_cosim_protocol;
@@ -983,6 +985,8 @@ fn docs() -> Result<(), String> {
 
 /// Runs cargo-deny for licenses, advisories, bans and sources.
 fn deny() -> Result<(), String> {
+    let root = root()?;
+    deny_policy::run(&root)?;
     if !has_cargo_subcommand("deny") {
         return Err("cargo-deny is not installed: cargo install --locked cargo-deny".into());
     }

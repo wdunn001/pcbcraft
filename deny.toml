@@ -12,7 +12,7 @@ ignore = [
     # 5.19.2 until this lock refresh. A local bus peer can cut the app off from
     # the bus or use memory. Remove with issue 1119.
     "RUSTSEC-2026-0724",
-    # keyring still pulls zbus 4.x with no patched release; lockfile carries 5.19.2 elsewhere.
+    # keyring still pulls zbus 4.x with no patched release; lockfile carries 5.19.3 elsewhere.
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
     # zbus 4 via keyring has no patched release. The deadlock only affects D-Bus
