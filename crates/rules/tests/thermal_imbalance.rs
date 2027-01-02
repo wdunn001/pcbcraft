@@ -136,7 +136,7 @@ fn arc_track(id: u64, net: u64, start: Point, mid: Point, end: Point, width: f64
     }
 }
 
-fn r1206_chip(at: Point) -> FootprintDefinition {
+fn r1206_chip(_at: Point) -> FootprintDefinition {
     FootprintDefinition {
         name: "R_1206".into(),
         description: String::new(),
@@ -353,7 +353,8 @@ fn arc_that_starts_on_a_pad_is_counted_for_thermal_imbalance() -> Result<(), Str
         .tracks
         .push(thin_track(41, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
     p.validate().map_err(|e| e.to_string())?;
-    let hits = imbalance_hits(&drc(&p));
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
     assert_eq!(
         hits.len(),
         1,
@@ -375,7 +376,8 @@ fn arc_that_ends_on_a_pad_is_counted_for_thermal_imbalance() -> Result<(), Strin
         .tracks
         .push(thin_track(41, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
     p.validate().map_err(|e| e.to_string())?;
-    let hits = imbalance_hits(&drc(&p));
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
     assert_eq!(
         hits.len(),
         1,
