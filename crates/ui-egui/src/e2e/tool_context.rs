@@ -57,7 +57,7 @@ fn row_check(ctx: &egui::Context, app: &mut App, want: &[&str]) -> Result<(), St
 fn row_is(ctx: &egui::Context, app: &mut App, want: &[&str]) {
     match row_check(ctx, app, want) {
         Ok(()) => {}
-        Err(message) => assert!(false, "{message}"),
+        Err(message) => panic!("{message}"),
     }
 }
 
@@ -72,7 +72,7 @@ fn copper_story_fails_when_probe_missing_from_row() {
     let err = match row_check(&ctx, &mut app, &without_probe) {
         Err(message) => message,
         Ok(()) => {
-            assert!(false, "probe is on the copper row");
+            panic!("probe is on the copper row");
             String::new()
         }
     };
@@ -101,7 +101,7 @@ fn picked_part_story_fails_when_arrange_or_array_missing_from_row() -> Result<()
     let err = match row_check(&ctx, &mut app, &without_placement_actions) {
         Err(message) => message,
         Ok(()) => {
-            assert!(false, "arrange and array are on the placement row");
+            panic!("arrange and array are on the placement row");
             String::new()
         }
     };
@@ -120,7 +120,7 @@ fn other_context_stories_fail_when_probe_arrange_or_array_on_row() {
         let err = match row_check(&ctx, &mut app, &[tool]) {
             Err(message) => message,
             Ok(()) => {
-                assert!(false, "{tool} is off the silk row");
+                panic!("{tool} is off the silk row");
                 String::new()
             }
         };
