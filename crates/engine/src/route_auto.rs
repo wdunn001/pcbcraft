@@ -61,12 +61,20 @@ struct Lay {
     width: f64,
 }
 
+/// Tracks shove displaced on another net while routing this connection.
+#[derive(Clone, Debug)]
+struct ForeignShoveLine {
+    net: Id,
+    tracks: BTreeSet<Id>,
+}
+
 /// Tracks and vias one successful routing step added.
 #[derive(Clone, Debug)]
 struct RoutedConnection {
     conn: Connection,
     tracks: BTreeSet<Id>,
     vias: BTreeSet<Id>,
+    foreign_shove: Vec<ForeignShoveLine>,
 }
 
 /// List the open connections in scope in a fixed order.
@@ -503,6 +511,33 @@ fn foreign_copper_intact(
     true
 }
 
+fn revert_foreign_shove_line(
+    p: &mut Project,
+    line: &ForeignShoveLine,
+    snap: &BTreeMap<Id, Track>,
+    protected_tracks: &BTreeSet<Id>,
+) {
+    for &id in &line.tracks {
+        if !protected_tracks.contains(&id) {
+            continue;
+        }
+        let Some(saved) = snap.get(&id) else {
+            continue;
+        };
+        let Some(t) = p.board.tracks.iter_mut().find(|t| t.id == id) else {
+            continue;
+        };
+        t.start = saved.start;
+        t.end = saved.end;
+        t.width = saved.width;
+        t.layer = saved.layer;
+        t.arc = saved.arc.clone();
+    }
+    p.board.tracks.retain(|t| {
+        t.net != line.net || !line.tracks.contains(&t.id) || protected_tracks.contains(&t.id)
+    });
+}
+
 fn remove_copper(
     p: &mut Project,
     tracks: &BTreeSet<Id>,
@@ -531,20 +566,20 @@ struct RouteConnectionOpts<'a> {
     protected_vias: &'a BTreeSet<Id>,
 }
 
-/// After shove routing, record pushed line ids on a routed step so improvement
-/// rip-up removes every segment the shove added.
+/// After shove routing, record pushed line ids so improvement rip-up can undo
+/// the shove cleanly.
 ///
-/// When a step on the pushed net already shares ids with the push, ids merge
-/// there. Otherwise they attach to the step being built (foreign push from the
-/// connection that just routed).
+/// When a step on the pushed net already shares ids with the push, non-protected
+/// ids merge there. Otherwise the full pushed line is stored on the connection
+/// that just routed as `foreign_shove` for revert on the next trial.
 fn record_shove_pushed_tracks(
     run_result: &Value,
     routed: &mut [RoutedConnection],
     protected_tracks: &BTreeSet<Id>,
-) -> BTreeSet<Id> {
-    let mut for_current = BTreeSet::new();
+) -> Vec<ForeignShoveLine> {
+    let mut foreign = Vec::new();
     let Some(pushed) = run_result.get("pushed").and_then(Value::as_array) else {
-        return for_current;
+        return foreign;
     };
     for entry in pushed {
         let Some(net) = entry.get("net").and_then(Value::as_u64) else {
@@ -570,14 +605,10 @@ fn record_shove_pushed_tracks(
             }
         }
         if !attached {
-            for id in used.iter().copied() {
-                if !protected_tracks.contains(&id) {
-                    for_current.insert(id);
-                }
-            }
+            foreign.push(ForeignShoveLine { net, tracks: used });
         }
     }
-    for_current
+    foreign
 }
 
 fn route_connection(
@@ -624,7 +655,7 @@ fn route_connection(
             return Err(e.to_string());
         }
     };
-    let shove_pushed = record_shove_pushed_tracks(&run_result, routed, opts.protected_tracks);
+    let foreign_shove = record_shove_pushed_tracks(&run_result, routed, opts.protected_tracks);
 
     if connection_still_open(p, conn) {
         p.board.tracks = saved_tracks;
@@ -650,12 +681,11 @@ fn route_connection(
             .is_some_and(|v| v.net == conn.net)
             && !opts.protected_vias.contains(id)
     });
-    tracks.extend(shove_pushed);
-
     Ok(RoutedConnection {
         conn: conn.clone(),
         tracks,
         vias,
+        foreign_shove,
     })
 }
 
@@ -699,6 +729,7 @@ fn reroute_indices_for_trial(
 struct ImproveRoutedOpts<'a> {
     protected_tracks: &'a BTreeSet<Id>,
     protected_vias: &'a BTreeSet<Id>,
+    protected_track_snap: &'a BTreeMap<Id, Track>,
     foreign_track_floor: &'a BTreeMap<Id, usize>,
     open_allowed: &'a BTreeMap<Id, usize>,
     before_errors: &'a BTreeSet<(&'static str, Vec<Id>)>,
@@ -757,6 +788,16 @@ fn improve_routed(
             if trial_nets.contains(&step.conn.net) {
                 rip_tracks.extend(step.tracks.iter().copied());
                 rip_vias.extend(step.vias.iter().copied());
+            }
+        }
+        for step in &routed[start..start + span] {
+            for line in &step.foreign_shove {
+                revert_foreign_shove_line(
+                    p,
+                    line,
+                    opts.protected_track_snap,
+                    opts.protected_tracks,
+                );
             }
         }
         remove_copper(
@@ -990,6 +1031,13 @@ fn auto_route_body(
     } else {
         (BTreeSet::new(), BTreeSet::new())
     };
+    let protected_track_snap: BTreeMap<Id, Track> = p
+        .board
+        .tracks
+        .iter()
+        .filter(|t| protected_tracks.contains(&t.id))
+        .map(|t| (t.id, t.clone()))
+        .collect();
 
     let open_count = input.connections.len();
     let mut completed = 0u64;
@@ -1050,6 +1098,7 @@ fn auto_route_body(
             &ImproveRoutedOpts {
                 protected_tracks: &protected_tracks,
                 protected_vias: &protected_vias,
+                protected_track_snap: &protected_track_snap,
                 foreign_track_floor: &foreign_track_floor,
                 open_allowed: input.open_allowed,
                 before_errors: before,
