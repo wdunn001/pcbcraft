@@ -449,9 +449,8 @@ fn fenced_example_object_before_real_form_reads_real_form() -> Outcome {
 #[test]
 fn unfenced_real_form_after_mismatched_fenced_example_populates_draft() -> Outcome {
     let mut draft = blank(&read(INA180)?);
-    let reply = format!(
-        "Example:\n```json\n{{\"package\": \"SOT-23-5\"}}\n```\nAnswer:\n{MIN_PINS_FORM}"
-    );
+    let reply =
+        format!("Example:\n```json\n{{\"package\": \"SOT-23-5\"}}\n```\nAnswer:\n{MIN_PINS_FORM}");
     take_reply(Topic::Pins, &reply, &[4], &mut draft).map_err(|e| e.to_string())?;
     assert_eq!(draft.pins.len(), 1);
     assert_eq!(draft.pins[0].number, "1");
