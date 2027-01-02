@@ -779,6 +779,109 @@ fn a_newcomer_sets_up_a_four_layer_board_with_the_wizard() -> Result<(), String>
 }
 
 #[test]
+fn a_newcomer_keeps_the_setup_wizard_open_when_finish_is_refused() -> Result<(), String> {
+    let mut app = fresh();
+    app.home_open = true;
+    app.preferences.setup_wizard_seen = true;
+    if !app.tool_call("new_design", json!({})) {
+        return Err(format!(
+            "blank design for stack shrink refusal: {}",
+            app.message
+        ));
+    }
+    if !app.tool_call("board.stackup_add_pair", json!({"after": "F.Cu"})) {
+        return Err(format!(
+            "inner copper pair for a four-layer board: {}",
+            app.message
+        ));
+    }
+    if !app.tool_call("net.create", json!({"name": "SIG"})) {
+        return Err(format!("net for inner track: {}", app.message));
+    }
+    let net = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "SIG")
+        .ok_or("SIG net missing")?
+        .id;
+    if !app.tool_call(
+        "track.add",
+        json!({
+            "net": net,
+            "start": {"x": 1.0, "y": 1.0},
+            "end": {"x": 5.0, "y": 1.0},
+            "width": 0.2,
+            "layer": "In2.Cu"
+        }),
+    ) {
+        return Err(format!(
+            "track on inner copper so stack shrink is refused: {}",
+            app.message
+        ));
+    }
+    assert_eq!(
+        app.project.copper_layer_count(),
+        4,
+        "the board should be four layers before the wizard"
+    );
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "Design setup wizard")?;
+    settled(&ctx, &mut app);
+    type_into(&ctx, &mut app, "spinbutton:Width", "80")?;
+    type_into(&ctx, &mut app, "spinbutton:Height", "50")?;
+    authoring::tests::tap(&ctx, &mut app, "Next")?;
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "Two layers")?;
+    settled(&ctx, &mut app);
+    for _ in 0..2 {
+        authoring::tests::tap(&ctx, &mut app, "Next")?;
+        settled(&ctx, &mut app);
+    }
+    type_into(&ctx, &mut app, "spinbutton:Clearance", "0.33")?;
+    type_into(&ctx, &mut app, "spinbutton:Track width", "0.42")?;
+    for _ in 0..2 {
+        authoring::tests::tap(&ctx, &mut app, "Next")?;
+        settled(&ctx, &mut app);
+    }
+    let toolbar_w = app.width;
+    let toolbar_h = app.height;
+    let toolbar_tw = app.track_width;
+    let board_w = app.project.board.width;
+    let board_h = app.project.board.height;
+    let clearance = app.project.board.clearance;
+    let track_width = app.project.board.track_width;
+    let layers = app.project.board.layer_records.len();
+    let classes = app.project.net_classes.len();
+    authoring::tests::tap(&ctx, &mut app, "Finish")?;
+    settled(&ctx, &mut app);
+    assert!(
+        app.setup_wizard.open,
+        "a refused finish keeps the wizard open: {}",
+        app.message
+    );
+    assert!(
+        (app.width - toolbar_w).abs() < 1e-6
+            && (app.height - toolbar_h).abs() < 1e-6
+            && (app.track_width - toolbar_tw).abs() < 1e-6,
+        "refusal leaves the toolbar fields alone: {}",
+        app.message
+    );
+    assert!(
+        (app.project.board.width - board_w).abs() < 1e-6
+            && (app.project.board.height - board_h).abs() < 1e-6
+            && (app.project.board.clearance - clearance).abs() < 1e-6
+            && (app.project.board.track_width - track_width).abs() < 1e-6
+            && app.project.board.layer_records.len() == layers
+            && app.project.net_classes.len() == classes,
+        "refusal leaves the design unchanged: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_skips_the_design_setup_wizard_without_changing_the_board() -> Result<(), String> {
     let mut app = fresh();
     app.home_open = true;
