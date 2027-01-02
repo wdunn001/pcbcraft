@@ -145,6 +145,10 @@ struct PlacePartParams {
 }
 
 /// Parameters of `library.builtin.place`: generate and place one embedded cited part.
+///
+/// # Rules
+/// - When `notice` is omitted or empty, the handler stores a default line with the catalog id and datasheet URL when the cited file has one.
+/// - A non-empty `notice` is stored unchanged.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlaceBuiltinParams {
@@ -1326,6 +1330,16 @@ struct LibraryExportParams {
     kind: String,
     path: String,
     names: Vec<String>,
+}
+
+/// Default project-library notice for `library.builtin.place` when the caller omits `notice`.
+fn default_builtin_place_notice(part_id: &str, datasheet_url: &str) -> String {
+    let url = datasheet_url.trim();
+    if url.is_empty() {
+        format!("embedded part {part_id}")
+    } else {
+        format!("embedded part {part_id} {url}")
+    }
 }
 
 /// Runs `part.place` with validated parameters.
@@ -4531,9 +4545,13 @@ pub(super) fn run(
                 a.package_id.as_deref(),
             )
             .map_err(Error::Invalid)?;
-            let notice = a
-                .notice
-                .or_else(|| Some(format!("embedded part {}", a.part_id)));
+            let notice = match a.notice.as_deref().filter(|n| !n.is_empty()) {
+                Some(custom) => Some(custom.to_owned()),
+                None => Some(default_builtin_place_notice(
+                    &a.part_id,
+                    &part.datasheet_url,
+                )),
+            };
             place_part(
                 p,
                 next,
@@ -5163,4 +5181,25 @@ fn open_companion_project(path: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Could not start the companion CAD app ({program}): {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod builtin_place_notice_tests {
+    use super::default_builtin_place_notice;
+
+    #[test]
+    fn default_notice_without_datasheet_url_keeps_the_catalog_id() {
+        assert_eq!(
+            default_builtin_place_notice("sample", "  "),
+            "embedded part sample"
+        );
+    }
+
+    #[test]
+    fn default_notice_appends_a_trimmed_datasheet_url() {
+        assert_eq!(
+            default_builtin_place_notice("sample", " https://example.test/d.pdf "),
+            "embedded part sample https://example.test/d.pdf"
+        );
+    }
 }

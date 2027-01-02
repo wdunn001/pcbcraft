@@ -9,6 +9,93 @@ use pcbcraft_library::{
 };
 use serde_json::json;
 
+fn builtin_datasheet_url(part_id: &str) -> Result<String, String> {
+    let file = load_builtin(part_id)?;
+    Ok(file.datasheet.url)
+}
+
+#[test]
+fn default_notice_includes_part_id_and_datasheet_link() -> Result<(), String> {
+    let id = "lm7805";
+    let datasheet = builtin_datasheet_url(id)?;
+    let mut session = Session::default();
+    session
+        .execute(
+            "library.builtin.place",
+            json!({
+                "part_id": id,
+                "target": "schematic",
+                "position": {"x": 10.0, "y": 10.0},
+            }),
+            None,
+        )
+        .map_err(|e| format!("{id}: {e}"))?;
+    assert_eq!(session.project.library.notices.len(), 1, "{id}: one notice");
+    let notice = &session.project.library.notices[0];
+    assert!(
+        notice.contains(id),
+        "{id}: notice names the catalog id: {notice}"
+    );
+    assert!(
+        notice.contains(datasheet.trim()),
+        "{id}: notice includes the datasheet link: {notice}"
+    );
+    Ok(())
+}
+
+#[test]
+fn caller_supplied_notice_is_unchanged() -> Result<(), String> {
+    let id = "lm7805";
+    let custom = "From the lab stock bin.";
+    let mut session = Session::default();
+    session
+        .execute(
+            "library.builtin.place",
+            json!({
+                "part_id": id,
+                "target": "schematic",
+                "position": {"x": 15.0, "y": 15.0},
+                "notice": custom,
+            }),
+            None,
+        )
+        .map_err(|e| format!("{id}: {e}"))?;
+    assert_eq!(
+        session.project.library.notices,
+        [custom.to_owned()],
+        "{id}: caller notice must not be modified"
+    );
+    Ok(())
+}
+
+#[test]
+fn default_notice_is_recorded_when_notice_omitted() -> Result<(), String> {
+    let id = "lm317";
+    let mut session = Session::default();
+    session
+        .execute(
+            "library.builtin.place",
+            json!({
+                "part_id": id,
+                "target": "schematic",
+                "position": {"x": 12.0, "y": 12.0},
+            }),
+            None,
+        )
+        .map_err(|e| format!("{id}: {e}"))?;
+    assert_eq!(
+        session.project.library.notices.len(),
+        1,
+        "{id}: default notice must be recorded"
+    );
+    assert!(
+        session.project.library.notices[0].starts_with("embedded part "),
+        "{id}: default notice wording: {}",
+        session.project.library.notices[0]
+    );
+    Ok(())
+}
+
 #[test]
 fn library_builtin_place_puts_a_regulator_on_the_schematic() -> Result<(), String> {
     let id = "lm7805";
