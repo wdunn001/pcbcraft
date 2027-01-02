@@ -1379,7 +1379,7 @@ impl PdfPage {
             .then(|| drawing_frame_layout(project, 0, content_bounds.0, content_bounds.1))
         {
             let (origin, scale) =
-                content_plot_transform(layout, content_bounds.0, content_bounds.1);
+                content_plot_transform(&layout, content_bounds.0, content_bounds.1);
             Point::new(origin.x + anchor.x * scale, origin.y + anchor.y * scale)
         } else {
             anchor
