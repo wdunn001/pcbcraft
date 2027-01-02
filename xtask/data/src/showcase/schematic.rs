@@ -945,11 +945,13 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
             push_wire_label(
                 &mut out,
                 p,
-                page,
-                w.net,
-                p.net_name(w.net),
-                &path,
-                false,
+                WireLabelInput {
+                    page,
+                    net: w.net,
+                    name: p.net_name(w.net),
+                    path: &path,
+                    drawn: false,
+                },
                 &pin_blockers,
             );
         }
@@ -968,11 +970,13 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
             push_wire_label(
                 &mut out,
                 p,
-                page,
-                net_id,
-                &net,
-                &w.points,
-                true,
+                WireLabelInput {
+                    page,
+                    net: net_id,
+                    name: &net,
+                    path: &w.points,
+                    drawn: true,
+                },
                 &pin_blockers,
             );
         }
@@ -1071,16 +1075,27 @@ fn canvas_power_net(p: &pcbcraft_doc::Project, net: u64) -> bool {
     p.labels.iter().any(|l| l.kind == "power" && l.net == net)
 }
 
+struct WireLabelInput<'a> {
+    page: u64,
+    net: u64,
+    name: &'a str,
+    path: &'a [Point],
+    drawn: bool,
+}
+
 fn push_wire_label(
     out: &mut Page,
     p: &pcbcraft_doc::Project,
-    page: u64,
-    net: u64,
-    name: &str,
-    path: &[Point],
-    drawn: bool,
+    wire: WireLabelInput<'_>,
     blockers: &[pcbcraft_doc::MmRect],
 ) {
+    let WireLabelInput {
+        page,
+        net,
+        name,
+        path,
+        drawn,
+    } = wire;
     let net_has_label = p
         .labels
         .iter()
