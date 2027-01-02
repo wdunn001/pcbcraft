@@ -1699,3 +1699,145 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn decoupling_auto_anchor_picks_first_ic_when_two_ics_share_supply_net() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.project.auto_sync = false;
+    let u1 = id(&s.execute(
+        "component.add",
+        json!({"kind":"resistor","reference":"U1","value":"MCU1","position":{"x":0,"y":10}}),
+        None,
+    )?)?;
+    let u2 = id(&s.execute(
+        "component.add",
+        json!({"kind":"resistor","reference":"U2","value":"MCU2","position":{"x":10,"y":10}}),
+        None,
+    )?)?;
+    let c1 = id(&s.execute(
+        "component.add",
+        json!({"kind":"capacitor","reference":"C1","value":"100n","position":{"x":20,"y":10}}),
+        None,
+    )?)?;
+    let vcc = id(&s.execute("net.create", json!({"name":"VCC"}), None)?)?;
+    let gnd = id(&s.execute("net.create", json!({"name":"GND"}), None)?)?;
+    for c in &mut s.project.components {
+        if c.id == u1 || c.id == u2 {
+            c.kind = "mcu".into();
+            for p in &mut c.pins {
+                if p.number == "1" {
+                    p.electrical_type = "power_in".into();
+                    p.name = "VDD".into();
+                }
+            }
+        }
+    }
+    for (net, a, ap, b, bp) in [
+        (vcc, u1, "1", c1, "1"),
+        (vcc, u2, "1", c1, "1"),
+        (gnd, c1, "2", u1, "2"),
+    ] {
+        s.execute(
+            "wire.connect",
+            json!({"net":net,"from":{"component":a,"pin":ap},"to":{"component":b,"pin":bp}}),
+            None,
+        )?;
+    }
+    s.execute("board.sync", json!({}), None)?;
+    s.execute(
+        "rules.decoupling_set",
+        json!({"max_distance_mm": 5.0}),
+        None,
+    )?;
+    place(&mut s, u1, 20.0, 20.0)?;
+    place(&mut s, u2, 50.0, 20.0)?;
+    place(&mut s, c1, 35.0, 35.0)?;
+
+    let rules = s.execute("layout.rules_for", json!({"component": c1}), None)?["result"].clone();
+    assert_eq!(rules["rule"], json!("decoupling"));
+    assert_eq!(
+        rules["anchor"],
+        json!(u1),
+        "auto-anchor must pick the first IC in component order on the supply net"
+    );
+
+    let suggested = s.execute(
+        "layout.place_suggest",
+        json!({"satellite": c1, "anchor": u2, "rule": "decoupling"}),
+        None,
+    )?["result"]
+        .clone();
+    assert_eq!(
+        suggested["anchor"]["id"],
+        json!(u2),
+        "explicit anchor must override the first-IC default"
+    );
+    Ok(())
+}
+
+#[test]
+fn crystal_auto_anchor_picks_first_ic_when_two_ics_share_signal_net() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.project.auto_sync = false;
+    let u1 = id(&s.execute(
+        "component.add",
+        json!({"kind":"resistor","reference":"U1","value":"MCU1","position":{"x":0,"y":10}}),
+        None,
+    )?)?;
+    let u2 = id(&s.execute(
+        "component.add",
+        json!({"kind":"resistor","reference":"U2","value":"MCU2","position":{"x":10,"y":10}}),
+        None,
+    )?)?;
+    let y1 = id(&s.execute(
+        "component.add",
+        json!({"kind":"resistor","reference":"Y1","value":"16 MHz","position":{"x":20,"y":10}}),
+        None,
+    )?)?;
+    let clk = id(&s.execute("net.create", json!({"name":"CLK"}), None)?)?;
+    for c in &mut s.project.components {
+        if c.id == u1 || c.id == u2 {
+            c.kind = "mcu".into();
+        }
+        if c.id == y1 {
+            c.kind = "crystal".into();
+        }
+    }
+    for (a, ap, b, bp) in [(u1, "1", y1, "1"), (u2, "1", y1, "1")] {
+        s.execute(
+            "wire.connect",
+            json!({"net":clk,"from":{"component":a,"pin":ap},"to":{"component":b,"pin":bp}}),
+            None,
+        )?;
+    }
+    s.execute("board.sync", json!({}), None)?;
+    s.execute(
+        "rules.decoupling_set",
+        json!({"max_distance_mm": 5.0}),
+        None,
+    )?;
+    place(&mut s, u1, 20.0, 20.0)?;
+    place(&mut s, u2, 50.0, 20.0)?;
+    place(&mut s, y1, 35.0, 35.0)?;
+
+    let rules = s.execute("layout.rules_for", json!({"component": y1}), None)?["result"].clone();
+    assert_eq!(rules["rule"], json!("crystal"));
+    assert_eq!(
+        rules["anchor"],
+        json!(u1),
+        "auto-anchor must pick the first IC in component order on the shared net"
+    );
+
+    let suggested = s.execute(
+        "layout.place_suggest",
+        json!({"satellite": y1, "anchor": u2, "rule": "crystal"}),
+        None,
+    )?["result"]
+        .clone();
+    assert_eq!(
+        suggested["anchor"]["id"],
+        json!(u2),
+        "explicit anchor must override the first-IC default"
+    );
+    Ok(())
+}

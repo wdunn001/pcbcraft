@@ -239,6 +239,9 @@ fn is_placement_ic_anchor(c: &Component) -> bool {
     is_ic_like_kind(&c.kind) || c.reference.starts_with('U')
 }
 
+/// Pick the decoupling anchor pin for `satellite`, using `anchor` when given
+/// or the first `is_placement_ic_anchor` in component order with a `power_in`
+/// pin on `satellite`'s supply net.
 fn decoupling_anchor(p: &Project, satellite: Id, anchor: Option<Id>) -> Result<AnchorPin, Error> {
     let sat = p
         .component(satellite)
@@ -281,6 +284,8 @@ fn decoupling_anchor(p: &Project, satellite: Id, anchor: Option<Id>) -> Result<A
     })
 }
 
+/// Pick the crystal anchor pin on the first `is_placement_ic_anchor` in
+/// component order that shares a non-ground, non-supply net with `satellite`.
 fn infer_ic_anchor(p: &Project, satellite: &Component) -> Result<AnchorPin, Error> {
     let mut best: Option<(Id, Id, String, Point)> = None;
     for other in &p.components {
