@@ -69,6 +69,9 @@ fn a_bare_amplifier_is_reported_and_its_circuit_settles_it() -> Result<(), Error
         ]
     );
     assert!(before.iter().all(|f| f.message.contains("datasheet page")));
+    let wires_before = s.project.wires.clone();
+    let nets_before = s.project.nets.clone();
+    let pins_before = s.project.component(chip).ok_or_else(missing)?.pins.clone();
     s.execute(
         "library.add_circuit",
         json!({"component": chip, "inputs": {"i_max": 5.0, "p_max": 0.25}}),
@@ -84,6 +87,13 @@ fn a_bare_amplifier_is_reported_and_its_circuit_settles_it() -> Result<(), Error
     // One undo takes the whole circuit back.
     s.undo()?;
     assert_eq!(s.project.components.len(), 1);
+    assert_eq!(s.project.wires, wires_before, "undo removes support wires");
+    assert_eq!(s.project.nets, nets_before, "undo removes support nets");
+    assert_eq!(
+        s.project.component(chip).ok_or_else(missing)?.pins,
+        pins_before,
+        "undo restores the amplifier pin nets"
+    );
     Ok(())
 }
 
