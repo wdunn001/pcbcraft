@@ -1237,6 +1237,58 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const WEBSITE_GUIDE_REFRESH_SLUG: &str = "cur-website-12291725";
+    const WEBSITE_GUIDE_REFRESH_CHANGESET: &str = ".changes/cur-website-12291725.md";
+
+    #[test]
+    fn cur_website_12291725_changeset_lists_only_docs_the_merged_pr_changed() -> Result<(), String>
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, WEBSITE_GUIDE_REFRESH_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(WEBSITE_GUIDE_REFRESH_SLUG, &text)
+            .map_err(|e| format!("parse website guide refresh changeset: {e}"))?;
+        let expected = vec![
+            "docs/guide/en/howto/checks.md".to_string(),
+            "docs/guide/en/start/window.md".to_string(),
+            "docs/capabilities.md".to_string(),
+        ];
+        if c.docs != expected {
+            return Err(format!(
+                "expected docs {expected:?}, got {:?} (issue #2255)",
+                c.docs
+            ));
+        }
+        let pr = files(&[
+            WEBSITE_GUIDE_REFRESH_CHANGESET,
+            "docs/capabilities.md",
+            "docs/guide/en/howto/checks.md",
+            "docs/guide/en/reference/checks.md",
+            "docs/guide/en/reference/commands.md",
+            "docs/guide/en/start/window.md",
+            "site/src/data/features.yaml",
+        ]);
+        let good = text.clone();
+        let read_good = move |p: &str| (p == WEBSITE_GUIDE_REFRESH_CHANGESET).then(|| good.clone());
+        check(&pr, &[], &read_good).map_err(|e| {
+            format!("on-disk {WEBSITE_GUIDE_REFRESH_CHANGESET} should pass check: {e}")
+        })?;
+        let stale = text.replacen(
+            "docs/capabilities.md]",
+            "docs/capabilities.md, docs/guide/en/reference/menus.md]",
+            1,
+        );
+        let read_stale =
+            move |p: &str| (p == WEBSITE_GUIDE_REFRESH_CHANGESET).then(|| stale.clone());
+        if check(&pr, &[], &read_stale).is_ok() {
+            return Err(format!(
+                "restored menus.md on {WEBSITE_GUIDE_REFRESH_CHANGESET} should fail check (issue #2255)"
+            ));
+        }
+        Ok(())
+    }
+
     #[test]
     fn cur_issue_1781_main_guide_refresh_changeset_lists_both_reference_docs() -> Result<(), String>
     {
