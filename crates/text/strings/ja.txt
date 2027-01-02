@@ -1466,6 +1466,7 @@ check.backdrill_stub_too_long = Back-drill stub too long
 check.single_pin_net = Single pin net
 check.stacked_microvia = Stacked microvia
 check.thermal_starved = Thermal starved
+check.thermal_imbalance = 熱不均衡
 check.track_length = Track length
 check.net_too_long = Net longer than its class maximum
 check.parallel_crosstalk = Parallel crosstalk estimate
