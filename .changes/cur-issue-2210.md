@@ -1,5 +1,5 @@
 ---
-type: chore
+type: fix
 area: engine
 issues: [2210]
 user_visible: true
