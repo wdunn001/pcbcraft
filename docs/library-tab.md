@@ -156,6 +156,8 @@ own card, and keeps it after the part is placed, so the same card places it agai
 - Nothing secret is stored: an answer that names a key, secret or token is shown but never kept, each
   source keeps at most 128 answers, and saving or removing the key empties the cache.
 - The source's own pacing applies, and a pause the distributor asks for is shown in plain words.
+- When a Mouser answer lists a null slot among its errors, that slot is ignored. You still see the
+  usual unapproved key message or the part cards, not a parse error.
 - The Offline switch stops distributor requests. The dock then shows the saved answer with its date
   (Saved Digi-Key answer from 2026-11-11), or says no saved answer exists for a search never made.
   Prices are cached values and may have changed since their date.

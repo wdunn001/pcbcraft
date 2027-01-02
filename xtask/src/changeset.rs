@@ -1254,6 +1254,95 @@ summary: The library layout change file now ends with a newline.
     const CUR_ISSUE_2574_SLUG: &str = "cur-issue-2574";
     const CUR_ISSUE_2574_CHANGESET: &str = ".changes/cur-issue-2574.md";
 
+    const CUR_ISSUE_2762_SLUG: &str = "cur-issue-2762";
+    const CUR_ISSUE_2762_CHANGESET: &str = ".changes/cur-issue-2762.md";
+    const CUR_ISSUE_2762_SUMMARY: &str =
+        "Null slots in a distributor search error list no longer hide real errors.";
+    const CUR_ISSUE_2762_DOC: &str = "docs/library-tab.md";
+    const MOUSER_NULL_ERROR_DOC_NEEDLE: &str = "null slot among its errors";
+
+    const CUR_ISSUE_3084_SLUG: &str = "cur-issue-3084";
+    const CUR_ISSUE_3084_CHANGESET: &str = ".changes/cur-issue-3084.md";
+    const CUR_ISSUE_3084_NA_DOCS: &str =
+        "docs: n/a: sets user_visible on the issue 2762 release note only";
+
+    #[test]
+    fn change_file_says_user_visible_true() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2762_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2762_SLUG, &text)
+            .map_err(|e| format!("parse issue 2762 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 2762 changeset must be user_visible for release notes (issue #3084)".into(),
+            );
+        }
+        if c.summary != CUR_ISSUE_2762_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2762_SUMMARY:?}, got {:?} (issue #3084)",
+                c.summary
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn docs_field_points_at_behavior_doc_updated_in_pr() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2762_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2762_SLUG, &text)
+            .map_err(|e| format!("parse issue 2762 changeset: {e}"))?;
+        if c.docs != vec![CUR_ISSUE_2762_DOC.to_string()] {
+            return Err(format!(
+                "issue 2762 docs must list {CUR_ISSUE_2762_DOC:?}, got {:?} (issue #3084)",
+                c.docs
+            ));
+        }
+        let doc_path = root.join(CUR_ISSUE_2762_DOC);
+        let doc_text = std::fs::read_to_string(&doc_path)
+            .map_err(|e| format!("read {}: {e}", doc_path.display()))?;
+        if !doc_text.contains(MOUSER_NULL_ERROR_DOC_NEEDLE) {
+            return Err(format!(
+                "{CUR_ISSUE_2762_DOC} must describe null error list slots (issue #3084)"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cargo_xtask_changeset_check_passes() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2762_SLUG)?;
+        let text_2762 =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let pr = files(&[CUR_ISSUE_2762_CHANGESET, CUR_ISSUE_2762_DOC]);
+        let read = |p: &str| match p {
+            CUR_ISSUE_2762_CHANGESET => Some(text_2762.clone()),
+            CUR_ISSUE_2762_DOC => std::fs::read_to_string(root.join(p)).ok(),
+            _ => None,
+        };
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 2762 changeset with docs should pass check: {e}"))?;
+        let path_3084 = find_changeset_file(&root, CUR_ISSUE_3084_SLUG)?;
+        let text_3084 = std::fs::read_to_string(&path_3084)
+            .map_err(|e| format!("read {}: {e}", path_3084.display()))?;
+        if !text_3084.contains(CUR_ISSUE_3084_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_3084_NA_DOCS:?} (issue #3084)",
+                path_3084.display()
+            ));
+        }
+        let pr_3084 = files(&[CUR_ISSUE_3084_CHANGESET, "xtask/src/changeset.rs"]);
+        let read_3084 = |p: &str| (p == CUR_ISSUE_3084_CHANGESET).then(|| text_3084.clone());
+        check(&pr_3084, &[], &read_3084)
+            .map_err(|e| format!("issue 3084 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
     #[test]
     fn user_visible_is_true_in_cur_issue_1833() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
