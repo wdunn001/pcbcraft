@@ -80,12 +80,12 @@ pub fn advisory_ignores(deny: &str) -> BTreeSet<String> {
         if trimmed == "]" {
             break;
         }
-        if let (Some(start), Some(end)) = (trimmed.find('"'), trimmed.rfind('"')) {
-            if end > start {
-                let id = &trimmed[start + 1..end];
-                if id.starts_with("RUSTSEC-") {
-                    out.insert(id.to_owned());
-                }
+        if let (Some(start), Some(end)) = (trimmed.find('"'), trimmed.rfind('"'))
+            && end > start
+        {
+            let id = &trimmed[start + 1..end];
+            if id.starts_with("RUSTSEC-") {
+                out.insert(id.to_owned());
             }
         }
     }
@@ -129,9 +129,11 @@ mod tests {
     }
 
     #[test]
-    fn repository_lockfile_still_lists_zbus4() {
-        let lock = std::fs::read_to_string(repo_root().join("Cargo.lock")).expect("Cargo.lock");
+    fn repository_lockfile_still_lists_zbus4() -> Result<(), String> {
+        let lock =
+            std::fs::read_to_string(repo_root().join("Cargo.lock")).map_err(|e| e.to_string())?;
         assert!(lockfile_lists_zbus4(&lock));
+        Ok(())
     }
 
     #[test]
@@ -151,38 +153,41 @@ mod tests {
     }
 
     #[test]
-    fn refuses_missing_ignores_while_zbus4_stays() {
+    fn refuses_missing_ignores_while_zbus4_stays() -> Result<(), String> {
         let lock = "[[package]]\nname = \"zbus\"\nversion = \"4.0.0\"\n";
         let deny = "[advisories]\nignore = [\n    \"RUSTSEC-2026-0724\",\n]\n";
         let Err(message) = zbus4_deadlock_policy(lock, deny) else {
-            panic!("expected a refusal");
+            return Err("expected a refusal".into());
         };
         assert!(message.contains("0740"), "{message}");
+        Ok(())
     }
 
     #[test]
-    fn refuses_stale_ignores_after_zbus4_is_gone() {
+    fn refuses_stale_ignores_after_zbus4_is_gone() -> Result<(), String> {
         let lock = "[[package]]\nname = \"zbus\"\nversion = \"5.0.0\"\n";
         let deny = format!(
             "[advisories]\nignore = [\n    \"{}\",\n    \"{}\",\n]\n",
             ZBUS4_DEADLOCK_ADVISORIES[0], ZBUS4_DEADLOCK_ADVISORIES[1],
         );
         let Err(message) = zbus4_deadlock_policy(lock, &deny) else {
-            panic!("expected a refusal");
+            return Err("expected a refusal".into());
         };
         assert!(message.contains("must not ignore"), "{message}");
+        Ok(())
     }
 
     #[test]
-    fn refuses_missing_removal_note_while_zbus4_stays() {
+    fn refuses_missing_removal_note_while_zbus4_stays() -> Result<(), String> {
         let lock = "[[package]]\nname = \"zbus\"\nversion = \"4.0.0\"\n";
         let deny = format!(
             "[advisories]\nignore = [\n    \"{}\",\n    \"{}\",\n]\n",
             ZBUS4_DEADLOCK_ADVISORIES[0], ZBUS4_DEADLOCK_ADVISORIES[1],
         );
         let Err(message) = zbus4_deadlock_policy(lock, &deny) else {
-            panic!("expected a refusal");
+            return Err("expected a refusal".into());
         };
         assert!(message.contains("removal note"), "{message}");
+        Ok(())
     }
 }
