@@ -9,11 +9,16 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs for `Component` and `Project`
-//! - `crates/engine/src/lib.rs` for `component.set_compliance`
-//! - `crates/engine/src/lib.rs` for `manufacturer.set`
-//! - `crates/engine/src/lib.rs` for `project.compliance.set`
-//! - `crates/engine/src/lib.rs` for `compliance.check`
-//! - `crates/engine/src/lib.rs` for `compliance.finding.mute`
+//! - crates/engine/src/lib.rs
+//! - `component.set_compliance`
+//! - crates/engine/src/lib.rs
+//! - `manufacturer.set`
+//! - crates/engine/src/lib.rs
+//! - `project.compliance.set`
+//! - crates/engine/src/lib.rs
+//! - `compliance.check`
+//! - crates/engine/src/lib.rs
+//! - `compliance.finding.mute`
 //! - `crates/rules/src/compliance/` for bundled rule set evaluation.
 
 use crate::{Component, Project, Sourcing};

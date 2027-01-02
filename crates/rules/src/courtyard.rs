@@ -190,29 +190,50 @@ fn yards_of(project: &Project, f: &Footprint) -> Vec<Yard> {
     yards
 }
 
-/// True when any courtyard polygon of `f` meets the disk around `center` with `radius`.
+fn yard_meets_hardware_circle(poly: &[Point], center: Point, radius: f64, slack: f64) -> bool {
+    if poly.len() < 3 {
+        return false;
+    }
+    if point_in_polygon(center, poly) {
+        return true;
+    }
+    for (a, b) in pcbcraft_geom::polygon_edges(poly) {
+        if point_segment(center, a, b) < radius - slack {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn estimated_courtyard_note(project: &Project, label: &str) -> String {
+    format!(
+        "; the courtyard of {label} is estimated from its pads and drawing plus {:.2} mm",
+        courtyard_margin(project)
+    )
+}
+
+/// True when a courtyard polygon of `f` meets the disk around `center` with `radius`.
+///
+/// When the disk meets only an estimated fallback courtyard, the result is `Some(true)`;
+/// when a drawn courtyard meets, the result is `Some(false)` even if an estimate also meets.
 pub(crate) fn footprint_meets_hardware_circle(
     project: &Project,
     f: &Footprint,
     center: Point,
     radius: f64,
     slack: f64,
-) -> bool {
+) -> Option<bool> {
+    let mut estimated_only = None;
     for yard in yards_of(project, f) {
-        let poly = &yard.polygon;
-        if poly.len() < 3 {
+        if !yard_meets_hardware_circle(&yard.polygon, center, radius, slack) {
             continue;
         }
-        if point_in_polygon(center, poly) {
-            return true;
+        if !yard.estimated {
+            return Some(false);
         }
-        for (a, b) in pcbcraft_geom::polygon_edges(poly) {
-            if point_segment(center, a, b) < radius - slack {
-                return true;
-            }
-        }
+        estimated_only = Some(true);
     }
-    false
+    estimated_only
 }
 
 /// Depth and push direction for two overlapping convex polygons, or `None` when apart.
@@ -371,10 +392,7 @@ pub(crate) fn courtyard_findings(project: &Project) -> Vec<Finding> {
         {
             for y in yard_a.iter().chain(yard_b.iter()) {
                 if y.estimated {
-                    message.push_str(&format!(
-                        "; the courtyard of {} is estimated from its pads and drawing plus {:.2} mm",
-                        y.label, courtyard_margin(project)
-                    ));
+                    message.push_str(&estimated_courtyard_note(project, &y.label));
                 }
             }
         }

@@ -1,6 +1,6 @@
 //! Culls and level-of-detail choices before rasterisation.
 
-use super::{Basis, NEAR, V, dot, flip, sub};
+use super::{Basis, NEAR, V, dot, sub};
 use pcbcraft_io::{BoardMesh, MeshPart, PartKind};
 
 /// Screen-space size below which a body draws as its bounding box.
@@ -152,7 +152,7 @@ fn projected_size(min: V, max: V, basis: &Basis, focal: f64, cx: f64, cy: f64) -
     for z in [min[2], max[2]] {
         for x in [min[0], max[0]] {
             for y in [min[1], max[1]] {
-                let p = flip([x, y, z]);
+                let p = [x, y, z];
                 let rel = sub(p, basis.eye);
                 let depth = dot(rel, basis.fwd);
                 if depth <= NEAR {
@@ -204,7 +204,7 @@ fn frustum_skip_bounds(
     for z in [min[2], max[2]] {
         for x in [min[0], max[0]] {
             for y in [min[1], max[1]] {
-                let p = flip([x, y, z]);
+                let p = [x, y, z];
                 let rel = sub(p, basis.eye);
                 let depth = dot(rel, basis.fwd);
                 if depth <= NEAR {

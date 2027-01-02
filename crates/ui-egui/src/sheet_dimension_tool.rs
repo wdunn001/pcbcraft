@@ -7,7 +7,8 @@
 //! the document changes only on the second click.
 //!
 //! # Dependencies
-//! - crates/engine/src/lib.rs for `dimension.add`
+//! - crates/engine/src/lib.rs
+//! - `dimension.add`
 //! - crates/ui-egui/src/canvas.rs (snap, preview painting)
 //! - crates/text/strings/en.json (every label and tooltip)
 //!
@@ -44,7 +45,8 @@ impl App {
     /// - The second click places the dimension and clears the start.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs for `dimension.add` on the schematic layer
+    /// - crates/engine/src/lib.rs
+    /// - `dimension.add` on the schematic layer
     pub(crate) fn sheet_dimension_click(&mut self, pos: Point) {
         let snapped = snap(pos);
         match self.sheet_shape_start {

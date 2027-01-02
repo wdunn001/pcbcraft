@@ -24,6 +24,7 @@ mod ai_apps;
 mod analyze;
 mod arrange;
 mod art_layer_panel;
+mod artifact_output_preview;
 mod artifact_rows;
 mod aside;
 mod assistant;
@@ -59,6 +60,7 @@ mod files_home;
 mod finding_set;
 pub mod fonts;
 mod footprint_wizard;
+mod graphic_edit;
 mod help_reference;
 mod help_reference_calc;
 mod hover_affordance;
@@ -97,6 +99,7 @@ mod library_workspace;
 mod manufacture_coverage;
 mod manufacture_toolbar;
 mod mcu_pin_table;
+mod mcu_programming;
 mod minimap;
 mod mixed_line;
 mod model_transform;
@@ -163,6 +166,7 @@ mod targets;
 pub mod theme;
 mod tool_modifiers;
 mod toolbar;
+mod toolbar_context;
 mod tour;
 mod track_round_ui;
 mod track_runs;
@@ -1579,6 +1583,9 @@ pub struct App {
     via_tool: via_tool::ViaToolOptions,
     art_layer: Option<Id>,
     art_shape: DrawShape,
+    /// The armed tool and shape the tool bar last saw, so a new one can move
+    /// the drawing layer.
+    tool_seen: Option<(std::mem::Discriminant<Tool>, DrawShape)>,
     art_start: Option<Point>,
     sheet_shape_start: Option<Point>,
     sheet_shape_points: Vec<Point>,
@@ -1728,6 +1735,13 @@ pub struct App {
     port_pick_name: String,
     pcb: Camera,
     plot_viewer: plot_viewer::State,
+    /// Cache key for `artifact_output_preview` (`revision`, artifact id).
+    artifact_preview_key: Option<(u64, Id)>,
+    artifact_preview_layer: Option<pcbcraft_io::PlotLayer>,
+    artifact_preview_text: Option<String>,
+    artifact_preview_raster_svg: Option<String>,
+    /// Last `(revision, id)` passed to `plot_viewer::State::load_package` for artifact preview.
+    artifact_plot_viewer_key: Option<(u64, Id)>,
     drag: Option<(Id, Point)>,
     route_drag: route_drag::State,
     outline_ui: outline_arcs::OutlineUi,
@@ -2077,8 +2091,18 @@ fn object_detail_rows(project: &Project, id: Id) -> Vec<(String, String)> {
             ),
         ));
     } else if let Some(g) = project.graphics.iter().find(|g| g.id == id) {
-        rows.push((t!("schematic.object_detail_rows.shape"), g.shape.clone()));
+        rows.push((t!("schematic.object_detail_rows.shape"), g.tree_label()));
         rows.push((t!("schematic.object_detail_rows.layer"), g.layer.clone()));
+        if g.layer == "board" && !g.sublayer.is_empty() {
+            let side = match g.sublayer.as_str() {
+                "F.SilkS" => t!("tree.layer.top_silk"),
+                "B.SilkS" => t!("tree.layer.bottom_silk"),
+                "F.Mask" => t!("tree.layer.top_mask"),
+                "B.Mask" => t!("tree.layer.bottom_mask"),
+                other => other.into(),
+            };
+            rows.push((t!("props.side"), side));
+        }
         if !g.text.is_empty() {
             rows.push((t!("schematic.object_detail_rows.text"), g.text.clone()));
         }
@@ -2151,10 +2175,10 @@ impl App {
                         .show(ui, |ui| {
                             ui.label(crate::fonts::strong(what));
                             ui.label(
-                                crate::fonts::caption(format!(
-                                    "saved {} · revision {}",
-                                    Self::ago(entry.saved_at),
-                                    entry.revision
+                                crate::fonts::caption(t!(
+                                    "shell.recovery.saved_revision",
+                                    when = Self::ago(entry.saved_at),
+                                    revision = entry.revision
                                 ))
                                 .color(muted),
                             );
@@ -2583,6 +2607,7 @@ impl App {
             via_tool: via_tool::ViaToolOptions::default(),
             art_layer: None,
             art_shape: DrawShape::Line,
+            tool_seen: None,
             art_start: None,
             sheet_shape_start: None,
             sheet_shape_points: Vec::new(),
@@ -2720,6 +2745,11 @@ impl App {
                 zoom: 11.0,
             },
             plot_viewer: plot_viewer::State::default(),
+            artifact_preview_key: None,
+            artifact_preview_layer: None,
+            artifact_preview_text: None,
+            artifact_preview_raster_svg: None,
+            artifact_plot_viewer_key: None,
             pcb: Camera {
                 mirror: false,
                 turns: 0,
@@ -2979,6 +3009,7 @@ impl App {
             }
             self.load_properties();
             self.load_panel_fields_from_project();
+            self.refresh_artifact_preview();
         }
         self.ensure_probe_reading();
     }
@@ -3204,7 +3235,10 @@ impl App {
     ///
     /// # Rules
     /// - Uses the same stale revision guard as `run`.
+    /// - On success, clears a prior canvas refusal like `run`.
     /// - One command names that command on success; more than one uses `batch`.
+    /// - Selects the last `component.add` result, calls `attach_pending_source`,
+    ///   then `refresh` and `adopt_active_layer`, matching `run` for new parts.
     ///
     /// # Dependencies
     /// - crates/engine/src/lib.rs (`Session::batch`)
@@ -3251,7 +3285,14 @@ impl App {
                     self.selected = Some(id);
                 }
                 self.refresh();
-                self.adopt_active_layer(&known);
+                // Merge the flips before the source is attached: attaching adds
+                // its own undo step, which would otherwise be merged instead.
+                let flip_steps = self.adopt_active_layer(&known);
+                if flip_steps > 0
+                    && let Ok(mut session) = self.session.lock()
+                {
+                    session.squash_last_undo(1 + flip_steps);
+                }
                 if let Some(id) = last_component {
                     self.attach_pending_source(id);
                 }
@@ -3482,6 +3523,7 @@ impl App {
         self.subject_seen = (self.selected, self.tree.selected_key.clone());
         self.subject = sel;
         self.load_properties();
+        self.refresh_artifact_preview();
         if !self.si_focus_guard {
             self.si_focus = None;
         }
@@ -4145,10 +4187,10 @@ impl App {
         }
     }
 
-    /// Rotates the selected component unit or board footprint by 90 degrees.
+    /// Rotates the selected component unit, board footprint or graphic by 90 degrees.
     ///
     /// # Do not
-    /// - Rotate geometry without `component.rotate` or `footprint.rotate`.
+    /// - Rotate geometry without `component.rotate`, `footprint.rotate` or `graphic.rotate`.
     fn rotate(&mut self) {
         if let Some(id) = self.selected {
             if let Some(c) = self.project.component(id) {
@@ -4161,6 +4203,8 @@ impl App {
                     "footprint.rotate",
                     json!({"id":id,"degrees":f.rotation+90.0}),
                 );
+            } else {
+                self.rotate_graphic(id);
             }
         }
     }
@@ -6053,15 +6097,22 @@ impl App {
             );
         }
     }
+    /// Widest readable column of text and forms on a full-page panel.
+    const PAGE_COLUMN_MAX: f32 = 720.0;
     /// Room for a full-page panel to breathe: wide side margins and one
     /// readable column, so nothing sits flush against the window edge.
     fn margined<T>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> T) -> T {
+        Self::page_margins(ui, |ui| {
+            ui.set_max_width(ui.available_width().min(Self::PAGE_COLUMN_MAX));
+            add(ui)
+        })
+    }
+    /// The side margins of a full-page panel without the readable column cap,
+    /// for pages that hold a drawing as wide as the window allows.
+    fn page_margins<T>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> T) -> T {
         egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(28, 20))
-            .show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(720.0));
-                add(ui)
-            })
+            .show(ui, add)
             .inner
     }
 
@@ -6220,7 +6271,10 @@ impl App {
                         if let Some(diff) = &self.compare_diff {
                             ui.monospace(diff.to_text());
                         } else {
-                            ui.label(t!("menu.file.compare.report_empty"));
+                            ui.label(t!(
+                                "menu.file.compare.report_empty",
+                                action = t!("menu.file.compare.run")
+                            ));
                         }
                     });
                 });
@@ -8138,6 +8192,7 @@ impl App {
                                     );
                                 }
                             }
+                            self.tool_search_rows(ui, &query);
                             for (row, spec) in matches.iter().enumerate() {
                                 let row_text = t!(
                                     "board.footer.id_description",
@@ -9762,120 +9817,11 @@ mod tests {
         Ok(())
     }
 
-    /// Keeps window file writes inside the session folder.
-    ///
-    /// # Rules
-    /// - A test session has no folder. Tests must not write the real config, cache or data folders.
-    /// - A child process runs the stories of the `covered` name filters with empty sentinel folders.
-    /// - The library stories have a child of their own, so neither child has to run them all.
-    /// - A source scan fails when a new file names those folders.
-    ///
-    /// # Do not
-    /// - Add a story that writes on disk without listing its module in one of the two tests below.
-    fn stories_leave_the_real_folders_untouched(
-        part: &str,
-        covered: &[&str],
-    ) -> Result<(), String> {
-        const INNER: &str = "PCBCRAFT_CONFIG_PROOF_INNER";
-        if std::env::var_os(INNER).is_some() {
-            return Ok(());
-        }
-        fn files_below(folder: &std::path::Path, found: &mut Vec<String>) {
-            let Ok(entries) = std::fs::read_dir(folder) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    files_below(&path, found);
-                } else {
-                    found.push(path.display().to_string());
-                }
-            }
-        }
-        let root =
-            std::env::temp_dir().join(format!("pcbcraft-sentinel-{}-{part}", std::process::id()));
-        let sentinel = |name: &str| -> Result<std::path::PathBuf, String> {
-            let folder = root.join(name);
-            std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-            Ok(folder)
-        };
-        let (home, config, appdata, cache) = (
-            sentinel("home")?,
-            sentinel("config")?,
-            sentinel("appdata")?,
-            sentinel("cache")?,
-        );
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let run = std::process::Command::new(exe)
-            .args(["--test-threads=8"])
-            .args(covered)
-            .args(["--skip", "the_real_configuration_folder_untouched"])
-            .env(INNER, "1")
-            .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", &config)
-            .env("APPDATA", &appdata)
-            .env("XDG_CACHE_HOME", &cache)
-            .env("LOCALAPPDATA", &cache)
-            .output()
-            .map_err(|e| e.to_string())?;
-        let mut found = Vec::new();
-        for folder in [&home, &config, &appdata, &cache] {
-            files_below(folder, &mut found);
-        }
-        let _ = std::fs::remove_dir_all(&root);
-        let log = String::from_utf8_lossy(&run.stdout);
-        let tail: Vec<&str> = log.lines().rev().take(40).collect();
-        assert!(
-            found.is_empty(),
-            "the suite wrote into the real configuration folders: {found:?}"
-        );
-        let ran = log
-            .lines()
-            .find_map(|l| {
-                l.strip_prefix("running ")?
-                    .split(' ')
-                    .next()?
-                    .parse::<u32>()
-                    .ok()
-            })
-            .unwrap_or(0);
-        assert!(ran >= 20, "the sentinel run ran only {ran} stories");
-        assert!(
-            run.status.success(),
-            "the suite failed in the sentinel run:\n{}",
-            tail.into_iter().rev().collect::<Vec<_>>().join("\n")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn the_ui_suite_leaves_the_real_configuration_folder_untouched() -> Result<(), String> {
-        stories_leave_the_real_folders_untouched(
-            "suite",
-            &[
-                "e2e::board3d",
-                "e2e::files_home",
-                "e2e::settings",
-                "e2e::datasheet",
-                "e2e::online",
-                "e2e::tours_progress",
-            ],
-        )
-    }
-
-    #[test]
-    fn the_library_stories_leave_the_real_configuration_folder_untouched() -> Result<(), String> {
-        stories_leave_the_real_folders_untouched(
-            "library",
-            &["e2e::library::", "e2e::library_dock"],
-        )
-    }
-
     /// The folders of the real user are named in two places only: the open-library
     /// source cache, which runs only for a session that carries a settings folder,
-    /// and the library workspace's cache path. A new file that names them must be
-    /// added here after checking that a test session cannot reach it.
+    /// and the library workspace's cache path. Sentinel story reruns live in
+    /// `e2e/config_proof.rs`. A new file that names those folders must be added
+    /// here after checking that a test session cannot reach it.
     #[test]
     fn real_folders_are_named_only_where_a_session_has_a_folder() {
         let tokens = [
@@ -10341,6 +10287,67 @@ mod tests {
     #[test]
     fn pending_source_survives_run_together_with_bottom_layer_active() -> Result<(), String> {
         pending_source_survives_run_together(true)
+    }
+
+    #[test]
+    fn a_successful_batch_command_selects_the_added_part_on_the_active_layer() -> Result<(), String>
+    {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.tab = Tab::Pcb;
+        app.route_layer = pcbcraft_doc::Layer::Back;
+        let ids_before: Vec<u64> = app.project.components.iter().map(|c| c.id).collect();
+        let ok = app.run_together(&[pcbcraft_engine::Command {
+            command: "component.add".into(),
+            params: json!({"kind":"resistor","position":{"x":12.0,"y":12.0}}),
+        }]);
+        assert!(ok, "the batch should commit: {}", app.message);
+        assert!(
+            app.project
+                .components
+                .iter()
+                .any(|c| !ids_before.contains(&c.id)),
+            "automatic sync should add a part through the batch"
+        );
+        let id = app
+            .selected
+            .ok_or("the batch should select the last added part")?;
+        assert!(
+            ids_before.iter().all(|&old| old != id),
+            "selection should be one of the newly added parts, not {:?}",
+            app.selected
+        );
+        let fp = app
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == id)
+            .ok_or("automatic sync should place a footprint for the part")?;
+        assert_eq!(
+            fp.board_side(),
+            pcbcraft_doc::Layer::Back,
+            "the new footprint should follow the active bottom layer"
+        );
+        let component = app
+            .project
+            .component(id)
+            .ok_or("selection should be a component on the board")?;
+        let expected = component
+            .unit_placement(app.selected_unit)
+            .map(|p| p.0)
+            .unwrap_or(component.position);
+        assert_eq!(
+            app.x, expected.x,
+            "inspector X should follow the selected component after the flip"
+        );
+        assert_eq!(
+            app.y, expected.y,
+            "inspector Y should follow the selected component after the flip"
+        );
+        Ok(())
     }
 
     #[test]

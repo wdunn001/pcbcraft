@@ -82,7 +82,8 @@ impl App {
     /// - Corners that would break clearance are skipped and counted.
     ///
     /// # Dependencies
-    /// - crates/engine/src/track_round.rs for `track.round_corners`
+    /// - crates/engine/src/track_round.rs
+    /// - `track.round_corners`
     pub(super) fn run_round_corners(&mut self) {
         let ids = match &self.edit.round.only {
             Some(only) => only.clone(),

@@ -12,8 +12,8 @@ use esp32_pin_consts::wroom::{
 };
 use pcbcraft_geom::Point;
 use pcbcraft_library::{
-    GeneratedBuiltinPart, Graphic, PinKind, auto_fill, check_footprint, generate_builtin_part,
-    load_builtin, parse_part_file, validate_pin_pad_map,
+    FootprintPad, GeneratedBuiltinPart, Graphic, PinKind, auto_fill, check_footprint,
+    generate_builtin_part, load_builtin, parse_part_file, validate_pin_pad_map,
 };
 
 fn wroom_module_package() -> Result<pcbcraft_library::PackageVariant, String> {
@@ -116,6 +116,114 @@ fn esp32_s3_wroom_1_pins_carry_the_datasheet_names() -> Result<(), String> {
 }
 
 const PAD_EPS: f64 = 0.02;
+const LAND_TOL: f64 = 0.001;
+
+fn land_slot(i: usize, n: usize, pitch: f64) -> f64 {
+    (i as f64 - (n as f64 - 1.0) / 2.0) * pitch
+}
+
+fn footprint_pad<'a>(
+    part: &'a GeneratedBuiltinPart,
+    number: &str,
+) -> Result<&'a FootprintPad, String> {
+    part.footprint
+        .pads
+        .iter()
+        .find(|p| p.number == number)
+        .ok_or_else(|| format!("missing pad {number}"))
+}
+
+fn assert_land_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
+    let got = footprint_pad(part, number)?.position;
+    if (got.x - x).abs() > LAND_TOL || (got.y - y).abs() > LAND_TOL {
+        return Err(format!("pad {number} at {:?}, want ({x}, {y})", got));
+    }
+    Ok(())
+}
+
+fn assert_land_size(
+    part: &GeneratedBuiltinPart,
+    number: &str,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    let got = footprint_pad(part, number)?.size;
+    if (got.x - x).abs() > LAND_TOL || (got.y - y).abs() > LAND_TOL {
+        return Err(format!("pad {number} size {:?}, want ({x}, {y})", got));
+    }
+    Ok(())
+}
+
+/// Figure 6-2 QFN48 (5 mm), page 59.
+fn assert_qfn48_5mm_land(part: &GeneratedBuiltinPart) -> Result<(), String> {
+    const OFF: f64 = 4.9 / 2.0;
+    const PITCH: f64 = 0.35;
+    const SIDE: usize = 12;
+    assert_land_at(part, "1", -OFF, land_slot(0, SIDE, PITCH))?;
+    assert_land_size(part, "1", 0.6, 0.25)?;
+    assert_land_at(part, "12", -OFF, land_slot(11, SIDE, PITCH))?;
+    assert_land_at(part, "48", -land_slot(11, SIDE, PITCH), -OFF)?;
+    assert_land_size(part, "49", 3.7, 3.7)?;
+    assert_land_at(part, "49", 0.0, 0.0)
+}
+
+/// Figure 6-1 QFN48 (6 mm), page 59.
+fn assert_qfn48_6mm_land(part: &GeneratedBuiltinPart) -> Result<(), String> {
+    const OFF: f64 = 5.8 / 2.0;
+    const PITCH: f64 = 0.4;
+    const SIDE: usize = 12;
+    assert_land_at(part, "1", -OFF, land_slot(0, SIDE, PITCH))?;
+    assert_land_size(part, "1", 0.6, 0.25)?;
+    assert_land_at(part, "48", -land_slot(11, SIDE, PITCH), -OFF)?;
+    assert_land_size(part, "49", 3.7, 3.7)?;
+    assert_land_at(part, "49", 0.0, 0.0)
+}
+
+/// Figure 7-1 QFN32, page 66.
+fn assert_qfn32_land(part: &GeneratedBuiltinPart) -> Result<(), String> {
+    const OFF: f64 = 4.8 / 2.0;
+    const PITCH: f64 = 0.5;
+    const SIDE: usize = 8;
+    assert_land_at(part, "1", -OFF, land_slot(0, SIDE, PITCH))?;
+    assert_land_size(part, "1", 0.6, 0.25)?;
+    assert_land_at(part, "8", -OFF, land_slot(7, SIDE, PITCH))?;
+    assert_land_at(part, "32", -land_slot(7, SIDE, PITCH), -OFF)?;
+    assert_land_size(part, "33", 3.2, 3.2)?;
+    assert_land_at(part, "33", 0.0, 0.0)
+}
+
+/// Figure 7-1 QFN56, page 77.
+fn assert_qfn56_land(part: &GeneratedBuiltinPart) -> Result<(), String> {
+    const OFF: f64 = 6.8 / 2.0;
+    const PITCH: f64 = 0.4;
+    const SIDE: usize = 14;
+    assert_land_at(part, "1", -OFF, land_slot(0, SIDE, PITCH))?;
+    assert_land_size(part, "1", 0.6, 0.25)?;
+    assert_land_at(part, "14", -OFF, land_slot(13, SIDE, PITCH))?;
+    assert_land_at(part, "56", -land_slot(13, SIDE, PITCH), -OFF)?;
+    assert_land_size(part, "57", 4.0, 4.0)?;
+    assert_land_at(part, "57", 0.0, 0.0)
+}
+
+#[test]
+fn esp32_qfn48_5mm_land_matches_figure_6_2_on_page_59() -> Result<(), String> {
+    assert_qfn48_5mm_land(&make("esp32", "qfn48_5mm")?)
+}
+
+#[test]
+fn esp32_qfn48_6mm_land_matches_figure_6_1_on_page_59() -> Result<(), String> {
+    assert_qfn48_6mm_land(&make("esp32", "qfn48_6mm")?)
+}
+
+#[test]
+fn esp32_c3_qfn32_land_matches_figure_7_1_on_page_66() -> Result<(), String> {
+    assert_qfn32_land(&make("esp32-c3", "qfn32")?)
+}
+
+#[test]
+fn esp32_s3_qfn56_land_matches_figure_7_1_on_page_77() -> Result<(), String> {
+    assert_qfn56_land(&make("esp32-s3", "qfn56")?)
+}
 
 fn pad_center(
     footprint: &pcbcraft_library::FootprintDefinition,

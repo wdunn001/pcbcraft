@@ -303,6 +303,7 @@ fn trace(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Error>
                     points: poly,
                     width,
                     text: String::new(),
+                    rotation: 0.0,
                     sublayer: sublayer.into(),
                     color: String::new(),
                 });

@@ -105,8 +105,10 @@ report CSVs. Native project is `.pcbcraft`.
 Typed commands with JSON schemas, atomic batches, stable IDs, revision guards,
 32-step undo, validated saves. Fork `main` lists **306** engine commands and
 **359** MCP tools; see [getting-started.md](getting-started.md#cli-and-mcp).
-`pcbcraft-cli commands` prints the engine surface. MCP exposes those commands
-plus library search, recent files, inspect, export helpers and rasters.
+`pcbcraft-cli commands` prints the engine surface. Stdio MCP lists fifteen tools
+by default and reaches every command through `find_commands` and `call_command`
+([mcp.md](mcp.md#the-tool-list)). MCP also exposes library search, recent files,
+inspect, export helpers and rasters.
 Headless session or loopback bridge into the live desktop.
 The shared UI compiles to WebAssembly. In the browser, Open picks a design
 file, Save and some exports download files, and the other exports need the

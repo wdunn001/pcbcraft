@@ -346,13 +346,23 @@ impl Workspace for ManufactureWorkspace {
     fn center(&self, app: &mut App, ui: &mut egui::Ui) {
         let machines = app.region().left_tab == "machines";
         egui::ScrollArea::vertical().show(ui, |ui| {
-            App::margined(ui, |ui| {
-                if machines && app.machine_view(ui) {
-                    return;
-                }
-                app.drill_table_section(ui);
-                app.artifact_outputs_section(ui);
-                if app.browser {
+            App::page_margins(ui, |ui| {
+                // Tables and text keep the readable column; the plot viewer below them may use
+                // the whole width of the centre.
+                let machine_shown = ui
+                    .scope(|ui| {
+                        ui.set_max_width(ui.available_width().min(App::PAGE_COLUMN_MAX));
+                        if machines && app.machine_view(ui) {
+                            return true;
+                        }
+                        app.drill_table_section(ui);
+                        app.artifact_outputs_section(ui);
+                        app.artifact_text_preview_ui(ui);
+                        app.sync_artifact_plot_preview();
+                        false
+                    })
+                    .inner;
+                if machine_shown || app.browser {
                     return;
                 }
                 ui.add_space(12.0);

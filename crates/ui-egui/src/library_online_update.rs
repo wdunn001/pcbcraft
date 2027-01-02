@@ -5,8 +5,10 @@
 //! - One listing per library folder, through the source cache; checks do not run while offline.
 //!
 //! # Dependencies
-//! - crates/engine/src/online.rs for `library.online_status`
-//! - crates/engine/src/online.rs for `library.import_online`
+//! - crates/engine/src/online.rs
+//! - `library.online_status`
+//! - crates/engine/src/online.rs
+//! - `library.import_online`
 //! - crates/library/src/online_update.rs
 //! - crates/ui-egui/src/library_dock.rs (`spawn_read`)
 //! - crates/ui-egui/src/ui_kit/dialog.rs

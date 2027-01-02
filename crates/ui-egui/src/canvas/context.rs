@@ -471,7 +471,6 @@ impl App {
             }
             (CanvasAct::ClearSelection, _) => self.select(None),
             (CanvasAct::PickItem(id), _) => {
-                self.select(Some(id));
                 if let Some(at) = self.edit.menu_at {
                     let zoom = if self.tab == Tab::Pcb {
                         self.pcb.zoom
@@ -479,14 +478,10 @@ impl App {
                         self.schematic.zoom
                     };
                     let here = self.items_under(at, zoom);
-                    if let Some(place) = here.iter().position(|i| *i == id) {
-                        self.message = t!(
-                            "modifier.pick_under.message",
-                            number = place + 1,
-                            count = here.len()
-                        );
-                    }
+                    self.pick_item(id, &here);
                     self.note_stack_click(at);
+                } else {
+                    self.pick_item(id, &[]);
                 }
             }
             (CanvasAct::Copy, _) => {
@@ -645,5 +640,32 @@ impl App {
             excluded,
         ));
         rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_menu_pick_arm_delegates_to_pick_item() -> Result<(), String> {
+        let src = include_str!("context.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        let start = prod
+            .find("(CanvasAct::PickItem(id), _) => {")
+            .ok_or("PickItem arm not found")?;
+        let body_start = start + "(CanvasAct::PickItem(id), _) => {".len();
+        let rest = &prod[body_start..];
+        let end = rest
+            .find("(CanvasAct::Copy, _) =>")
+            .ok_or("Copy arm not found after PickItem")?;
+        let arm = &rest[..end];
+        assert!(
+            arm.contains("self.pick_item("),
+            "PickItem arm should call pick_item: {arm}"
+        );
+        assert!(
+            !arm.contains("modifier.pick_under.message"),
+            "PickItem arm should not repeat pick_item message logic"
+        );
+        Ok(())
     }
 }

@@ -11,7 +11,7 @@ use pcbcraft_doc::{
     FabRules, Footprint, Layer, LibraryFootprint, Net, Pad, Project, Track, component_template,
 };
 use pcbcraft_geom::Point;
-use pcbcraft_library::{FootprintDefinition, FootprintPad};
+use pcbcraft_library::{Drill, FootprintDefinition, FootprintPad};
 use pcbcraft_rules::{Finding, drc};
 
 const CODE: &str = "same_net_gap";
@@ -322,15 +322,6 @@ fn add_pad(
     shape: &str,
     size: Point,
 ) -> Result<(), String> {
-    let mut component = component_template(
-        "resistor",
-        component_id,
-        format!("U{component_id}"),
-        pad_centre,
-    )
-    .ok_or("component template")?;
-    component.pins.truncate(1);
-    component.pins[0].net = Some(1);
     let geometry = FootprintPad {
         number: "1".into(),
         shape: shape.into(),
@@ -345,6 +336,26 @@ fn add_pad(
         polygon: vec![],
         raw_source: String::new(),
     };
+    place_pad(p, id, component_id, pad_centre, geometry)
+}
+
+/// Place a one-pad part of net 1 with the given pad geometry.
+fn place_pad(
+    p: &mut Project,
+    id: u64,
+    component_id: u64,
+    pad_centre: Point,
+    geometry: FootprintPad,
+) -> Result<(), String> {
+    let mut component = component_template(
+        "resistor",
+        component_id,
+        format!("U{component_id}"),
+        pad_centre,
+    )
+    .ok_or("component template")?;
+    component.pins.truncate(1);
+    component.pins[0].net = Some(1);
     component.library_footprint = Some(LibraryFootprint {
         library: "test".into(),
         definition: FootprintDefinition {
@@ -395,6 +406,97 @@ fn same_net_gap_skipped_when_track_reaches_rect_pad_through_another_segment() ->
     assert!(
         same_net(&drc(&p)).is_empty(),
         "a bridge segment into a rectangular pad must join the approaching track"
+    );
+    Ok(())
+}
+
+fn six_layer_board_with_limit(min_space: f64) -> Project {
+    let mut p = Project::default();
+    for i in 1..=6 {
+        p.board.layer_records.push(pcbcraft_doc::LayerRecord {
+            name: format!("L{i}"),
+            kind: "copper".into(),
+            thickness: 0.035,
+            copper_role: None,
+            ..Default::default()
+        });
+        if i < 6 {
+            p.board.layer_records.push(pcbcraft_doc::LayerRecord {
+                name: format!("P{i}"),
+                kind: "prepreg".into(),
+                thickness: 0.2,
+                copper_role: None,
+                ..Default::default()
+            });
+        }
+    }
+    p.nets.push(Net {
+        id: 1,
+        name: "SIG".into(),
+        ..Default::default()
+    });
+    p.board.rules = Some(FabRules {
+        min_space: Some(min_space),
+        ..FabRules::default()
+    });
+    p
+}
+
+#[test]
+fn same_net_gap_skipped_when_track_fills_space_past_a_slotted_inner_barrel_end()
+-> Result<(), String> {
+    let mut p = six_layer_board_with_limit(0.15);
+    let inner = Layer::from_index(2).map_err(|e| e.to_string())?;
+    let through_pad = |shape: &str, size: Point, drill: Point| FootprintPad {
+        number: "1".into(),
+        pad_type: "thru_hole".into(),
+        shape: shape.into(),
+        size,
+        layers: vec!["*.Cu".into(), "*.Mask".into()],
+        drill: Some(Drill {
+            size: drill,
+            offset: Point::default(),
+        }),
+        ..Default::default()
+    };
+    // The slotted barrel ends at y = 11.2 and its land would end at y = 11.3.
+    let slotted = through_pad("oval", Point::new(1.2, 2.6), Point::new(1.0, 2.4));
+    place_pad(&mut p, 12, 10, Point::new(12.0, 10.0), slotted)?;
+    // A track or via that met the barrel would also meet the land outline and keep
+    // the land. A neighbouring pad does not, so a pad from y = 11.1 to 12.3 joins
+    // the barrel to the run track.
+    let bridge_id = 13;
+    let bridge = through_pad("rect", Point::new(1.0, 1.2), Point::new(0.6, 0.6));
+    place_pad(&mut p, bridge_id, 11, Point::new(12.0, 11.7), bridge)?;
+    // The lower edge of the run track is at y = 11.34: clear of the omitted land
+    // outline, and 0.14 mm from the barrel, just under the 0.15 mm limit.
+    let run_y = 11.44;
+    let mut run = track(71, Point::new(12.0, run_y), Point::new(25.0, run_y));
+    run.layer = inner;
+    p.board.tracks.push(run);
+    p.validate()?;
+    let footprint = p.board.footprints.first().ok_or("footprint missing")?;
+    let pad = footprint.pads.first().ok_or("pad missing")?;
+    assert!(
+        !pcbcraft_doc::fill::pad_exports_on_layer(&p, footprint, pad, inner),
+        "the inner land must be left out, or this test measures the land and not the barrel"
+    );
+    assert!(
+        same_net(&drc(&p)).is_empty(),
+        "filler copper past the slotted barrel end must quiet same_net_gap on the inner layer"
+    );
+    p.board.footprints.retain(|f| f.id != bridge_id);
+    let findings = drc(&p);
+    let hits = same_net(&findings);
+    assert_eq!(
+        hits.len(),
+        1,
+        "without the bridge the inner barrel and the run track still have a real gap: {hits:?}"
+    );
+    assert_eq!(
+        hits[0].objects,
+        [12, 71],
+        "the slotted pad and the run track are reported"
     );
     Ok(())
 }

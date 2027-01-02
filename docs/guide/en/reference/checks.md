@@ -69,6 +69,7 @@ The design checks, as the Checks tab names them.
 | Single pin net | `check.single_pin_net` |
 | Stacked microvia | `check.stacked_microvia` |
 | Thermal starved | `check.thermal_starved` |
+| Thermal imbalance | `check.thermal_imbalance` |
 | Track length | `check.track_length` |
 | Net longer than its class maximum | `check.net_too_long` |
 | Parallel crosstalk estimate | `check.parallel_crosstalk` |
