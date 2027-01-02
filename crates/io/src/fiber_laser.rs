@@ -1991,6 +1991,12 @@ mod tests {
     }
 
     #[test]
+    fn fiber_laser_export_rejects_same_invalid_stencil_kerf_with_same_message_as_stencil_cut()
+    -> Result<(), String> {
+        fiber_laser_and_stencil_cut_both_refuse_invalid_stencil_kerf(0.51)
+    }
+
+    #[test]
     fn stencil_kerf_error_names_machine_profile() -> Result<(), String> {
         let msg = fiber_laser_stencil_kerf_error(0.51)?;
         let profile = machine()?.name;
