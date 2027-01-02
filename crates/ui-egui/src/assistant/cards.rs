@@ -131,12 +131,14 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
             answer,
         } => approval(
             ui,
-            *id,
-            title,
-            detail,
-            summary.as_ref(),
-            *offer_always_allow,
-            *answer,
+            &ApprovalCard {
+                id: *id,
+                title,
+                detail,
+                summary: summary.as_ref(),
+                offer_always_allow: *offer_always_allow,
+                answer: *answer,
+            },
             view,
         ),
         // Steps are drawn together by `run`, suggestions by `suggestions`.
@@ -406,17 +408,26 @@ fn permission(
     pressed
 }
 
-/// The review card for a waiting change, or its collapsed line once answered.
-fn approval(
-    ui: &mut egui::Ui,
+/// One approval item's copy and state for the review card.
+struct ApprovalCard<'a> {
     id: u64,
-    title: &str,
-    detail: &str,
-    summary: Option<&pcbcraft_engine::ChangeSummary>,
+    title: &'a str,
+    detail: &'a str,
+    summary: Option<&'a pcbcraft_engine::ChangeSummary>,
     offer_always_allow: bool,
     answer: Option<bool>,
-    view: &View,
-) -> Option<Pressed> {
+}
+
+/// The review card for a waiting change, or its collapsed line once answered.
+fn approval(ui: &mut egui::Ui, card: &ApprovalCard<'_>, view: &View) -> Option<Pressed> {
+    let ApprovalCard {
+        id,
+        title,
+        detail,
+        summary,
+        offer_always_allow,
+        answer,
+    } = card;
     let t = theme::tokens(ui.ctx());
     if let Some(allowed) = answer {
         // An answered question shrinks to a caption, a badge and one line.
