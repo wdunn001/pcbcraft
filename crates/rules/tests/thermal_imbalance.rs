@@ -410,20 +410,36 @@ fn all_chords_of_an_arc_are_tested_for_contact_with_the_pad() -> Result<(), Stri
 fn an_arc_counts_at_most_once_per_pad() -> Result<(), String> {
     let at = Point::new(25.0, 25.0);
     let (pad1, pad2) = pads_at(at);
-    let mut p = chip_board(r1206_chip(at), "R1", at)?;
-    let left = Point::new(pad1.x - 6.0, pad1.y);
-    let right = Point::new(pad1.x + 6.0, pad1.y);
-    let mid = Point::new(pad1.x, pad1.y + 3.0);
-    p.board
+    let left = Point::new(pad1.x - 1.5, pad1.y);
+    let mid = Point::new(pad1.x - 0.75, pad1.y + 0.35);
+    let mut moderate = chip_board(r1206_chip(at), "R1", at)?;
+    moderate
+        .board
         .tracks
-        .push(arc_track(40, 1, left, mid, right, MODERATE));
-    p.board
+        .push(arc_track(40, 1, pad1, mid, left, MODERATE));
+    moderate
+        .board
         .tracks
         .push(thin_track(41, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
-    p.validate().map_err(|e| e.to_string())?;
+    moderate.validate().map_err(|e| e.to_string())?;
     assert!(
-        imbalance_hits(&drc(&p)).is_empty(),
-        "several arc chords may touch pad 1 but width must apply once, not once per chord"
+        imbalance_hits(&drc(&moderate)).is_empty(),
+        "several arc chords touch pad 1 but 0.25 mm counted once stays below the ratio against 0.2 mm on pad 2"
+    );
+    let mut heavy = chip_board(r1206_chip(at), "R1", at)?;
+    heavy
+        .board
+        .tracks
+        .push(arc_track(40, 1, pad1, mid, left, HEAVY));
+    heavy
+        .board
+        .tracks
+        .push(thin_track(41, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    heavy.validate().map_err(|e| e.to_string())?;
+    assert_eq!(
+        imbalance_hits(&drc(&heavy)).len(),
+        1,
+        "same arc at heavy width must join pad 1 and imbalance against the thin pad 2 track"
     );
     Ok(())
 }
