@@ -23,6 +23,10 @@ fn rivet_size(v: f64) -> bool {
     v.is_finite() && v > 0.0 && v <= 20.0
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// Way copper on different layers is joined at a via.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -61,6 +65,9 @@ pub struct LayerConnection {
     /// Barrel length needed beyond the board to flare, in millimetres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rivet_flare_mm: Option<f64>,
+    /// Set when the user saved board connection rules; blocks laser migration on reload.
+    #[serde(default, skip_serializing_if = "is_false")]
+    connection_recorded: bool,
 }
 
 impl LayerConnection {
@@ -71,6 +78,12 @@ impl LayerConnection {
             && self.via_rivet.is_none()
             && self.rivet_clearance_mm.is_none()
             && self.rivet_flare_mm.is_none()
+            && !self.connection_recorded
+    }
+
+    /// Marks that the user chose connection rules on the board, so reload must not migrate laser rivets.
+    pub fn record_user_choice(&mut self) {
+        self.connection_recorded = true;
     }
 
     /// True before migration when rivets might still sit on a laser profile only.
@@ -368,6 +381,36 @@ mod migration_tests {
         assert_eq!(p.board.layer_connection.rivet.len(), 1);
         assert!(p.board.layer_connection.via_rivet.is_none());
         assert_eq!(p.rivet_via_size(), None);
+        Ok(())
+    }
+
+    fn round_trip_project(p: &Project) -> Result<Project, String> {
+        let text = serde_json::to_string(p).map_err(|e| e.to_string())?;
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn legacy_laser_only_rivets_migrate_to_board_on_load() -> Result<(), String> {
+        let mut p = Project::default();
+        p.machine_profiles.push(laser_galvo_profile(LaserSection {
+            via_rivet: Some("M0.9x2.5".into()),
+            rivet: vec![ViaRivet {
+                name: "M0.9x2.5".into(),
+                barrel_mm: 0.9,
+                length_mm: 2.5,
+                head_mm: None,
+                pad_mm: Some(1.8),
+            }],
+            ..LaserSection::default()
+        }));
+        let mut reloaded = round_trip_project(&p)?;
+        reloaded.migrate_layer_connection_from_machines();
+        assert_eq!(
+            reloaded.board.layer_connection.method,
+            LayerConnectionMethod::Rivet
+        );
+        assert_eq!(reloaded.rivet_via_size(), Some((1.8, 0.95)));
+        assert!(reloaded.machine_profiles[0].laser.rivet.is_empty());
         Ok(())
     }
 

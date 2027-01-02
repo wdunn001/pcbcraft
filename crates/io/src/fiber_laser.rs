@@ -1287,19 +1287,18 @@ mod tests {
     }
 
     fn rivets_on_board(p: &mut Project, head_mm: Option<f64>) {
-        use pcbcraft_doc::{LayerConnection, LayerConnectionMethod};
-        p.board.layer_connection = LayerConnection {
-            method: LayerConnectionMethod::Rivet,
-            via_rivet: Some("M0.9x2.5".into()),
-            rivet: vec![ViaRivet {
-                name: "M0.9x2.5".into(),
-                barrel_mm: 0.9,
-                length_mm: 2.5,
-                head_mm,
-                pad_mm: Some(1.8),
-            }],
-            ..LayerConnection::default()
-        };
+        use pcbcraft_doc::LayerConnectionMethod;
+        let conn = &mut p.board.layer_connection;
+        *conn = Default::default();
+        conn.method = LayerConnectionMethod::Rivet;
+        conn.via_rivet = Some("M0.9x2.5".into());
+        conn.rivet = vec![ViaRivet {
+            name: "M0.9x2.5".into(),
+            barrel_mm: 0.9,
+            length_mm: 2.5,
+            head_mm,
+            pad_mm: Some(1.8),
+        }];
     }
 
     /// Two pads and a track on top; a back track and two vias, one in a pad.
@@ -2284,19 +2283,17 @@ mod tests {
     #[test]
     fn laser_notes_say_no_rivet_is_picked_when_the_method_is_rivet_but_none_is_chosen()
     -> Result<(), String> {
-        use pcbcraft_doc::LayerConnection;
         let mut p = two_sided();
-        p.board.layer_connection = LayerConnection {
-            method: LayerConnectionMethod::Rivet,
-            rivet: vec![ViaRivet {
-                name: "rivet 1".into(),
-                barrel_mm: 0.9,
-                length_mm: 2.5,
-                head_mm: None,
-                pad_mm: Some(1.8),
-            }],
-            ..LayerConnection::default()
-        };
+        let conn = &mut p.board.layer_connection;
+        conn.method = LayerConnectionMethod::Rivet;
+        conn.rivet = vec![ViaRivet {
+            name: "rivet 1".into(),
+            barrel_mm: 0.9,
+            length_mm: 2.5,
+            head_mm: None,
+            pad_mm: Some(1.8),
+        }];
+        conn.via_rivet = None;
         let package = fiber_laser_package(&p, &machine()?, &FiberLaserOptions::default())?;
         let notes = file(&package, "laser-notes.txt")?;
         assert!(notes.contains("no rivet is picked"));

@@ -6,7 +6,7 @@
 //! # Dependencies
 //! - crates/engine/src/machines.rs
 //! - crates/engine/src/user_config.rs (a private folder per test)
-use pcbcraft_doc::{ViaRivet, WorkArea};
+use pcbcraft_doc::{LayerConnectionMethod, ViaRivet, WorkArea};
 use pcbcraft_engine::{Session, user_config::UserConfig};
 use serde_json::{Value, json};
 
@@ -488,6 +488,43 @@ fn plated_defaults_with_no_rivet_data_still_take_a_new_laser_rivet_settings() ->
         on_project.laser.rivet.is_empty() && on_project.laser.via_rivet.is_none(),
         "rivets cleared from the project copy after they moved to the board"
     );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn plated_stays_plated_after_laser_rivets_when_the_user_changed_connection_rules()
+-> Result<(), String> {
+    let (mut s, folder) = session("layer-connection-plated-reopen");
+    laser_with_rivets_on_disk(&folder, "shop-laser")?;
+    run(
+        &mut s,
+        "board.layer_connection.set",
+        json!({"method": "soldered_wire"}),
+    )?;
+    run(&mut s, "machine.add", json!({"preset": "shop-laser"}))?;
+    run(
+        &mut s,
+        "board.layer_connection.set",
+        json!({"method": "plated"}),
+    )?;
+    let bytes = pcbcraft_io::save_bytes(&s.project)?;
+    let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let reopened = pcbcraft_io::load_text_for_open(&text)?;
+    reopened.validate()?;
+    assert_eq!(
+        reopened.board.layer_connection.method,
+        LayerConnectionMethod::Plated,
+        "reopening keeps plated after the user chose it through the command"
+    );
+    assert_eq!(reopened.rivet_via_size(), None);
+    let on_project = reopened
+        .machine_profiles
+        .iter()
+        .find(|m| m.id == "shop-laser")
+        .ok_or("the laser is still on the project")?;
+    assert_eq!(on_project.laser.via_rivet.as_deref(), Some("M0.9x2.5"));
+    assert_eq!(on_project.laser.rivet.len(), 1);
     let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }
