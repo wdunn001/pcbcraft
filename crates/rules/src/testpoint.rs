@@ -270,12 +270,36 @@ fn ground_net_ids(project: &Project) -> BTreeSet<Id> {
         .collect()
 }
 
-/// Board positions where a probe can reach a ground net.
-fn ground_contact_points(project: &Project, ground: &BTreeSet<Id>) -> Vec<Point> {
+fn pad_is_through_hole(pad: &Pad) -> bool {
+    pad.geometry
+        .as_ref()
+        .is_some_and(|g| g.pad_type == "thru_hole" || g.layers.iter().any(|l| l == "*.Cu"))
+}
+
+fn via_open_on_side(project: &Project, via: &pcbcraft_doc::Via, side: Layer) -> bool {
+    let (from, to) = project.via_span(via);
+    match side {
+        Layer::Front => {
+            from == Layer::Front && via.effective_covering(&project.board).keeps_mask_opening()
+        }
+        Layer::Back => {
+            to == project.bottom_layer()
+                && via
+                    .effective_covering_bottom(&project.board)
+                    .keeps_mask_opening()
+        }
+        _ => false,
+    }
+}
+
+/// Board positions on `side` where a probe can reach a ground net via a pad or open via.
+fn ground_contact_points(project: &Project, side: Layer, ground: &BTreeSet<Id>) -> Vec<Point> {
     let mut points = Vec::new();
     for f in &project.board.footprints {
         for pad in &f.pads {
-            if pad.net.is_some_and(|n| ground.contains(&n)) {
+            if pad.net.is_some_and(|n| ground.contains(&n))
+                && (pad_is_through_hole(pad) || f.board_side() == side)
+            {
                 let world = f.place(pad.offset);
                 if world.x.is_finite() && world.y.is_finite() {
                     points.push(world);
@@ -284,19 +308,60 @@ fn ground_contact_points(project: &Project, ground: &BTreeSet<Id>) -> Vec<Point>
         }
     }
     for via in &project.board.vias {
-        if ground.contains(&via.net) && via.position.x.is_finite() && via.position.y.is_finite() {
+        if ground.contains(&via.net)
+            && via.position.x.is_finite()
+            && via.position.y.is_finite()
+            && via_open_on_side(project, via, side)
+        {
             points.push(via.position);
         }
     }
     points
 }
 
-/// Centre-to-centre millimetres from `at` to the nearest ground contact, or infinity when none.
-fn nearest_ground_distance_mm(project: &Project, at: Point, ground: &BTreeSet<Id>) -> f64 {
-    ground_contact_points(project, ground)
+/// Distance in millimetres from `at` to the nearest filled ground pour on `side`.
+fn nearest_ground_pour_distance_mm(
+    project: &Project,
+    at: Point,
+    side: Layer,
+    ground: &BTreeSet<Id>,
+) -> f64 {
+    let face = project.face_layer(side);
+    let mut best = f64::INFINITY;
+    for zone in &project.board.zones {
+        if !zone.filled || zone.layer != face || !ground.contains(&zone.net) {
+            continue;
+        }
+        let pieces = match super::zone_pieces(project, zone) {
+            Ok(pieces) => pieces,
+            Err(_) => {
+                let Some(&first) = zone.outline.first() else {
+                    continue;
+                };
+                vec![(zone.outline.clone(), zone.cutouts.clone(), first)]
+            }
+        };
+        for (outline, cutouts, _) in pieces {
+            best = best.min(super::region_point_distance(&outline, &cutouts, at));
+        }
+    }
+    best
+}
+
+/// Millimetres from `at` to the nearest ground pad, open via or exposed pour on `side`, or
+/// infinity when none exists.
+fn nearest_ground_distance_mm(
+    project: &Project,
+    at: Point,
+    side: Layer,
+    ground: &BTreeSet<Id>,
+) -> f64 {
+    let point_gap = ground_contact_points(project, side, ground)
         .iter()
         .map(|p| p.distance(at))
-        .fold(f64::INFINITY, f64::min)
+        .fold(f64::INFINITY, f64::min);
+    let pour_gap = nearest_ground_pour_distance_mm(project, at, side, ground);
+    point_gap.min(pour_gap)
 }
 
 /// True when a placed test point has at least one pad on a net the distance check would measure.
@@ -357,14 +422,20 @@ pub fn ground_findings(project: &Project) -> Vec<Finding> {
             if !at.x.is_finite() || !at.y.is_finite() {
                 continue;
             }
-            let gap = nearest_ground_distance_mm(project, at, &ground);
+            let gap = if pad_is_through_hole(pad) {
+                nearest_ground_distance_mm(project, at, Layer::Front, &ground).min(
+                    nearest_ground_distance_mm(project, at, Layer::Back, &ground),
+                )
+            } else {
+                nearest_ground_distance_mm(project, at, f.board_side(), &ground)
+            };
             if gap <= limit + 1e-9 {
                 continue;
             }
             let nearest = if gap.is_finite() {
                 format!("the nearest ground is {gap:.2} mm away")
             } else {
-                "the board has no ground pad or via".to_string()
+                "the board has no ground pad, via or exposed pour on that side".to_string()
             };
             out.push(Finding {
                 code: CODE,
@@ -801,6 +872,268 @@ mod tests {
             "dialog and command use coverage_findings, which must match DRC exclusions"
         );
         assert!(listed(&p).is_empty());
+        Ok(())
+    }
+
+    fn test_point_component(id: Id, reference: &str, net_id: Id) -> Component {
+        Component {
+            id,
+            reference: reference.into(),
+            value: "TP".into(),
+            kind: "test_point".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![pcbcraft_doc::Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(net_id),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: vec![],
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        }
+    }
+
+    fn smd_geometry(layer: &str) -> pcbcraft_library::FootprintPad {
+        pcbcraft_library::FootprintPad {
+            number: "1".into(),
+            pad_type: "smd".into(),
+            shape: "circle".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            size: Point::new(1.0, 1.0),
+            layers: vec![layer.into()],
+            drill: None,
+            roundrect_ratio: None,
+            chamfer: None,
+            polygon: vec![],
+            raw_source: String::new(),
+        }
+    }
+
+    fn smd_pad(net_id: Id, geometry: &pcbcraft_library::FootprintPad) -> Pad {
+        Pad {
+            number: "1".into(),
+            offset: Point::default(),
+            diameter: 1.0,
+            net: Some(net_id),
+            castellated: None,
+            geometry: Some(geometry.clone()),
+        }
+    }
+
+    fn ground_zone(id: Id, net_id: Id, layer: Layer, filled: bool) -> pcbcraft_doc::CopperZone {
+        pcbcraft_doc::CopperZone {
+            id,
+            net: net_id,
+            layer,
+            outline: vec![
+                Point::new(11.0, 8.0),
+                Point::new(15.0, 8.0),
+                Point::new(15.0, 12.0),
+                Point::new(11.0, 12.0),
+                Point::new(11.0, 8.0),
+            ],
+            cutouts: vec![],
+            filled,
+            kind: None,
+            preserved: Default::default(),
+            pour: None,
+        }
+    }
+
+    #[test]
+    fn ground_pad_on_opposite_side_does_not_satisfy_smd_test_point() -> Result<(), String> {
+        let mut p = board();
+        net(&mut p, 1, "GND");
+        net(&mut p, 2, "SIG");
+        p.components.push(test_point_component(10, "TP1", 2));
+        p.components.push(Component {
+            kind: "library".into(),
+            ..test_point_component(11, "J1", 1)
+        });
+        let tp_geom = smd_geometry("F.Cu");
+        let gnd_geom = smd_geometry("F.Cu");
+        p.board.footprints.push(Footprint {
+            id: 20,
+            component: 10,
+            position: Point::new(10.0, 10.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(Layer::Front),
+            pads: vec![smd_pad(2, &tp_geom)],
+            preserved: Default::default(),
+        });
+        p.board.footprints.push(Footprint {
+            id: 21,
+            component: 11,
+            position: Point::new(11.0, 10.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(Layer::Back),
+            pads: vec![smd_pad(1, &gnd_geom)],
+            preserved: Default::default(),
+        });
+        embed_footprint(&mut p, 10, 2, &tp_geom);
+        embed_footprint(&mut p, 11, 1, &gnd_geom);
+        p.validate()?;
+        assert_eq!(ground_findings(&p).len(), 1);
+
+        p.board.footprints[1].side = Some(Layer::Front);
+        p.validate()?;
+        assert!(ground_findings(&p).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn through_hole_ground_pad_satisfies_test_point_on_back_side() -> Result<(), String> {
+        let mut p = board();
+        net(&mut p, 1, "GND");
+        net(&mut p, 2, "SIG");
+        p.components.push(test_point_component(10, "TP1", 2));
+        p.components.push(Component {
+            kind: "library".into(),
+            ..test_point_component(11, "J1", 1)
+        });
+        let tp_geom = smd_geometry("F.Cu");
+        let tht_geom = pcbcraft_library::FootprintPad {
+            number: "1".into(),
+            pad_type: "thru_hole".into(),
+            shape: "circle".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            size: Point::new(1.2, 1.2),
+            layers: vec!["*.Cu".into(), "*.Mask".into()],
+            drill: Some(pcbcraft_library::Drill {
+                offset: Point::default(),
+                size: Point::new(0.6, 0.6),
+            }),
+            roundrect_ratio: None,
+            chamfer: None,
+            polygon: vec![],
+            raw_source: String::new(),
+        };
+        p.board.footprints.push(Footprint {
+            id: 20,
+            component: 10,
+            position: Point::new(10.0, 10.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(Layer::Back),
+            pads: vec![smd_pad(2, &tp_geom)],
+            preserved: Default::default(),
+        });
+        p.board.footprints.push(Footprint {
+            id: 21,
+            component: 11,
+            position: Point::new(11.0, 10.0),
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 1.2,
+                net: Some(1),
+                castellated: None,
+                geometry: Some(tht_geom.clone()),
+            }],
+            preserved: Default::default(),
+        });
+        embed_footprint(&mut p, 10, 2, &tp_geom);
+        embed_footprint(&mut p, 11, 1, &tht_geom);
+        p.validate()?;
+        assert!(ground_findings(&p).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn tented_via_on_probe_side_does_not_count_as_ground_contact() -> Result<(), String> {
+        let mut p = board();
+        net(&mut p, 1, "GND");
+        net(&mut p, 2, "SIG");
+        p.components.push(test_point_component(10, "TP1", 2));
+        let tp_geom = smd_geometry("F.Cu");
+        p.board.footprints.push(Footprint {
+            id: 20,
+            component: 10,
+            position: Point::new(10.0, 10.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(Layer::Front),
+            pads: vec![smd_pad(2, &tp_geom)],
+            preserved: Default::default(),
+        });
+        embed_footprint(&mut p, 10, 2, &tp_geom);
+        p.board.vias.push(Via {
+            id: 30,
+            net: 1,
+            position: Point::new(11.0, 10.0),
+            diameter: 0.8,
+            drill: 0.4,
+            from_layer: None,
+            to_layer: None,
+            covering: Some(pcbcraft_doc::ViaCovering::Tented),
+            backdrill: Default::default(),
+            covering_bottom: Some(pcbcraft_doc::ViaCovering::Open),
+            preserved: Default::default(),
+        });
+        p.validate()?;
+        assert_eq!(ground_findings(&p).len(), 1);
+
+        p.board.vias[0].covering = None;
+        p.validate()?;
+        assert!(ground_findings(&p).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn exposed_ground_pour_on_probe_side_satisfies_test_point() -> Result<(), String> {
+        let mut p = board();
+        net(&mut p, 1, "GND");
+        net(&mut p, 2, "SIG");
+        p.components.push(test_point_component(10, "TP1", 2));
+        let tp_geom = smd_geometry("F.Cu");
+        p.board.footprints.push(Footprint {
+            id: 20,
+            component: 10,
+            position: Point::new(10.0, 10.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(Layer::Front),
+            pads: vec![smd_pad(2, &tp_geom)],
+            preserved: Default::default(),
+        });
+        embed_footprint(&mut p, 10, 2, &tp_geom);
+        // Unfilled pour on probe side does not count.
+        p.board.zones.push(ground_zone(40, 1, Layer::Front, false));
+        p.validate()?;
+        assert_eq!(ground_findings(&p).len(), 1);
+
+        // Filled pour on opposite side does not count.
+        p.board.zones[0].filled = true;
+        p.board.zones[0].layer = Layer::Back;
+        p.validate()?;
+        assert_eq!(ground_findings(&p).len(), 1);
+
+        // Filled pour on probe side within limit satisfies the check.
+        p.board.zones[0].layer = Layer::Front;
+        p.validate()?;
+        assert!(ground_findings(&p).is_empty());
         Ok(())
     }
 }
