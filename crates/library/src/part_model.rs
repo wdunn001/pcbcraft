@@ -845,17 +845,21 @@ enum BoxBodyOmission {
     NonRectangularOutline,
     UnusableOutlineSize,
     MissingHeight,
+    UnusableHeight,
     TurnedOutline,
     OffCentreOutline,
 }
 
 /// Plain sentence on the footprint when no box body is taken from the file.
+///
+/// Unusable outline dimensions share one line: the file gives no usable outline size.
 fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
     let detail = match reason {
         BoxBodyOmission::MissingPackageShape => "the package shape is missing",
         BoxBodyOmission::NonRectangularOutline => "the package outline is not a rectangle",
-        BoxBodyOmission::UnusableOutlineSize => "the package outline size is missing or zero",
+        BoxBodyOmission::UnusableOutlineSize => "the file gives no usable outline size",
         BoxBodyOmission::MissingHeight => "the package height is missing",
+        BoxBodyOmission::UnusableHeight => "the file gives no usable height",
         BoxBodyOmission::TurnedOutline => "the package outline is turned",
         BoxBodyOmission::OffCentreOutline => "the package outline is not centred on the origin",
     };
@@ -887,7 +891,11 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
         return Some(BoxBodyOmission::UnusableOutlineSize);
     }
     if largest_dimension(package, "PartHeight").is_none() {
-        return Some(BoxBodyOmission::MissingHeight);
+        return Some(if child(package, "PartHeight").is_some() {
+            BoxBodyOmission::UnusableHeight
+        } else {
+            BoxBodyOmission::MissingHeight
+        });
     }
     None
 }
@@ -1178,6 +1186,49 @@ mod pad_places_tests {
             "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>{first}</Pad-or-HoleStatus>\
              <Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>{second}</Pad-or-HoleStatus>"
         )
+    }
+
+    fn pad_marked_absent_from_row(inner: &str) -> Result<bool, String> {
+        let xml = format!("<Pad-or-HoleStatus>{inner}</Pad-or-HoleStatus>");
+        let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
+        pad_marked_absent(doc.root_element())
+    }
+
+    #[test]
+    fn unknown_pad_status_error_names_the_status() -> Result<(), String> {
+        match pad_marked_absent_from_row("<NotARealStatus/>") {
+            Err(err) if err.contains("NotARealStatus") => {}
+            other => {
+                return Err(format!(
+                    "expected unknown status error naming the tag, got {other:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_pad_status_removing_then_keeping_errors() -> Result<(), String> {
+        let inner = "<Center><x>0</x><y>-1300</y></Center><Deleted/><Excluded/>";
+        match pad_marked_absent_from_row(inner) {
+            Err(err) if err == "a pad has conflicting status." => {}
+            other => {
+                return Err(format!("expected conflicting status error, got {other:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_pad_status_keeping_then_removing_errors() -> Result<(), String> {
+        let inner = "<Center><x>0</x><y>-1300</y></Center><Excluded/><Deleted/>";
+        match pad_marked_absent_from_row(inner) {
+            Err(err) if err == "a pad has conflicting status." => {}
+            other => {
+                return Err(format!("expected conflicting status error, got {other:?}"));
+            }
+        }
+        Ok(())
     }
 
     #[test]
