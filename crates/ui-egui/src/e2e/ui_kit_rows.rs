@@ -240,9 +240,17 @@ fn output_log_row_time_and_message_do_not_overlap_with_larger_mono_font() -> Res
     }
     let time_rect = time_rect.ok_or("the time stamp was not painted")?;
     let message_rect = message_rect.ok_or("the message was not painted")?;
+    const LEGACY_TIME_MESSAGE_OFFSET: f32 = 44.0;
+    const TIME_MESSAGE_GAP: f32 = 8.0;
+    let time_width = time_rect.width();
     assert!(
-        message_rect.min.x >= time_rect.max.x - 0.5,
-        "the message overlapped the time stamp"
+        time_width > LEGACY_TIME_MESSAGE_OFFSET,
+        "the time stamp should be wider than the old fixed offset at this font size (width {time_width})"
+    );
+    let gap = message_rect.min.x - time_rect.max.x;
+    assert!(
+        (gap - TIME_MESSAGE_GAP).abs() <= 0.6,
+        "expected an {TIME_MESSAGE_GAP} pt gap after the time stamp, got {gap}"
     );
     Ok(())
 }

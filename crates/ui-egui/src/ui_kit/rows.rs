@@ -739,6 +739,7 @@ pub fn finding_row(ui: &mut Ui, finding: &Finding<'_>) -> FindingResponse {
 mod tests {
     use super::*;
     use crate::ui_kit::testing::{context, frame};
+    use egui::{FontId, TextStyle};
 
     /// List rows are 36 high, tree rows 28, finding rows 48 and 36 compact.
     #[test]
@@ -810,7 +811,12 @@ mod tests {
     #[test]
     fn message_x_follows_measured_time_width_plus_gap() -> Result<(), String> {
         let ctx = context(true);
-        let at_secs = 45_300;
+        ctx.style_mut_of(ctx.theme(), |style| {
+            style
+                .text_styles
+                .insert(TextStyle::Monospace, FontId::monospace(22.0));
+        });
+        let at_secs = 45_000;
         let message = "Wrote files";
         let time_str = output_line_time_hhmm(at_secs);
         let out = frame(&ctx, vec![], |ui| {
@@ -824,6 +830,7 @@ mod tests {
                 },
             );
         });
+        const LEGACY_TIME_MESSAGE_OFFSET: f32 = 44.0;
         let mut time_rect = None;
         let mut message_rect = None;
         for shape in &out.shapes {
@@ -839,6 +846,11 @@ mod tests {
         }
         let time_rect = time_rect.ok_or("time stamp not painted")?;
         let message_rect = message_rect.ok_or("message not painted")?;
+        let time_width = time_rect.width();
+        assert!(
+            time_width > LEGACY_TIME_MESSAGE_OFFSET,
+            "the time stamp should be wider than the old fixed offset at this font size (width {time_width})"
+        );
         let gap = message_rect.min.x - time_rect.max.x;
         assert!(
             (gap - OUTPUT_LOG_TIME_MESSAGE_GAP).abs() <= 0.6,
