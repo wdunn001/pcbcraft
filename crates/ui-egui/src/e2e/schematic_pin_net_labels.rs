@@ -235,6 +235,23 @@ fn a_newcomer_reads_pin_numbers_beside_long_labels_and_short_bent_wires() -> Res
         app.message
     );
 
+    // The horizontal leg after the bend has room for a short net name at this view.
+    const SHORT_NAME_ZOOM: f32 = 10.0;
+    const SHORT_NAME_TURNS: u8 = 0;
+    const SHORT_NAME_MIRROR: bool = false;
+    app.schematic.zoom = SHORT_NAME_ZOOM;
+    app.schematic.turns = SHORT_NAME_TURNS;
+    app.schematic.mirror = SHORT_NAME_MIRROR;
+    let short_view =
+        format!("zoom {SHORT_NAME_ZOOM} turns {SHORT_NAME_TURNS} mirror {SHORT_NAME_MIRROR}");
+    let texts = schematic_text_boxes(&app);
+    let short_names = net_names(&app, &texts, &[SHORT]);
+    assert_eq!(
+        short_names.iter().filter(|(t, ..)| t == SHORT).count(),
+        1,
+        "{short_view}: the net name {SHORT} is painted once on its wire"
+    );
+
     for zoom in [2.0_f32, 5.0, 10.0, 24.0] {
         for turns in 0_u8..4 {
             for mirror in [false, true] {
