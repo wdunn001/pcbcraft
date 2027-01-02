@@ -1903,4 +1903,101 @@ summary: The library layout change file now ends with a newline.
         }
         Ok(())
     }
+
+    const CUR_ISSUE_3268_SLUG: &str = "cur-issue-3268";
+    const CUR_ISSUE_3268_CHANGESET: &str = ".changes/cur-issue-3268.md";
+    const OUTLINE_RASTER_RS: &str = "crates/ui-egui/src/board3d/raster.rs";
+    const CUR_ISSUE_3268_NA_DOCS: &str = "comment and test changes only, behaviour unchanged";
+
+    const CUR_ISSUE_3632_SLUG: &str = "cur-issue-3632";
+    const CUR_ISSUE_3632_CHANGESET: &str = ".changes/cur-issue-3632.md";
+
+    #[test]
+    fn change_note_does_not_list_raster_rs_under_docs() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3268_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3268_SLUG, &text)
+            .map_err(|e| format!("parse issue 3268 changeset: {e}"))?;
+        if c.docs.iter().any(|d| d.contains("raster.rs")) {
+            return Err(format!(
+                "issue 3268 changeset must not list raster.rs under docs, got {:?} (issue #3632)",
+                c.docs
+            ));
+        }
+        if !c.docs.is_empty() {
+            return Err(format!(
+                "issue 3268 changeset must use docs n/a, not a file list {:?} (issue #3632)",
+                c.docs
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_note_docs_uses_na_reason_for_comment_only_work() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3268_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3268_SLUG, &text)
+            .map_err(|e| format!("parse issue 3268 changeset: {e}"))?;
+        if c.docs_reason.as_deref() != Some(CUR_ISSUE_3268_NA_DOCS) {
+            return Err(format!(
+                "issue 3268 docs must be n/a with {CUR_ISSUE_3268_NA_DOCS:?}, got {:?} (issue #3632)",
+                c.docs_reason
+            ));
+        }
+        if !text.contains(CUR_ISSUE_3268_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_3268_NA_DOCS:?} (issue #3632)",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_check_accepts_docs_na_entry() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3268_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_3268_SLUG, &text)
+            .map_err(|e| format!("parse issue 3268 changeset: {e}"))?;
+        let pr = files(&[CUR_ISSUE_3268_CHANGESET, OUTLINE_RASTER_RS]);
+        let read = |p: &str| (p == CUR_ISSUE_3268_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read).map_err(|e| {
+            format!(
+                "on-disk {CUR_ISSUE_3268_CHANGESET} with {OUTLINE_RASTER_RS} should pass check: {e}"
+            )
+        })?;
+        let stale = with_frontmatter_field(&text, "docs", &format!("[{OUTLINE_RASTER_RS}]"));
+        if check(&pr, &[], &|p| {
+            (p == CUR_ISSUE_3268_CHANGESET).then(|| stale.clone())
+        })
+        .is_ok()
+        {
+            return Err(format!(
+                "listing {OUTLINE_RASTER_RS} under docs should fail check when that file is ui-egui only (issue #3632)"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3632_change_note_checks_pass() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3632_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_3632_SLUG, &text)
+            .map_err(|e| format!("parse issue 3632 changeset: {e}"))?;
+        let pr = files(&[CUR_ISSUE_3632_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| (p == CUR_ISSUE_3632_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3632 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 }
