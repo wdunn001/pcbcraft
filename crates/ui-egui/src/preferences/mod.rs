@@ -246,8 +246,6 @@ impl App {
                 self.keymap_notice = t!("prefs.keys.reset_done");
             }
             TAB_ASSISTANT => {
-                let connect_ai_apps = p.connect_ai_apps;
-                let ai_apps_left_out = p.ai_apps_left_out.clone();
                 p.assistant_enabled = fresh.assistant_enabled;
                 p.assistant_mode = fresh.assistant_mode;
                 p.assistant_turn_limit = fresh.assistant_turn_limit;
@@ -255,8 +253,6 @@ impl App {
                 p.assistant_modes.clear();
                 p.let_agents_connect = fresh.let_agents_connect;
                 p.ai_apps_announced.clear();
-                p.connect_ai_apps = connect_ai_apps;
-                p.ai_apps_left_out = ai_apps_left_out;
             }
             _ => {}
         }
@@ -278,5 +274,48 @@ impl App {
         };
         self.open_preferences(tab);
         true
+    }
+}
+
+#[cfg(test)]
+mod assistant_reset {
+    fn production_source() -> &'static str {
+        let all = include_str!("mod.rs");
+        match all.split_once("\n#[cfg(test)]") {
+            Some((before, _)) => before,
+            None => all,
+        }
+    }
+
+    #[test]
+    fn assistant_tab_reset_does_not_stash_connect_ai_apps_or_ai_apps_left_out() {
+        let src = production_source();
+        assert!(
+            !src.contains("let connect_ai_apps = p.connect_ai_apps"),
+            "Assistant reset must not copy connect_ai_apps into a local"
+        );
+        assert!(
+            !src.contains("let ai_apps_left_out = p.ai_apps_left_out"),
+            "Assistant reset must not copy ai_apps_left_out into a local"
+        );
+        assert!(
+            !src.contains("p.connect_ai_apps = connect_ai_apps"),
+            "Assistant reset must not restore connect_ai_apps from a local"
+        );
+        assert!(
+            !src.contains("p.ai_apps_left_out = ai_apps_left_out"),
+            "Assistant reset must not restore ai_apps_left_out from a local"
+        );
+    }
+
+    #[test]
+    fn reset_preferences_tab_doc_still_says_ai_app_fields_stay_on_assistant_reset() {
+        let src = production_source();
+        assert!(
+            src.contains(
+                "On Assistant, `ai_apps_left_out` and `connect_ai_apps` stay as they were."
+            ),
+            "the reset doc must still say both AI app fields are kept"
+        );
     }
 }

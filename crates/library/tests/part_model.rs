@@ -549,7 +549,7 @@ fn body_left_out_note(part: &pcbcraft_library::part_model::PartModel) -> Option<
 }
 
 #[test]
-fn height_note_only_when_part_height_unusable() -> Result<(), Boxed> {
+fn part_height_absent_note_still_says_height_missing() -> Result<(), Boxed> {
     let xml = CURRENT.replacen("<PartHeight><Maximum>1450</Maximum></PartHeight>", "", 1);
     let part = read_part_model(&xml)?;
     let fp = part.footprints.first().ok_or("no fp")?;
@@ -558,6 +558,24 @@ fn height_note_only_when_part_height_unusable() -> Result<(), Boxed> {
     let note = body_left_out_note(&part).ok_or("no body note")?;
     assert!(note.contains("DR5"), "{note}");
     assert!(note.contains("height is missing"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn part_height_minimum_only_note_says_no_usable_height() -> Result<(), Boxed> {
+    let xml = CURRENT.replacen(
+        "<PartHeight><Maximum>1450</Maximum></PartHeight>",
+        "<PartHeight><Minimum>1450</Minimum></PartHeight>",
+        1,
+    );
+    let part = read_part_model(&xml)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert!(fp.box_body.is_none());
+    assert!(fp.unsupported.is_empty(), "{:?}", fp.unsupported);
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("DR5"), "{note}");
+    assert!(note.contains("no usable height"), "{note}");
+    assert!(!note.contains("height is missing"), "{note}");
     Ok(())
 }
 
@@ -613,7 +631,37 @@ fn unusable_dimension1_or_dimension2_gets_size_reason_with_height_present() -> R
     let part = read_part_model(&xml)?;
     assert!(part.footprints.first().ok_or("no fp")?.box_body.is_none());
     let note = body_left_out_note(&part).ok_or("no body note")?;
-    assert!(note.contains("outline size is missing or zero"), "{note}");
+    assert!(note.contains("no usable outline size"), "{note}");
+    assert!(!note.contains("height is missing"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn negative_outline_dimension_shows_no_usable_outline_note() -> Result<(), Boxed> {
+    let xml = CURRENT.replacen(
+        "<Dimension1><Minimum>2900</Minimum><Maximum>3100</Maximum></Dimension1>",
+        "<Dimension1><Maximum>-100</Maximum></Dimension1>",
+        1,
+    );
+    let part = read_part_model(&xml)?;
+    assert!(part.footprints.first().ok_or("no fp")?.box_body.is_none());
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("no usable outline size"), "{note}");
+    assert!(!note.contains("height is missing"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn minimum_only_outline_shows_no_usable_outline_note() -> Result<(), Boxed> {
+    let xml = CURRENT.replacen(
+        "<Dimension1><Minimum>2900</Minimum><Maximum>3100</Maximum></Dimension1>",
+        "<Dimension1><Minimum>2900</Minimum></Dimension1>",
+        1,
+    );
+    let part = read_part_model(&xml)?;
+    assert!(part.footprints.first().ok_or("no fp")?.box_body.is_none());
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("no usable outline size"), "{note}");
     assert!(!note.contains("height is missing"), "{note}");
     Ok(())
 }
