@@ -258,6 +258,17 @@ pub fn assert_size(
     Ok(())
 }
 
+fn assert_pad_count(part: &GeneratedBuiltinPart, pin_count: usize) -> Result<(), String> {
+    let got = part.footprint.pads.len();
+    if got != pin_count {
+        return Err(format!(
+            "{} has {got} pads, wanted {pin_count}",
+            part.footprint.name
+        ));
+    }
+    Ok(())
+}
+
 fn assert_dual_row_footprint(
     part: &GeneratedBuiltinPart,
     pin_count: usize,
@@ -266,13 +277,12 @@ fn assert_dual_row_footprint(
     pad_width: f64,
     pad_length: f64,
 ) -> Result<(), String> {
-    let row = pin_count / 2;
-    let pins = [1, row, row + 1, pin_count];
-    for pin in pins {
+    assert_pad_count(part, pin_count)?;
+    for pin in 1..=pin_count {
         let (x, y) = dual_row_pad(pin, pin_count, pitch, span)?;
         assert_at(part, &pin.to_string(), x, y)?;
+        assert_size(part, &pin.to_string(), pad_length, pad_width)?;
     }
-    assert_size(part, "1", pad_length, pad_width)?;
     Ok(())
 }
 
@@ -287,10 +297,12 @@ fn assert_dip_footprint(
 }
 
 fn assert_to220_footprint(part: &GeneratedBuiltinPart, pitch: f64, pad: f64) -> Result<(), String> {
+    assert_pad_count(part, 3)?;
     for (number, x) in [(1, -pitch), (2, 0.0), (3, pitch)] {
-        assert_at(part, &number.to_string(), x, 0.0)?;
+        let label = number.to_string();
+        assert_at(part, &label, x, 0.0)?;
+        assert_size(part, &label, pad, pad)?;
     }
-    assert_size(part, "1", pad, pad)?;
     Ok(())
 }
 
@@ -307,12 +319,14 @@ fn assert_sot223_footprint(
     let leg_x = -off;
     let tab_x = off;
     for (n, col) in [(1, 0usize), (2, 1), (3, 2)] {
+        let label = n.to_string();
         let y = row_slot(col, 3, pitch);
-        assert_at(part, &n.to_string(), leg_x, y)?;
+        assert_at(part, &label, leg_x, y)?;
+        assert_size(part, &label, pad_l, pad_w)?;
     }
     assert_at(part, "4", tab_x, 0.0)?;
-    assert_size(part, "1", pad_l, pad_w)?;
     assert_size(part, "4", tab_l, tab_w)?;
+    assert_pad_count(part, 4)?;
     Ok(())
 }
 
@@ -327,12 +341,16 @@ fn assert_sot25_footprint(
     let leg_x = -off;
     let top_x = off;
     for (n, col) in [(1, 0usize), (2, 1), (3, 2)] {
+        let label = n.to_string();
         let y = row_slot(col, 3, pitch);
-        assert_at(part, &n.to_string(), leg_x, y)?;
+        assert_at(part, &label, leg_x, y)?;
+        assert_size(part, &label, pad_l, pad_w)?;
     }
     assert_at(part, "4", top_x, pitch)?;
+    assert_size(part, "4", pad_l, pad_w)?;
     assert_at(part, "5", top_x, -pitch)?;
-    assert_size(part, "1", pad_l, pad_w)?;
+    assert_size(part, "5", pad_l, pad_w)?;
+    assert_pad_count(part, 5)?;
     Ok(())
 }
 
