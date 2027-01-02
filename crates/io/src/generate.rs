@@ -2497,13 +2497,26 @@ mod generate_tests {
     }
 
     #[test]
-    fn snapmaker_work_area_refusal_tests_pass_in_generate_rs() -> Result<(), String> {
-        let iso = snapmaker_isolation_path_outside_work_area_err()?;
-        assert!(snapmaker_isolation_work_area_refusal(&iso), "{iso}");
-        let drill = snapmaker_drill_hole_outside_work_area_err()?;
-        assert!(snapmaker_drill_work_area_refusal(&drill), "{drill}");
-        let outline = snapmaker_outline_board_larger_than_work_area_err()?;
-        assert!(snapmaker_outline_work_area_refusal(&outline), "{outline}");
+    fn the_repeating_snapmaker_work_area_refusal_test_is_removed() -> Result<(), String> {
+        let src = include_str!("generate.rs");
+        if src.contains("fn snapmaker_work_area_refusal_tests_pass_in_generate_rs") {
+            return Err("duplicate work area refusal test still present".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn isolation_drill_and_outline_refusals_still_have_their_own_tests() -> Result<(), String> {
+        let src = include_str!("generate.rs");
+        for needle in [
+            "fn snapmaker_isolation_artifact_refuses_path_outside_work_area",
+            "fn snapmaker_drill_artifact_refuses_hole_outside_work_area",
+            "fn snapmaker_outline_artifact_refuses_board_larger_than_work_area",
+        ] {
+            if !src.contains(needle) {
+                return Err(format!("missing dedicated test: {needle}"));
+            }
+        }
         Ok(())
     }
 
