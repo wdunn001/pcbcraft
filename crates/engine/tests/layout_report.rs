@@ -1,5 +1,8 @@
 //! Engine tests for `layout.report`, the shared scope, and `missing_decoupling`.
+use std::collections::BTreeSet;
+
 use pcbcraft_engine::{Error, Session};
+use pcbcraft_rules::Finding;
 use serde_json::{Value, json};
 
 fn id(v: &Value) -> Result<u64, Error> {
@@ -122,6 +125,32 @@ fn far_capacitor(s: &Session) -> Vec<String> {
         .filter(|f| f.code == "decoupling_distance")
         .map(|f| f.message)
         .collect()
+}
+
+/// Stable identity for a DRC error: rule code and object ids, not distances in the message.
+fn drc_error_key(f: &Finding) -> String {
+    let mut ids = f.objects.clone();
+    ids.sort_unstable();
+    let ids = ids
+        .iter()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{}:{}", f.code, ids)
+}
+
+/// Severity-error DRC keys on the board, for comparing before and after placement apply.
+fn drc_error_keys(s: &Session) -> BTreeSet<String> {
+    pcbcraft_rules::drc(&s.project)
+        .into_iter()
+        .filter(|f| f.severity == "error")
+        .map(|f| drc_error_key(&f))
+        .collect()
+}
+
+/// True when apply did not introduce a new error identity.
+fn placement_apply_drc_ok(before: &BTreeSet<String>, after: &BTreeSet<String>) -> bool {
+    after.is_subset(before)
 }
 
 #[test]
@@ -745,13 +774,7 @@ fn decoupling_capacitor_lands_within_rule_distance() -> Result<(), Error> {
         assert!(dist <= 5.0001, "candidate too far: {dist}");
     }
     let best = candidates[0]["position"].clone();
-    let errors = |s: &Session| {
-        pcbcraft_rules::drc(&s.project)
-            .iter()
-            .filter(|f| f.severity == "error")
-            .count()
-    };
-    let before = errors(&s);
+    let before = drc_error_keys(&s);
     s.execute(
         "layout.place_apply",
         json!({"component": c1, "position": best}),
@@ -759,9 +782,10 @@ fn decoupling_capacitor_lands_within_rule_distance() -> Result<(), Error> {
     )?;
     let pad = pad_distance(&s, u1, c1)?;
     assert!(pad <= 5.0001, "the applied pads are {pad} mm apart");
+    let after = drc_error_keys(&s);
     assert!(
-        errors(&s) <= before,
-        "applying the candidate added an error"
+        placement_apply_drc_ok(&before, &after),
+        "applying the candidate added an error: before {before:?} after {after:?}"
     );
     Ok(())
 }
@@ -1676,13 +1700,7 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
         assert!(dist <= limit + 1e-6, "crystal candidate too far");
     }
     let best = candidates[0]["position"].clone();
-    let errors = |s: &Session| {
-        pcbcraft_rules::drc(&s.project)
-            .iter()
-            .filter(|f| f.severity == "error")
-            .count()
-    };
-    let before = errors(&s);
+    let before = drc_error_keys(&s);
     s.execute(
         "layout.place_apply",
         json!({"component": y1, "position": best}),
@@ -1693,9 +1711,44 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
         pad <= limit + 1e-3,
         "the crystal pads are {pad} mm apart after apply"
     );
+    let after = drc_error_keys(&s);
     assert!(
-        errors(&s) <= before,
-        "applying the candidate added an error"
+        placement_apply_drc_ok(&before, &after),
+        "applying the candidate added an error: before {before:?} after {after:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn apply_does_not_pass_when_one_drc_error_replaces_another() -> Result<(), Error> {
+    let before = BTreeSet::from(["clearance:10,11".to_string(), "board_edge:12".to_string()]);
+    let after = BTreeSet::from([
+        "clearance:10,11".to_string(),
+        "copper_short:20,21".to_string(),
+    ]);
+    assert_eq!(before.len(), after.len());
+    assert!(
+        !placement_apply_drc_ok(&before, &after),
+        "a swapped error must not pass as unchanged"
+    );
+    Ok(())
+}
+
+#[test]
+fn drc_comparison_ignores_position_only_change_when_part_moves() -> Result<(), Error> {
+    use pcbcraft_rules::FindingMarkers;
+    let far = Finding {
+        code: "decoupling_distance",
+        severity: "error".into(),
+        message: "nearest capacitor C1 is 8.0 mm of copper away, at most 5.0 mm".into(),
+        objects: vec![1, 2],
+        hint: None,
+        markers: FindingMarkers::default(),
+    };
+    let near = Finding {
+        message: "nearest capacitor C1 is 2.1 mm of copper away, at most 5.0 mm".into(),
+        ..far.clone()
+    };
+    assert_eq!(drc_error_key(&far), drc_error_key(&near));
     Ok(())
 }
