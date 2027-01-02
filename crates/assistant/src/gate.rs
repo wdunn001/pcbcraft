@@ -747,20 +747,19 @@ mod tests {
         mode: Mode,
         direct: &Verdict,
         via_execute: &Verdict,
-    ) {
-        assert_eq!(
-            verdict_kind(direct),
-            verdict_kind(via_execute),
-            "{name} {:?} {params}: direct is {} but execute is {}",
-            mode,
-            verdict_kind(direct),
-            verdict_kind(via_execute),
-        );
+    ) -> Result<(), String> {
+        if verdict_kind(direct) != verdict_kind(via_execute) {
+            return Err(format!(
+                "{name} {mode:?} {params}: direct is {} but execute is {}",
+                verdict_kind(direct),
+                verdict_kind(via_execute),
+            ));
+        }
         if direct == via_execute {
-            return;
+            return Ok(());
         }
         if matches!(direct, Verdict::Refuse(_)) && matches!(via_execute, Verdict::Refuse(_)) {
-            return;
+            return Ok(());
         }
         if mode == Mode::All
             && allowed_change_flag_mismatch(name).is_some()
@@ -769,13 +768,15 @@ mod tests {
                 (Verdict::Run { change: _ }, Verdict::Run { change: _ })
             )
         {
-            return;
+            return Ok(());
         }
-        panic!(
-            "{name} {:?} {params}: direct {direct:?}, execute {via_execute:?}; allowed only when documented ({})",
-            mode,
-            allowed_change_flag_mismatch(name).unwrap_or("no exception")
-        );
+        let documented = match allowed_change_flag_mismatch(name) {
+            Some(reason) => reason,
+            None => "no exception",
+        };
+        Err(format!(
+            "{name} {mode:?} {params}: direct {direct:?}, execute {via_execute:?}; allowed only when documented ({documented})"
+        ))
     }
 
     #[test]
@@ -792,19 +793,22 @@ mod tests {
     }
 
     #[test]
-    fn mismatched_ask_run_or_refuse_between_call_forms_fails() {
+    fn mismatched_ask_run_or_refuse_between_call_forms_fails() -> Result<(), String> {
         let params = json!({});
         let run = Verdict::Run { change: false };
         let ask = Verdict::Ask("test".into());
-        assert_direct_and_execute_verdicts_match("probe", &params, Mode::Ask, &run, &run);
-        let result = std::panic::catch_unwind(|| {
+        assert_direct_and_execute_verdicts_match("probe", &params, Mode::Ask, &run, &run)?;
+        let mismatch =
             assert_direct_and_execute_verdicts_match("probe", &params, Mode::Ask, &run, &ask);
-        });
-        assert!(result.is_err(), "Ask vs Run must fail");
+        if mismatch.is_ok() {
+            return Err("Ask vs Run must fail".into());
+        }
+        Ok(())
     }
 
     #[test]
-    fn a_command_called_by_its_own_name_gets_the_verdict_it_gets_through_execute() {
+    fn a_command_called_by_its_own_name_gets_the_verdict_it_gets_through_execute()
+    -> Result<(), String> {
         let kinds = [
             json!({}),
             json!({"target": "shared"}),
@@ -826,10 +830,11 @@ mod tests {
                         mode,
                         &direct,
                         &via_execute,
-                    );
+                    )?;
                 }
             }
         }
+        Ok(())
     }
 
     #[test]
