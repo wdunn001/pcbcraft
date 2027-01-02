@@ -90,13 +90,62 @@ fn sample_line_graphic() -> Graphic {
 fn graphic_tree_label_names_shapes_in_plain_words() {
     activate(&Arc::new(Catalog::for_language("en")));
     let line = sample_line_graphic();
-    assert_eq!(line.tree_label(), "Line 10, 20 to 30, 40");
+    assert_eq!(line.tree_label(), "Line 10.00, 20.00 to 30.00, 40.00");
     let note = Graphic {
         shape: "text".into(),
         text: "REV A".into(),
         ..line.clone()
     };
     assert_eq!(note.tree_label(), "Text “REV A”");
+}
+
+fn board_graphic(shape: &str, points: Vec<Point>) -> Graphic {
+    Graphic {
+        id: 1,
+        layer: "board".into(),
+        shape: shape.into(),
+        points,
+        width: 0.15,
+        text: String::new(),
+        rotation: 0.0,
+        sublayer: "F.SilkS".into(),
+        color: String::new(),
+    }
+}
+
+#[test]
+fn two_close_line_endpoints_get_distinct_tree_labels() {
+    let line_a = board_graphic("line", vec![Point::new(10.0, 20.0), Point::new(30.0, 40.0)]);
+    let line_b = board_graphic("line", vec![Point::new(10.4, 20.0), Point::new(30.0, 40.0)]);
+    assert_ne!(line_a.tree_label(), line_b.tree_label());
+}
+
+#[test]
+fn two_close_arcs_get_distinct_tree_labels() {
+    let arc_a = board_graphic(
+        "arc",
+        vec![
+            Point::new(10.0, 20.0),
+            Point::new(15.0, 25.0),
+            Point::new(30.0, 40.0),
+        ],
+    );
+    let arc_b = board_graphic(
+        "arc",
+        vec![
+            Point::new(10.4, 20.0),
+            Point::new(15.0, 25.0),
+            Point::new(30.4, 40.0),
+        ],
+    );
+    assert_ne!(arc_a.tree_label(), arc_b.tree_label());
+}
+
+#[test]
+fn two_close_circles_get_distinct_tree_labels() {
+    let circle_a = board_graphic("circle", vec![Point::new(10.0, 20.0)]);
+    let circle_b = board_graphic("circle", vec![Point::new(10.4, 20.0)]);
+    assert_ne!(circle_a.tree_label(), circle_b.tree_label());
 }
 
 #[test]
@@ -122,7 +171,10 @@ fn drawn_shape_type_names_come_from_string_tables() {
     let line = base.tree_label();
     assert_eq!(
         line,
-        lookup("tree.graphic.line", &[("from", "10, 20"), ("to", "30, 40")])
+        lookup(
+            "tree.graphic.line",
+            &[("from", "10.00, 20.00"), ("to", "30.00, 40.00")],
+        )
     );
     let box_shape = Graphic {
         shape: "rect".into(),
@@ -133,7 +185,11 @@ fn drawn_shape_type_names_come_from_string_tables() {
         box_shape.tree_label(),
         lookup(
             "tree.graphic.box",
-            &[("anchor", "0, 0"), ("width", "10.00"), ("height", "5.00")]
+            &[
+                ("anchor", "0.00, 0.00"),
+                ("width", "10.00"),
+                ("height", "5.00")
+            ]
         )
     );
     let circle = Graphic {
@@ -146,7 +202,7 @@ fn drawn_shape_type_names_come_from_string_tables() {
         circle.tree_label(),
         lookup(
             "tree.graphic.circle",
-            &[("anchor", "1, 2"), ("diameter", "2.50")]
+            &[("anchor", "1.00, 2.00"), ("diameter", "2.50")]
         )
     );
     let arc = Graphic {
@@ -160,7 +216,10 @@ fn drawn_shape_type_names_come_from_string_tables() {
     };
     assert_eq!(
         arc.tree_label(),
-        lookup("tree.graphic.arc", &[("from", "0, 0"), ("to", "2, 0")])
+        lookup(
+            "tree.graphic.arc",
+            &[("from", "0.00, 0.00"), ("to", "2.00, 0.00")],
+        )
     );
     let outline = Graphic {
         shape: "polygon".into(),
@@ -175,7 +234,11 @@ fn drawn_shape_type_names_come_from_string_tables() {
         outline.tree_label(),
         lookup(
             "tree.graphic.outline",
-            &[("anchor", "0, 0"), ("width", "4.00"), ("height", "3.00")]
+            &[
+                ("anchor", "0.00, 0.00"),
+                ("width", "4.00"),
+                ("height", "3.00")
+            ]
         )
     );
 }

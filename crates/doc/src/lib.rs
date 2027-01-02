@@ -1625,7 +1625,7 @@ impl Graphic {
     }
 
     fn tree_point(p: &Point) -> String {
-        format!("{}, {}", p.x.round(), p.y.round())
+        format!("{:.2}, {:.2}", p.x, p.y)
     }
 
     fn tree_mm(value: f64) -> String {
