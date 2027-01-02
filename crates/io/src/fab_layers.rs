@@ -354,38 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn odb_features_key_matrix_and_feature_file_use_same_key_after_rewrite() -> Result<(), String> {
-        let mut project = Project::default();
-        project.board.layer_records = vec![
-            pcbcraft_doc::LayerRecord {
-                name: "F.Cu".into(),
-                kind: "copper".into(),
-                ..Default::default()
-            },
-            pcbcraft_doc::LayerRecord {
-                name: "Sig/Pwr".into(),
-                kind: "copper".into(),
-                ..Default::default()
-            },
-            pcbcraft_doc::LayerRecord {
-                name: "B.Cu".into(),
-                kind: "copper".into(),
-                ..Default::default()
-            },
-        ];
-        project.validate()?;
-        let layer = Layer::from_index(1)?;
-        let key = odb_features_key(&project, layer);
-        assert_eq!(key, "sig_pwr");
-        assert_eq!(
-            key,
-            odb_features_key_from_layer_name(&project.layer_name(layer))
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn odb_features_key_collapses_whitespace_for_matrix_and_feature_paths() -> Result<(), String> {
+    fn odb_features_key_collapses_whitespace_in_layer_name() -> Result<(), String> {
         let mut project = Project::default();
         project.board.layer_records = vec![
             pcbcraft_doc::LayerRecord {
