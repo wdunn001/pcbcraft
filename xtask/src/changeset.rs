@@ -1254,6 +1254,76 @@ summary: The library layout change file now ends with a newline.
     const CUR_ISSUE_2574_SLUG: &str = "cur-issue-2574";
     const CUR_ISSUE_2574_CHANGESET: &str = ".changes/cur-issue-2574.md";
 
+    const CUR_ISSUE_2025_SLUG: &str = "cur-issue-2025";
+    const CUR_ISSUE_2025_CHANGESET: &str = ".changes/cur-issue-2025.md";
+    const CUR_ISSUE_2025_SUMMARY: &str =
+        "Duplicating a package is refused when the source has a refused option or option pair.";
+    const CUR_ISSUE_2025_NA_DOCS: &str =
+        "docs: n/a: visibility and summary only, behaviour already in the engine";
+
+    #[test]
+    fn user_visible_reflects_duplicate_refusal() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2025_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2025_SLUG, &text)
+            .map_err(|e| format!("parse issue 2025 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 2025 changeset must be user_visible for package duplicate refusal (issue #2818)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_states_duplicate_is_refused_for_bad_options() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2025_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2025_SLUG, &text)
+            .map_err(|e| format!("parse issue 2025 changeset: {e}"))?;
+        if c.summary != CUR_ISSUE_2025_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2025_SUMMARY:?}, got {:?} (issue #2818)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["refused", "duplicat", "option"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 2025 summary must state duplicate refusal for bad options ({needle:?}, issue #2818)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_file_checks_pass_for_cur_issue_2025() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2025_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !text.contains(CUR_ISSUE_2025_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_2025_NA_DOCS:?} (issue #2818)",
+                path.display()
+            ));
+        }
+        parse(CUR_ISSUE_2025_SLUG, &text)
+            .map_err(|e| format!("parse issue 2025 changeset: {e}"))?;
+        let pr = files(&[CUR_ISSUE_2025_CHANGESET]);
+        let read = |p: &str| (p == CUR_ISSUE_2025_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 2025 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
     #[test]
     fn user_visible_is_true_in_cur_issue_1833() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
