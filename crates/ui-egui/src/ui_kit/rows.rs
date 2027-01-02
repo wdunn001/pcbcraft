@@ -6,6 +6,7 @@
 //! 36, 28 and 48.
 //!
 //! # Dependencies
+//! - crates/text/src/lib.rs
 //! - crates/ui-egui/src/theme.rs
 //! - crates/ui-egui/src/ui_kit/button.rs
 //! - crates/ui-egui/src/ui_kit/chip.rs
@@ -444,6 +445,26 @@ pub struct OutputLogLine<'a> {
     pub text: &'a str,
 }
 
+/// Localized status word for an Output log row icon.
+///
+/// Why: screen readers need the same status the icon shows, not colour alone.
+pub fn output_line_status_label(status: OutputLineStatus) -> String {
+    match status {
+        OutputLineStatus::Ok => pcbcraft_text::t!("checks.pin_matrix.level.ok"),
+        OutputLineStatus::Warning => pcbcraft_text::t!("rules.dialog.word.warning"),
+        OutputLineStatus::Error => pcbcraft_text::t!("rules.dialog.word.error"),
+    }
+}
+
+/// Accessible name for an Output log row: status, time, then message.
+///
+/// Why: the painted stamp and icon must be announced together with the run text.
+pub fn output_log_line_accessible_name(line: &OutputLogLine<'_>) -> String {
+    let status = output_line_status_label(line.status);
+    let time = output_line_time_hhmm(line.at_secs);
+    format!("{status} {time} {}", line.text)
+}
+
 /// Format whole UTC seconds as `HH:MM` for an Output log stamp.
 ///
 /// Why: the sheet shows a short clock time without pulling in a calendar library.
@@ -471,7 +492,8 @@ pub fn output_log_row(ui: &mut Ui, line: &OutputLogLine<'_>) -> Response {
         Vec2::new(ui.available_width(), OUTPUT_LOG_ROW_HEIGHT),
         Sense::hover(),
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, line.text));
+    let accessible_name = output_log_line_accessible_name(line);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &accessible_name));
     divider(ui, rect, &t);
     let (icon, colour) = match line.status {
         OutputLineStatus::Warning => (icons::WARNING, t.gold),
@@ -796,6 +818,101 @@ mod tests {
     fn output_line_time_formats_as_hhmm() {
         assert_eq!(output_line_time_hhmm(0), "00:00");
         assert_eq!(output_line_time_hhmm(36_600), "10:10");
+    }
+
+    fn output_log_accessible_labels(out: &egui::FullOutput) -> Vec<String> {
+        out.platform_output
+            .accesskit_update
+            .iter()
+            .flat_map(|u| u.nodes.iter())
+            .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
+            .collect()
+    }
+
+    fn assert_output_log_accessible_name(
+        status: OutputLineStatus,
+        at_secs: u64,
+        text: &str,
+    ) -> Result<(), String> {
+        use pcbcraft_text::{Catalog, activate};
+        use std::sync::Arc;
+
+        let english = Arc::new(Catalog::english());
+        activate(&english);
+        let line = OutputLogLine {
+            at_secs,
+            status,
+            text,
+        };
+        let expected = output_log_line_accessible_name(&line);
+        let ctx = context(true);
+        let out = frame(&ctx, vec![], |ui| {
+            output_log_row(ui, &line);
+        });
+        let names = output_log_accessible_labels(&out);
+        let got = names
+            .iter()
+            .find(|n| n.as_str() == expected)
+            .cloned()
+            .ok_or_else(|| format!("expected accessible name {expected:?}, got {names:?}"))?;
+        let status_word = output_line_status_label(status);
+        let time = output_line_time_hhmm(at_secs);
+        if !got.contains(&status_word) {
+            return Err(format!("name should contain status {status_word:?}: {got}"));
+        }
+        if !got.contains(&time) {
+            return Err(format!("name should contain time {time:?}: {got}"));
+        }
+        if !got.contains(text) {
+            return Err(format!("name should contain message {text:?}: {got}"));
+        }
+        Ok(())
+    }
+
+    /// The ok Output log row names status, time and message for screen readers.
+    #[test]
+    fn output_log_row_accessible_name_includes_status_time_and_message_for_ok() -> Result<(), String>
+    {
+        assert_output_log_accessible_name(OutputLineStatus::Ok, 36_600, "Wrote 2 files to /tmp/out")
+    }
+
+    /// The warning Output log row names status, time and message for screen readers.
+    #[test]
+    fn output_log_row_accessible_name_includes_status_time_and_message_for_warning()
+    -> Result<(), String> {
+        assert_output_log_accessible_name(OutputLineStatus::Warning, 3_600, "Run stopped early")
+    }
+
+    /// The error Output log row names status, time and message for screen readers.
+    #[test]
+    fn output_log_row_accessible_name_includes_status_time_and_message_for_error()
+    -> Result<(), String> {
+        assert_output_log_accessible_name(OutputLineStatus::Error, 0, "Export failed")
+    }
+
+    /// Output status words in accessible names follow the active text catalog.
+    #[test]
+    fn output_log_row_status_labels_are_localized() -> Result<(), String> {
+        use pcbcraft_text::{Catalog, activate};
+        use std::sync::Arc;
+
+        let english = Arc::new(Catalog::english());
+        activate(&english);
+        let warning_en = output_line_status_label(OutputLineStatus::Warning);
+        let german = Arc::new(Catalog::for_language("de"));
+        activate(&german);
+        let warning_de = output_line_status_label(OutputLineStatus::Warning);
+        let error_de = output_line_status_label(OutputLineStatus::Error);
+        activate(&english);
+        if warning_en == warning_de {
+            return Err(format!(
+                "German warning label should differ from English: {warning_en:?}"
+            ));
+        }
+        if error_de != "Fehler" {
+            return Err(format!("German error label should be Fehler: {error_de:?}"));
+        }
+        Ok(())
     }
 
     /// An Output log line is 36 high.
