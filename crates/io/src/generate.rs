@@ -399,6 +399,20 @@ fn drill_options_from_artifact_settings(
     })
 }
 
+/// Returns the default GRBL CAM profile for drill and outline artifacts with no machine.
+fn legacy_drill_cam_profile() -> DrillCamProfile {
+    DrillCamProfile {
+        dialect: DrillDialect::Grbl,
+        work_x_mm: 320.0,
+        work_y_mm: 350.0,
+        safe_z_mm: 5.0,
+        retract_z_mm: 2.0,
+        direction: crate::cam_drill::CutDirection::Conventional,
+        plating_allowance_mm: 0.0,
+        fab_plated: false,
+    }
+}
+
 fn legacy_drill_gcode_artifact(p: &Project) -> Result<Vec<(String, String)>, String> {
     let tools = vec![
         DrillMillTool {
@@ -430,17 +444,7 @@ fn legacy_drill_gcode_artifact(p: &Project) -> Result<Vec<(String, String)>, Str
         alignment_holes: vec![],
         tool_change: ToolChange::PauseM0,
     };
-    let profile = DrillCamProfile {
-        dialect: DrillDialect::Grbl,
-        work_x_mm: 320.0,
-        work_y_mm: 350.0,
-        safe_z_mm: 5.0,
-        retract_z_mm: 2.0,
-        direction: crate::cam_drill::CutDirection::Conventional,
-        plating_allowance_mm: 0.0,
-        fab_plated: false,
-    };
-    drill_gcode(p, &options, &profile)
+    drill_gcode(p, &options, &legacy_drill_cam_profile())
 }
 
 fn drill_gcode_artifact(p: &Project, artifact: &Artifact) -> Result<GeneratedOutput, String> {
@@ -514,17 +518,7 @@ fn legacy_outline_gcode_artifact(
         compensation: OutlineCompensation::Outside,
         cutouts: false,
     };
-    let profile = DrillCamProfile {
-        dialect: DrillDialect::Grbl,
-        work_x_mm: 320.0,
-        work_y_mm: 350.0,
-        safe_z_mm: 5.0,
-        retract_z_mm: 2.0,
-        direction: crate::cam_drill::CutDirection::Conventional,
-        plating_allowance_mm: 0.0,
-        fab_plated: false,
-    };
-    outline_gcode(p, &options, &profile)
+    outline_gcode(p, &options, &legacy_drill_cam_profile())
 }
 
 fn outline_pass_depth(settings: &serde_json::Value, thickness: f64) -> Result<f64, String> {
@@ -1836,6 +1830,159 @@ mod generate_tests {
             generated_hash: None,
             job: None,
         }
+    }
+
+    fn drill_without_profile_artifact() -> Artifact {
+        Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({}),
+            machine: None,
+            path: "drill.nc".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        }
+    }
+
+    fn legacy_drill_fixture_project() -> Project {
+        let mut p = Project::default();
+        p.nets.push(pcbcraft_doc::Net {
+            id: 100,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        p.board.vias.push(pcbcraft_doc::Via {
+            preserved: Default::default(),
+            id: 1,
+            net: 100,
+            position: pcbcraft_geom::Point::new(10.0, 10.0),
+            diameter: 0.6,
+            drill: 0.3,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
+        });
+        p.board.holes.push(pcbcraft_doc::Hole {
+            id: 2,
+            position: pcbcraft_geom::Point::new(20.0, 15.0),
+            diameter: 1.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        p.board.holes.push(pcbcraft_doc::Hole {
+            id: 3,
+            position: pcbcraft_geom::Point::new(30.0, 20.0),
+            diameter: 2.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        p
+    }
+
+    #[test]
+    fn drill_and_outline_legacy_artifacts_use_one_shared_cam_profile() -> Result<(), String> {
+        let profile = legacy_drill_cam_profile();
+        let p = legacy_drill_fixture_project();
+        let options = DrillOptions {
+            tools: vec![
+                DrillMillTool {
+                    number: 1,
+                    diameter_mm: 0.3,
+                    spindle_rpm: 10_000,
+                    cut_feed_mm_min: 300.0,
+                    plunge_feed_mm_min: 100.0,
+                },
+                DrillMillTool {
+                    number: 2,
+                    diameter_mm: 1.0,
+                    spindle_rpm: 10_000,
+                    cut_feed_mm_min: 300.0,
+                    plunge_feed_mm_min: 100.0,
+                },
+                DrillMillTool {
+                    number: 3,
+                    diameter_mm: 2.0,
+                    spindle_rpm: 10_000,
+                    cut_feed_mm_min: 300.0,
+                    plunge_feed_mm_min: 100.0,
+                },
+            ],
+            peck_mm: None,
+            order: DrillOrder::Nearest,
+            alignment_holes: vec![],
+            tool_change: ToolChange::PauseM0,
+        };
+        assert_eq!(
+            legacy_drill_gcode_artifact(&p)?,
+            drill_gcode(&p, &options, &profile)?
+        );
+        let mut outline_project = Project::default();
+        outline_project.board.thickness = 1.6;
+        let settings = serde_json::json!({});
+        let outline_options = OutlineOptions {
+            tool: DrillMillTool {
+                number: 1,
+                diameter_mm: 3.0,
+                spindle_rpm: 10_000,
+                cut_feed_mm_min: 300.0,
+                plunge_feed_mm_min: 100.0,
+            },
+            pass_depth_mm: 0.6,
+            tabs: legacy_outline_tabs(&settings, outline_project.board.thickness)?,
+            compensation: OutlineCompensation::Outside,
+            cutouts: false,
+        };
+        assert_eq!(
+            legacy_outline_gcode_artifact(&outline_project, &settings)?,
+            outline_gcode(&outline_project, &outline_options, &profile)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_drill_gcode_unchanged_when_no_machine_selected() -> Result<(), String> {
+        let project = legacy_drill_fixture_project();
+        let out = generate(&project, &drill_without_profile_artifact())?;
+        let GeneratedOutput::Files(map) = out else {
+            return Err("expected files".into());
+        };
+        let text = map
+            .values()
+            .next()
+            .ok_or("missing drill file")?
+            .as_str();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/drill_three_tools.nc");
+        let expected = std::fs::read_to_string(&fixture).map_err(|e| e.to_string())?;
+        assert_eq!(text, expected, "legacy drill G-code drifted from fixture");
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_outline_gcode_unchanged_when_no_machine_selected() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.thickness = 1.6;
+        let out = generate(
+            &project,
+            &outline_without_profile_artifact(serde_json::json!({})),
+        )?;
+        let GeneratedOutput::Text(text) = out else {
+            return Err("expected text".into());
+        };
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/outline_four_tabs_three_passes.nc");
+        let expected = std::fs::read_to_string(&fixture).map_err(|e| e.to_string())?;
+        assert_eq!(text, expected, "legacy outline G-code drifted from fixture");
+        Ok(())
     }
 
     fn legacy_tab_depth_hits_in_final_pass(gcode: &str, thickness: f64) -> Result<usize, String> {
