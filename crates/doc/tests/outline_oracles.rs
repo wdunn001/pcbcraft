@@ -4,6 +4,8 @@ use pcbcraft_doc::{
 };
 use pcbcraft_geom::Point;
 use pcbcraft_library::FootprintPad;
+use pcbcraft_text::{Catalog, activate, lookup, lookup_known};
+use std::sync::Arc;
 
 type T = Result<(), String>;
 
@@ -70,9 +72,8 @@ fn graphic_vertex_rule_counts_vertices_per_shape() {
     assert_eq!(Graphic::vertex_rule("spiral"), None);
 }
 
-#[test]
-fn graphic_tree_label_names_shapes_in_plain_words() {
-    let line = Graphic {
+fn sample_line_graphic() -> Graphic {
+    Graphic {
         id: 1,
         layer: "board".into(),
         shape: "line".into(),
@@ -82,7 +83,13 @@ fn graphic_tree_label_names_shapes_in_plain_words() {
         rotation: 0.0,
         sublayer: "F.SilkS".into(),
         color: String::new(),
-    };
+    }
+}
+
+#[test]
+fn graphic_tree_label_names_shapes_in_plain_words() {
+    activate(&Arc::new(Catalog::for_language("en")));
+    let line = sample_line_graphic();
     assert_eq!(line.tree_label(), "Line 10.00, 20.00 to 30.00, 40.00");
     let note = Graphic {
         shape: "text".into(),
@@ -139,6 +146,113 @@ fn two_close_circles_get_distinct_tree_labels() {
     let circle_a = board_graphic("circle", vec![Point::new(10.0, 20.0)]);
     let circle_b = board_graphic("circle", vec![Point::new(10.4, 20.0)]);
     assert_ne!(circle_a.tree_label(), circle_b.tree_label());
+}
+
+#[test]
+fn drawn_shape_type_names_come_from_string_tables() {
+    activate(&Arc::new(Catalog::for_language("en")));
+    let keys = [
+        "tree.graphic.line",
+        "tree.graphic.box",
+        "tree.graphic.circle",
+        "tree.graphic.arc",
+        "tree.graphic.outline",
+        "tree.graphic.outline_points",
+        "tree.graphic.text",
+        "tree.graphic.empty_word",
+    ];
+    for key in keys {
+        assert!(
+            lookup_known(key).is_some(),
+            "English catalog must define {key}"
+        );
+    }
+    let base = sample_line_graphic();
+    let line = base.tree_label();
+    assert_eq!(
+        line,
+        lookup(
+            "tree.graphic.line",
+            &[("from", "10.00, 20.00"), ("to", "30.00, 40.00")],
+        )
+    );
+    let box_shape = Graphic {
+        shape: "rect".into(),
+        points: vec![Point::new(0.0, 0.0), Point::new(10.0, 5.0)],
+        ..base.clone()
+    };
+    assert_eq!(
+        box_shape.tree_label(),
+        lookup(
+            "tree.graphic.box",
+            &[
+                ("anchor", "0.00, 0.00"),
+                ("width", "10.00"),
+                ("height", "5.00")
+            ]
+        )
+    );
+    let circle = Graphic {
+        shape: "circle".into(),
+        points: vec![Point::new(1.0, 2.0)],
+        width: 1.25,
+        ..base.clone()
+    };
+    assert_eq!(
+        circle.tree_label(),
+        lookup(
+            "tree.graphic.circle",
+            &[("anchor", "1.00, 2.00"), ("diameter", "2.50")]
+        )
+    );
+    let arc = Graphic {
+        shape: "arc".into(),
+        points: vec![
+            Point::new(0.0, 0.0),
+            Point::new(1.0, 1.0),
+            Point::new(2.0, 0.0),
+        ],
+        ..base.clone()
+    };
+    assert_eq!(
+        arc.tree_label(),
+        lookup(
+            "tree.graphic.arc",
+            &[("from", "0.00, 0.00"), ("to", "2.00, 0.00")],
+        )
+    );
+    let outline = Graphic {
+        shape: "polygon".into(),
+        points: vec![
+            Point::new(0.0, 0.0),
+            Point::new(4.0, 0.0),
+            Point::new(0.0, 3.0),
+        ],
+        ..base
+    };
+    assert_eq!(
+        outline.tree_label(),
+        lookup(
+            "tree.graphic.outline",
+            &[
+                ("anchor", "0.00, 0.00"),
+                ("width", "4.00"),
+                ("height", "3.00")
+            ]
+        )
+    );
+}
+
+#[test]
+fn tree_label_uses_chosen_language_for_shape_name() {
+    let graphic = sample_line_graphic();
+    activate(&Arc::new(Catalog::for_language("en")));
+    let english = graphic.tree_label();
+    activate(&Arc::new(Catalog::for_language("es")));
+    let spanish = graphic.tree_label();
+    assert_ne!(english, spanish);
+    assert!(spanish.starts_with("Línea"), "Spanish name: {spanish}");
+    assert!(!spanish.starts_with("Line"), "Spanish name: {spanish}");
 }
 
 #[test]
