@@ -3,7 +3,8 @@
 //! # Rules
 //! - Records are hand-entered from public manufacturer pages; no vendor CAD files ship in the repo.
 //! - Listings represent a configurable series, not a fully built part number.
-//! - Listing lifecycle is Unknown unless the series row cites a lifecycle phrase.
+//! - Listing lifecycle is Unknown unless the series row cites a lifecycle phrase
+//!   and a `lifecycle_source_url` web address.
 //!
 //! # Dependencies
 //! - crates/library/data/connectors/catalog.toml
@@ -27,6 +28,12 @@ pub struct ConnectorSeriesRecord {
     /// Lifecycle phrase when cited from a distributor or manufacturer page.
     #[serde(default)]
     pub lifecycle: String,
+    /// Public page URL where the lifecycle phrase was read.
+    #[serde(default)]
+    pub lifecycle_source_url: String,
+    /// ISO date when the lifecycle phrase was checked on that page.
+    #[serde(default)]
+    pub lifecycle_source_checked: String,
 }
 
 /// Samtec connector catalog embedded in the library crate.
@@ -40,9 +47,50 @@ pub struct ConnectorCatalog {
     pub series: Vec<ConnectorSeriesRecord>,
 }
 
+fn lifecycle_source_is_web_address(source: &str) -> bool {
+    if source.eq_ignore_ascii_case("n/a") {
+        return false;
+    }
+    source.starts_with("http://") || source.starts_with("https://")
+}
+
+fn validate_series_lifecycle(series: &ConnectorSeriesRecord) -> Result<(), String> {
+    if series.lifecycle.trim().is_empty() {
+        return Ok(());
+    }
+    let source = series.lifecycle_source_url.trim();
+    if source.is_empty() {
+        return Err(format!(
+            "connector series {} needs a lifecycle source url when lifecycle is set",
+            series.id
+        ));
+    }
+    if !lifecycle_source_is_web_address(source) {
+        return Err(format!(
+            "connector series {} lifecycle source must be a web address (http:// or https://)",
+            series.id
+        ));
+    }
+    Ok(())
+}
+
+fn validate_connector_catalog(catalog: &ConnectorCatalog) -> Result<(), String> {
+    for series in &catalog.series {
+        validate_series_lifecycle(series)?;
+    }
+    Ok(())
+}
+
 impl ConnectorCatalog {
+    pub(crate) fn parse_connector_catalog_text(text: &str) -> Result<Self, String> {
+        let catalog: ConnectorCatalog =
+            toml::from_str(text).map_err(|e| format!("connector catalog parse error: {e}"))?;
+        validate_connector_catalog(&catalog)?;
+        Ok(catalog)
+    }
+
     fn parse(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|e| format!("connector catalog parse error: {e}"))
+        Self::parse_connector_catalog_text(text)
     }
 
     /// Load the embedded first-slice catalog.
@@ -206,6 +254,8 @@ mod tests {
                 pitch_mm: 2.54,
                 drawing_url: "https://example.test/drawing".into(),
                 lifecycle: "Not recommended for new designs".into(),
+                lifecycle_source_url: "https://example.test/lifecycle".into(),
+                lifecycle_source_checked: String::new(),
             }],
         };
         let listing = listing_for_series(&catalog, &catalog.series[0]);
@@ -230,6 +280,96 @@ mod tests {
                 listing.source_ref
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_series_with_lifecycle_records_its_source_url() -> Result<(), String> {
+        let text = r#"
+manufacturer = "Example"
+source_id = "example-connectors"
+verify_note = ""
+permission_status = "not_requested"
+
+[[series]]
+id = "demo"
+prefix = "DEM"
+description = "demo"
+family = "demo"
+pitch_mm = 2.54
+drawing_url = "https://example.test/drawing"
+lifecycle = "Active"
+lifecycle_source_url = "https://example.test/lifecycle"
+lifecycle_source_checked = "2026-01-01"
+"#;
+        let catalog = ConnectorCatalog::parse_connector_catalog_text(text)?;
+        let series = &catalog.series[0];
+        assert_eq!(
+            series.lifecycle_source_url,
+            "https://example.test/lifecycle"
+        );
+        assert_eq!(series.lifecycle_source_checked, "2026-01-01");
+        let listing = listing_for_series(&catalog, series);
+        assert_eq!(listing.lifecycle, Lifecycle::Active);
+        assert_eq!(listing.lifecycle_raw, "Active");
+        Ok(())
+    }
+
+    #[test]
+    fn a_series_with_lifecycle_and_no_source_is_rejected_or_lists_source_as_unknown()
+    -> Result<(), String> {
+        let text = r#"
+manufacturer = "Example"
+source_id = "example-connectors"
+verify_note = ""
+permission_status = "not_requested"
+
+[[series]]
+id = "demo"
+prefix = "DEM"
+description = "demo"
+family = "demo"
+pitch_mm = 2.54
+drawing_url = "https://example.test/drawing"
+lifecycle = "Obsolete"
+"#;
+        match ConnectorCatalog::parse_connector_catalog_text(text) {
+            Ok(_) => {
+                return Err("lifecycle without source url should be rejected".into());
+            }
+            Err(err) => {
+                assert!(
+                    err.contains("lifecycle source url"),
+                    "unexpected error: {err}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_series_with_no_lifecycle_still_loads_and_lists_as_unknown() -> Result<(), String> {
+        let text = r#"
+manufacturer = "Example"
+source_id = "example-connectors"
+verify_note = ""
+permission_status = "not_requested"
+
+[[series]]
+id = "demo"
+prefix = "DEM"
+description = "demo"
+family = "demo"
+pitch_mm = 2.54
+drawing_url = "https://example.test/drawing"
+"#;
+        let catalog = ConnectorCatalog::parse_connector_catalog_text(text)?;
+        let series = &catalog.series[0];
+        assert!(series.lifecycle.trim().is_empty());
+        assert!(series.lifecycle_source_url.trim().is_empty());
+        let listing = listing_for_series(&catalog, series);
+        assert_eq!(listing.lifecycle, Lifecycle::Unknown);
+        assert!(listing.lifecycle_raw.is_empty());
         Ok(())
     }
 
