@@ -150,10 +150,10 @@ fn net_link_path_length(project: &Project, net: Id) -> f64 {
     }
     let mut pad_nodes: BTreeSet<usize> = BTreeSet::new();
     for at in pad_pts {
-        if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM) {
-            if !adj[i].is_empty() {
-                pad_nodes.insert(i);
-            }
+        if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM)
+            && !adj[i].is_empty()
+        {
+            pad_nodes.insert(i);
         }
     }
     if pad_nodes.len() < 2 {
