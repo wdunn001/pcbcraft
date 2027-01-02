@@ -1559,7 +1559,7 @@ mod tests {
             &ids(),
         );
         assert_eq!(bad.len(), 1);
-        assert!(bad[0].contains("one path per line") || bad[0].contains("does not exist"));
+        assert!(bad[0].contains("one path per line"));
         let bad = check_paths(
             "f.rs",
             &parse_blocks(&text),
