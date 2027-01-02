@@ -62,8 +62,8 @@ pub(crate) struct EyeState {
     loaded_channel: Option<EyeChannelSync>,
     /// Stored bit rate last copied into `bit_rate_mbps`.
     applied_stored_bit_rate_hz: Option<Option<f64>>,
-    /// Project path when `loaded_channel` last matched the open design.
-    synced_design_path: Option<String>,
+    /// Open-design uid when `loaded_channel` last matched the project in memory.
+    synced_design_uid: Option<u64>,
 }
 
 /// Routed pair geometry the eye page last pulled from the open design.
@@ -104,7 +104,7 @@ impl Default for EyeState {
             source_pair_name: None,
             loaded_channel: None,
             applied_stored_bit_rate_hz: None,
-            synced_design_path: None,
+            synced_design_uid: None,
         }
     }
 }
@@ -157,9 +157,9 @@ impl App {
 
     /// Copy stored bit rate and routed pair dimensions from the open project into the page.
     pub(super) fn ensure_eye_synced(&mut self) {
-        if self.analyze.eye.synced_design_path.as_deref() != Some(self.path.as_str()) {
+        if self.analyze.eye.synced_design_uid != Some(self.design_uid) {
             self.analyze.eye.loaded_channel = None;
-            self.analyze.eye.synced_design_path = Some(self.path.clone());
+            self.analyze.eye.synced_design_uid = Some(self.design_uid);
         }
         let stored = &self.project.eye_diagram;
         if self.analyze.eye.applied_stored_bit_rate_hz != Some(stored.bit_rate_hz) {

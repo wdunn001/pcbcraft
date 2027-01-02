@@ -1040,20 +1040,19 @@ fn after_pair_removed_channel_fields_show_panel_defaults() -> Result<(), String>
 }
 
 #[test]
-fn after_opening_design_with_no_routed_pair_fields_show_panel_defaults() -> Result<(), String> {
+fn after_new_design_with_no_routed_pair_fields_show_panel_defaults() -> Result<(), String> {
     let _tall = TallScope::enter();
-    let mut app = eye_board_with_usb_pair()?;
-    app.path = "eye-sync-a.pcb".into();
-    app.change_tab(Tab::Analyze);
-    let ctx = egui::Context::default();
+    let (ctx, mut app) = analyze_open();
     press(&ctx, &mut app, "Eye diagram")?;
+    eye_diagram_frames(&ctx, &mut app, 3);
+    let typed_length = 55.0;
+    type_into(&ctx, &mut app, "spinbutton:Channel length", "55")?;
     eye_diagram_frames(&ctx, &mut app, 4);
     assert!(
-        (app.analyze.eye.channel_length_mm - 30.0).abs() < 2.0,
-        "the first design should seed channel length from the USB pair"
+        (app.analyze.eye.channel_length_mm - typed_length).abs() < 0.05,
+        "hand typed channel length should stick before New"
     );
-    app.path = "eye-sync-b.pcb".into();
-    app.tool_call("new_design", json!({}));
+    assert!(app.tool_call("new_design", json!({})), "{}", app.message);
     app.refresh();
     press(&ctx, &mut app, "Eye diagram")?;
     eye_diagram_frames(&ctx, &mut app, 4);
@@ -1085,7 +1084,6 @@ fn hand_typed_channel_values_persist_across_frames_without_routed_pair() -> Resu
 fn removing_pair_then_opening_another_design_resets_channel_fields() -> Result<(), String> {
     let _tall = TallScope::enter();
     let mut app = eye_board_with_usb_pair()?;
-    app.path = "eye-sync-remove-a.pcb".into();
     app.change_tab(Tab::Analyze);
     let ctx = egui::Context::default();
     press(&ctx, &mut app, "Eye diagram")?;
@@ -1096,12 +1094,44 @@ fn removing_pair_then_opening_another_design_resets_channel_fields() -> Result<(
     }
     app.refresh();
     eye_diagram_frames(&ctx, &mut app, 4);
-    assert_eye_panel_channel_defaults(&app)?;
-    app.path = "eye-sync-remove-b.pcb".into();
-    app.tool_call("new_design", json!({}));
+    let typed_length = 42.0;
+    type_into(&ctx, &mut app, "spinbutton:Channel length", "42")?;
+    eye_diagram_frames(&ctx, &mut app, 4);
+    assert!(
+        (app.analyze.eye.channel_length_mm - typed_length).abs() < 0.05,
+        "typed length should stick with no routed pair before New"
+    );
+    assert!(app.tool_call("new_design", json!({})), "{}", app.message);
     app.refresh();
+    press(&ctx, &mut app, "Eye diagram")?;
     eye_diagram_frames(&ctx, &mut app, 4);
     assert_eye_panel_channel_defaults(&app)?;
+    Ok(())
+}
+
+#[test]
+fn hand_typed_channel_values_survive_save_as() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    press(&ctx, &mut app, "Eye diagram")?;
+    eye_diagram_frames(&ctx, &mut app, 3);
+    let typed_length = 55.0;
+    type_into(&ctx, &mut app, "spinbutton:Channel length", "55")?;
+    eye_diagram_frames(&ctx, &mut app, 4);
+    let save_path = "eye-save-as-copy.pcbcraft";
+    assert!(
+        app.tool_call("save", json!({"path": save_path})),
+        "save as path: {}",
+        app.message
+    );
+    app.path = save_path.into();
+    app.refresh();
+    press(&ctx, &mut app, "Eye diagram")?;
+    eye_diagram_frames(&ctx, &mut app, 4);
+    assert!(
+        (app.analyze.eye.channel_length_mm - typed_length).abs() < 0.05,
+        "hand typed channel length should survive Save As when the design uid is unchanged"
+    );
     Ok(())
 }
 
