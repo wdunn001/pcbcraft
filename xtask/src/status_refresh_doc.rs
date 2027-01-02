@@ -1,12 +1,12 @@
 //! Keeps the Status data section of `docs/ci.md` aligned with `fetch_snapshot`.
 //!
 //! # Rules
-//! - `check_all` requires prose phrases in the Status data section of `docs/ci.md`.
-//! - `fetch_snapshot_covers_documented_paths` requires each `REFRESH_PATH_NEEDLES` fragment inside `fetch_snapshot` in `xtask/src/status_data.rs`.
+//! - `REFRESH_PATH_DOC_ROWS` pairs each refresh path needle with the prose phrase `check_all` requires in the Status data section of `docs/ci.md`.
+//! - `fetch_snapshot_covers_documented_paths` requires each row's path needle inside `fetch_snapshot` in `xtask/src/status_data.rs`.
 //! - The doc must say issues and pulls are paged separately.
 //! - The Status data workflow bullet must say non-push deploy decisions query CI runs
 //!   outside `cargo xtask status-data --refresh`.
-//! - Every `repos/{repo}/` path template in `fetch_snapshot` must match a `REFRESH_PATH_NEEDLES` entry.
+//! - Every `repos/{repo}/` path template in `fetch_snapshot` must match a `REFRESH_PATH_DOC_ROWS` path needle.
 //! - A path matches an entry only when it is equal or adds query parameters; a sub-path is a new request.
 //!
 //! # Dependencies
@@ -24,13 +24,49 @@ const CI_DOC: &str = "docs/ci.md";
 const STATUS_DATA_HEADING: &str = "## Status data (`cargo xtask status-data`)";
 const STATUS_DATA_RS: &str = "xtask/src/status_data.rs";
 
-/// Path fragments that must appear in `fetch_snapshot` (repo prefix omitted).
+/// One GitHub refresh request: path fragment in `fetch_snapshot` and prose in `docs/ci.md`.
+struct RefreshPathDocRow {
+    path_needle: &'static str,
+    section_phrase: &'static str,
+    error_label: &'static str,
+}
+
+/// Path fragments that must appear in `fetch_snapshot` (repo prefix omitted), each with its doc phrase.
+const REFRESH_PATH_DOC_ROWS: [RefreshPathDocRow; 5] = [
+    RefreshPathDocRow {
+        path_needle: "issues?state=all",
+        section_phrase: "issues",
+        error_label: "the issues list",
+    },
+    RefreshPathDocRow {
+        path_needle: "pulls?state=closed",
+        section_phrase: "pulls",
+        error_label: "the closed pulls list",
+    },
+    RefreshPathDocRow {
+        path_needle: "actions/workflows/ci.yml/runs",
+        section_phrase: "workflow runs",
+        error_label: "workflow runs",
+    },
+    RefreshPathDocRow {
+        path_needle: "releases?per_page=30",
+        section_phrase: "releases",
+        error_label: "releases",
+    },
+    RefreshPathDocRow {
+        path_needle: "branches/main",
+        section_phrase: "`main` branch",
+        error_label: "the main branch tip",
+    },
+];
+
+/// Path needles derived from [`REFRESH_PATH_DOC_ROWS`] for callers that only need fragments.
 pub const REFRESH_PATH_NEEDLES: [&str; 5] = [
-    "issues?state=all",
-    "pulls?state=closed",
-    "actions/workflows/ci.yml/runs",
-    "releases?per_page=30",
-    "branches/main",
+    REFRESH_PATH_DOC_ROWS[0].path_needle,
+    REFRESH_PATH_DOC_ROWS[1].path_needle,
+    REFRESH_PATH_DOC_ROWS[2].path_needle,
+    REFRESH_PATH_DOC_ROWS[3].path_needle,
+    REFRESH_PATH_DOC_ROWS[4].path_needle,
 ];
 
 /// Fails when the Status data section omits a refresh request kind.
@@ -63,23 +99,23 @@ pub fn check_all(ci: &str) -> Vec<String> {
             return out;
         }
     };
-    let phrases: [(&str, &str); 6] = [
-        ("issues", "the issues list"),
-        ("pulls", "the closed pulls list"),
-        (
-            "paged separately",
-            "that issues and pulls are paged separately",
-        ),
-        ("workflow runs", "workflow runs"),
-        ("releases", "releases"),
-        ("`main` branch", "the main branch tip"),
-    ];
-    for (needle, label) in phrases {
-        if !section.contains(needle) {
+    for row in REFRESH_PATH_DOC_ROWS {
+        if !section.contains(row.section_phrase) {
             out.push(format!(
-                "{CI_DOC} Status data section must mention {label} (`{needle}`)"
+                "{CI_DOC} Status data section must mention {} for refresh path `{}` (`{}`)",
+                row.error_label, row.path_needle, row.section_phrase
             ));
         }
+    }
+    const PAGING_PHRASE: (&str, &str) = (
+        "paged separately",
+        "that issues and pulls are paged separately",
+    );
+    if !section.contains(PAGING_PHRASE.0) {
+        out.push(format!(
+            "{CI_DOC} Status data section must mention {} (`{}`)",
+            PAGING_PHRASE.1, PAGING_PHRASE.0
+        ));
     }
     out.extend(check_deploy_decision_phrases(section));
     out
@@ -124,10 +160,11 @@ pub fn fetch_snapshot_covers_documented_paths(status_data_rs: &str) -> Vec<Strin
         Err(msg) => return vec![msg],
     };
     let mut out = Vec::new();
-    for needle in REFRESH_PATH_NEEDLES {
-        if !body.contains(needle) {
+    for row in REFRESH_PATH_DOC_ROWS {
+        if !body.contains(row.path_needle) {
             out.push(format!(
-                "{STATUS_DATA_RS} no longer references `{needle}` in `fetch_snapshot`; update {CI_DOC} and this check"
+                "{STATUS_DATA_RS} no longer references `{}` in `fetch_snapshot`; update {CI_DOC} and this check",
+                row.path_needle
             ));
         }
     }
@@ -143,9 +180,9 @@ pub fn fetch_snapshot_requests_are_documented(status_data_rs: &str) -> Vec<Strin
     let kinds = request_kinds_in_fetch_snapshot(&body);
     let mut out = Vec::new();
     for kind in kinds {
-        if !REFRESH_PATH_NEEDLES
+        if !REFRESH_PATH_DOC_ROWS
             .iter()
-            .any(|needle| is_same_request(kind, needle))
+            .any(|row| is_same_request(kind, row.path_needle))
         {
             out.push(format!(
                 "{STATUS_DATA_RS} `fetch_snapshot` uses `{kind}` with no entry in REFRESH_PATH_NEEDLES; update {CI_DOC} and this module"
@@ -345,7 +382,7 @@ mod tests {
         assert!(
             rules.contains("xtask/src/status_data.rs")
                 && rules.contains("path")
-                && rules.contains("REFRESH_PATH_NEEDLES"),
+                && rules.contains("REFRESH_PATH_DOC_ROWS"),
             "{rules}"
         );
         assert!(
@@ -394,6 +431,36 @@ mod tests {
         let problems = check_all(&ci);
         assert!(
             problems.iter().any(|p| p.contains("main branch")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn each_refresh_path_needle_has_a_linked_docs_phrase() {
+        assert_eq!(
+            REFRESH_PATH_DOC_ROWS.len(),
+            REFRESH_PATH_NEEDLES.len(),
+            "REFRESH_PATH_NEEDLES must stay in sync with REFRESH_PATH_DOC_ROWS"
+        );
+        for (row, needle) in REFRESH_PATH_DOC_ROWS
+            .iter()
+            .zip(REFRESH_PATH_NEEDLES.iter())
+        {
+            assert_eq!(row.path_needle, *needle);
+            assert!(!row.section_phrase.is_empty());
+            assert!(!row.error_label.is_empty());
+        }
+    }
+
+    #[test]
+    fn check_all_fails_when_status_data_section_lacks_phrase_for_listed_path() {
+        let bad = SAMPLE_SECTION.replace("workflow runs", "CI automation");
+        let ci = format!("{STATUS_DATA_HEADING}\n{bad}\n");
+        let problems = check_all(&ci);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("actions/workflows/ci.yml/runs")),
             "{problems:?}"
         );
     }
