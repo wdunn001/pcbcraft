@@ -379,6 +379,26 @@ fn segment_outward(a: Point, b: Point) -> Option<(f64, f64)> {
     Some((dy / len, -dx / len))
 }
 
+/// Unit outward miter bisector and its dot with the incoming segment normal at one ring vertex.
+fn miter_bisector_and_dot(ring: &[Point], i: usize) -> Option<((f64, f64), f64)> {
+    let n = ring.len();
+    let prev = ring[(i + n - 1) % n];
+    let curr = ring[i];
+    let next = ring[(i + 1) % n];
+    let (n1x, n1y) = segment_outward(prev, curr)?;
+    let (n2x, n2y) = segment_outward(curr, next)?;
+    let mx = n1x + n2x;
+    let my = n1y + n2y;
+    let ml = (mx * mx + my * my).sqrt();
+    let (nx, ny) = if ml < 1e-12 {
+        (n1x, n1y)
+    } else {
+        (mx / ml, my / ml)
+    };
+    let dot = nx * n1x + ny * n1y;
+    Some(((nx, ny), dot))
+}
+
 /// Mitered offset vertices for a counter-clockwise outer ring.
 fn offset_vertices_outward(ring: &[Point], distance: f64) -> Vec<[f64; 2]> {
     let n = ring.len();
@@ -387,26 +407,11 @@ fn offset_vertices_outward(ring: &[Point], distance: f64) -> Vec<[f64; 2]> {
     }
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
-        let prev = ring[(i + n - 1) % n];
         let curr = ring[i];
-        let next = ring[(i + 1) % n];
-        let Some((n1x, n1y)) = segment_outward(prev, curr) else {
+        let Some(((nx, ny), dot)) = miter_bisector_and_dot(ring, i) else {
             out.push([curr.x, curr.y]);
             continue;
         };
-        let Some((n2x, n2y)) = segment_outward(curr, next) else {
-            out.push([curr.x, curr.y]);
-            continue;
-        };
-        let mx = n1x + n2x;
-        let my = n1y + n2y;
-        let ml = (mx * mx + my * my).sqrt();
-        let (nx, ny) = if ml < 1e-12 {
-            (n1x, n1y)
-        } else {
-            (mx / ml, my / ml)
-        };
-        let dot = nx * n1x + ny * n1y;
         // Miter scale is distance / dot along the bisector, capped at two times distance so
         // sharp corners stay at the limit instead of dropping to one times distance.
         let max_scale = 2.0 * distance;
@@ -2013,21 +2018,7 @@ mod mark_tests {
     }
 
     fn miter_dot_at_vertex(ring: &[Point], i: usize) -> Option<f64> {
-        let n = ring.len();
-        let prev = ring[(i + n - 1) % n];
-        let curr = ring[i];
-        let next = ring[(i + 1) % n];
-        let (n1x, n1y) = segment_outward(prev, curr)?;
-        let (n2x, n2y) = segment_outward(curr, next)?;
-        let mx = n1x + n2x;
-        let my = n1y + n2y;
-        let ml = (mx * mx + my * my).sqrt();
-        let (nx, ny) = if ml < 1e-12 {
-            (n1x, n1y)
-        } else {
-            (mx / ml, my / ml)
-        };
-        Some(nx * n1x + ny * n1y)
+        miter_bisector_and_dot(ring, i).map(|(_, dot)| dot)
     }
 
     fn expected_miter_scale(dot: f64, distance: f64) -> f64 {
@@ -2044,6 +2035,37 @@ mod mark_tests {
         let dx = off[i][0] - curr.x;
         let dy = off[i][1] - curr.y;
         (dx * dx + dy * dy).sqrt()
+    }
+
+    fn raster_source_before_outline_tests() -> &'static str {
+        let all = include_str!("raster.rs");
+        match all.split_once("\n#[cfg(test)]\nmod mark_tests") {
+            Some((before, _)) => before,
+            None => all,
+        }
+    }
+
+    #[test]
+    fn miter_bisector_and_dot_math_is_not_duplicated_in_raster_source() -> Result<(), String> {
+        const NEEDLE: &str = concat!(
+            "let mx = n1x + n2x;\n",
+            "    let my = n1y + n2y;\n",
+            "    let ml = (mx * mx + my * my).sqrt();\n",
+            "    let (nx, ny) = if ml < 1e-12 {\n",
+            "        (n1x, n1y)\n",
+            "    } else {\n",
+            "        (mx / ml, my / ml)\n",
+            "    };\n",
+            "    let dot = nx * n1x + ny * n1y;"
+        );
+        let count = raster_source_before_outline_tests().matches(NEEDLE).count();
+        if count == 1 {
+            Ok(())
+        } else {
+            Err(format!(
+                "miter bisector and dot block should appear once in raster.rs before tests, found {count}"
+            ))
+        }
     }
 
     #[test]
