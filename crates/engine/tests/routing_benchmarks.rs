@@ -100,18 +100,32 @@ baseline!(random_baseline, "random", 23, 60, 0, 10208);
 baseline!(obstacles_baseline, "obstacles", 20, 20, 0, 14689);
 baseline!(showcase_baseline, "showcase", 94, 136, 0, 9359);
 
+fn two_runs_give_identical_report_and_copper(board_name: &str) -> Result<(), String> {
+    let run = || -> Result<(Value, Value), String> {
+        let mut s = board(board_name)?()?;
+        let out = s
+            .execute(
+                "route.auto",
+                json!({"scope":"board","max_improvement_attempts":4}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let copper = json!([s.project.board.tracks, s.project.board.vias]);
+        Ok((out["result"].clone(), copper))
+    };
+    let (report_a, copper_a) = run()?;
+    let (report_b, copper_b) = run()?;
+    assert_eq!(report_a, report_b, "{board_name} route.auto report");
+    assert_eq!(copper_a, copper_b, "{board_name} copper");
+    Ok(())
+}
+
 #[test]
 fn two_runs_on_one_board_give_identical_copper() -> Result<(), String> {
-    let copper = || -> Result<Value, String> {
-        let mut s = board("crossing-bus")?()?;
-        s.execute(
-            "route.auto",
-            json!({"scope":"board","max_improvement_attempts":4}),
-            None,
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(json!([s.project.board.tracks, s.project.board.vias]))
-    };
-    assert_eq!(copper()?, copper()?);
-    Ok(())
+    two_runs_give_identical_report_and_copper("crossing-bus")
+}
+
+#[test]
+fn two_runs_on_second_board_give_identical_copper_and_report() -> Result<(), String> {
+    two_runs_give_identical_report_and_copper("fan")
 }
