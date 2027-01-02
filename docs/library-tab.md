@@ -212,8 +212,9 @@ not send every host in it.
 ## Make a resistor, capacitor or inductor from a value
 
 The part list of the Library dock holds the connector series, a Resistor generator entry, a
-Capacitor generator entry and an Inductor generator entry beside the other parts (issues #757, #894
-and #972). The search box, the kind
+Chip capacitor generator entry, an Electrolytic capacitor generator entry, a Tantalum capacitor
+generator entry and an Inductor generator entry beside the other parts (issues #757, #894, #972 and
+#975). The search box, the kind
 switches, the built in source switch and favourites apply to them as to any part. Each shows its
 maker or source as a line of the entry. Choosing a series opens its form under the row: rows,
 positions, lead or stack code and alignment posts, then the part number it makes. Choosing a
@@ -222,8 +223,10 @@ E96), the chip size (0402, 0603, 0805 or 1206), a range of values (one decade) a
 series. A line reads "Makes" followed by the part number and the value. Place on schematic, or Place
 on board on the Layout tab, adds the part with its symbol and footprint to the project in one undo
 step. Only values of the chosen series can be picked, and the tolerance follows the series (E6 20,
-E12 10, E24 5, E96 1 percent). Resistors run from 1 ohm to just under 10 Mohm and capacitors from
-1 pF to just under 100 uF. The inductor generator adds a current rating you type, a named pinout with
+E12 10, E24 5, E96 1 percent). Resistors run from 1 ohm to just under 10 Mohm. The chip capacitor
+generator runs from 1 pF to just under 100 uF. The electrolytic capacitor generator runs from 1 nF to
+just under 10 mF. The tantalum capacitor generator runs from 1 nF to 470 uF. The inductor generator
+adds a current rating you type, a named pinout with
 a pin to pad line you can read before Place, and stores the rating in a component field. Inductors
 run from 1 nH to 1 mH. Generated inductors are generic and have no manufacturer part number. The
 CLI and MCP do not have a command for this yet.

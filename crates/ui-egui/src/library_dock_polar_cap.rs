@@ -637,6 +637,88 @@ mod tests {
         }
     }
 
+    fn library_tab_markdown() -> Result<String, String> {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/library-tab.md");
+        std::fs::read_to_string(&path).map_err(|e| format!("docs/library-tab.md is missing: {e}"))
+    }
+
+    fn passive_generator_section(text: &str) -> Result<&str, String> {
+        let heading = "## Make a resistor, capacitor or inductor from a value";
+        let after = text
+            .split(heading)
+            .nth(1)
+            .ok_or_else(|| format!("{heading} section missing from library-tab.md"))?;
+        Ok(after.split("\n## ").next().unwrap_or(after))
+    }
+
+    #[test]
+    fn electrolytic_and_tantalum_ranges_in_library_tab_doc_match_the_dock() -> Result<(), String> {
+        use pcbcraft_library::passive_series::PassiveKind;
+        let text = library_tab_markdown()?;
+        let section = passive_generator_section(&text)?;
+        let electrolytic = offered_capacitances(PolarCapKind::Electrolytic);
+        let tantalum = offered_capacitances(PolarCapKind::Tantalum);
+        let e_min = value_text(PassiveKind::Capacitor, electrolytic[0]);
+        let t_min = value_text(PassiveKind::Capacitor, tantalum[0]);
+        let t_max = value_text(
+            PassiveKind::Capacitor,
+            *tantalum
+                .last()
+                .ok_or_else(|| "tantalum offered capacitances must not be empty".to_string())?,
+        );
+        let lower = section.to_lowercase();
+        assert!(
+            lower.contains("electrolytic capacitor generator"),
+            "library-tab.md should name the electrolytic generator"
+        );
+        assert!(
+            lower.contains("tantalum capacitor generator"),
+            "library-tab.md should name the tantalum generator"
+        );
+        assert!(
+            section.contains(&e_min),
+            "library-tab.md electrolytic minimum should match the dock ({e_min})"
+        );
+        assert!(
+            section.contains("just under 10 mF"),
+            "library-tab.md electrolytic maximum should match the dock decade limit"
+        );
+        assert!(
+            section.contains(&t_min),
+            "library-tab.md tantalum minimum should match the dock ({t_min})"
+        );
+        assert!(
+            section.contains(&t_max),
+            "library-tab.md tantalum maximum should match the dock ({t_max})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn under_100uf_limit_documented_only_for_chip_capacitor_generator() -> Result<(), String> {
+        let text = library_tab_markdown()?;
+        let section = passive_generator_section(&text)?;
+        let lower = section.to_lowercase();
+        assert!(
+            lower.contains("chip capacitor generator"),
+            "library-tab.md should call out the chip capacitor generator"
+        );
+        assert!(
+            lower.contains("just under 100 uf"),
+            "library-tab.md should keep the chip capacitor upper limit"
+        );
+        assert!(
+            !lower.contains("capacitors from 1 pf"),
+            "library-tab.md should not read as one capacitor limit for every generator"
+        );
+        assert!(
+            lower.contains("just under 10 mf"),
+            "library-tab.md should document a higher electrolytic range than the chip generator"
+        );
+        Ok(())
+    }
+
     #[test]
     fn schematic_place_adds_one_component_for_a_generated_electrolytic() -> Result<(), String> {
         use crate::Preferences;
