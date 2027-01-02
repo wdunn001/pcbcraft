@@ -1,6 +1,7 @@
 // Link gate over the built site. Context: reads every dist/**/*.html, checks each href and src
 // that points at the built tree. Literal href/src inside inline code or script bodies is ignored.
 // Root-absolute paths must use SITE_BASE; relative paths resolve from the page URL.
+// Hrefs that encode a slash (%2F) are reported; other segment decoding still applies.
 // External, protocol and fragment-only values are skipped.
 // Run: `SITE_BASE=/ node scripts/check-links.mjs` after `npm run build`.
 // Tests: node --test scripts/check-links.mjs (including link resolution fixtures).
@@ -70,6 +71,12 @@ export function resolveInternalPath(pagePath, link) {
   const resolved = new URL(link, origin);
   if (resolved.origin !== 'http://linkgate.local') return null;
   return resolved.pathname;
+}
+
+/** True when the link path still contains an encoded slash (%2F or %2f). */
+export function linkPathEncodesSlash(link) {
+  const path = link.split(/[#?]/, 1)[0];
+  return /%2[fF]/.test(path);
 }
 
 /** Decodes percent-encoding in each pathname segment for filesystem lookup. */
@@ -199,6 +206,10 @@ export function collectLinkProblems(distDir, basePath) {
           continue;
         }
         rel = sitePath.slice(basePath.length);
+      }
+      if (linkPathEncodesSlash(link)) {
+        problems.push(`${file}: ${link} encodes a slash in the path`);
+        continue;
       }
       const decodedPath = tryDecodePathname(sitePath);
       if (decodedPath === null) {
@@ -534,6 +545,74 @@ test('relative_link_with_non_ascii_filename_passes', () => {
       mkdirSync(join(distDir, 'docs'), { recursive: true });
       writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="caf\u00e9.html">x</a>');
       writeFileSync(join(distDir, 'docs', 'caf\u00e9.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('encoded_slash_in_relative_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="a%2Fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /a%2Fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('encoded_slash_lowercase_in_relative_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="a%2fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /a%2fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('encoded_slash_in_root_absolute_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/docs/a%2Fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /\/docs\/a%2Fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('percent_twenty_in_path_still_passes_when_target_file_exists', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'has space.html'), '<p>ok</p>');
     },
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, '/');

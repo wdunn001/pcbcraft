@@ -387,16 +387,28 @@ fn net_pair_rule_lines(project: &Project, params: &Value, set: bool) -> Vec<Stri
 }
 
 fn rule_area_add_lines(params: &Value) -> Vec<String> {
-    let clearance = params
-        .get("clearance")
-        .and_then(Value::as_f64)
-        .map(fmt_mm)
-        .unwrap_or_else(|| "?".into());
     let name = params
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or("rule area");
-    vec![format!("rule area: none -> {name} ({clearance} clearance)")]
+    let head = match params.get("clearance").and_then(Value::as_f64) {
+        Some(clearance) => format!(
+            "rule area: none -> {name} ({} clearance)",
+            fmt_mm(clearance)
+        ),
+        None => format!("rule area: none -> {name}"),
+    };
+    let mut out = vec![head];
+    if params.get("keepout").and_then(Value::as_bool) == Some(true) {
+        out.push("keepout: not set -> yes".into());
+    }
+    if let Some(forbid) = params.get("forbid").and_then(Value::as_str) {
+        out.push(format!("forbid: not set -> {forbid}"));
+    }
+    if let Some(height) = params.get("max_height").and_then(Value::as_f64) {
+        out.push(format!("max height: not set -> {}", fmt_mm(height)));
+    }
+    out
 }
 
 fn rule_area_remove_lines(project: &Project, params: &Value) -> Vec<String> {
@@ -1411,6 +1423,118 @@ mod tests {
         assert!(lines[0].contains("2 -> 0"), "{lines:?}");
         assert!(lines[1].contains("1 mm"), "{lines:?}");
         assert!(lines[2].contains("9 mm"), "{lines:?}");
+    }
+
+    #[test]
+    fn area_add_preview_lists_keepout_forbid_and_height_limit_when_set() {
+        let project = Project::default();
+        let lines = preview_lines(
+            &project,
+            "rules.area_add",
+            &json!({
+                "name": "Cover pocket",
+                "clearance": 0.2,
+                "x": 0.0,
+                "y": 0.0,
+                "width": 10.0,
+                "height": 10.0,
+                "keepout": true,
+                "forbid": "tracks",
+                "max_height": 3.5,
+            }),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("keepout") && l.contains("yes")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("forbid") && l.contains("tracks")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("max height") && l.contains("3.5")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn area_add_preview_does_not_show_question_mark_for_missing_clearance() {
+        let project = Project::default();
+        let lines = preview_lines(
+            &project,
+            "rules.area_add",
+            &json!({
+                "name": "Loose bounds",
+                "x": 0.0,
+                "y": 0.0,
+                "width": 1.0,
+                "height": 1.0,
+            }),
+        );
+        assert!(!lines.iter().any(|l| l.contains('?')), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("Loose bounds") && !l.contains("clearance")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn area_add_preview_exercises_keepout_forbid_height_limit_and_clearance_cases() {
+        let project = Project::default();
+        let lines = preview_lines(
+            &project,
+            "rules.area_add",
+            &json!({
+                "name": "Antenna keepout",
+                "clearance": 0.15,
+                "x": 1.0,
+                "y": 2.0,
+                "width": 5.0,
+                "height": 5.0,
+                "forbid": "all_copper",
+            }),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("0.15 mm") && l.contains("clearance")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("forbid") && l.contains("all_copper")),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("keepout:")), "{lines:?}");
+        let lines = preview_lines(
+            &project,
+            "rules.area_add",
+            &json!({
+                "name": "Tall pocket",
+                "clearance": 0.2,
+                "x": 0.0,
+                "y": 0.0,
+                "width": 3.0,
+                "height": 3.0,
+                "max_height": 12.0,
+            }),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("max height") && l.contains("12")),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains("forbid")), "{lines:?}");
     }
 
     #[test]
