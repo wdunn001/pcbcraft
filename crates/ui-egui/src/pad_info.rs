@@ -94,6 +94,28 @@ pub(crate) fn pin_rows(project: &Project, c: &Component) -> Vec<PinInfo> {
         .collect()
 }
 
+/// The net assigned to the board pad `number` on `component`, if any.
+fn board_pad_net(project: &Project, component: Id, number: &str) -> Option<Id> {
+    project
+        .board
+        .footprints
+        .iter()
+        .filter(|f| f.component == component)
+        .flat_map(|f| f.pads.iter())
+        .find(|pad| pad.number == number)
+        .and_then(|pad| pad.net)
+}
+
+/// What the pin hover card shows for `number` on `component` in the current tab.
+pub(crate) fn hover_info(project: &Project, tab: Tab, component: Id, number: &str) -> PinInfo {
+    let pad_net = if tab == Tab::Pcb {
+        board_pad_net(project, component, number)
+    } else {
+        None
+    };
+    pin_info(project, component, number, pad_net)
+}
+
 fn type_words(electrical_type: &str) -> String {
     match electrical_type {
         "passive" => t!("props.pin_type.passive"),
@@ -426,7 +448,7 @@ impl App {
         let Some(c) = self.project.component(pin.component) else {
             return;
         };
-        let info = pin_info(&self.project, pin.component, &pin.number, None);
+        let info = hover_info(&self.project, self.tab, pin.component, &pin.number);
         let none = t!("props.pin_unassigned");
         let lines = [
             t!(

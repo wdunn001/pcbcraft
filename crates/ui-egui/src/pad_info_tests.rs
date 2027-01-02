@@ -1,5 +1,8 @@
 use super::*;
+use crate::Tab;
 use egui::{Color32, Pos2, Rect, vec2};
+use pcbcraft_doc::{Footprint, Net, Pad, Pin, component_template};
+use pcbcraft_geom::Point;
 
 fn silk_label_rects(
     shapes: &[egui::epaint::ClippedShape],
@@ -286,6 +289,93 @@ fn mcu_pad_labels_stay_inside_their_pads_and_never_cover_each_other() -> Result<
         most > 33,
         "zoomed in, pads carry names and nets too: {most}"
     );
+    Ok(())
+}
+
+fn pad_only_net_fixture() -> Result<(pcbcraft_doc::Project, pcbcraft_doc::Id, Id), String> {
+    const COMP: pcbcraft_doc::Id = 1;
+    const NET_PAD: pcbcraft_doc::Id = 20;
+    let mut project = pcbcraft_doc::Project::default();
+    project.nets.push(Net {
+        id: NET_PAD,
+        name: "SENSE".into(),
+        ..Default::default()
+    });
+    let mut component = component_template("resistor", COMP, "R9".into(), Point::default())
+        .ok_or_else(|| "resistor template".to_owned())?;
+    component.pins.clear();
+    project.components.push(component);
+    project.board.footprints.push(Footprint {
+        id: 2,
+        component: COMP,
+        position: Point::default(),
+        rotation: 0.0,
+        locked: None,
+        side: None,
+        pads: vec![Pad {
+            number: "3".into(),
+            offset: Point::default(),
+            diameter: 1.0,
+            net: Some(NET_PAD),
+            castellated: None,
+            geometry: None,
+        }],
+        preserved: Default::default(),
+    });
+    Ok((project, COMP, NET_PAD))
+}
+
+fn pad_pin_mismatch_fixture() -> Result<(pcbcraft_doc::Project, pcbcraft_doc::Id), String> {
+    let (mut project, component, _) = pad_only_net_fixture()?;
+    const NET_ON_PIN: pcbcraft_doc::Id = 21;
+    project.nets.push(Net {
+        id: NET_ON_PIN,
+        name: "OLD".into(),
+        ..Default::default()
+    });
+    project.components[0].pins.push(Pin {
+        number: "3".into(),
+        name: "PAD3".into(),
+        offset: Point::default(),
+        net: Some(NET_ON_PIN),
+        electrical_type: "passive".into(),
+        direction: None,
+        unit: 1,
+        appearances: Vec::new(),
+    });
+    Ok((project, component))
+}
+
+#[test]
+fn layout_hover_shows_the_pad_net_when_the_pad_has_no_pin() -> Result<(), String> {
+    let (project, component, _) = pad_only_net_fixture()?;
+    let info = hover_info(&project, Tab::Pcb, component, "3");
+    assert_eq!(info.net.as_deref(), Some("SENSE"));
+    Ok(())
+}
+
+#[test]
+fn layout_hover_matches_the_pad_label_when_pad_and_pin_nets_differ() -> Result<(), String> {
+    let (project, component) = pad_pin_mismatch_fixture()?;
+    let hover = hover_info(&project, Tab::Pcb, component, "3");
+    let label = project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.component == component)
+        .and_then(|f| f.pads.iter().find(|p| p.number == "3"))
+        .ok_or("pad")?;
+    let label_info = pin_info(&project, component, "3", label.net);
+    assert_eq!(hover.net, label_info.net);
+    assert_eq!(hover.net.as_deref(), Some("SENSE"));
+    Ok(())
+}
+
+#[test]
+fn schematic_hover_keeps_the_pin_net_when_pad_and_pin_nets_differ() -> Result<(), String> {
+    let (project, component) = pad_pin_mismatch_fixture()?;
+    let info = hover_info(&project, Tab::Schematic, component, "3");
+    assert_eq!(info.net.as_deref(), Some("OLD"));
     Ok(())
 }
 
