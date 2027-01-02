@@ -4781,10 +4781,13 @@ mod part_record_filter_tests {
             "PKG-0603",
             "piezoelectric",
         );
+        let non_matching = stub_part(44, "QX-99", "Other Labs", "R", "PKG-0805", "resistor");
         let query = "piezoelectric";
         assert!(part_record_matches_search(query, &part));
+        assert!(!part_record_matches_search(query, &non_matching));
         assert!(!part_record_matches_search_without_category(query, &part));
         let mut app = app_with_project_part(part);
+        app.project.library.parts.push(non_matching);
         let ids = record_ids_from_dock_gather(&mut app, query);
         assert_eq!(
             ids,
