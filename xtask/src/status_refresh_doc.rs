@@ -398,6 +398,51 @@ mod tests {
         );
     }
 
+    fn ci_with_status_section(section: &str) -> String {
+        format!("{STATUS_DATA_HEADING}\n{section}\n## Other\n")
+    }
+
+    #[test]
+    fn refresh_doc_check_names_missing_non_push_phrase() {
+        let section = SAMPLE_SECTION.replace(
+            "- On non-push events deploy queries completed CI workflow runs; that query is outside `cargo xtask status-data --refresh`.",
+            "- Deploy queries completed CI workflow runs; that query is outside `cargo xtask status-data --refresh`.",
+        );
+        let problems = check_all(&ci_with_status_section(section));
+        assert!(
+            problems.iter().any(|p| p.contains("`non-push`")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn refresh_doc_check_names_missing_queries_completed_ci_workflow_runs() {
+        let section =
+            SAMPLE_SECTION.replace("queries completed CI workflow runs", "queries CI runs");
+        let problems = check_all(&ci_with_status_section(section));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("`queries completed CI workflow runs`")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn refresh_doc_check_names_missing_refresh_exclusion() {
+        let section = SAMPLE_SECTION.replace(
+            "; that query is outside `cargo xtask status-data --refresh`.",
+            ".",
+        );
+        let problems = check_all(&ci_with_status_section(section));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("outside `cargo xtask status-data --refresh`")),
+            "{problems:?}"
+        );
+    }
+
     #[test]
     fn each_documented_fragment_still_matches_fetch_snapshot() -> Result<(), String> {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
