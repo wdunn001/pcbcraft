@@ -11829,8 +11829,8 @@ mod tests {
     }
 
     #[test]
-    fn odb_export_refuses_two_copper_layers_that_share_a_features_key_after_rewrite()
-    -> Result<(), String> {
+    fn odb_layer_name_collision_error_names_both_copper_layers_and_shared_key() -> Result<(), String>
+    {
         let mut project = Project::default();
         project.board.layer_records = vec![
             pcbcraft_doc::LayerRecord {
@@ -11859,8 +11859,16 @@ mod tests {
             .err()
             .ok_or("two rewritten layer names must not share one features key")?;
         assert!(
-            err.contains("a b") || err.contains("a/b"),
-            "refusal must name the layer: {err}"
+            err.contains("a/b"),
+            "refusal must name the first clashing layer: {err}"
+        );
+        assert!(
+            err.contains("a b"),
+            "refusal must name the second clashing layer: {err}"
+        );
+        assert!(
+            err.contains("a_b"),
+            "refusal must name the shared features key: {err}"
         );
         Ok(())
     }
