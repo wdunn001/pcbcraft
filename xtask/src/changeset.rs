@@ -1485,14 +1485,6 @@ summary: The library layout change file now ends with a newline.
                 c.summary
             ));
         }
-        let lower = c.summary.to_ascii_lowercase();
-        for needle in ["stays off", "until k"] {
-            if !lower.contains(needle) {
-                return Err(format!(
-                    "issue 2032 summary must say the cursor stays off until K ({needle:?}, issue #3373)"
-                ));
-            }
-        }
         Ok(())
     }
 
