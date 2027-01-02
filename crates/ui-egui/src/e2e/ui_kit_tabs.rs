@@ -528,6 +528,7 @@ fn status_item_gallery_passes_light_and_dark_theme() -> Result<(), String> {
 fn status_item_label_uses_painted_muted_not_layout_only_ink() -> Result<(), String> {
     let t = Tokens::for_dark(true);
     let ctx = context(true);
+    frame(&ctx, vec![], |_| {});
     let layout_only = t.text;
     let galley = ctx.fonts_mut(|fonts| {
         fonts.layout_no_wrap(
@@ -565,6 +566,7 @@ fn status_item_label_uses_painted_muted_not_layout_only_ink() -> Result<(), Stri
 fn text_ink_prefers_override_then_galley_not_fallback_for_normal_text() -> Result<(), String> {
     let t = Tokens::for_dark(true);
     let ctx = context(true);
+    frame(&ctx, vec![], |_| {});
     let galley_ink = t.copper;
     let galley = ctx.fonts_mut(|fonts| {
         fonts.layout_no_wrap(
