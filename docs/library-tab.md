@@ -406,13 +406,10 @@ part's datasheet link. In the browser, or when the link fails, attach the PDF or
   the body, the pads reach the leads, no pads overlap, and a pad under the part has a pin row.
 - With no recommended pattern in the datasheet, leave **Pads** empty. They are worked out from the lead sizes
   and tolerances by the usual land pattern method.
-- **Save part** works only when nothing is open and every compare tick is set. A part with no circuit needs the
-  **Pins**, **Package** and **Pads** ticks. A part with a circuit also needs the **Circuit** tick. A later change
-  drops the tick of that page.
+- **Save part** works only when nothing is open and every compare tick is set. A part with no circuit needs the **Pins**, **Package** and **Pads** ticks. A part with a circuit also needs the **Circuit** tick. A later change drops the tick of that page.
 - Saved parts stay on this computer, or in this browser, and are picked first the next time the same part is placed.
 
-**Read with the assistant** asks about the pins first, then the package sizes and pads, then the circuit as a third
-question after the sizes. It uses the
+**Read with the assistant** asks about the pins first, then the package sizes and pads, then the circuit as a third question after the sizes. It uses the
 connection chosen in Settings: a service with your own key, or a model on this computer. It works in the
 desktop app and in the browser.
 
