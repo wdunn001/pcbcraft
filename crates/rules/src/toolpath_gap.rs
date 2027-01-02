@@ -328,6 +328,22 @@ mod tests {
         assert_eq!(findings[0].code, "toolpath_gap");
     }
 
+    /// Short segments on a wide grid so different paths stay beyond the gap minimum.
+    fn sparse_background_toolpaths(count: usize) -> Vec<ToolpathSegmentRef> {
+        const SPACING_MM: f64 = 10.0;
+        let cols = (count as f64).sqrt().ceil() as usize;
+        let mut segments = Vec::with_capacity(count);
+        for index in 0..count {
+            let col = index % cols;
+            let row = index / cols;
+            let x = col as f64 * SPACING_MM;
+            let y = row as f64 * SPACING_MM;
+            let path_id = 1 + (index % 17) as u32;
+            segments.push(seg([x, y], [x + 2.0, y], path_id));
+        }
+        segments
+    }
+
     fn scatter_toolpaths(seed: u64, count: usize) -> Vec<ToolpathSegmentRef> {
         let mut state = seed | 1;
         let mut next = |limit: f64| -> f64 {
@@ -408,16 +424,36 @@ mod tests {
 
     #[test]
     fn more_than_four_thousand_segments_still_finds_a_gap() {
-        let mut segments = scatter_toolpaths(99, 5000);
-        segments.push(seg([0.0, 0.0], [200.0, 0.0], 100));
-        segments.push(seg([0.0, 0.35], [200.0, 0.35], 101));
+        const COUNT: usize = 5000;
+        const PAIR_ORIGIN: [f64; 2] = [50_000.0, 0.0];
+        let background = sparse_background_toolpaths(COUNT);
+        assert!(background.len() > 4000);
+        assert!(
+            toolpath_gap_findings(&background, 0.5, 0.1).is_empty(),
+            "the background must not report gaps before the intentional pair"
+        );
+        let mut segments = background;
+        segments.push(seg(
+            PAIR_ORIGIN,
+            [PAIR_ORIGIN[0] + 200.0, PAIR_ORIGIN[1]],
+            100,
+        ));
+        segments.push(seg(
+            [PAIR_ORIGIN[0], PAIR_ORIGIN[1] + 0.35],
+            [PAIR_ORIGIN[0] + 200.0, PAIR_ORIGIN[1] + 0.35],
+            101,
+        ));
         let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
-        assert!(!findings.is_empty());
+        assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(
             findings
                 .iter()
                 .all(|f| !f.message.contains("Too many segments")),
             "{findings:?}"
+        );
+        assert_eq!(
+            findings[0].markers.place_mm,
+            Some([PAIR_ORIGIN[0] + 100.0, PAIR_ORIGIN[1] + 0.175])
         );
     }
 
