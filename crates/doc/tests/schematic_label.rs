@@ -89,7 +89,7 @@ fn showcase_audit_pin_label_uses_label_spot_anchor_not_stored_centre() -> T {
         .pins
         .iter_mut()
         .find(|q| q.number == "1")
-        .unwrap()
+        .ok_or("pin 1 on R1")?
         .net = Some(net);
     let l = label_on_net(&mut p, net, pin_at);
     let view = showcase_audit_view();
@@ -133,7 +133,7 @@ fn showcase_audit_pin_label_sideways_and_vertical_axis_cases() -> T {
         .pins
         .iter_mut()
         .find(|q| q.number == "1")
-        .unwrap()
+        .ok_or("pin 1 on R1")?
         .net = Some(h_net);
     let h_label = label_on_net(&mut p, h_net, h_pin);
     let h_spot = label_spot(&p, &h_label, view);
@@ -149,7 +149,7 @@ fn showcase_audit_pin_label_sideways_and_vertical_axis_cases() -> T {
         .pins
         .iter_mut()
         .find(|q| q.number == "1")
-        .unwrap()
+        .ok_or("pin 1 on R2")?
         .net = Some(v_net);
     let v_label = label_on_net(&mut p, v_net, v_pin);
     let v_spot = label_spot(&p, &v_label, view);
