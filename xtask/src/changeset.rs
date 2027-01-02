@@ -1689,6 +1689,53 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_1823_SLUG: &str = "cur-issue-1823";
+    const CUR_ISSUE_1823_CHANGESET: &str = ".changes/cur-issue-1823.md";
+    const PAGE_LAYOUTS_MD: &str = "docs/page-layouts.md";
+
+    #[test]
+    fn docs_field_lists_only_page_layouts_md() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1823_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1823_SLUG, &text)
+            .map_err(|e| format!("parse issue 1823 changeset: {e}"))?;
+        if c.docs != vec![PAGE_LAYOUTS_MD.to_string()] {
+            return Err(format!(
+                "expected docs [{PAGE_LAYOUTS_MD}], got {:?} (issue #3213)",
+                c.docs
+            ));
+        }
+        for d in &c.docs {
+            if d.starts_with("crates/ui-egui/") || d.ends_with(".rs") {
+                return Err(format!(
+                    "docs must not list ui-egui or .rs paths, got {d:?} (issue #3213)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_check_reports_no_new_error_for_cur_issue_1823() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1823_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let pr = files(&[
+            CUR_ISSUE_1823_CHANGESET,
+            PAGE_LAYOUTS_MD,
+            "crates/ui-egui/src/e2e/library_part_3d.rs",
+            "crates/ui-egui/src/library_workspace/model.rs",
+        ]);
+        let read = |p: &str| (p == CUR_ISSUE_1823_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read).map_err(|e| {
+            format!("issue 1823 changeset should pass check on its original file set: {e}")
+        })?;
+        Ok(())
+    }
+
     const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
     const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
     const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";
