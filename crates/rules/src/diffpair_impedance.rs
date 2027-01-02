@@ -89,7 +89,7 @@ fn node_index(nodes: &mut Vec<Point>, at: Point) -> usize {
     nodes.len() - 1
 }
 
-fn resolve_node(
+fn resolve_loose_end_on_pad(
     nodes: &mut Vec<Point>,
     pad_to_node: &mut BTreeMap<usize, usize>,
     pads: &[NetPad],
@@ -105,6 +105,21 @@ fn resolve_node(
         return n;
     }
     node_index(nodes, at)
+}
+
+fn track_endpoint_joined(tracks: &[&Track], track_idx: usize, at: Point) -> bool {
+    for (j, tj) in tracks.iter().enumerate() {
+        if j == track_idx {
+            continue;
+        }
+        if tj.start.distance(at) <= NODE_MERGE_MM || tj.end.distance(at) <= NODE_MERGE_MM {
+            return true;
+        }
+        if track_body_parameter(at, tj).is_some() {
+            return true;
+        }
+    }
+    false
 }
 
 fn point_on_track(track: &Track, t: f64) -> Point {
@@ -237,18 +252,20 @@ fn net_link_path_length(project: &Project, net: Id) -> f64 {
             let t0 = window[0];
             let t1 = window[1];
             let len = (t1 - t0) * track.length();
-            let a = resolve_node(
-                &mut nodes,
-                &mut pad_to_node,
-                &pads,
-                point_on_track(track, t0),
-            );
-            let b = resolve_node(
-                &mut nodes,
-                &mut pad_to_node,
-                &pads,
-                point_on_track(track, t1),
-            );
+            let p0 = point_on_track(track, t0);
+            let p1 = point_on_track(track, t1);
+            let loose0 = t0 <= ENDPOINT_ATTACH_EPS && !track_endpoint_joined(&tracks, i, p0);
+            let loose1 = t1 >= 1.0 - ENDPOINT_ATTACH_EPS && !track_endpoint_joined(&tracks, i, p1);
+            let a = if loose0 {
+                resolve_loose_end_on_pad(&mut nodes, &mut pad_to_node, &pads, p0)
+            } else {
+                node_index(&mut nodes, p0)
+            };
+            let b = if loose1 {
+                resolve_loose_end_on_pad(&mut nodes, &mut pad_to_node, &pads, p1)
+            } else {
+                node_index(&mut nodes, p1)
+            };
             if adj.len() < nodes.len() {
                 adj.resize(nodes.len(), vec![]);
             }
@@ -588,6 +605,68 @@ mod tests {
         assert!(
             (stub_len - base_len).abs() < 1e-6,
             "stub should not change channel length: {stub_len} vs {base_len}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bend_inside_end_pad_keeps_full_route_length() -> Result<(), String> {
+        use pcbcraft_doc::{Footprint, Pad, component_template};
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 1,
+            name: "LN".into(),
+            ..Default::default()
+        });
+        let pad_at = |p: &mut Project, component: Id, footprint: Id, at: Point| {
+            if let Some(mut c) =
+                component_template("resistor", component, format!("R{component}"), at)
+            {
+                for pin in &mut c.pins {
+                    pin.net = Some(1);
+                }
+                p.components.push(c);
+            }
+            p.board.footprints.push(Footprint {
+                preserved: pcbcraft_doc::PreservedSource::default(),
+                id: footprint,
+                component,
+                position: at,
+                rotation: 0.0,
+                locked: None,
+                side: None,
+                pads: vec![Pad {
+                    number: "1".into(),
+                    offset: Point::default(),
+                    diameter: 1.0,
+                    net: Some(1),
+                    geometry: None,
+                    castellated: Default::default(),
+                }],
+            });
+        };
+        pad_at(&mut p, 20, 11, Point::new(0.0, 10.0));
+        pad_at(&mut p, 21, 12, Point::new(20.0, 10.0));
+        for (id, a, b) in [
+            (100, (0.0, 10.0), (0.4, 10.0)),
+            (101, (0.4, 10.0), (20.0, 10.0)),
+        ] {
+            p.board.tracks.push(Track {
+                id,
+                net: 1,
+                layer: Layer::Front,
+                width: 0.35,
+                start: Point::new(a.0, a.1),
+                end: Point::new(b.0, b.1),
+                arc: None,
+                preserved: Default::default(),
+            });
+        }
+        p.validate()?;
+        let length = net_link_path_length(&p, 1);
+        assert!(
+            (length - 20.0).abs() < 1e-6,
+            "bend inside the start pad should still sum to 20 mm, got {length}"
         );
         Ok(())
     }
