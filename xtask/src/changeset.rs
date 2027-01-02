@@ -1327,6 +1327,81 @@ summary: The library layout change file now ends with a newline.
 
     const CUR_ISSUE_2024_SLUG: &str = "cur-issue-2024";
     const CUR_ISSUE_2024_SUMMARY: &str = "After upgrade, part search reaches a distributor with a stored key even when the online switch was off before.";
+    const CUR_ISSUE_2024_DOCS_RAW: &str = "n/a: change file cur-issue-1527 exists but did not mention this distributor search upgrade behavior";
+
+    fn read_cur_issue_2024_changeset(root: &Path) -> Result<String, String> {
+        let path = find_changeset_file(root, CUR_ISSUE_2024_SLUG)?;
+        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))
+    }
+
+    #[test]
+    fn docs_line_says_1527_change_file_omitted_behavior_not_missing_file() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = read_cur_issue_2024_changeset(&root)?;
+        let c = parse(CUR_ISSUE_2024_SLUG, &text)
+            .map_err(|e| format!("parse issue 2024 changeset: {e}"))?;
+        let reason = c
+            .docs_reason
+            .as_deref()
+            .ok_or("issue 2024 changeset must use docs: n/a: (issue #3529)")?;
+        let lower = reason.to_ascii_lowercase();
+        for banned in ["without a change file", "no change file", "shipped without"] {
+            if lower.contains(banned) {
+                return Err(format!(
+                    "docs reason must not claim issue 1527 had no change file ({banned:?}, issue #3529)"
+                ));
+            }
+        }
+        if !lower.contains("1527") {
+            return Err("docs reason must refer to issue 1527 (issue #3529)".into());
+        }
+        if !lower.contains("did not mention") {
+            return Err(
+                "docs reason must say the 1527 change file did not mention this behavior (issue #3529)"
+                    .into(),
+            );
+        }
+        if !text.contains(CUR_ISSUE_2024_DOCS_RAW) {
+            return Err(format!(
+                "expected docs line to contain {CUR_ISSUE_2024_DOCS_RAW:?} (issue #3529)"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn docs_value_still_starts_with_n_a_and_reason() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = read_cur_issue_2024_changeset(&root)?;
+        let docs_line = text
+            .lines()
+            .find(|line| line.trim_start().starts_with("docs:"))
+            .ok_or("issue 2024 changeset must have a docs: line (issue #3529)")?;
+        let docs_raw = docs_line
+            .split_once(':')
+            .map(|(_, rest)| rest.trim())
+            .ok_or("docs line must be docs: <value> (issue #3529)")?;
+        if !docs_raw.starts_with("n/a:") {
+            return Err(format!(
+                "docs value must start with n/a:, got {docs_raw:?} (issue #3529)"
+            ));
+        }
+        let c = parse(CUR_ISSUE_2024_SLUG, &text)
+            .map_err(|e| format!("parse issue 2024 changeset: {e}"))?;
+        let reason = c
+            .docs_reason
+            .as_deref()
+            .ok_or("parsed changeset must set docs_reason for n/a: (issue #3529)")?;
+        if reason.is_empty() {
+            return Err("docs_reason must be non-empty (issue #3529)".into());
+        }
+        if reason.chars().count() < MIN_REASON {
+            return Err(format!(
+                "docs_reason must be at least {MIN_REASON} characters (issue #3529)"
+            ));
+        }
+        Ok(())
+    }
 
     const CUR_ISSUE_1833_SLUG: &str = "cur-issue-1833";
     const CUR_ISSUE_1833_SUMMARY: &str =
