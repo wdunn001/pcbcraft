@@ -126,12 +126,20 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
 /// Line prefixes that mark the start of the next plot when scanning file tail.
 const NEXT_PLOT_HEADER_PREFIXES: &[&str] = &["Title:", "Plotname:", "Date:"];
 
-/// True when `line` begins a next-plot header after leading whitespace.
+/// True when `line` begins a next-plot header at column zero.
 fn line_starts_next_plot_header(line: &str) -> bool {
-    let line = line.trim_start();
     NEXT_PLOT_HEADER_PREFIXES
         .iter()
         .any(|prefix| line.starts_with(prefix))
+}
+
+/// True when leading whitespace precedes a next-plot header on the same line.
+fn line_is_indented_next_plot_header(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.len() < line.len()
+        && NEXT_PLOT_HEADER_PREFIXES
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
 }
 
 fn binary_tail_is_next_plot_header(tail: &[u8]) -> bool {
@@ -202,6 +210,12 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
                 variables.push(parse_variable_line(line, expected)?);
             }
             HeaderMode::ValuesTail => {
+                if line_is_indented_next_plot_header(line) {
+                    return Err(format!(
+                        "the Values section has an indented plot header line: {}",
+                        quoted_offending_line(line)
+                    ));
+                }
                 if line_starts_next_plot_header(line) {
                     break;
                 }
@@ -497,7 +511,8 @@ mod plot_header_prefix_tests {
     fn all_next_plot_entry_points_use_the_shared_helper() {
         for prefix in NEXT_PLOT_HEADER_PREFIXES {
             assert!(line_starts_next_plot_header(prefix));
-            assert!(line_starts_next_plot_header(&format!("  {prefix}")));
+            assert!(!line_starts_next_plot_header(&format!("  {prefix}")));
+            assert!(line_is_indented_next_plot_header(&format!("  {prefix}")));
             assert!(binary_tail_is_next_plot_header(prefix.as_bytes()));
             assert!(binary_tail_is_next_plot_header(
                 format!("  {prefix}").as_bytes()
