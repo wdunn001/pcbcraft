@@ -336,9 +336,7 @@ fn a_newcomer_drags_a_pin_label_without_the_name_jumping() -> Result<(), String>
     let from_world = app.schematic.world(from, app.canvas_rect);
     let to_world = app.schematic.world(to, app.canvas_rect);
     let travel = Point::new(to_world.x - from_world.x, to_world.y - from_world.y);
-    let expected_bottom = canvas::snap(
-        canvas::sheet::label_bottom_center(spot).offset(travel),
-    );
+    let expected_bottom = canvas::snap(canvas::sheet::label_bottom_center(spot).offset(travel));
     drag(&ctx, &mut app, from, to, Modifiers::NONE);
     let after = app
         .project

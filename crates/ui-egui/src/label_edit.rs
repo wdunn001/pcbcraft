@@ -105,9 +105,9 @@ impl App {
     /// A press on a label: select it and give back the stored position the drag moves.
     pub(crate) fn label_press(&mut self, id: Id) -> Option<Point> {
         let sheet = self.sheet_view();
-        let label = sheet.labels.iter().find(|l| l.id == id)?;
+        let position = sheet.labels.iter().find(|l| l.id == id)?.position;
         self.select(Some(id));
-        Some(label.position)
+        Some(position)
     }
 
     /// Stored position after a label drag from `from` to `to`.
