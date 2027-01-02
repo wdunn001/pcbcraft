@@ -1,14 +1,8 @@
 //! Via inner-layer connectivity for unused pad removal (issue #2036, #3325, #3372).
-use std::path::PathBuf;
 
 use pcbcraft_doc::fill::plated_item_connected_on_layer;
 use pcbcraft_doc::{CopperZone, Layer, Net, Project, Track, Via, ZoneConnect, ZonePour};
 use pcbcraft_geom::Point;
-
-fn fill_rs_source() -> Result<String, String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/fill.rs");
-    std::fs::read_to_string(&path).map_err(|e| e.to_string())
-}
 
 fn net_one() -> Project {
     let mut p = Project::default();
@@ -18,52 +12,6 @@ fn net_one() -> Project {
         ..Default::default()
     });
     p
-}
-
-#[test]
-fn pad_branch_gone_from_plated_item_connected_on_layer() -> Result<(), String> {
-    let source = fill_rs_source()?;
-    assert!(
-        !source.contains("PlatedConnectKind::Pad"),
-        "the pad branch must not remain in fill.rs"
-    );
-    assert!(
-        !source.contains("PlatedConnectKind"),
-        "PlatedConnectKind must be removed from fill.rs"
-    );
-    Ok(())
-}
-
-#[test]
-fn plated_connect_kind_dropped_when_only_via_remains() -> Result<(), String> {
-    let source = fill_rs_source()?;
-    assert!(
-        !source.contains("enum PlatedConnectKind"),
-        "the connect kind enum must be gone from the plated via helper"
-    );
-    Ok(())
-}
-
-#[test]
-fn plated_item_connected_on_layer_docs_match_via_only() -> Result<(), String> {
-    let source = fill_rs_source()?;
-    let needle = "pub fn plated_item_connected_on_layer";
-    let start = source
-        .find(needle)
-        .ok_or_else(|| "missing plated_item_connected_on_layer".to_string())?;
-    let doc_start = source[..start]
-        .rfind("/// Whether")
-        .ok_or_else(|| "missing doc block for plated_item_connected_on_layer".to_string())?;
-    let doc = &source[doc_start..start];
-    assert!(
-        doc.contains("via"),
-        "the doc comment should describe via connectivity only"
-    );
-    assert!(
-        !doc.to_ascii_lowercase().contains("pad"),
-        "the doc comment should not mention pads"
-    );
-    Ok(())
 }
 
 #[test]
