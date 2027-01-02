@@ -728,7 +728,7 @@ pub fn frequencies_for_decade(exp: i32) -> Vec<f64> {
         5 => vec![768e3],
         6 => vec![1e6, 2e6, 4e6, 8e6],
         7 => vec![10e6, 12e6, 16e6, 20e6, 24e6, 25e6, 32e6],
-        8 => vec![40e6, 48e6, 50e6, 64e6, 100e6],
+        8 => vec![40e6, 48e6, 50e6, 64e6, 100e6, 125e6, 150e6, 200e6],
         _ => Vec::new(),
     }
 }
@@ -980,6 +980,15 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_highest_frequency_decade_includes_200_mhz() {
+        let list = frequencies_for_decade(8);
+        assert!(
+            list.contains(&200e6),
+            "preset decade 8 should reach the generator maximum"
+        );
     }
 
     #[test]
