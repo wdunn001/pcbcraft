@@ -35,8 +35,10 @@ const MAX_REPEAT_PIN_NOTES: usize = 32;
 const MAX_TERMINAL_NAME_NOTE_CHARS: usize = 128;
 /// Package ids longer than this are shortened in a repeated-pin note.
 const MAX_PACKAGE_ID_NOTE_CHARS: usize = 128;
-/// Suffix kept when a package id is shortened so ids with a shared prefix stay distinct.
+/// Suffix kept when a package id is shortened in a repeated-pin note.
 const PACKAGE_ID_NOTE_TAIL_CHARS: usize = 32;
+/// Hex digits of a hash of the full id embedded in a shortened package id.
+const PACKAGE_ID_NOTE_HASH_HEX_CHARS: usize = 8;
 const MAX_PADS: usize = 20_000;
 /// The schematic grid, in millimetres.
 const GRID: f64 = 2.54;
@@ -477,11 +479,17 @@ fn package_in_repeat_pin_note(id: &str) -> String {
     if chars.len() <= MAX_PACKAGE_ID_NOTE_CHARS {
         return id.to_owned();
     }
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    id.hash(&mut hasher);
+    let tag = (hasher.finish() & 0xffff_ffff) as u32;
+    let hash_ellipsis = 3 + PACKAGE_ID_NOTE_HASH_HEX_CHARS + 3;
     let tail = PACKAGE_ID_NOTE_TAIL_CHARS.min(chars.len());
-    let head_budget = MAX_PACKAGE_ID_NOTE_CHARS.saturating_sub(3 + tail);
+    let head_budget = MAX_PACKAGE_ID_NOTE_CHARS.saturating_sub(hash_ellipsis + tail);
     let head: String = chars.iter().copied().take(head_budget).collect();
     let tail_str: String = chars[chars.len() - tail..].iter().copied().collect();
-    format!("{head}...{tail_str}")
+    format!("{head}...{tag:08x}...{tail_str}")
 }
 
 /// One note for an ignored reuse of a pin number in the same table.

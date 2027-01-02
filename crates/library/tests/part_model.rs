@@ -287,6 +287,15 @@ fn long_package_id_with_suffix(prefix: char, suffix: &str) -> String {
     format!("{}{suffix}", prefix.to_string().repeat(150))
 }
 
+fn long_package_ids_same_ends_different_middle(middle_a: &str, middle_b: &str) -> (String, String) {
+    let head = "A".repeat(150);
+    let tail = "Z".repeat(40);
+    (
+        format!("{head}{middle_a}{tail}"),
+        format!("{head}{middle_b}{tail}"),
+    )
+}
+
 #[test]
 fn repeated_pin_note_names_ignored_terminal() -> Result<(), Boxed> {
     let xml = minimal_pin_table(
@@ -601,6 +610,26 @@ fn two_tables_with_same_starting_long_package_ids_stay_separate_notes() -> Resul
     assert!(notes[0] != notes[1]);
     assert!(notes.iter().any(|n| n.contains("-ONE")));
     assert!(notes.iter().any(|n| n.contains("-TWO")));
+    Ok(())
+}
+
+#[test]
+fn two_tables_with_long_package_ids_that_share_shortened_ends_stay_separate_notes()
+-> Result<(), Boxed> {
+    let (id_a, id_b) = long_package_ids_same_ends_different_middle("-ONE", "-TWO");
+    let row = r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#;
+    let xml = format!(
+        r#"<PartModel>
+      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
+      <PackageTerminalMap><PackageID>{id_a}</PackageID>{row}</PackageTerminalMap>
+      <PackageTerminalMap><PackageID>{id_b}</PackageID>{row}</PackageTerminalMap>
+    </PartModel>"#
+    );
+    let part = read_part_model(&xml)?;
+    let notes = repeat_pin_notes(&part.missing);
+    assert_eq!(notes.len(), 2);
+    assert_ne!(notes[0], notes[1]);
     Ok(())
 }
 
