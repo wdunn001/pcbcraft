@@ -21,6 +21,7 @@
 //! - xtask/src/a11y.rs
 //! - xtask/src/commands.rs
 //! - xtask/src/test_partition.rs
+//! - xtask/src/third_party_licenses.rs
 //! - xtask/src/e2e_budget.rs
 //! - xtask/src/main.rs
 //!
@@ -54,6 +55,7 @@ mod status_refresh_doc;
 mod status_schema;
 mod test_partition;
 mod test_standards;
+mod third_party_licenses;
 mod tooltips;
 mod wcag_doc;
 
@@ -944,6 +946,7 @@ fn docs() -> Result<(), String> {
 
 /// Runs cargo-deny for licenses, advisories, bans and sources.
 fn deny() -> Result<(), String> {
+    third_party_licenses::check(&root()?)?;
     if !has_cargo_subcommand("deny") {
         return Err("cargo-deny is not installed: cargo install --locked cargo-deny".into());
     }
