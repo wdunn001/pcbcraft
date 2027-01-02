@@ -166,6 +166,21 @@ mod tests {
                 source_id: "part-record",
                 source_ref: record_id,
                 mpn,
+                manufacturer: "",
+                description: "",
+                package: "SOT-23-5",
+            },
+            None,
+        )
+    }
+
+    fn part_record_with_part_manufacturer(mpn: &str, record_id: &str) -> Found {
+        found_for(
+            &CardFacts {
+                source: ListingSource::Project,
+                source_id: "part-record",
+                source_ref: record_id,
+                mpn,
                 manufacturer: "Texas Instruments",
                 description: "",
                 package: "SOT-23-5",
@@ -179,7 +194,7 @@ mod tests {
         let mpn = "INA180A1IDBVR";
         let cards = vec![
             shop("Mouser", mpn, "595-INA180A1IDBVR"),
-            part_record(mpn, "42"),
+            part_record_with_part_manufacturer(mpn, "42"),
         ];
         assert_eq!(
             order(mpn, cards),
@@ -196,5 +211,52 @@ mod tests {
             shop("DigiKey", mpn, "311-10.0KFRCT-ND"),
         ];
         assert_eq!(order(mpn, cards).len(), 1, "unrelated repeats stay folded");
+    }
+
+    #[test]
+    fn ranked_keeps_record_and_one_shop_when_two_shops_share_part_number() {
+        let mpn = "CRCW060310K0FKEA";
+        let cards = vec![
+            shop("Mouser", mpn, "71-CRCW060310K0FKEA"),
+            shop("DigiKey", mpn, "311-10.0KFRCT-ND"),
+            part_record(mpn, "42"),
+        ];
+        // A record card with the part maker folds shop rows into it; order then re-adds them.
+        let kept = order(mpn, cards);
+        assert_eq!(
+            kept.len(),
+            2,
+            "one shop merges away; the record and one shop card stay"
+        );
+        assert_eq!(kept[0], 2, "the project record leads the list");
+        assert!(
+            kept[1] == 0 || kept[1] == 1,
+            "exactly one distributor row remains"
+        );
+    }
+
+    #[test]
+    fn ranked_record_card_uses_empty_manufacturer_not_part_mfg() {
+        let mpn = "CRCW060310K0FKEA";
+        let shops = [
+            shop("Mouser", mpn, "71-CRCW060310K0FKEA"),
+            shop("DigiKey", mpn, "311-10.0KFRCT-ND"),
+        ];
+        let with_empty_mfg = vec![shops[0].clone(), shops[1].clone(), part_record(mpn, "42")];
+        let with_part_mfg = vec![
+            shops[0].clone(),
+            shops[1].clone(),
+            part_record_with_part_manufacturer(mpn, "42"),
+        ];
+        assert_eq!(
+            order(mpn, with_empty_mfg).len(),
+            2,
+            "ranked passes an empty manufacturer on the record card"
+        );
+        assert_eq!(
+            order(mpn, with_part_mfg).len(),
+            3,
+            "folded shop rows must be re-added beside the record"
+        );
     }
 }
