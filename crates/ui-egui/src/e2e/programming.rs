@@ -11,10 +11,9 @@ fn firmware_project_without_loading_entries() -> Project {
         .files
         .iter_mut()
         .find(|f| f.name.ends_with(".mcu.toml"))
+        && let Some(pos) = file.data.find("[[loading]]")
     {
-        if let Some(pos) = file.data.find("[[loading]]") {
-            file.data = file.data[..pos].trim_end().to_string();
-        }
+        file.data = file.data[..pos].trim_end().to_string();
     }
     project
 }
