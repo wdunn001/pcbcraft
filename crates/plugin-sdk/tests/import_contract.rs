@@ -200,10 +200,61 @@ impl ImportPlugin for TooManyResultsStub {
     }
 }
 
+fn out_of_bounds_import_fails_with_result_count_error() -> Result<(), String> {
+    match check_import_plugin(&TooManyResultsStub, &Project::default()) {
+        Err(message) if message.contains("import results must be") => Ok(()),
+        Err(message) => Err(format!("unexpected error: {message}")),
+        Ok(()) => Err("out of bounds import outcome should fail contract".into()),
+    }
+}
+
 #[test]
 fn contract_rejects_out_of_bounds_import_outcomes() -> Result<(), String> {
-    match check_import_plugin(&TooManyResultsStub, &Project::default()) {
+    out_of_bounds_import_fails_with_result_count_error()
+}
+
+#[test]
+fn contract_out_of_bounds_import_error_is_result_count_mismatch() -> Result<(), String> {
+    out_of_bounds_import_fails_with_result_count_error()
+}
+
+struct UnrelatedValidImportErrStub;
+
+impl ImportPlugin for UnrelatedValidImportErrStub {
+    fn manifest(&self) -> &PluginManifest {
+        &MANIFEST
+    }
+
+    fn import_kinds(&self) -> &[PluginImportKind] {
+        &KINDS
+    }
+
+    fn import(
+        &self,
+        kind: &str,
+        bytes: &[u8],
+        _project: &Project,
+    ) -> Result<ImportOutcome, String> {
+        if kind != "ping" {
+            return Err(format!("unknown import kind {kind}"));
+        }
+        if bytes.len() > pcbcraft_plugin_sdk::MAX_IMPORT_INPUT_BYTES {
+            return Err("input is too large".into());
+        }
+        if bytes.is_empty() || bytes == b"partial" {
+            return Err("input is too short".into());
+        }
+        Err("unrelated import failure".into())
+    }
+}
+
+#[test]
+fn contract_out_of_bounds_import_error_is_not_generic_err() -> Result<(), String> {
+    match check_import_plugin(&UnrelatedValidImportErrStub, &Project::default()) {
+        Err(message) if message.contains("import results must be") => {
+            Err("unrelated import error must not match result count message".into())
+        }
         Err(_) => Ok(()),
-        Ok(()) => Err("out of bounds import outcome should fail contract".into()),
+        Ok(()) => Err("contract should fail for unrelated import error".into()),
     }
 }
