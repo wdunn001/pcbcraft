@@ -4187,9 +4187,9 @@ fn inspector(ui: &mut egui::Ui) {
             ));
         }
         let done = lookup("rules.dialog.done.tip", &[]);
-        if !done.contains("design") {
+        if !done.contains("rules window") || !done.contains("design") {
             return Err(format!(
-                "rules.dialog.done.tip should say where return goes: {done}"
+                "rules.dialog.done.tip should name the rules window and the design: {done}"
             ));
         }
         Ok(())
@@ -4224,6 +4224,7 @@ fn inspector(ui: &mut egui::Ui) {
             tag: &'static str,
             blob: &'static str,
             about_window: &'static str,
+            rules_window: &'static str,
             design: &'static str,
         }
         let locales = [
@@ -4231,18 +4232,21 @@ fn inspector(ui: &mut egui::Ui) {
                 tag: "de",
                 blob: GERMAN_DE,
                 about_window: "Über",
+                rules_window: "Regeln",
                 design: "Design",
             },
             LocaleCheck {
                 tag: "es",
                 blob: SPANISH_ES,
                 about_window: "Acerca",
+                rules_window: "reglas",
                 design: "diseño",
             },
             LocaleCheck {
                 tag: "fr",
                 blob: FRENCH_FR,
                 about_window: "propos",
+                rules_window: "règles",
                 design: "conception",
             },
         ];
@@ -4256,9 +4260,9 @@ fn inspector(ui: &mut egui::Ui) {
                 ));
             }
             let done = catalog.get("rules.dialog.done.tip");
-            if !done.contains(locale.design) {
+            if !done.contains(locale.rules_window) || !done.contains(locale.design) {
                 return Err(format!(
-                    "rules.dialog.done.tip in {} should say where return goes: {done}",
+                    "rules.dialog.done.tip in {} should name the rules window and the design: {done}",
                     locale.tag
                 ));
             }
