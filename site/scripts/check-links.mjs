@@ -94,6 +94,32 @@ export function tryDecodePathname(pathname) {
   }
 }
 
+/** Collapses `.` and `..` in a decoded pathname; flags `..` past the site root. */
+export function normalizePathname(pathname) {
+  const preserveTrailingSlash =
+    pathname.endsWith('/') || pathname.endsWith('/.') || pathname.endsWith('/..');
+  const stack = [];
+  for (const seg of pathname.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (stack.length === 0) return { escaped: true };
+      stack.pop();
+    } else {
+      stack.push(seg);
+    }
+  }
+  if (stack.length === 0) return { escaped: false, pathname: '/' };
+  let normalized = `/${stack.join('/')}`;
+  if (preserveTrailingSlash) normalized += '/';
+  return { escaped: false, pathname: normalized };
+}
+
+/** Maps a normalised site pathname under basePath to a dist-relative path. */
+export function sitePathToDistRel(sitePath, basePath) {
+  if (basePath === '/') return sitePath === '/' ? '' : sitePath.slice(1);
+  return sitePath.slice(basePath.length);
+}
+
 /** True when a dist-relative path points at a file or a directory index in dist/. */
 export function distRelExists(distDir, rel) {
   if (separate.some((p) => rel === p || rel.startsWith(p))) return true;
@@ -218,7 +244,17 @@ export function collectLinkProblems(distDir, basePath, prepareHtml = htmlForLink
         problems.push(`${file}: ${link} has invalid percent-encoding`);
         continue;
       }
-      const rel = decodedPath.slice(basePath.length);
+      const normalized = normalizePathname(decodedPath);
+      if (normalized.escaped) {
+        problems.push(`${file}: ${link} resolves outside the built site`);
+        continue;
+      }
+      sitePath = normalized.pathname;
+      if (!sitePath.startsWith(basePath)) {
+        problems.push(`${file}: ${link} skips the base ${basePath}`);
+        continue;
+      }
+      const rel = sitePathToDistRel(sitePath, basePath);
       checked++;
       if (!distRelExists(distDir, rel)) problems.push(`${file}: ${link} not found in dist`);
     }
@@ -708,6 +744,83 @@ test('encoded_root_absolute_link_to_existing_file_passes', () => {
   );
 });
 
+function withOutsideDistTarget(buildPage, basePath, assertProblems) {
+  withLinkFixture(
+    (distDir) => {
+      writeFileSync(join(dirname(distDir), 'outside.html'), '<p>outside</p>');
+      buildPage(distDir);
+    },
+    (distDir) => assertProblems(distDir, basePath),
+  );
+}
+
+function expectTraversalRejected(distDir, basePath, hrefFragment) {
+  const { problems } = collectLinkProblems(distDir, basePath);
+  assert.equal(problems.length, 1, basePath);
+  assert.match(problems[0], /resolves outside the built site/);
+  if (hrefFragment) assert.match(problems[0], hrefFragment);
+}
+
+test('reports_root_absolute_dotdot_that_leaves_dist_when_target_exists_on_disk', () => {
+  withOutsideDistTarget(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/../outside.html">x</a>');
+    },
+    '/',
+    (distDir) => expectTraversalRejected(distDir, '/', /\/\.\.\/outside\.html/),
+  );
+});
+
+test('reports_percent_encoded_dotdot_that_leaves_dist_when_target_exists_on_disk', () => {
+  withOutsideDistTarget(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/docs/%2E%2E/%2E%2E/outside.html">x</a>');
+    },
+    '/',
+    (distDir) => expectTraversalRejected(distDir, '/', /%2E%2E/),
+  );
+});
+
+test('resolves_dot_segments_before_base_check_and_file_lookup', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'child'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/docs/../docs/child/">child</a>');
+      writeFileSync(join(distDir, 'docs', 'child', 'index.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      assert.deepEqual(collectLinkProblems(distDir, '/').problems, []);
+    },
+  );
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'child'), { recursive: true });
+      writeFileSync(
+        join(distDir, 'docs', 'index.html'),
+        '<a href="/pcbcraft/docs/../docs/child/">child</a>',
+      );
+      writeFileSync(join(distDir, 'docs', 'child', 'index.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      assert.deepEqual(collectLinkProblems(distDir, '/pcbcraft/').problems, []);
+    },
+  );
+});
+
+test('demo_directory_link_passes_without_a_dist_copy', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), '<a href="/demo/">demo</a>');
+    },
+    (distDir) => {
+      assert.deepEqual(collectLinkProblems(distDir, '/').problems, []);
+    },
+  );
+});
+
 test('non_root_base_passes_encoded_relative_link_to_existing_file', () => {
   const basePath = '/pcbcraft/';
   withLinkFixture(
@@ -719,6 +832,19 @@ test('non_root_base_passes_encoded_relative_link_to_existing_file', () => {
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, basePath);
       assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('site_home_link_passes_with_non_root_base', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), '<p>home</p>');
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/pcbcraft/">home</a>');
+    },
+    (distDir) => {
+      assert.deepEqual(collectLinkProblems(distDir, '/pcbcraft/').problems, []);
     },
   );
 });
@@ -735,6 +861,56 @@ test('non_root_base_passes_encoded_root_absolute_link_to_existing_file', () => {
       const { problems } = collectLinkProblems(distDir, basePath);
       assert.deepEqual(problems, []);
     },
+  );
+});
+
+test('rejects_traversal_with_site_base_slash_and_literal_dotdot', () => {
+  withOutsideDistTarget(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), '<a href="/../../outside.html">x</a>');
+    },
+    '/',
+    (distDir) => expectTraversalRejected(distDir, '/'),
+  );
+});
+
+test('rejects_traversal_with_site_base_slash_and_percent_encoded_dotdot', () => {
+  withOutsideDistTarget(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), '<a href="/%2E%2E/%2E%2E/outside.html">x</a>');
+    },
+    '/',
+    (distDir) => expectTraversalRejected(distDir, '/'),
+  );
+});
+
+test('rejects_traversal_with_non_root_base_and_literal_dotdot', () => {
+  withOutsideDistTarget(
+    (distDir) => {
+      mkdirSync(join(distDir, 'pcbcraft', 'docs'), { recursive: true });
+      writeFileSync(
+        join(distDir, 'pcbcraft', 'docs', 'index.html'),
+        '<a href="/pcbcraft/docs/../../../outside.html">x</a>',
+      );
+    },
+    '/pcbcraft/',
+    (distDir) => expectTraversalRejected(distDir, '/pcbcraft/'),
+  );
+});
+
+test('rejects_traversal_with_non_root_base_and_percent_encoded_dotdot', () => {
+  withOutsideDistTarget(
+    (distDir) => {
+      mkdirSync(join(distDir, 'pcbcraft', 'docs'), { recursive: true });
+      writeFileSync(
+        join(distDir, 'pcbcraft', 'docs', 'index.html'),
+        '<a href="/pcbcraft/%2E%2E/%2E%2E/%2E%2E/outside.html">x</a>',
+      );
+    },
+    '/pcbcraft/',
+    (distDir) => expectTraversalRejected(distDir, '/pcbcraft/'),
   );
 });
 
@@ -799,7 +975,7 @@ test('rel_is_declared_where_decoded_path_is_sliced', () => {
   const body = collectLinkProblemsFunctionSource();
   const relDecls = [...body.matchAll(/\b(?:const|let)\s+rel\s*=/g)];
   assert.equal(relDecls.length, 1);
-  assert.match(body, /\bconst\s+rel\s*=\s*decodedPath\.slice\(/);
+  assert.match(body, /\bconst\s+rel\s*=\s*sitePathToDistRel\(sitePath,\s*basePath\)/);
 });
 
 test('link_check_tests_still_pass_after_refactor', () => {
