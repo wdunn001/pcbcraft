@@ -1,7 +1,7 @@
-// Contract tests for make-screens.mjs capture instructions and MANIFEST.md (issues #2103, #3479).
+// Contract tests for make-screens.mjs capture instructions and MANIFEST.md (issues #2103, #3479, #3688).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -15,10 +15,19 @@ const siteRoot = join(here, '..');
 const manifestPath = join(siteRoot, 'src', 'assets', 'screens', 'MANIFEST.md');
 const makeScreensPath = join(here, 'make-screens.mjs');
 const screensCatalogPath = join(siteRoot, 'src', 'data', 'screens.json');
+const guideShotsCatalogPath = join(siteRoot, 'src', 'data', 'guide-shots.json');
 const shotsCatalogPath = join(siteRoot, 'shots.json');
 const reshootPath = join(here, 'reshoot.sh');
 
 const RESHOOT = 'site/scripts/reshoot.sh';
+const SHOTS_JSON = 'site/shots.json';
+
+function guideShotsNote() {
+  assert.ok(existsSync(guideShotsCatalogPath), 'guide-shots.json documents guide crop sources');
+  const catalog = JSON.parse(readFileSync(guideShotsCatalogPath, 'utf8'));
+  assert.ok(catalog._note, 'guide-shots.json must have a _note');
+  return catalog._note;
+}
 
 function preambleBeforeTable(markdown) {
   const i = markdown.indexOf(MANIFEST_TABLE_HEAD);
@@ -62,6 +71,23 @@ test('missing_capture_error_points_to_reshoot_sh', () => {
       assert.doesNotMatch(line, /cargo xtask screenshots/);
     }
   }
+});
+
+test('guide_shots_note_names_reshoot_script_and_shots_json', () => {
+  const note = guideShotsNote();
+  assert.match(note, new RegExp(RESHOOT.replaceAll('/', '\\/')));
+  assert.match(note, new RegExp(SHOTS_JSON.replaceAll('/', '\\/')));
+});
+
+test('guide_shots_note_does_not_mention_cargo_xtask_screenshots', () => {
+  const note = guideShotsNote();
+  assert.doesNotMatch(note, /cargo xtask screenshots/);
+});
+
+test('guide_shots_note_still_explains_how_to_rebuild_guide_crops', () => {
+  const note = guideShotsNote();
+  assert.match(note, /make-screens\.mjs/);
+  assert.match(note, new RegExp(RESHOOT.replaceAll('/', '\\/')));
 });
 
 test('guide_shots_note_matches_script_header', () => {

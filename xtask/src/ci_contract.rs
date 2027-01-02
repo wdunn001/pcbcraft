@@ -9,6 +9,7 @@
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
 //! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
 //! - `docs/ci.md` must document `docs/shots/guide.scenes` and `PCBCRAFT_DOC_OUT` for user guide pictures and must not name `guide-shots.json`.
+//! - When present, `site/src/data/guide-shots.json` must name `site/scripts/reshoot.sh` and `site/shots.json`, not `cargo xtask screenshots`.
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -61,6 +62,7 @@ pub fn check(root: &Path) -> Result<(), String> {
     standalone_test_packages_file(root)?;
     site_screenshot_doc(&ci_doc)?;
     guide_screenshot_doc(&ci_doc)?;
+    guide_shots_json_note(root)?;
     guide_test_paths_in_changes(&ci_yml)?;
 
     println!(
@@ -219,6 +221,35 @@ fn guide_screenshot_doc(ci_doc: &str) -> Result<(), String> {
     if ci_doc.contains(OLD) {
         return Err(format!(
             "{CI_DOC} must not document `{OLD}` as the guide picture flow"
+        ));
+    }
+    Ok(())
+}
+
+/// When present, the guide crop catalog must document reshoot captures, not the old xtask screenshot command.
+fn guide_shots_json_note(root: &Path) -> Result<(), String> {
+    const PATH: &str = "site/src/data/guide-shots.json";
+    const RESHOOT: &str = "site/scripts/reshoot.sh";
+    const SHOTS: &str = "site/shots.json";
+    const OLD: &str = "cargo xtask screenshots";
+    if !root.join(PATH).exists() {
+        return Ok(());
+    }
+    let text = read(root, PATH)?;
+    if text.contains(OLD) {
+        return Err(format!(
+            "{PATH} must not name `{OLD}` as the capture source"
+        ));
+    }
+    if !text.contains(RESHOOT) {
+        return Err(format!("{PATH} _note must name `{RESHOOT}`"));
+    }
+    if !text.contains(SHOTS) {
+        return Err(format!("{PATH} _note must name `{SHOTS}`"));
+    }
+    if !text.contains("make-screens.mjs") {
+        return Err(format!(
+            "{PATH} _note must explain how to rebuild guide crops"
         ));
     }
     Ok(())
@@ -727,6 +758,31 @@ mod tests {
     fn guide_screenshot_doc_passes_on_current_docs_ci_md() -> Result<(), String> {
         let root = fixture_root();
         guide_screenshot_doc(&read(&root, CI_DOC)?)
+    }
+
+    #[test]
+    fn guide_shots_json_note_requires_reshoot_and_shots_json() -> Result<(), String> {
+        let root = fixture_root();
+        guide_shots_json_note(&root)
+    }
+
+    #[test]
+    fn guide_shots_json_note_refuses_cargo_xtask_screenshots() {
+        let bad = r#"{"_note": "source from cargo xtask screenshots"}"#;
+        assert!(guide_shots_json_note_in_text(bad).is_err());
+    }
+
+    fn guide_shots_json_note_in_text(text: &str) -> Result<(), String> {
+        const RESHOOT: &str = "site/scripts/reshoot.sh";
+        const SHOTS: &str = "site/shots.json";
+        const OLD: &str = "cargo xtask screenshots";
+        if text.contains(OLD) {
+            return Err(format!("must not name `{OLD}`"));
+        }
+        if !text.contains(RESHOOT) || !text.contains(SHOTS) || !text.contains("make-screens.mjs") {
+            return Err("must name reshoot, shots.json and make-screens".into());
+        }
+        Ok(())
     }
 
     #[test]
