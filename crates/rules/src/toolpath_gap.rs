@@ -159,6 +159,8 @@ impl SegmentGrid {
         }
     }
 
+    /// The pairs the exact test still has to look at, counted once each.
+    #[cfg(test)]
     fn pair_count(&self) -> usize {
         self.near
             .iter()
