@@ -135,6 +135,26 @@ fn names(wiring: &[(String, String)]) -> Vec<&str> {
 }
 
 #[test]
+fn a_newcomer_places_a_bridge_card_and_its_ratings_are_kept() -> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Bridge rectifier generator")?;
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(
+        placed.field("Vrrm"),
+        Some("600"),
+        "Vrrm from the card should stay on the placed part"
+    );
+    assert_eq!(
+        placed.field("If"),
+        Some("1.5"),
+        "If from the card should stay on the placed part"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_changes_a_bridge_pin_and_keeps_both_bridges_in_the_library() -> Result<(), String> {
     let (ctx, mut app) = dock();
     open_card(&ctx, &mut app, "Bridge rectifier generator")?;

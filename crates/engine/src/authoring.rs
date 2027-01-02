@@ -1404,7 +1404,16 @@ fn place_part(p: &mut Project, next: &mut Id, a: PlacePartParams) -> Result<Valu
         }
         id
     };
-    if let Some(symbol_name) = library_symbol_name
+    if library_symbol_name.is_none() && !a.parameters.is_empty() {
+        let component = p
+            .components
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(missing)?;
+        for (key, value) in &a.parameters {
+            set_component_field(component, key, Some(value))?;
+        }
+    } else if let Some(symbol_name) = library_symbol_name
         && !a.parameters.is_empty()
     {
         let footprint_name = p
