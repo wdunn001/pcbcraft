@@ -14,7 +14,8 @@
 //! board. Copper too far away to change the pour is not counted.
 
 use crate::{
-    CopperZone, Footprint, Id, Keepout, Layer, Pad, Project, ZoneConnect, ZonePour, keepout_shapes,
+    CopperZone, Footprint, Id, Keepout, Layer, Pad, Project, ZoneConnect, ZonePour,
+    footprint_copper_shapes, keepout_shapes,
 };
 use pcbcraft_geom::poly::{self, Piece, Region, Ring};
 use pcbcraft_geom::{Point, polygon_area};
@@ -820,6 +821,27 @@ fn items(project: &Project, layer: Layer) -> Result<Vec<Item>, String> {
             rotation: 0.0,
         });
     }
+    for shape in footprint_copper_shapes(project) {
+        if !shape.layers.contains(&layer) {
+            continue;
+        }
+        let Some(outline) = ring(&shape.outline) else {
+            continue;
+        };
+        let at = shape
+            .outline
+            .iter()
+            .fold(Point::default(), |sum, point| sum.offset(*point));
+        let count = shape.outline.len().max(1) as f64;
+        items.push(Item {
+            id: shape.id,
+            net: shape.net,
+            kind: Kind::Zone,
+            piece: vec![outline],
+            at: Point::new(at.x / count, at.y / count),
+            rotation: 0.0,
+        });
+    }
     Ok(items)
 }
 
@@ -1088,6 +1110,11 @@ fn pad_items(footprint: &Footprint) -> Vec<(Id, Pad, f64, Point, Piece)> {
 fn piece_of(points: &[Point], map: impl Fn(Point) -> Point) -> Option<Piece> {
     let world: Ring = points.iter().map(|point| map(*point)).collect();
     ring(&world).map(|ring| vec![ring])
+}
+
+/// A closed ring from a vertex list, or none when it is degenerate.
+pub fn outline_ring(points: &[Point]) -> Option<Ring> {
+    ring(points)
 }
 
 /// A closed ring from a vertex list, or none when it is degenerate.

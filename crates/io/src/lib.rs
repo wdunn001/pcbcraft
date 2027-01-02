@@ -4617,6 +4617,22 @@ fn gerber_files_core(
             plane_flashes.push((index, at, diameter, function));
         }
     }
+    for shape in pcbcraft_doc::footprint_copper_shapes(p) {
+        if !shape.filled {
+            continue;
+        }
+        let Some(ring) = pcbcraft_doc::outline_ring(&shape.outline) else {
+            continue;
+        };
+        let piece = vec![ring];
+        for layer in shape.layers {
+            let index = usize::from(layer.index()).min(bottom);
+            pours
+                .entry(index)
+                .or_default()
+                .push((shape.id, vec![piece.clone()]));
+        }
+    }
     for (index, zones) in pours {
         let file = &mut copper[index];
         let code = file.code(Ap::Circle(1))?;

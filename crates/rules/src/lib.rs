@@ -660,6 +660,33 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
             });
         }
     }
+    for shape in pcbcraft_doc::footprint_copper_shapes(project) {
+        if !shape.filled {
+            continue;
+        }
+        let Some(&first) = shape.outline.first() else {
+            continue;
+        };
+        for layer in shape.layers {
+            result.push(Copper {
+                id: shape.id,
+                net: shape.net,
+                start: first,
+                end: first,
+                radius: 0.0,
+                contact_radius: 0.0,
+                conservative: false,
+                outline: Some(shape.outline.clone()),
+                outline_error: 0.0,
+                layer,
+                pad: false,
+                clearance: None,
+                bridge: None,
+                hole: None,
+                cutouts: vec![],
+            });
+        }
+    }
     result
 }
 

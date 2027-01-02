@@ -393,5 +393,107 @@ fn fixture_with_curved_keepout_and_copper_zone_places_and_round_trips_board_file
         round.copper_zones[0].net_name,
         stored.copper_zones[0].net_name
     );
+
+    let once = pcbcraft_io::kicad_board(&s.project).map_err(Error::Invalid)?;
+    let reloaded = Session {
+        project: pcbcraft_io::read_board_interchange(&once).map_err(Error::Invalid)?,
+        ..Session::default()
+    };
+    let again = pcbcraft_io::kicad_board(&reloaded.project).map_err(Error::Invalid)?;
+    let copper_zone_nodes = |text: &str| -> usize { text.matches("(name \"fill\")").count() };
+    assert_eq!(copper_zone_nodes(&once), 1, "copper zone written once");
+    assert_eq!(
+        copper_zone_nodes(&again),
+        copper_zone_nodes(&once),
+        "export then import then export does not duplicate the copper zone"
+    );
+    Ok(())
+}
+
+#[test]
+fn library_rotate_moves_curved_keepout_arcs_and_copper_zone_with_pads() -> Result<(), Error> {
+    let definition = pcbcraft_library::read_footprint(CURVED_FIXTURE).map_err(|e| gone_with(&e))?;
+    let name = definition.name.clone();
+    let rules = definition.rules.as_ref().ok_or_else(gone)?;
+    let arc_before = rules.keepouts[0]
+        .outline_arcs
+        .iter()
+        .find_map(|m| *m)
+        .ok_or_else(gone)?;
+    let zone_before = rules.copper_zones[0].outline[0];
+    let mut s = Session::default();
+    s.project.library.footprints.push(definition);
+    s.execute(
+        "library.footprint.rotate",
+        json!({"name":name,"degrees":90}),
+        None,
+    )?;
+    let edited = s
+        .project
+        .library
+        .footprints
+        .first()
+        .and_then(|f| f.rules.as_ref())
+        .ok_or_else(gone)?;
+    let arc_after = edited.keepouts[0]
+        .outline_arcs
+        .iter()
+        .find_map(|m| *m)
+        .ok_or_else(gone)?;
+    assert!(
+        arc_before.distance(arc_after) > 1e-3,
+        "the keepout arc midpoint turned with the footprint"
+    );
+    assert!(
+        zone_before.distance(edited.copper_zones[0].outline[0]) > 1e-3,
+        "the copper zone outline turned with the pads"
+    );
+    edited
+        .validate()
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    Ok(())
+}
+
+#[test]
+fn footprint_copper_zone_is_in_checks_and_gerber_copper() -> Result<(), Error> {
+    let definition = pcbcraft_library::read_footprint(CURVED_FIXTURE).map_err(|e| gone_with(&e))?;
+    let symbol = generic_symbol_for(&definition).map_err(|e| gone_with(&e))?;
+    let mut s = Session::default();
+    s.project.board.width = 100.0;
+    s.project.board.height = 100.0;
+    s.execute(
+        "library.place_online",
+        json!({"symbol":symbol,"footprint":definition,"target":"layout","position":{"x":50,"y":50}}),
+        None,
+    )?;
+    let gnd = s.execute("net.create", json!({"name":"GND"}), None)?["result"]["id"]
+        .as_u64()
+        .ok_or_else(gone)?;
+    let sig = s.execute("net.create", json!({"name":"SIG"}), None)?["result"]["id"]
+        .as_u64()
+        .ok_or_else(gone)?;
+    assert!(
+        pcbcraft_doc::footprint_copper_shapes(&s.project)
+            .iter()
+            .any(|z| z.filled && z.net == gnd),
+        "checks see the placed copper zone"
+    );
+    s.execute(
+        "track.add",
+        json!({"net":sig,"start":{"x":50,"y":50},"end":{"x":50.4,"y":50},"width":0.2,"layer":"F.Cu"}),
+        None,
+    )?;
+    assert!(
+        pcbcraft_rules::drc(&s.project)
+            .iter()
+            .any(|f| { f.code == "clearance" || f.code == "copper_short" }),
+        "a signal track through the GND copper zone is reported"
+    );
+    let gerber = pcbcraft_io::gerber_copper(&s.project, pcbcraft_doc::Layer::Front)
+        .map_err(Error::Invalid)?;
+    assert!(
+        gerber.contains("G36"),
+        "front copper gerber includes a filled region for the footprint zone"
+    );
     Ok(())
 }
