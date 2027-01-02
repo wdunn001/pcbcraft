@@ -3013,15 +3013,16 @@ impl App {
                 egui::vec2(92.0, 24.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            if icons::icon_label_button(
+            let import = icons::icon_label_button(
                 &mut child,
                 "import",
                 &t!("library.dock.import_online"),
                 &t!("library.dock.import_online.tip"),
                 false,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon(&library_card_icon_id("import", &key), import.rect);
+            over_button |= ui.rect_contains_pointer(import.rect);
+            if import.clicked() {
                 action = Some(CardAction::Import);
             }
         }
