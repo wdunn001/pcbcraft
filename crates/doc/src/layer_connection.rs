@@ -243,6 +243,19 @@ mod tests {
     }
 
     #[test]
+    fn plated_method_rejects_rivet_tuning_values_outside_the_allowed_range() -> Result<(), String> {
+        let c = LayerConnection {
+            rivet_flare_mm: Some(6.0),
+            ..Default::default()
+        };
+        assert_eq!(
+            c.validate(),
+            Err("rivet clearance and flare length must be 0 to 5 mm".into())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn old_machine_rivets_move_onto_the_board_on_migration() {
         use crate::{MachineProfile, Project};
         let mut p = Project::default();
