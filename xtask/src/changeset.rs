@@ -1689,12 +1689,76 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_2868_SLUG: &str = "cur-issue-2868";
+    const CUR_ISSUE_2868_CHANGESET: &str = ".changes/cur-issue-2868.md";
+    const CUR_ISSUE_2868_SUMMARY: &str =
+        "Very large waveform CSV numbers round trip correctly instead of reading back as infinity.";
+    const CUR_ISSUE_2868_NA_DOCS: &str =
+        "behaviour already shipped, this pull request only corrects the release note";
+
     const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
     const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
     const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";
 
     const CUR_ISSUE_3562_SLUG: &str = "cur-issue-3562";
     const CUR_ISSUE_3562_CHANGESET: &str = ".changes/cur-issue-3562.md";
+
+    #[test]
+    fn cur_issue_2868_is_marked_user_visible() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2868_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2868_SLUG, &text)
+            .map_err(|e| format!("parse issue 2868 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 2868 changeset must be user_visible for release notes (issue #3171)".into(),
+            );
+        }
+        if c.issues != [2868] {
+            return Err(format!(
+                "issue 2868 changeset must list issue 2868, not {:?} (issue #3171)",
+                c.issues
+            ));
+        }
+        if c.docs_reason.as_deref() != Some(CUR_ISSUE_2868_NA_DOCS) {
+            return Err(format!(
+                "issue 2868 docs must be n/a with {CUR_ISSUE_2868_NA_DOCS:?}, got {:?} (issue #3171)",
+                c.docs_reason
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_2868_summary_describes_what_users_notice() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2868_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2868_SLUG, &text)
+            .map_err(|e| format!("parse issue 2868 changeset: {e}"))?;
+        if c.summary != CUR_ISSUE_2868_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2868_SUMMARY:?}, got {:?} (issue #3171)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["waveform", "csv", "round trip", "infinity"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 2868 summary must describe waveform CSV round trip behaviour ({needle:?}, issue #3171)"
+                ));
+            }
+        }
+        let pr = files(&[CUR_ISSUE_2868_CHANGESET]);
+        let read = |p: &str| (p == CUR_ISSUE_2868_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 2868 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 
     #[test]
     fn cur_issue_3255_marked_user_visible() -> Result<(), String> {
