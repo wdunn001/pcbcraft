@@ -287,7 +287,8 @@ pub fn read_part_model(xml: &str) -> Result<PartModel, Error> {
     }
 
     let kinds = PinKinds::read(root);
-    let tables: Vec<(&str, Vec<Terminal>)> = pin_tables(root, &kinds, &mut missing)?;
+    let tables: Vec<(&str, Vec<Terminal>)> =
+        pin_tables(root, &kinds, &mut missing, repeat_pin_note_short)?;
     if tables.is_empty() {
         missing.insert("No symbol: the file has no table of pin names and numbers.".into());
     }
@@ -468,17 +469,18 @@ fn terminal_in_repeat_pin_note(name: &str) -> String {
 }
 
 /// One note for an ignored reuse of a pin number in the same table.
-fn repeat_pin_note(package_id: &str, pin: &str, terminal: &str) -> String {
-    let terminal = terminal_in_repeat_pin_note(terminal);
+///
+/// `terminal_in_note` must already be shortened with [`terminal_in_repeat_pin_note`].
+fn repeat_pin_note_short(package_id: &str, pin: &str, terminal_in_note: &str) -> String {
     if package_id.is_empty() {
         format!(
             "The pin table repeats pin number {} at terminal {}; that use is ignored.",
-            pin, terminal
+            pin, terminal_in_note
         )
     } else {
         format!(
             "The pin table for package {} repeats pin number {} at terminal {}; that use is ignored.",
-            package_id, pin, terminal
+            package_id, pin, terminal_in_note
         )
     }
 }
@@ -490,11 +492,15 @@ fn repeat_pin_note(package_id: &str, pin: &str, terminal: &str) -> String {
 ///   named in `missing` with its terminal and package id when the file gives one, up to
 ///   [`MAX_REPEAT_PIN_NOTES`] distinct notes per table. Later duplicates in that table add one
 ///   summary line instead of more full notes.
-fn pin_tables<'a, 'i>(
+fn pin_tables<'a, 'i, N>(
     root: Node<'a, 'i>,
     kinds: &PinKinds<'a, 'i>,
     missing: &mut BTreeSet<String>,
-) -> Result<Vec<(&'a str, Vec<Terminal>)>, Error> {
+    mut repeat_pin_note: N,
+) -> Result<Vec<(&'a str, Vec<Terminal>)>, Error>
+where
+    N: FnMut(&str, &str, &str) -> String,
+{
     let mut out: Vec<(&str, Vec<Terminal>)> = Vec::new();
     for holder in all(root, "PackageTerminalMap").chain(all(root, "TerminalMap-Array")) {
         let package_id = text(holder, "PackageID");
@@ -521,21 +527,23 @@ fn pin_tables<'a, 'i>(
                     }
                     if seen.insert(pin) {
                         numbers.push(pin.to_owned());
-                    } else if repeat_pin_noted
-                        .iter()
-                        .any(|(p, t)| p.as_str() == pin && t.as_str() == terminal.as_str())
-                    {
-                        continue;
-                    } else if repeat_pin_notes_listed < MAX_REPEAT_PIN_NOTES {
-                        let note = repeat_pin_note(package_id, pin, &terminal);
-                        repeat_pin_noted.insert((pin.to_owned(), terminal.clone()));
-                        if missing.contains(&note) {
+                    } else {
+                        let terminal_in_note = terminal_in_repeat_pin_note(&terminal);
+                        let noted = (pin.to_owned(), terminal_in_note.clone());
+                        if repeat_pin_noted.contains(&noted) {
                             continue;
                         }
-                        missing.insert(note);
-                        repeat_pin_notes_listed += 1;
-                    } else {
-                        repeat_pin_notes_omitted += 1;
+                        if repeat_pin_notes_listed < MAX_REPEAT_PIN_NOTES {
+                            let note = repeat_pin_note(package_id, pin, &terminal_in_note);
+                            repeat_pin_noted.insert(noted);
+                            if missing.contains(&note) {
+                                continue;
+                            }
+                            missing.insert(note);
+                            repeat_pin_notes_listed += 1;
+                        } else {
+                            repeat_pin_notes_omitted += 1;
+                        }
                     }
                 }
                 if !numbers.is_empty() {
@@ -1109,6 +1117,63 @@ fn number_pads(package: Node<'_, '_>, pads: &mut [FootprintPad], mm: f64) -> Res
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod repeat_pin_tables_tests {
+    use super::*;
+    use roxmltree::Document;
+
+    fn count_repeat_pin_notes_built(rows: &str) -> Result<usize, String> {
+        let xml = format!(
+            r#"<PartModel>
+      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
+      <PackageTerminalMap>{rows}</PackageTerminalMap>
+    </PartModel>"#
+        );
+        let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
+        let root = doc.root_element();
+        let kinds = PinKinds::read(root);
+        let mut missing = BTreeSet::new();
+        let mut built = 0usize;
+        pin_tables(root, &kinds, &mut missing, |pkg, pin, short| {
+            built += 1;
+            repeat_pin_note_short(pkg, pin, short)
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(built)
+    }
+
+    #[test]
+    fn at_most_max_repeat_pin_notes_are_built_for_distinct_repeats() -> Result<(), String> {
+        let mut rows = String::from(
+            r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+        );
+        for i in 0..40 {
+            rows.push_str(&format!(
+                r#"<TerminalMap><TerminalName>T{i}</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#
+            ));
+        }
+        let built = count_repeat_pin_notes_built(&rows)?;
+        assert_eq!(built, MAX_REPEAT_PIN_NOTES);
+        Ok(())
+    }
+
+    #[test]
+    fn colliding_short_terminal_names_do_not_build_a_note_each_time() -> Result<(), String> {
+        let prefix = "x".repeat(MAX_TERMINAL_NAME_NOTE_CHARS);
+        let mut rows = String::from(
+            r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+        );
+        for i in 0..100 {
+            rows.push_str(&format!(
+                r#"<TerminalMap><TerminalName>{prefix}{i}</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#
+            ));
+        }
+        let built = count_repeat_pin_notes_built(&rows)?;
+        assert_eq!(built, 1, "same shortened name should yield one note build");
+        Ok(())
+    }
 }
 
 #[cfg(test)]
