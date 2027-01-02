@@ -52,6 +52,24 @@ fn oval_tht_pad(number: &str, net: u64) -> Pad {
     }
 }
 
+/// Fails when the via centre sits inside the pad centre disc expanded by the via radius.
+fn via_centre_clear_of_pad_centre_disc(
+    pad_centre: Point,
+    via_centre: Point,
+    pad_radius_mm: f64,
+    via_radius_mm: f64,
+) -> Result<(), String> {
+    let limit_mm = pad_radius_mm + via_radius_mm;
+    let distance_mm = pad_centre.distance(via_centre);
+    if distance_mm > limit_mm {
+        Ok(())
+    } else {
+        Err(format!(
+            "fixture: via centre must be more than {limit_mm} mm from pad centre (pad plus via radius), got {distance_mm} mm"
+        ))
+    }
+}
+
 /// World point at the long end of the rotated oval fixture; a centre-disc check misses it.
 fn rotated_oval_long_end_world() -> Point {
     let local_long_end = Point::new(OVAL_PAD_LONG_HALF_MM, 0.0);
@@ -157,8 +175,8 @@ fn an_oval_pad_reached_at_its_long_end_still_exports_on_an_inner_layer() -> Resu
 }
 
 #[test]
-fn a_rotated_oval_pad_reached_at_its_long_end_by_a_track_still_exports_on_an_inner_layer()
--> Result<(), String> {
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_track_still_exports_on_an_inner_layer(
+) -> Result<(), String> {
     let net = 1u64;
     let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
     let long_end = rotated_oval_long_end_world();
@@ -185,8 +203,8 @@ fn a_rotated_oval_pad_reached_at_its_long_end_by_a_track_still_exports_on_an_inn
 }
 
 #[test]
-fn a_rotated_oval_pad_reached_at_its_long_end_by_a_zone_still_exports_on_an_inner_layer()
--> Result<(), String> {
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_zone_still_exports_on_an_inner_layer(
+) -> Result<(), String> {
     let net = 1u64;
     let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
     let long_end = rotated_oval_long_end_world();
@@ -221,16 +239,52 @@ fn a_rotated_oval_pad_reached_at_its_long_end_by_a_zone_still_exports_on_an_inne
 }
 
 #[test]
-fn a_rotated_oval_pad_reached_at_its_long_end_by_a_via_still_exports_on_an_inner_layer()
--> Result<(), String> {
+fn guard_requires_distance_beyond_pad_radius_plus_via_radius() -> Result<(), String> {
+    let pad = oval_tht_pad("1", 1);
+    let pad_radius_mm = pad.diameter / 2.0;
+    const VIA_DIAMETER_MM: f64 = 0.6;
+    let via_radius_mm = VIA_DIAMETER_MM / 2.0;
+    let via_centre = rotated_oval_long_end_world();
+    via_centre_clear_of_pad_centre_disc(
+        FOOTPRINT_CENTER,
+        via_centre,
+        pad_radius_mm,
+        via_radius_mm,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn guard_fails_when_via_centre_is_0_7_mm_from_pad_centre() -> Result<(), String> {
+    let pad = oval_tht_pad("1", 1);
+    let pad_radius_mm = pad.diameter / 2.0;
+    const VIA_DIAMETER_MM: f64 = 0.6;
+    let via_radius_mm = VIA_DIAMETER_MM / 2.0;
+    let via_centre = Point::new(FOOTPRINT_CENTER.x + 0.7, FOOTPRINT_CENTER.y);
+    let guard = via_centre_clear_of_pad_centre_disc(
+        FOOTPRINT_CENTER,
+        via_centre,
+        pad_radius_mm,
+        via_radius_mm,
+    );
+    if guard.is_ok() {
+        return Err("fixture guard must reject a via centre 0.7 mm from the pad centre".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_via_still_exports_on_an_inner_layer(
+) -> Result<(), String> {
     let net = 1u64;
     let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
     let long_end = rotated_oval_long_end_world();
+    const VIA_DIAMETER_MM: f64 = 0.6;
     project.board.vias.push(Via {
         id: 40,
         net,
         position: long_end,
-        diameter: 0.6,
+        diameter: VIA_DIAMETER_MM,
         drill: 0.3,
         from_layer: None,
         to_layer: None,
@@ -239,10 +293,12 @@ fn a_rotated_oval_pad_reached_at_its_long_end_by_a_via_still_exports_on_an_inner
         backdrill: None,
         preserved: Default::default(),
     });
-    assert!(
-        long_end.distance(FOOTPRINT_CENTER) > 0.55,
-        "fixture: via centre must sit beyond a disc at the pad centre"
-    );
+    via_centre_clear_of_pad_centre_disc(
+        FOOTPRINT_CENTER,
+        long_end,
+        pad.diameter / 2.0,
+        VIA_DIAMETER_MM / 2.0,
+    )?;
     project.validate()?;
     assert!(
         pad_exports_on_layer(&project, &footprint, &pad, inner),
