@@ -7,7 +7,7 @@
 //! - `ci/standalone-test-packages.txt` lists the same names as [`crate::ci_select::STANDALONE_TEST_PACKAGES`].
 //! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
-//! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
+//! - `docs/ci.md` must name `site/scripts/reshoot.sh`, describe named-only reshoot output, and say site images are not rebuilt when shot names are passed.
 //! - `docs/ci.md` must document `docs/shots/guide.scenes` and `PCBCRAFT_DOC_OUT` for user guide pictures and must not name `guide-shots.json`.
 //!
 //! # Dependencies
@@ -192,13 +192,24 @@ fn nightly_packages(nightly_yml: &str) -> Result<(), String> {
 /// The CI doc must describe the headless site reshoot script, not the old xvfb capture flow.
 fn site_screenshot_doc(ci_doc: &str) -> Result<(), String> {
     const RESHOOT: &str = "site/scripts/reshoot.sh";
-    if ci_doc.contains(RESHOOT) {
-        Ok(())
-    } else {
-        Err(format!(
+    const NAMED_OUTPUT: &str = "named captures into the output folder";
+    const NAMED_NO_SITE_IMAGES: &str = "site images under";
+    if !ci_doc.contains(RESHOOT) {
+        return Err(format!(
             "{CI_DOC} must document the site screenshot flow (`{RESHOOT}`)"
-        ))
+        ));
     }
+    if !ci_doc.contains(NAMED_OUTPUT) {
+        return Err(format!(
+            "{CI_DOC} must say `NAME,NAME` only renders `{NAMED_OUTPUT}`"
+        ));
+    }
+    if !ci_doc.contains(NAMED_NO_SITE_IMAGES) || !ci_doc.contains("are not rebuilt") {
+        return Err(format!(
+            "{CI_DOC} must say site images are not rebuilt when shot names are passed"
+        ));
+    }
+    Ok(())
 }
 
 /// The CI doc must describe guide pictures through `guide.scenes` and `PCBCRAFT_DOC_OUT`, not the removed crop catalog.
@@ -704,8 +715,30 @@ mod tests {
 
     #[test]
     fn site_screenshot_doc_requires_reshoot_script() {
-        assert!(site_screenshot_doc("Run site/scripts/reshoot.sh after npm ci.\n").is_ok());
+        let ok = "Run site/scripts/reshoot.sh. Pass NAME,NAME for named captures into the output folder; site images under site/src/assets/screens/ are not rebuilt.\n";
+        assert!(site_screenshot_doc(ok).is_ok());
         assert!(site_screenshot_doc("xvfb-run cargo xtask screenshots\n").is_err());
+        assert!(site_screenshot_doc("Run site/scripts/reshoot.sh after npm ci.\n").is_err());
+    }
+
+    #[test]
+    fn named_shots_only_render_captures_to_output_folder() {
+        let missing_output =
+            "site/scripts/reshoot.sh with NAME,NAME; site images under x are not rebuilt.\n";
+        assert!(site_screenshot_doc(missing_output).is_err());
+    }
+
+    #[test]
+    fn named_shots_do_not_rebuild_site_images() {
+        let missing_rebuild =
+            "site/scripts/reshoot.sh NAME,NAME named captures into the output folder only.\n";
+        assert!(site_screenshot_doc(missing_rebuild).is_err());
+    }
+
+    #[test]
+    fn site_screenshot_doc_passes_on_current_docs_ci_md() -> Result<(), String> {
+        let root = fixture_root();
+        site_screenshot_doc(&read(&root, CI_DOC)?)
     }
 
     #[test]
