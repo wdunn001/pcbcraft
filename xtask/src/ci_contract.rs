@@ -9,6 +9,7 @@
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
 //! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
 //! - `docs/ci.md` must document `docs/shots/guide.scenes` for user guide pictures and must not name `guide-shots.json`.
+//! - Each `guide/` row in `site/src/assets/screens/MANIFEST.md` must match the PNG size under `site/src/assets/guide/`.
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -61,10 +62,11 @@ pub fn check(root: &Path) -> Result<(), String> {
     standalone_test_packages_file(root)?;
     site_screenshot_doc(&ci_doc)?;
     guide_screenshot_doc(&ci_doc)?;
+    guide_manifest_image_sizes(root)?;
     guide_test_paths_in_changes(&ci_yml)?;
 
     println!(
-        "ci-contract: gate, nightly packages, screenshots, draft release, site reshoot doc and local toolchain match docs"
+        "ci-contract: gate, nightly packages, screenshots, draft release, site reshoot doc, guide manifest sizes and local toolchain match docs"
     );
     Ok(())
 }
@@ -199,6 +201,53 @@ fn site_screenshot_doc(ci_doc: &str) -> Result<(), String> {
             "{CI_DOC} must document the site screenshot flow (`{RESHOOT}`)"
         ))
     }
+}
+
+const GUIDE_MANIFEST: &str = "site/src/assets/screens/MANIFEST.md";
+const GUIDE_ASSETS: &str = "site/src/assets/guide";
+
+/// Each `guide/` row in the screenshot manifest must match the committed guide PNG dimensions.
+fn guide_manifest_image_sizes(root: &Path) -> Result<(), String> {
+    let text = read(root, GUIDE_MANIFEST)?;
+    for line in text.lines() {
+        let line = line.trim();
+        if !line.starts_with("| guide/") {
+            continue;
+        }
+        let cells: Vec<&str> = line
+            .split('|')
+            .map(str::trim)
+            .filter(|cell| !cell.is_empty())
+            .collect();
+        if cells.len() != 3 {
+            return Err(format!("{GUIDE_MANIFEST}: malformed guide row: {line}"));
+        }
+        let id = cells[0];
+        let size = cells[2];
+        let Some(name) = id.strip_prefix("guide/") else {
+            return Err(format!("{GUIDE_MANIFEST}: expected guide/ prefix on {id}"));
+        };
+        let path = root.join(GUIDE_ASSETS).join(format!("{name}.png"));
+        let (width, height) = png_pixel_size(&path)?;
+        let expected = format!("{width} x {height}");
+        if size != expected {
+            return Err(format!(
+                "{GUIDE_MANIFEST}: {id} lists {size}, {path.display()} is {expected}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn png_pixel_size(path: &Path) -> Result<(u32, u32), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 24 || bytes[..8] != SIG[..] {
+        return Err(format!("{}: not a PNG", path.display()));
+    }
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    Ok((width, height))
 }
 
 /// The CI doc must describe guide pictures through `guide.scenes`, not the removed crop catalog.
@@ -708,6 +757,44 @@ mod tests {
         assert!(guide_screenshot_doc(ok).is_ok());
         assert!(guide_screenshot_doc("See site/src/data/guide-shots.json.\n").is_err());
         assert!(guide_screenshot_doc("Only reshoot.sh builds site images.\n").is_err());
+    }
+
+    #[test]
+    fn guide_manifest_rows_match_committed_image_sizes() -> Result<(), String> {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        guide_manifest_image_sizes(&root)
+    }
+
+    #[test]
+    fn guide_manifest_image_sizes_catches_a_wrong_row() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(GUIDE_ASSETS)).map_err(|e| e.to_string())?;
+        let png = root.join(GUIDE_ASSETS).join("demo.png");
+        std::fs::write(
+            &png,
+            [
+                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+                0x44, 0x52, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x14, 0x08, 0x06, 0x00, 0x00,
+                0x00,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        let manifest = root.join(GUIDE_MANIFEST);
+        let parent = manifest
+            .parent()
+            .ok_or_else(|| format!("{GUIDE_MANIFEST}: path has no parent"))?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        std::fs::write(
+            &manifest,
+            "| guide/demo | docs/shots/guide.scenes | 10 x 99 |\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let Err(err) = guide_manifest_image_sizes(root) else {
+            return Err("expected a size mismatch".into());
+        };
+        assert!(err.contains("guide/demo"), "{err}");
+        Ok(())
     }
 
     #[test]

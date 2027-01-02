@@ -5,8 +5,10 @@
 // images live in src/assets/guide/ and come from docs/shots/guide.scenes (see docs/ci.md).
 // Each product image becomes WebP and PNG, plus a -m pair when it has a mobile crop. The social
 // card is a crop scaled to 1200 by 630. Writes src/assets/screens/MANIFEST.md.
-// Run: site/scripts/reshoot.sh takes the captures and runs this; by hand it is
-// node scripts/make-screens.mjs --captures DIR   (needs sharp).
+// Run: site/scripts/reshoot.sh takes the captures and runs this with --site-only; by hand it is
+// node scripts/make-screens.mjs --captures DIR [--site-only]   (needs sharp).
+// --site-only is what reshoot uses: site product and design images are recut; guide PNGs in
+// src/assets/guide/ are left as-is and MANIFEST rows for them use each file size on disk.
 // The design page captures (src/assets/design/) are listed under `design` in screens.json.
 // Do not: edit the files by hand, composite or retouch a capture; change a catalog and rerun.
 // A missing capture or missing alt text fails the run.
@@ -15,6 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { manifestMarkdown } from './screen-manifest-preamble.mjs';
+import { guideManifestRows } from './guide-manifest-rows.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (n) => process.argv[process.argv.indexOf(n) + 1];
@@ -23,6 +26,7 @@ if (!dir) throw new Error('usage: node scripts/make-screens.mjs --captures DIR  
 const read = (p) => JSON.parse(readFileSync(join(root, p), 'utf8'));
 const catalog = read('src/data/screens.json');
 const shots = join(root, 'src/assets/screens');
+const guideOut = join(root, 'src/assets/guide');
 const designOut = join(root, 'src/assets/design');
 const publicOut = join(root, 'public');
 mkdirSync(shots, { recursive: true });
@@ -49,6 +53,8 @@ for (const [id, e] of Object.entries(catalog.images)) {
   if (e.mobile) await cut(e.mobile, `${id}-m`);
   rows.push(`| ${id} | ${e.source} | ${e.crop[2]} x ${e.crop[3]} |`);
 }
+
+rows.push(...(await guideManifestRows(guideOut)));
 
 // Design page captures; the images not listed here are mockups and are left alone.
 for (const [id, e] of Object.entries(catalog.design)) {
