@@ -1187,12 +1187,72 @@ mod tests {
         }
     }
 
-    /// The buttons gallery page paints every state column in light and dark themes.
-    ///
-    /// Why: issue #305 acceptance needs visual proof of every widget state without a
-    /// hand-run screenshot; headless text and fill checks stand in for the PNG capture.
+    /// True when painted text reads exactly `label` with its box inside clip and viewport.
+    fn label_on_screen(out: &egui::FullOutput, viewport: egui::Rect, label: &str) -> bool {
+        out.shapes.iter().any(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else {
+                return false;
+            };
+            if text.galley.text() != label {
+                return false;
+            }
+            let on_screen = text.galley.rect.translate(text.pos.to_vec2());
+            shape.clip_rect.contains_rect(on_screen) && viewport.contains_rect(on_screen)
+        })
+    }
+
+    /// Headless gallery checks ignore captions that paint only past the viewport edge.
     #[test]
-    fn the_buttons_gallery_paints_every_state_in_both_themes() -> Result<(), String> {
+    fn label_on_screen_ignores_captions_outside_clip_and_viewport() -> Result<(), String> {
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 900.0));
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(viewport),
+                ..Default::default()
+            },
+            |ui| {
+                ui.label("REST");
+                ui.painter().text(
+                    egui::pos2(2000.0, 0.0),
+                    egui::Align2::LEFT_TOP,
+                    "HOVER",
+                    egui::FontId::default(),
+                    egui::Color32::WHITE,
+                );
+            },
+        );
+        out.textures_delta.clear();
+        let joined: String = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !joined.contains("HOVER") {
+            return Err("fixture should still paint HOVER past the viewport for comparison".into());
+        }
+        if !label_on_screen(&out, viewport, "REST") {
+            return Err("REST should count when it is inside clip and screen".into());
+        }
+        if label_on_screen(&out, viewport, "HOVER") {
+            return Err("HOVER should not count when it lies outside clip and screen".into());
+        }
+        Ok(())
+    }
+
+    /// State column captions stay on screen and primary buttons paint every state, both themes.
+    ///
+    /// Why: issue #305 needs headless proof of widget states; labels count only when visible,
+    /// and opaque fills plus the focus ring stand in for opening the gallery example.
+    #[test]
+    fn the_buttons_gallery_keeps_labels_on_screen_and_paints_primary_states_in_both_themes()
+    -> Result<(), String> {
+        let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 900.0));
         let need = [
             "REST",
             "HOVER",
@@ -1212,27 +1272,17 @@ mod tests {
             state.page = Page::Buttons;
             let mut out = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(1280.0, 900.0),
-                    )),
+                    screen_rect: Some(viewport),
                     ..Default::default()
                 },
                 |ui| buttons(ui, &state),
             );
             out.textures_delta.clear();
-            let joined = out
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
             for word in need {
-                if !joined.contains(word) {
-                    return Err(format!("buttons gallery dark={dark} missing label {word}"));
+                if !label_on_screen(&out, viewport, word) {
+                    return Err(format!(
+                        "buttons gallery dark={dark} label {word} is not inside clip and screen"
+                    ));
                 }
             }
             let t = state.tokens;
