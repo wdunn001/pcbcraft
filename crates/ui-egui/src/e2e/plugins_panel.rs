@@ -130,17 +130,15 @@ fn export_label_shapes(out: &egui::FullOutput) -> Vec<(egui::Rect, bool, String)
             if !text.galley.text().starts_with("Export ") {
                 return None;
             }
-            Some((
-                shape.clip_rect,
-                text.galley.elided,
-                text.galley.text().to_owned(),
-            ))
+            let bounds = text.galley.rect.translate(text.pos.to_vec2());
+            Some((bounds, text.galley.elided, text.galley.text().to_owned()))
         })
         .collect()
 }
 
 fn narrow_manufacture_plugins_ready(
     registry: &std::path::Path,
+    approved: bool,
 ) -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared.clone(), Preferences::default(), None, None);
@@ -162,9 +160,11 @@ fn narrow_manufacture_plugins_ready(
     for _ in 0..4 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
-    for _ in 0..4 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    if approved {
+        authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+        for _ in 0..4 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
     }
     Ok((ctx, app))
 }
@@ -529,7 +529,7 @@ fn a_newcomer_reads_what_a_named_export_button_writes() -> Result<(), String> {
 #[test]
 fn two_templates_near_description_limit_show_in_narrow_manufacture_panel() -> Result<(), String> {
     let (_dir, registry, long_a, long_b) = isolated_registry_long_descriptions()?;
-    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry)?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry, true)?;
     let _viewport = NarrowManufactureViewport::lock();
     assert!(
         paints_text(&ctx, &mut app, "Example pin map export")?,
@@ -559,14 +559,24 @@ fn two_templates_near_description_limit_show_in_narrow_manufacture_panel() -> Re
 #[test]
 fn export_buttons_stay_inside_the_narrow_panel() -> Result<(), String> {
     let (_dir, registry, _, _) = isolated_registry_long_descriptions()?;
-    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry)?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry, true)?;
     let _viewport = NarrowManufactureViewport::lock();
     let aside = left_aside_rect(&ctx)?;
     let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    for (clip, _, label) in export_label_shapes(&out) {
+    let shapes = export_label_shapes(&out);
+    assert_eq!(
+        shapes.len(),
+        2,
+        "two multi-template export buttons should be visible: {:?}",
+        shapes
+            .iter()
+            .map(|(_, _, label)| label.as_str())
+            .collect::<Vec<_>>()
+    );
+    for (bounds, _, label) in shapes {
         assert!(
-            aside.contains_rect(clip),
-            "export button {label} spilled outside the left aside at {clip:?} (panel {aside:?})"
+            aside.contains_rect(bounds),
+            "export button {label} spilled outside the left aside at {bounds:?} (panel {aside:?})"
         );
     }
     Ok(())
@@ -575,29 +585,29 @@ fn export_buttons_stay_inside_the_narrow_panel() -> Result<(), String> {
 #[test]
 fn long_labels_use_ellipsis_not_hard_clip() -> Result<(), String> {
     let (_dir, registry, _, _) = isolated_registry_long_descriptions()?;
-    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry)?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry, true)?;
     let _viewport = NarrowManufactureViewport::lock();
+    let aside = left_aside_rect(&ctx)?;
     let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let shapes = export_label_shapes(&out);
-    assert!(
-        shapes.iter().any(|(_, elided, _)| *elided),
-        "at least one export label should end with an ellipsis in the narrow aside"
+    assert_eq!(
+        shapes.len(),
+        2,
+        "two multi-template export buttons should be visible: {:?}",
+        shapes
+            .iter()
+            .map(|(_, _, label)| label.as_str())
+            .collect::<Vec<_>>()
     );
-    for (clip, elided, label) in shapes {
-        for shape in &out.shapes {
-            let egui::Shape::Text(text) = &shape.shape else {
-                continue;
-            };
-            if text.galley.text() != label {
-                continue;
-            }
-            let bounds = text.galley.rect.translate(text.pos.to_vec2());
-            let spills = bounds.max.x > clip.max.x + 1.0 || bounds.min.x < clip.min.x - 1.0;
-            assert!(
-                !spills || elided,
-                "export label {label} was clipped without an ellipsis"
-            );
-        }
+    for (bounds, elided, label) in &shapes {
+        assert!(
+            *elided,
+            "export label {label} should end with an ellipsis in the narrow aside"
+        );
+        assert!(
+            aside.contains_rect(*bounds),
+            "export label {label} spilled outside the left aside at {bounds:?} (panel {aside:?})"
+        );
     }
     Ok(())
 }
@@ -605,10 +615,10 @@ fn long_labels_use_ellipsis_not_hard_clip() -> Result<(), String> {
 #[test]
 fn shortened_label_shows_full_description_in_tooltip() -> Result<(), String> {
     let (_dir, registry, long_a, _) = isolated_registry_long_descriptions()?;
-    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry)?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry, true)?;
     let _viewport = NarrowManufactureViewport::lock();
     let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let (clip, elided, label) = export_label_shapes(&out)
+    let (bounds, elided, label) = export_label_shapes(&out)
         .into_iter()
         .find(|(_, elided, text)| *elided && text.contains(&long_a[..20]))
         .ok_or_else(|| "no shortened export button matched the long TSV description".to_string())?;
@@ -616,13 +626,33 @@ fn shortened_label_shows_full_description_in_tooltip() -> Result<(), String> {
         elided,
         "the tooltip test needs a shortened export label, not {label}"
     );
-    let center = egui::pos2(
-        (clip.min.x + clip.max.x) / 2.0,
-        (clip.min.y + clip.max.y) / 2.0,
-    );
+    let center = bounds.center();
     assert!(
         paints_while_hovering(&ctx, &mut app, center, &long_a)?,
         "hovering a shortened export button should show the full template description"
+    );
+    Ok(())
+}
+
+#[test]
+fn shortened_disabled_export_shows_full_description_in_tooltip() -> Result<(), String> {
+    let (_dir, registry, long_a, _) = isolated_registry_long_descriptions()?;
+    let (ctx, mut app) = narrow_manufacture_plugins_ready(&registry, false)?;
+    let _viewport = NarrowManufactureViewport::lock();
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let (bounds, elided, label) = export_label_shapes(&out)
+        .into_iter()
+        .find(|(_, elided, text)| *elided && text.contains(&long_a[..20]))
+        .ok_or_else(|| {
+            "no shortened disabled export button matched the long TSV description".to_string()
+        })?;
+    assert!(
+        elided,
+        "the disabled tooltip test needs a shortened export label, not {label}"
+    );
+    assert!(
+        paints_while_hovering(&ctx, &mut app, bounds.center(), &long_a)?,
+        "hovering a shortened disabled export button should show the full template description"
     );
     Ok(())
 }
