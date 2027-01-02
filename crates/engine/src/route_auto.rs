@@ -801,16 +801,21 @@ fn improve_routed(
             }
         }
         for step in routed.iter() {
-            if !trial_nets.contains(&step.conn.net) {
-                continue;
-            }
             for line in &step.foreign_shove {
+                if !trial_nets.contains(&step.conn.net) && !trial_nets.contains(&line.net) {
+                    continue;
+                }
                 revert_foreign_shove_line(
                     p,
                     line,
                     opts.protected_track_snap,
                     opts.protected_tracks,
                 );
+            }
+        }
+        for t in &p.board.tracks {
+            if trial_nets.contains(&t.net) && !opts.protected_tracks.contains(&t.id) {
+                rip_tracks.insert(t.id);
             }
         }
         remove_copper(
