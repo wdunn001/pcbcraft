@@ -331,7 +331,8 @@ fn a_run_that_stores_too_many_points_is_refused() -> Result<(), String> {
     let end_ps = MAX_STEPS as u64 * US;
     let mut run = Dune.transient(&net, US, end_ps).map_err(text)?;
     wants_too_long(run.advance_to(end_ps))?;
-    wants_too_long(run.advance_to(end_ps))
+    wants_too_long(run.advance_to(end_ps + US))?;
+    wants_too_long(run.advance_to_unless(end_ps, &mut || true))
 }
 
 #[test]
