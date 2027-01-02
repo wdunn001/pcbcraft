@@ -17,6 +17,8 @@ const TIMING_SUMMARY_KEYS: [&str; 2] = [
     "library.dock.timing.osc.summary",
 ];
 
+type TimingSummaryLoader = fn(&str, &str) -> Result<String, String>;
+
 fn english_timing_summary(key: &str) -> Result<String, String> {
     json_timing_summary(EN, key)
 }
@@ -69,8 +71,7 @@ fn summary_includes_frequency_band(
     }
 }
 
-fn shipped_timing_summary_catalogs() -> [(&'static str, fn(&str, &str) -> Result<String, String>); 6]
-{
+fn shipped_timing_summary_catalogs() -> [(&'static str, TimingSummaryLoader); 6] {
     [
         ("en.json", json_timing_summary),
         ("de.txt", txt_timing_summary),
@@ -136,11 +137,10 @@ fn each_summary_includes_min_and_max_from_constants_with_locale_joiner() -> Resu
 fn wrong_maximum_in_any_translated_summary_fails() {
     let (min_label, max_label) = timing_frequency_labels();
     let wrong = format!("Crystal, 3225 to HC-49, {min_label} to 100 MHz, generic part");
-    let err = summary_includes_frequency_band(&wrong, "to", &min_label, &max_label)
-        .expect_err("a translated summary with the wrong maximum must fail");
     assert!(
-        err.contains(&max_label),
-        "the failure should name the expected maximum, got: {err}"
+        summary_includes_frequency_band(&wrong, "to", &min_label, &max_label)
+            .is_err_and(|err| err.contains(&max_label)),
+        "a translated summary with the wrong maximum must fail and name the expected maximum ({max_label})"
     );
 }
 
