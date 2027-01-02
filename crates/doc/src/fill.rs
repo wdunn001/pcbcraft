@@ -848,20 +848,23 @@ fn distance_point_segment(at: Point, start: Point, end: Point) -> f64 {
 }
 
 fn angle_on_arc(arc: pcbcraft_geom::Arc, angle: f64) -> bool {
-    let wrap = |a: f64| {
-        let mut a = a % (2.0 * std::f64::consts::PI);
-        if a < 0.0 {
-            a += 2.0 * std::f64::consts::PI;
+    const EPS: f64 = 1e-9;
+    let two_pi = 2.0 * std::f64::consts::PI;
+    let norm_signed = |a: f64| {
+        let mut a = a % two_pi;
+        if a > std::f64::consts::PI {
+            a -= two_pi;
+        }
+        if a <= -std::f64::consts::PI {
+            a += two_pi;
         }
         a
     };
-    let a0 = arc.start_angle;
-    let ccw = wrap(arc.start_angle + arc.sweep - a0);
-    let on = wrap(angle - a0);
+    let delta = norm_signed(angle - arc.start_angle);
     if arc.sweep >= 0.0 {
-        on <= ccw + 1e-9
+        delta >= -EPS && delta <= arc.sweep + EPS
     } else {
-        on <= 1e-9 || on >= ccw - 1e-9
+        delta <= EPS && delta >= arc.sweep - EPS
     }
 }
 
@@ -1244,9 +1247,13 @@ mod angle_on_arc_tests {
 
     #[test]
     fn angle_just_outside_sweep_ends_is_not_on_arc() {
+        let outside_before_ccw_sweep = -1e-6_f64;
         let outside_ccw = 1e-6_f64;
         let outside_cw = -PI / 2.0 - 1e-6;
-        assert!(!angle_on_arc(quarter_arc(PI / 2.0), outside_ccw));
+        assert!(!angle_on_arc(
+            quarter_arc(PI / 2.0),
+            outside_before_ccw_sweep
+        ));
         assert!(!angle_on_arc(quarter_arc(PI / 2.0), PI / 2.0 + 1e-6));
         assert!(!angle_on_arc(quarter_arc(-PI / 2.0), outside_ccw));
         assert!(!angle_on_arc(quarter_arc(-PI / 2.0), outside_cw));
