@@ -955,6 +955,25 @@ mod stencil_tests {
     }
 
     #[test]
+    fn each_stencil_package_output_literal_appears_once_in_source() -> Result<(), String> {
+        let src = include_str!("stencil.rs");
+        let production = src
+            .split_once("#[cfg(test)]")
+            .map(|(before, _)| before)
+            .ok_or("stencil.rs must have a test module")?;
+        for literal in ["paste-top.gbr", "paste-bottom.gbr", "manifest.json"] {
+            let needle = format!("\"{literal}\"");
+            let count = production.matches(&needle).count();
+            if count != 1 {
+                return Err(format!(
+                    "expected exactly one {needle} in production code, found {count}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn stencil_collision_check_uses_shared_output_name_constants() -> Result<(), String> {
         for name in STENCIL_PACKAGE_OUTPUT_NAMES {
             assert!(stencil_cut_resolved_name_collides_with_package_file(name));
