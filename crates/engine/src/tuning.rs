@@ -98,14 +98,16 @@ fn r2(v: f64) -> f64 {
 fn r3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
-/// Copper thickness for a layer and where it came from.
-/// Height and relative permittivity for a track on `layer`: the dielectric
-/// row beside that copper row when one carries a permittivity, else the
-/// board-wide thickness and `Board.er`.
+/// Height and relative permittivity for a track on `layer` via
+/// `Project::dielectric_beside` on that copper row. The thinner neighbour
+/// dielectric row with a thickness wins. A row with no permittivity uses
+/// `Board.er`. Board thickness and `Board.er` apply only when neither
+/// neighbour row has a thickness.
 fn dielectric_for(p: &Project, layer: Layer) -> (f64, f64) {
     p.dielectric_beside(&p.layer_name(layer))
         .unwrap_or((p.board.thickness, p.board.er))
 }
+/// Copper thickness for a layer and where it came from.
 fn copper_thickness(p: &Project, layer: Layer) -> (f64, String) {
     let name = p.layer_name(layer);
     match p
