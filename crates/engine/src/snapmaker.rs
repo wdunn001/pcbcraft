@@ -591,10 +591,10 @@ mod tests {
     fn cam_snapmaker_drill_execute_matches_io_reference() -> Result<(), Error> {
         let mut s = session_with_drill_hole()?;
         let mut params = mill_execute_params();
-        params.as_object_mut().map(|o| {
+        if let Some(o) = params.as_object_mut() {
             o.remove("tool_id");
             o.insert("tool_ids".into(), json!(["drill-0.8"]));
-        });
+        }
         let out = s.execute("cam.snapmaker_drill", params.clone(), None)?;
         let engine = files_from_execute(&out)?;
         let reference = io_reference_drill_files(&s.project, &params).map_err(Error::Invalid)?;
