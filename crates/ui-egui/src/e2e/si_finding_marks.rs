@@ -304,8 +304,8 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 
 /// Clicks signal-integrity findings in the checks sheet and sees their marks on the layout canvas.
 #[test]
-fn a_newcomer_clicks_signal_integrity_findings_in_the_sheet_and_sees_board_marks(
-) -> Result<(), String> {
+fn a_newcomer_clicks_signal_integrity_findings_in_the_sheet_and_sees_board_marks()
+-> Result<(), String> {
     let (ctx, mut app, via, track) = mini_board()?;
     seed_return_path_checks(&mut app, via);
     app.open_sheet(SheetTab::Findings);
