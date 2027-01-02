@@ -652,24 +652,6 @@ fn paints_text_in_area_narrow(
     }))
 }
 
-fn area_root_layer(ctx: &egui::Context, mut layer: egui::LayerId) -> egui::LayerId {
-    while let Some(parent) = ctx.memory(|m| m.areas().parent_layer(layer)) {
-        layer = parent;
-    }
-    layer
-}
-
-fn layer_belongs_to_area(ctx: &egui::Context, layer: egui::LayerId, area_id: egui::Id) -> bool {
-    let root = area_root_layer(ctx, layer);
-    if root.id == area_id {
-        return true;
-    }
-    ctx.memory(|m| {
-        m.area_rect(area_id)
-            .is_some_and(|want| m.area_rect(root.id).is_some_and(|got| got == want))
-    })
-}
-
 /// Open More menu popup id on the Analyze tool bar.
 fn analyze_more_menu_popup(ctx: &egui::Context, app: &App) -> Result<egui::Id, String> {
     let more = control_named(ctx, app, "More")?;
@@ -694,22 +676,41 @@ fn analyze_more_menu_rect(ctx: &egui::Context, app: &App) -> Result<egui::Rect, 
         .ok_or_else(|| "the open More menu has no area on screen".to_string())
 }
 
-/// True when this painted text belongs to the open More menu layer, not page content behind it.
-fn more_menu_shape_matches(
-    ctx: &egui::Context,
-    shape: &egui::epaint::ClippedShape,
-    center: egui::Pos2,
-    menu: egui::Rect,
-    popup: egui::Id,
-) -> bool {
-    menu.contains_rect(shape.clip_rect)
-        && menu.contains(center)
-        && ctx
-            .layer_id_at(center)
-            .is_some_and(|layer| layer_belongs_to_area(ctx, layer, popup))
+fn more_menu_layer_id(popup: egui::Id) -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Foreground, popup)
 }
 
-/// True when `needle` is painted inside the open More menu at 320 points wide.
+/// Text shapes painted on the open More menu layer during the current frame.
+fn more_menu_layer_text_shapes(
+    ctx: &egui::Context,
+    popup: egui::Id,
+) -> Vec<egui::epaint::ClippedShape> {
+    ctx.graphics(|g| {
+        g.get(more_menu_layer_id(popup))
+            .map(|list| list.all_entries().cloned().collect())
+            .unwrap_or_default()
+    })
+}
+
+fn more_menu_layer_text_contains(
+    shapes: &[egui::epaint::ClippedShape],
+    menu: egui::Rect,
+    needle: &str,
+) -> bool {
+    shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            if !text.galley.text().contains(needle) {
+                return false;
+            }
+            let center = text.pos + text.galley.size() / 2.0;
+            shape.clip_rect.contains(center) && menu.contains(center)
+        } else {
+            false
+        }
+    })
+}
+
+/// True when `needle` is painted on the open More menu layer at 320 points wide.
 fn paints_text_in_more_menu_narrow(
     ctx: &egui::Context,
     app: &mut App,
@@ -717,19 +718,13 @@ fn paints_text_in_more_menu_narrow(
 ) -> Result<bool, String> {
     let popup = analyze_more_menu_popup(ctx, app)?;
     let menu = analyze_more_menu_rect(ctx, app)?;
-    let output = frame_at(ctx, app, NARROW_TOOLBAR, vec![], egui::Modifiers::NONE);
-    Ok(output.shapes.iter().any(|shape| {
-        if let egui::Shape::Text(text) = &shape.shape {
-            if !text.galley.text().contains(needle) {
-                return false;
-            }
-            let center = text.pos + text.galley.size() / 2.0;
-            shape.clip_rect.contains(center)
-                && more_menu_shape_matches(ctx, shape, center, menu, popup)
-        } else {
-            false
-        }
-    }))
+    let needle = needle.to_owned();
+    let found = std::cell::Cell::new(false);
+    replay_frame(ctx, app, NARROW_TOOLBAR.x, NARROW_TOOLBAR.y, move |ui| {
+        let shapes = more_menu_layer_text_shapes(ui.ctx(), popup);
+        found.set(more_menu_layer_text_contains(&shapes, menu, &needle));
+    });
+    Ok(found.get())
 }
 
 fn tap_at_narrow(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) -> Result<(), String> {
@@ -862,22 +857,36 @@ fn page_text_behind_open_more_menu_inside_bounds_is_not_counted() -> Result<(), 
     press_narrow(&ctx, &mut app, "More")?;
     settled_narrow(&ctx, &mut app);
     let menu = analyze_more_menu_rect(&ctx, &app)?;
-    let place = menu.center();
-    replay_frame(&ctx, &mut app, NARROW_TOOLBAR.x, NARROW_TOOLBAR.y, |ui| {
+    let popup = analyze_more_menu_popup(&ctx, &app)?;
+    let decoy_clip = egui::Rect::from_min_max(
+        menu.min + egui::vec2(6.0, 6.0),
+        menu.min + egui::vec2(menu.width() - 6.0, 26.0),
+    );
+    let counted_as_menu = std::cell::Cell::new(false);
+    let output = replay_frame(&ctx, &mut app, NARROW_TOOLBAR.x, NARROW_TOOLBAR.y, |ui| {
+        let place = decoy_clip.left_top();
         egui::Area::new(egui::Id::new("e2e-decoy-behind-analyze-more"))
             .order(egui::Order::Background)
-            .fixed_pos(place - egui::vec2(decoy.len() as f32 * 2.0, 6.0))
+            .fixed_pos(place)
             .show(ui.ctx(), |ui| {
+                ui.set_clip_rect(decoy_clip);
                 ui.label(decoy);
             });
+        let shapes = more_menu_layer_text_shapes(ui.ctx(), popup);
+        counted_as_menu.set(more_menu_layer_text_contains(&shapes, menu, decoy));
     });
-    settled_narrow(&ctx, &mut app);
     assert!(
-        paints_text(&ctx, &mut app, decoy)?,
-        "the decoy label is painted on the page behind the open More menu"
+        output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                text.galley.text().contains(decoy)
+            } else {
+                false
+            }
+        }),
+        "the decoy label is painted behind the open More menu with a clip inside the menu bounds"
     );
     assert!(
-        !paints_text_in_more_menu_narrow(&ctx, &mut app, decoy)?,
+        !counted_as_menu.get(),
         "page text behind the More menu must not count as a menu row"
     );
     Ok(())
