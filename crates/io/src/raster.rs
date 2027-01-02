@@ -908,7 +908,10 @@ pub fn raster_job_pngs(p: &Project) -> Result<Vec<(String, Vec<u8>)>, String> {
 mod tests {
     use super::*;
     use crate::layers::FabLayer;
-    use pcbcraft_doc::{CopperZone, Footprint, Layer, Net, Pad, Project, Track, Via, zone_fill};
+    use pcbcraft_doc::{
+        CopperZone, Footprint, Layer, Net, Pad, Project, Track, Via, ZoneIslands, ZonePour,
+        zone_fill,
+    };
     use pcbcraft_geom::point_in_polygon;
 
     fn path_d_attribute(line: &str) -> Option<&str> {
@@ -2226,15 +2229,20 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_poured_zone_keeps_a_copper_island_inside_a_hole() -> Result<(), String> {
-        let hole = vec![
+    fn host_zone_cutout_hole() -> Vec<Point> {
+        vec![
             Point::new(27.0, 8.0),
             Point::new(39.0, 8.0),
             Point::new(39.0, 22.0),
             Point::new(27.0, 22.0),
             Point::new(27.0, 8.0),
-        ];
+        ]
+    }
+
+    /// Inner pour inside the host cutout: a same-net via joins the lower piece, a
+    /// foreign track walls off an upper piece that stays only when islands are kept.
+    fn copper_island_inside_a_host_hole(islands: ZoneIslands) -> Result<Project, String> {
+        let hole = host_zone_cutout_hole();
         let mut p = Project::default();
         p.board.width = 40.0;
         p.board.height = 30.0;
@@ -2248,34 +2256,26 @@ mod tests {
             name: "SIG".into(),
             ..Default::default()
         });
-        let mut inner = CopperZone {
+        p.board.zones.push(CopperZone {
             id: 10,
             net: 1,
             layer: Layer::Front,
             outline: vec![
-                Point::new(29.0, 11.0),
-                Point::new(37.0, 11.0),
-                Point::new(37.0, 19.0),
-                Point::new(29.0, 19.0),
-                Point::new(29.0, 11.0),
+                Point::new(30.0, 12.0),
+                Point::new(36.0, 12.0),
+                Point::new(36.0, 18.0),
+                Point::new(30.0, 18.0),
+                Point::new(30.0, 12.0),
             ],
             cutouts: vec![],
             filled: true,
             kind: None,
             preserved: pcbcraft_doc::PreservedSource::default(),
-            pour: Some(pcbcraft_doc::ZonePour {
-                islands: pcbcraft_doc::ZoneIslands::Keep,
+            pour: Some(ZonePour {
+                islands,
                 ..Default::default()
             }),
-        };
-        inner.outline = vec![
-            Point::new(30.0, 12.0),
-            Point::new(36.0, 12.0),
-            Point::new(36.0, 18.0),
-            Point::new(30.0, 18.0),
-            Point::new(30.0, 12.0),
-        ];
-        p.board.zones.push(inner);
+        });
         p.board.zones.push(CopperZone {
             id: 11,
             net: 1,
@@ -2287,11 +2287,24 @@ mod tests {
                 Point::new(0.0, 30.0),
                 Point::new(0.0, 0.0),
             ],
-            cutouts: vec![hole.clone()],
+            cutouts: vec![hole],
             filled: true,
             kind: None,
             preserved: pcbcraft_doc::PreservedSource::default(),
             pour: None,
+        });
+        p.board.vias.push(Via {
+            id: 20,
+            net: 1,
+            position: Point::new(33.0, 13.0),
+            diameter: 1.0,
+            drill: 0.5,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
         });
         p.board.tracks.push(Track {
             id: 30,
@@ -2314,13 +2327,43 @@ mod tests {
             preserved: pcbcraft_doc::PreservedSource::default(),
         });
         p.validate()?;
+        Ok(p)
+    }
+
+    fn assert_copper_island_scenario_layout(
+        fill: &pcbcraft_doc::ZoneFill,
+        hole: &[Point],
+        island: Point,
+        connected: Point,
+    ) -> Result<(), String> {
+        assert!(
+            point_in_polygon(island, hole),
+            "the island sits inside the host zone cutout hole"
+        );
+        assert!(
+            !fill.unconnected,
+            "copper on the zone net touches at least one inner pour piece"
+        );
+        assert!(
+            fill.islands >= 1,
+            "the checked island point lies in a detached piece inside the cutout"
+        );
+        assert!(
+            fill.contains(connected),
+            "the same-net via sits on pour copper that stays connected"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_poured_zone_keeps_a_copper_island_inside_a_hole() -> Result<(), String> {
+        let hole = host_zone_cutout_hole();
+        let p = copper_island_inside_a_host_hole(ZoneIslands::Keep)?;
         let inner = &p.board.zones[0];
         let fill = zone_fill(&p, inner)?;
         let island = Point::new(31.5, 16.5);
-        assert!(
-            point_in_polygon(island, &hole),
-            "the island sits inside the host zone cutout hole"
-        );
+        let connected = Point::new(33.0, 13.0);
+        assert_copper_island_scenario_layout(&fill, &hole, island, connected)?;
         assert!(fill.contains(island), "the island stays part of the pour");
         let opts = base_opts(FabLayer::CopperTop);
         let raster = layer_raster(&p, &opts)?;
@@ -2352,6 +2395,26 @@ mod tests {
         assert!(
             !svg_document_copper_at(&svg, &p, &opts, hole_bare)?,
             "the host zone cutout stays bare in SVG export away from the inner pour"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inner_pour_with_zone_islands_remove_drops_the_detached_island() -> Result<(), String> {
+        let hole = host_zone_cutout_hole();
+        let p = copper_island_inside_a_host_hole(ZoneIslands::Remove)?;
+        let inner = &p.board.zones[0];
+        let fill = zone_fill(&p, inner)?;
+        let island = Point::new(31.5, 16.5);
+        let connected = Point::new(33.0, 13.0);
+        assert_copper_island_scenario_layout(&fill, &hole, island, connected)?;
+        assert!(
+            fill.removed >= 1,
+            "remove drops the detached island while connected pour stays"
+        );
+        assert!(
+            !fill.contains(island),
+            "the detached island is not part of the pour when islands are removed"
         );
         Ok(())
     }
