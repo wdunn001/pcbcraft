@@ -214,7 +214,7 @@ fn pad_only_net_fixture() -> Result<(pcbcraft_doc::Project, pcbcraft_doc::Id, Id
         ..Default::default()
     });
     let mut component = component_template("resistor", COMP, "R9".into(), Point::default())
-        .map_err(|e| format!("{e}"))?;
+        .ok_or_else(|| "resistor template".to_owned())?;
     component.pins.clear();
     project.components.push(component);
     project.board.footprints.push(Footprint {
@@ -313,7 +313,7 @@ fn hovering_schematic_pin_still_shows_the_pin_net() -> Result<(), String> {
         ..Default::default()
     });
     let mut component = component_template("resistor", COMP, "R1".into(), Point::default())
-        .map_err(|e| format!("{e}"))?;
+        .ok_or_else(|| "resistor template".to_owned())?;
     component.pins = vec![Pin {
         number: "1".into(),
         name: "A".into(),
