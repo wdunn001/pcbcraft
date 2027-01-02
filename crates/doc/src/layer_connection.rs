@@ -129,6 +129,12 @@ impl LayerConnection {
                 );
             }
         }
+        if self.method == LayerConnectionMethod::Rivet
+            && self.via_rivet.is_some()
+            && self.rivet.is_empty()
+        {
+            return Err("add the rivet size before picking it".into());
+        }
         if let Some(name) = &self.via_rivet
             && !self.rivet.iter().any(|r| &r.name == name)
         {
@@ -137,12 +143,6 @@ impl LayerConnection {
         let small = |v: Option<f64>| v.is_none_or(|v| v.is_finite() && (0.0..=5.0).contains(&v));
         if !small(self.rivet_clearance_mm) || !small(self.rivet_flare_mm) {
             return Err("rivet clearance and flare length must be 0 to 5 mm".into());
-        }
-        if self.method == LayerConnectionMethod::Rivet
-            && self.via_rivet.is_some()
-            && self.rivet.is_empty()
-        {
-            return Err("add the rivet size before picking it".into());
         }
         Ok(())
     }
@@ -200,6 +200,20 @@ mod tests {
         };
         c.validate()?;
         assert_eq!(c.rivet_via_size(), Some((1.8, 0.95)));
+        Ok(())
+    }
+
+    #[test]
+    fn rivet_method_rejects_a_pick_before_any_size_is_listed() -> Result<(), String> {
+        let c = LayerConnection {
+            method: LayerConnectionMethod::Rivet,
+            via_rivet: Some("M0.9x2.5".into()),
+            ..Default::default()
+        };
+        let Err(err) = c.validate() else {
+            return Err("a rivet pick with no sizes listed should be refused".into());
+        };
+        assert_eq!(err, "add the rivet size before picking it");
         Ok(())
     }
 
