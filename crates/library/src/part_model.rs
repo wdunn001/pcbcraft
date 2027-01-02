@@ -850,7 +850,7 @@ enum BoxBodyOmission {
     OffCentreOutline,
 }
 
-/// Plain sentence on the footprint when no box body is taken from the file.
+/// Plain sentence added to [`PartModel::missing`] when no box body is taken from the file.
 ///
 /// Unusable outline dimensions share one line: the file gives no usable outline size.
 fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
