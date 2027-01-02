@@ -24,6 +24,7 @@ use pcbcraft_doc::{
 };
 use pcbcraft_geom::Point;
 use serde_json::Value;
+use std::sync::Arc;
 
 const ROW: FormWidth = FormWidth::Aside;
 const SELECTED: &str = "selected-machine-id";
@@ -35,7 +36,7 @@ struct CncIsolationPreviewCache {
     machine_id: String,
     params: Value,
     /// `Err` means the engine refused this key; do not call again until the key changes.
-    result: Result<Value, String>,
+    result: Result<Arc<Value>, String>,
 }
 
 /// Egui memory id for the isolation preview of machine `machine_id`.
@@ -790,7 +791,7 @@ impl App {
         &self,
         ctx: &egui::Context,
         machine: &MachineProfile,
-    ) -> Result<Value, String> {
+    ) -> Result<Arc<Value>, String> {
         let tool = machine
             .mill
             .tool
@@ -808,7 +809,7 @@ impl App {
                 &params,
             )
         {
-            return hit.result;
+            return hit.result.clone();
         }
         let answer = self
             .session
@@ -821,6 +822,10 @@ impl App {
                     .cloned()
                     .ok_or_else(|| t!("manufacture.cnc_preview.failed"))
             });
+        let cached_result = match answer {
+            Ok(value) => Ok(Arc::new(value)),
+            Err(reason) => Err(reason),
+        };
         ctx.data_mut(|d| {
             d.insert_temp(
                 cache_id,
@@ -828,11 +833,11 @@ impl App {
                     revision: self.revision,
                     machine_id: machine.id.clone(),
                     params,
-                    result: answer.clone(),
+                    result: cached_result.clone(),
                 },
             );
         });
-        answer
+        cached_result
     }
 
     fn paint_cnc_paths(&self, ui: &mut egui::Ui, paths: &[Value], accent: egui::Color32) {
@@ -1406,6 +1411,39 @@ mod cnc_isolation_cache_tests {
         assert_ne!(
             third, first,
             "a change to the mill tool must recompute the preview"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cache_hit_does_not_deep_copy_path_points() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let (app, machine, _) = app_with_mill()?;
+        let first = app.cnc_isolation_preview(&ctx, &machine)?;
+        let second = app.cnc_isolation_preview(&ctx, &machine)?;
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "a cache hit must return the same shared preview payload"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn isolation_preview_matches_paths_time_and_gaps_after_arc_cache() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let (app, machine, _) = app_with_mill()?;
+        let first = app.cnc_isolation_preview(&ctx, &machine)?;
+        let second = app.cnc_isolation_preview(&ctx, &machine)?;
+        assert_eq!(first.get("paths"), second.get("paths"));
+        assert_eq!(
+            first.get("estimate_s"),
+            second.get("estimate_s"),
+            "the time estimate must match on a cache hit"
+        );
+        assert_eq!(
+            first.get("findings"),
+            second.get("findings"),
+            "gap findings must match on a cache hit"
         );
         Ok(())
     }
