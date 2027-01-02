@@ -63,6 +63,12 @@ pub(crate) fn expand_courtyard_to_fit(def: &mut FootprintDefinition) {
 
 #[cfg(test)]
 mod tests {
+    // Courtyard growth stays in footprint_generate::courtyard, not footprint_check.
+    // Module boundaries are layout and review, not substring scans of footprint_check.rs.
+    // Issue #3446 dropped the test that scanned footprint_check.rs for `&mut FootprintDefinition`
+    // because unrelated comments could false-fail. No test here proves the helper cannot move
+    // into footprint_check; the issue allows stating that limit instead of a weak placement guard.
+
     use super::*;
     use crate::FootprintPad;
     use crate::footprint_check::check_footprint;
@@ -105,14 +111,6 @@ mod tests {
             unsupported: vec![],
             retained: vec![],
         }
-    }
-
-    #[test]
-    fn footprint_check_does_not_host_mutating_courtyard_helper() {
-        assert!(
-            !include_str!("../footprint_check.rs").contains("&mut FootprintDefinition"),
-            "mutating courtyard growth must live in footprint_generate, not footprint_check"
-        );
     }
 
     #[test]
