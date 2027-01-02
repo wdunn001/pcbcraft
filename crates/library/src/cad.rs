@@ -426,7 +426,8 @@ impl CadFile {
 /// - Calls [`CadRef::check`] before any path or URL from a reference.
 /// - Refuses files over [`MAX_FILE_BYTES`] with [`SourceError::Invalid`].
 /// - Offline answers use its cache, else [`SourceError::Unavailable`].
-/// - [`check_cad_source_contract`] must pass on every implementation.
+/// - Every implementation passes [`check_cad_source_contract`] or the same checks through
+///   [`check_cad_source_contract_with_probe`] with a [`CadSourceContractProbe`].
 /// # Dependencies
 /// - crates/library/src/sources.rs
 ///
