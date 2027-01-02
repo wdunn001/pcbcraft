@@ -1380,7 +1380,7 @@ impl App {
             Outcome::Primary => match open.finish() {
                 Ok(made) => {
                     let saved = Saved {
-                        draft: open.draft,
+                        draft: open.draft.clone(),
                         made,
                     };
                     self.message = t!("part_draft.saved", mpn = saved.made.part.mpn);
