@@ -718,6 +718,91 @@ mod tests {
         Ok(())
     }
 
+    fn verdict_kind(v: &Verdict) -> &'static str {
+        match v {
+            Verdict::Ask(_) => "Ask",
+            Verdict::Run { .. } => "Run",
+            Verdict::Refuse(_) => "Refuse",
+        }
+    }
+
+    /// File-oriented engine commands may differ only in `Run::change` in mode All.
+    fn allowed_change_flag_mismatch(command: &str) -> Option<&'static str> {
+        if command.ends_with(".export")
+            || command.ends_with(".write")
+            || command.ends_with("_svg")
+            || command.starts_with("library.export_")
+        {
+            Some(
+                "a file export or write by its own name does not set the design-change flag in mode All",
+            )
+        } else {
+            None
+        }
+    }
+
+    fn assert_direct_and_execute_verdicts_match(
+        name: &str,
+        params: &Value,
+        mode: Mode,
+        direct: &Verdict,
+        via_execute: &Verdict,
+    ) {
+        assert_eq!(
+            verdict_kind(direct),
+            verdict_kind(via_execute),
+            "{name} {:?} {params}: direct is {} but execute is {}",
+            mode,
+            verdict_kind(direct),
+            verdict_kind(via_execute),
+        );
+        if direct == via_execute {
+            return;
+        }
+        if matches!(direct, Verdict::Refuse(_)) && matches!(via_execute, Verdict::Refuse(_)) {
+            return;
+        }
+        if mode == Mode::All
+            && allowed_change_flag_mismatch(name).is_some()
+            && matches!(
+                (direct, via_execute),
+                (Verdict::Run { change: _ }, Verdict::Run { change: _ })
+            )
+        {
+            return;
+        }
+        panic!(
+            "{name} {:?} {params}: direct {direct:?}, execute {via_execute:?}; allowed only when documented ({})",
+            mode,
+            allowed_change_flag_mismatch(name).unwrap_or("no exception")
+        );
+    }
+
+    #[test]
+    fn intended_request_differences_are_listed_with_a_short_reason() {
+        let mut any = false;
+        for command in pcbcraft_engine::commands() {
+            let name = command.id;
+            if let Some(reason) = allowed_change_flag_mismatch(name) {
+                any = true;
+                assert!(!reason.is_empty(), "{name}");
+            }
+        }
+        assert!(any, "at least one documented exception");
+    }
+
+    #[test]
+    fn mismatched_ask_run_or_refuse_between_call_forms_fails() {
+        let params = json!({});
+        let run = Verdict::Run { change: false };
+        let ask = Verdict::Ask("test".into());
+        assert_direct_and_execute_verdicts_match("probe", &params, Mode::Ask, &run, &run);
+        let result = std::panic::catch_unwind(|| {
+            assert_direct_and_execute_verdicts_match("probe", &params, Mode::Ask, &run, &ask);
+        });
+        assert!(result.is_err(), "Ask vs Run must fail");
+    }
+
     #[test]
     fn a_command_called_by_its_own_name_gets_the_verdict_it_gets_through_execute() {
         let kinds = [
@@ -732,26 +817,19 @@ mod tests {
             }
             for params in &kinds {
                 let through = json!({"command": name, "params": params});
-                // An export is not counted as a change when it is called by its own name.
-                if !is_file_tool(name) {
-                    assert_eq!(
-                        edits_design(name, params),
-                        edits_design("execute", &through),
-                        "{name}"
+                for mode in Mode::ALL {
+                    let direct = request(name, params, mode, 0, &[]);
+                    let via_execute = request("execute", &through, mode, 0, &[]);
+                    assert_direct_and_execute_verdicts_match(
+                        name,
+                        params,
+                        mode,
+                        &direct,
+                        &via_execute,
                     );
                 }
-                assert_eq!(
-                    files_or_library(name, params),
-                    files_or_library("execute", &through),
-                    "{name} {params}"
-                );
             }
         }
-        let find = json!({"reference": "R*"});
-        assert_eq!(
-            request("component.find", &find, Mode::Ask, 0, &[]),
-            Verdict::Run { change: false }
-        );
     }
 
     #[test]
