@@ -39,14 +39,18 @@ fn pic_uses_shared_helpers_for_pad_position_size_and_land() -> Result<(), String
     if source_defines_helper(PIC_SRC, "assert_at") {
         return Err("builtin_part_pic.rs still defines fn assert_at".into());
     }
-    if !PIC_SRC.contains("builtin_land_match::assert_at") {
-        return Err("PIC tests must import assert_at from the shared land module".into());
+    if !PIC_SRC.contains("mod builtin_land_match") {
+        return Err("PIC tests must include the shared land module".into());
     }
-    if !PIC_SRC.contains("builtin_land_match::assert_size") {
-        return Err("PIC tests must import assert_size from the shared land module".into());
+    if !PIC_SRC.contains("use builtin_land_match::{") {
+        return Err("PIC tests must import shared helpers from builtin_land_match".into());
     }
-    if !PIC_SRC.contains("builtin_land_match::assert_land_matches_drawing") {
-        return Err("PIC tests must use shared assert_land_matches_drawing".into());
+    for name in ["assert_at", "assert_size", "assert_land_matches_drawing"] {
+        if !PIC_SRC.contains(name) {
+            return Err(format!(
+                "PIC tests must import {name} from the shared land module"
+            ));
+        }
     }
     Ok(())
 }
@@ -69,7 +73,12 @@ fn dip_and_soic_pad_values_still_checked_for_op_amps_and_comparators() -> Result
         assert_land_matches_drawing(id, pkg_row, &part)?;
         if pkg.starts_with("dip") {
             assert_size(&part, "1", 1.6, 1.6)?;
-            assert_at(&part, "1", -3.81, -3.81)?;
+            let pin1_at = if pkg == "dip14" {
+                (-3.81, -7.62)
+            } else {
+                (-3.81, -3.81)
+            };
+            assert_at(&part, "1", pin1_at.0, pin1_at.1)?;
         } else if pkg == "soic8" {
             assert_size(&part, "1", 1.55, 0.6)?;
             assert_at(&part, "1", -2.7, -1.905)?;

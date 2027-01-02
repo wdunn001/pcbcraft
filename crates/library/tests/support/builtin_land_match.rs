@@ -73,7 +73,7 @@ fn ti_narrow_soic_drawing(drawing: &str) -> bool {
     drawing.to_ascii_lowercase().contains("d package drawing")
 }
 
-/// Through-hole DIP land from TI P and N package drawings on built-in op amps; land values are derived.
+/// Through-hole DIP land from the TI P package drawing and N package drawing on built-in op amps; land values are derived.
 fn assert_derived_ti_pdip(land: &LandPattern) -> Result<(), String> {
     assert_land_table(land, 2.54, 7.62, 1.6, 1.6, Some(0.8))
 }
