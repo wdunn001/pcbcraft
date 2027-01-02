@@ -28,7 +28,7 @@ pub(crate) struct State {
 struct PluginExportTemplate {
     id: String,
     description: String,
-    output_name: Option<String>,
+    resolved_output_name: String,
 }
 
 /// Button label for one export template; `single_template` uses the generic export phrase.
@@ -52,14 +52,10 @@ fn plugin_export_button_tooltip(single_template: bool, template: &PluginExportTe
         }
         return template.description.clone();
     }
-    if let Some(file) = template
-        .output_name
-        .as_deref()
-        .filter(|name| !name.is_empty())
-    {
-        return t!("plugins.panel.export_named.tip", file = file);
-    }
-    t!("plugins.panel.export_named_no_output.tip")
+    t!(
+        "plugins.panel.export_named.tip",
+        file = template.resolved_output_name.as_str()
+    )
 }
 
 struct PluginRow {
@@ -108,12 +104,6 @@ impl App {
                         templates
                             .iter()
                             .filter_map(|t| {
-                                let output_name = match t.get("output_name") {
-                                    Some(Value::String(name)) if !name.is_empty() => {
-                                        Some(name.clone())
-                                    }
-                                    _ => None,
-                                };
                                 Some(PluginExportTemplate {
                                     id: t.get("id")?.as_str()?.to_owned(),
                                     description: t
@@ -121,7 +111,10 @@ impl App {
                                         .and_then(Value::as_str)
                                         .unwrap_or("")
                                         .to_owned(),
-                                    output_name,
+                                    resolved_output_name: t
+                                        .get("resolved_output_name")?
+                                        .as_str()?
+                                        .to_owned(),
                                 })
                             })
                             .collect()
@@ -283,7 +276,7 @@ mod tests {
         let template = PluginExportTemplate {
             id: "pin-map-csv".into(),
             description: "Comma-separated pin map for spreadsheets".into(),
-            output_name: Some("pin-map.csv".into()),
+            resolved_output_name: "pin-map.csv".into(),
         };
         let label = plugin_export_button_label(false, &template);
         assert_eq!(
@@ -297,7 +290,7 @@ mod tests {
         let template = PluginExportTemplate {
             id: "pin-map-csv".into(),
             description: String::new(),
-            output_name: None,
+            resolved_output_name: "pin-map-csv.txt".into(),
         };
         let label = plugin_export_button_label(false, &template);
         assert_eq!(
@@ -311,7 +304,7 @@ mod tests {
         let template = PluginExportTemplate {
             id: "pin-map-csv".into(),
             description: "Comma-separated pin map for spreadsheets".into(),
-            output_name: Some("pin-map.csv".into()),
+            resolved_output_name: "pin-map.csv".into(),
         };
         let label = plugin_export_button_label(false, &template);
         let tip = plugin_export_button_tooltip(false, &template);
@@ -330,15 +323,15 @@ mod tests {
         let template = PluginExportTemplate {
             id: "pin-map-csv".into(),
             description: "Comma-separated pin map for spreadsheets".into(),
-            output_name: None,
+            resolved_output_name: "pin-map-csv.txt".into(),
         };
         let label = plugin_export_button_label(false, &template);
         let tip = plugin_export_button_tooltip(false, &template);
         assert_ne!(tip, label, "a missing output name must not copy the label");
         assert_eq!(
             tip,
-            t!("plugins.panel.export_named_no_output.tip"),
-            "a missing output name must use the catalog fallback tip"
+            t!("plugins.panel.export_named.tip", file = "pin-map-csv.txt"),
+            "a missing output name must name the export_output_name fallback file"
         );
     }
 
@@ -347,7 +340,7 @@ mod tests {
         let template = PluginExportTemplate {
             id: "pin-map-tsv".into(),
             description: "Tab-separated pin map for tooling".into(),
-            output_name: Some("pin-map.tsv".into()),
+            resolved_output_name: "pin-map.tsv".into(),
         };
         let label = plugin_export_button_label(true, &template);
         let tip = plugin_export_button_tooltip(true, &template);
@@ -366,7 +359,7 @@ mod tests {
         let template = PluginExportTemplate {
             id: "pin-map-csv".into(),
             description: "Comma-separated pin map for spreadsheets".into(),
-            output_name: Some("pin-map.csv".into()),
+            resolved_output_name: "pin-map.csv".into(),
         };
         let tip = plugin_export_button_tooltip(false, &template);
         assert_eq!(

@@ -44,11 +44,18 @@ fn plugin_list_entry(
         "license": manifest.license,
         "manifest_hash": hash,
         "approved": approved,
-        "export_templates": manifest.export_templates.iter().map(|t| json!({
-            "id": t.id,
-            "description": t.description,
-            "output_name": if t.output_name.is_empty() { Value::Null } else { json!(t.output_name) },
-        })).collect::<Vec<_>>(),
+        "export_templates": {
+            let mut templates = Vec::with_capacity(manifest.export_templates.len());
+            for t in &manifest.export_templates {
+                templates.push(json!({
+                    "id": t.id,
+                    "description": t.description,
+                    "output_name": if t.output_name.is_empty() { Value::Null } else { json!(t.output_name) },
+                    "resolved_output_name": export_output_name(&manifest, &t.id)?,
+                }));
+            }
+            templates
+        },
         "rule_set_bundles": manifest.rule_set_bundles,
         "importers": manifest.importers.iter().map(|i| json!({"id": i.id})).collect::<Vec<_>>(),
     }))
