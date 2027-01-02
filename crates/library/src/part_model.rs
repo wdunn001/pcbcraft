@@ -850,11 +850,13 @@ enum BoxBodyOmission {
 }
 
 /// Plain sentence on the footprint when no box body is taken from the file.
+///
+/// Unusable outline dimensions share one line: the file gives no usable outline size.
 fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
     let detail = match reason {
         BoxBodyOmission::MissingPackageShape => "the package shape is missing",
         BoxBodyOmission::NonRectangularOutline => "the package outline is not a rectangle",
-        BoxBodyOmission::UnusableOutlineSize => "the package outline size is missing or zero",
+        BoxBodyOmission::UnusableOutlineSize => "the file gives no usable outline size",
         BoxBodyOmission::MissingHeight => "the package height is missing",
         BoxBodyOmission::TurnedOutline => "the package outline is turned",
         BoxBodyOmission::OffCentreOutline => "the package outline is not centred on the origin",
