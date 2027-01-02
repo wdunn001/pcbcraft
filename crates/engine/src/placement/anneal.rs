@@ -252,8 +252,8 @@ pub fn undo_move(model: &mut Model, mv: &Move) -> Result<(), String> {
 /// # Rules
 /// - Returns `(overlaps, keepout_hits, edge)`: other cells whose box overlaps
 ///   this one by more than `overlap_epsilon_mm` (with `clearance_mm`), keepouts
-///   overlapped the same way, and 1 when the box is not inside the board
-///   shrunk by `edge_clearance_mm`.
+///   overlapped the same way, other cells inside this cell's carried keepouts,
+///   and 1 when the box is not inside the board shrunk by `edge_clearance_mm`.
 ///
 /// # Dependencies
 /// - crates/engine/src/placement/model.rs (`boxes_overlap`, `Rect`)
@@ -291,11 +291,16 @@ pub fn violations(
 
     let mut keepouts = 0;
     for ko in &model.keepouts {
-        let kx = (ko.x0 + ko.x1) / 2.0;
-        let ky = (ko.y0 + ko.y1) / 2.0;
-        let kxh = (ko.x1 - ko.x0) / 2.0;
-        let kyh = (ko.y1 - ko.y0) / 2.0;
-        let box_ko = (kx, ky, kxh, kyh);
+        if ko.owner == Some(c.id) {
+            continue;
+        }
+        let k = super::model::keepout_box(model, ko);
+        let box_ko = (
+            (k.x0 + k.x1) / 2.0,
+            (k.y0 + k.y1) / 2.0,
+            (k.x1 - k.x0) / 2.0,
+            (k.y1 - k.y0) / 2.0,
+        );
         if super::model::boxes_overlap(
             box_a,
             box_ko,
@@ -303,6 +308,33 @@ pub fn violations(
             settings.overlap_epsilon_mm,
         ) {
             keepouts += 1;
+        }
+    }
+    for ko in &model.keepouts {
+        if ko.owner != Some(c.id) {
+            continue;
+        }
+        let k = super::model::keepout_box(model, ko);
+        let box_ko = (
+            (k.x0 + k.x1) / 2.0,
+            (k.y0 + k.y1) / 2.0,
+            (k.x1 - k.x0) / 2.0,
+            (k.y1 - k.y0) / 2.0,
+        );
+        for (i, other) in model.cells.iter().enumerate() {
+            if i == cell {
+                continue;
+            }
+            let (ohx, ohy) = other.half();
+            let box_b = (other.x, other.y, ohx, ohy);
+            if super::model::boxes_overlap(
+                box_b,
+                box_ko,
+                settings.clearance_mm,
+                settings.overlap_epsilon_mm,
+            ) {
+                keepouts += 1;
+            }
         }
     }
 
@@ -405,11 +437,15 @@ pub fn cost(model: &Model, settings: &PlacementSettings) -> Result<f64, String> 
             overlap += overlap_area(box_a, (b.x, b.y, bhx, bhy), settings.clearance_mm);
         }
         for ko in &model.keepouts {
+            if ko.owner == Some(a.id) {
+                continue;
+            }
+            let k = super::model::keepout_box(model, ko);
             let box_ko = (
-                (ko.x0 + ko.x1) / 2.0,
-                (ko.y0 + ko.y1) / 2.0,
-                (ko.x1 - ko.x0) / 2.0,
-                (ko.y1 - ko.y0) / 2.0,
+                (k.x0 + k.x1) / 2.0,
+                (k.y0 + k.y1) / 2.0,
+                (k.x1 - k.x0) / 2.0,
+                (k.y1 - k.y0) / 2.0,
             );
             overlap += overlap_area(box_a, box_ko, settings.clearance_mm);
         }
@@ -731,7 +767,7 @@ pub fn anneal(model: &mut Model, settings: &PlacementSettings) -> Result<AnnealO
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::placement::{Cell, NetSpring, Pin, Rect};
+    use crate::placement::{Cell, KeepoutZone, NetSpring, Pin, Rect};
 
     fn cell(id: u64, x: f64, fixed: bool) -> Cell {
         Cell {
@@ -936,16 +972,49 @@ mod tests {
     }
 
     #[test]
+    fn judge_refuses_when_a_carried_keepout_covers_another_part() -> Result<(), String> {
+        let mut model = Model {
+            cells: vec![square(1, 20.0, 0.0, false), square(2, 6.0, 0.0, false)],
+            nets: vec![],
+            board: board(50.0),
+            keepouts: vec![KeepoutZone {
+                rect: Rect {
+                    x0: 5.0,
+                    y0: -2.0,
+                    x1: 7.0,
+                    y1: 2.0,
+                },
+                owner: Some(1),
+                local_corners: vec![(5.0, -2.0), (7.0, -2.0), (7.0, 2.0), (5.0, 2.0)],
+            }],
+        };
+        let s = PlacementSettings::default();
+        let mv = Move::Translate {
+            cell: 0,
+            dx: -20.0,
+            dy: 0.0,
+        };
+        match judge(&mut model, &s, &mv)? {
+            Verdict::Keepout => Ok(()),
+            other => Err(format!("expected Verdict::Keepout, got {other:?}")),
+        }
+    }
+
+    #[test]
     fn polish_never_enters_a_keepout() -> Result<(), String> {
         let mut model = Model {
             cells: vec![square(1, 4.0, 0.0, false), square(2, -20.0, 0.0, true)],
             nets: vec![net(0, 1)],
             board: board(50.0),
-            keepouts: vec![Rect {
-                x0: -2.0,
-                y0: -5.0,
-                x1: 1.0,
-                y1: 5.0,
+            keepouts: vec![KeepoutZone {
+                rect: Rect {
+                    x0: -2.0,
+                    y0: -5.0,
+                    x1: 1.0,
+                    y1: 5.0,
+                },
+                owner: None,
+                local_corners: vec![],
             }],
         };
         let s = with_moves(11, 600);

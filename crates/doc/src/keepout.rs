@@ -35,6 +35,9 @@ pub struct KeepoutShape {
     pub net: Option<Id>,
     /// What the area forbids.
     pub keepout: Keepout,
+    /// Other footprints may not enter. Set for areas a placed footprint carries.
+    #[serde(default)]
+    pub forbid_footprints: bool,
 }
 
 impl KeepoutShape {
@@ -91,6 +94,7 @@ pub fn keepout_shapes(project: &Project) -> Vec<KeepoutShape> {
                         pads: area.pads,
                         zones: area.copper_pour,
                     },
+                    forbid_footprints: area.footprints,
                 });
             }
         }
@@ -124,6 +128,7 @@ fn rule_area_shape(project: &Project, area: &RuleArea, copper: &[Layer]) -> Opti
         layers: area.layer.map_or_else(|| copper.to_vec(), |l| vec![l]),
         net: area.net,
         keepout,
+        forbid_footprints: false,
     })
 }
 

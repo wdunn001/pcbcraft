@@ -113,12 +113,32 @@ pub struct NetSpring {
     pub pins: Vec<Pin>,
 }
 
+/// A rectangle other parts must not overlap.
+///
+/// # Rules
+/// - The optional `owner` is the footprint that carries the zone and may lie
+///   inside it.
+/// - Rule areas on the board use `rect` only. A carried zone uses
+///   `local_corners` relative to the owner centre at turn 0; its box moves and
+///   turns with that cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeepoutZone {
+    /// Zone bounds in millimetres for a rule area, or the build-time box of a
+    /// carried zone.
+    pub rect: Rect,
+    /// Footprint id that may overlap this zone, if any.
+    pub owner: Option<u64>,
+    /// Owner-local corners at turn 0; empty when the zone is a rule rectangle.
+    pub local_corners: Vec<(f64, f64)>,
+}
+
 /// The whole board as a placement problem.
 ///
 /// # Rules
 /// - `board` is the outline rectangle; the edge clearance is applied by the
 ///   steps that need it, not stored here.
-/// - `keepouts` are rectangles no cell box may overlap; they never move.
+/// - `keepouts` are zones no cell box may overlap; carried zones follow their
+///   owner.
 ///
 /// # Dependencies
 /// - crates/engine/src/placement/mod.rs (`place_global`, `PlacementSettings`)
@@ -133,8 +153,8 @@ pub struct Model {
     pub nets: Vec<NetSpring>,
     /// The board rectangle.
     pub board: Rect,
-    /// Rectangles that parts may not overlap.
-    pub keepouts: Vec<Rect>,
+    /// Zones that parts may not overlap.
+    pub keepouts: Vec<KeepoutZone>,
 }
 
 /// Turn an offset `turns` quarter turns: each turn maps `(x, y)` to `(-y, x)`.
@@ -151,6 +171,39 @@ pub fn turn_offset(dx: f64, dy: f64, turns: u8) -> (f64, f64) {
         2 => (-dx, -dy),
         _ => (dy, -dx),
     }
+}
+
+/// Axis-aligned bounds of a keepout in the model's current cell positions.
+///
+/// # Rules
+/// - Carried zones take the bbox of `local_corners` turned with the owner cell.
+/// - Rule rectangles use `rect` unchanged.
+pub fn keepout_box(model: &Model, ko: &KeepoutZone) -> Rect {
+    if ko.local_corners.is_empty() {
+        return ko.rect;
+    }
+    let Some(cell) = ko
+        .owner
+        .and_then(|id| model.cells.iter().find(|c| c.id == id))
+    else {
+        return ko.rect;
+    };
+    let mut rect = Rect {
+        x0: f64::INFINITY,
+        y0: f64::INFINITY,
+        x1: f64::NEG_INFINITY,
+        y1: f64::NEG_INFINITY,
+    };
+    for &(lx, ly) in &ko.local_corners {
+        let (wx, wy) = turn_offset(lx, ly, cell.turns);
+        let x = cell.x + wx;
+        let y = cell.y + wy;
+        rect.x0 = rect.x0.min(x);
+        rect.y0 = rect.y0.min(y);
+        rect.x1 = rect.x1.max(x);
+        rect.y1 = rect.y1.max(y);
+    }
+    rect
 }
 
 impl Cell {
@@ -355,21 +408,26 @@ pub fn build_model(
         nets.push(NetSpring { net, weight, pins });
     }
 
-    let keepouts = project
+    let mut keepouts: Vec<KeepoutZone> = project
         .board
         .rule_areas
         .iter()
         .filter(|a| a.active_keepout().is_some() && a.footprint_ref.is_none())
         .map(|a| {
             let r = a.keepout_rect();
-            Rect {
-                x0: r.x,
-                y0: r.y,
-                x1: r.x + r.width,
-                y1: r.y + r.height,
+            KeepoutZone {
+                rect: Rect {
+                    x0: r.x,
+                    y0: r.y,
+                    x1: r.x + r.width,
+                    y1: r.y + r.height,
+                },
+                owner: None,
+                local_corners: vec![],
             }
         })
         .collect();
+    keepouts.extend(footprint_placement_keepouts(project));
     Ok(Model {
         cells,
         nets,
@@ -403,6 +461,65 @@ fn board_rect(project: &Project) -> Rect {
         r.y1 = r.y1.max(p.y);
     }
     r
+}
+
+/// Keepout bboxes from placed footprints that forbid other parts inside.
+fn footprint_placement_keepouts(project: &Project) -> Vec<KeepoutZone> {
+    let mut zones = Vec::new();
+    for component in &project.components {
+        let authored = component
+            .library_footprint
+            .as_ref()
+            .and_then(|l| l.definition.rules.as_ref())
+            .map_or(&[][..], |r| r.keepouts.as_slice());
+        if authored.is_empty() {
+            continue;
+        }
+        for footprint in project
+            .board
+            .footprints
+            .iter()
+            .filter(|f| f.component == component.id)
+        {
+            for area in authored {
+                if !area.footprints && !area.pads {
+                    continue;
+                }
+                let outline = footprint.keepout_outline(area);
+                let Some(rect) = outline_bbox(&outline) else {
+                    continue;
+                };
+                let cx = footprint.position.x;
+                let cy = footprint.position.y;
+                let local_corners = outline.iter().map(|p| (p.x - cx, p.y - cy)).collect();
+                zones.push(KeepoutZone {
+                    rect,
+                    owner: Some(footprint.id),
+                    local_corners,
+                });
+            }
+        }
+    }
+    zones
+}
+
+fn outline_bbox(outline: &[pcbcraft_geom::Point]) -> Option<Rect> {
+    if outline.is_empty() {
+        return None;
+    }
+    let mut rect = Rect {
+        x0: f64::INFINITY,
+        y0: f64::INFINITY,
+        x1: f64::NEG_INFINITY,
+        y1: f64::NEG_INFINITY,
+    };
+    for p in outline {
+        rect.x0 = rect.x0.min(p.x);
+        rect.y0 = rect.y0.min(p.y);
+        rect.x1 = rect.x1.max(p.x);
+        rect.y1 = rect.y1.max(p.y);
+    }
+    Some(rect)
 }
 
 /// True for GND, VCC, VDD, VSS, VBUS, a name starting with + and a name with a
@@ -478,5 +595,81 @@ mod tests {
         assert!(!boxes_overlap(a, b, 0.0, 1e-9));
         assert!(boxes_overlap(a, b, 0.1, 1e-9));
         assert!(boxes_overlap(a, (1.5, 0.0, 1.0, 0.5), 0.0, 1e-9));
+    }
+
+    #[test]
+    fn a_carried_keepout_box_moves_and_turns_with_its_owner() -> Result<(), String> {
+        let mut model = Model {
+            cells: vec![
+                Cell {
+                    id: 1,
+                    x: 0.0,
+                    y: 0.0,
+                    half_x: 1.0,
+                    half_y: 1.0,
+                    turns: 0,
+                    fixed: false,
+                },
+                Cell {
+                    id: 2,
+                    x: 6.0,
+                    y: 0.0,
+                    half_x: 1.0,
+                    half_y: 1.0,
+                    turns: 0,
+                    fixed: false,
+                },
+            ],
+            nets: vec![],
+            board: Rect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 40.0,
+                y1: 40.0,
+            },
+            keepouts: vec![KeepoutZone {
+                rect: Rect {
+                    x0: 5.0,
+                    y0: -2.0,
+                    x1: 7.0,
+                    y1: 2.0,
+                },
+                owner: Some(1),
+                local_corners: vec![(5.0, -2.0), (7.0, -2.0), (7.0, 2.0), (5.0, 2.0)],
+            }],
+        };
+        let settings = PlacementSettings::default();
+        let hits = |m: &Model| -> usize {
+            let c = &m.cells[1];
+            let box_a = (c.x, c.y, c.half_x, c.half_y);
+            let k = keepout_box(m, &m.keepouts[0]);
+            let box_ko = (
+                (k.x0 + k.x1) / 2.0,
+                (k.y0 + k.y1) / 2.0,
+                (k.x1 - k.x0) / 2.0,
+                (k.y1 - k.y0) / 2.0,
+            );
+            usize::from(boxes_overlap(
+                box_a,
+                box_ko,
+                settings.clearance_mm,
+                settings.overlap_epsilon_mm,
+            ))
+        };
+        if hits(&model) == 0 {
+            return Err("the neighbour should start inside the carried keepout".into());
+        }
+        model.cells[0].x = 20.0;
+        if hits(&model) != 0 {
+            return Err("the keepout should leave the neighbour when the owner moves".into());
+        }
+        model.cells[0].turns = 1;
+        let k = keepout_box(&model, &model.keepouts[0]);
+        if (k.x1 - k.x0 - 4.0).abs() > 1e-9 || (k.y1 - k.y0 - 2.0).abs() > 1e-9 {
+            return Err(format!(
+                "a quarter turn should swap the keepout width and height: {k:?}"
+            ));
+        }
+        Ok(())
     }
 }

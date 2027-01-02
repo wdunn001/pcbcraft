@@ -5,7 +5,7 @@
 //! - `cell NAME x y half_x half_y fixed|free [turns=N]`
 //! - `net NAME weight CELL[:dx,dy] CELL[:dx,dy] ...`
 //! - `expect KEY value ...` pinned numbers or words the tests read back
-use pcbcraft_engine::placement::{Cell, Model, NetSpring, Pin, Rect};
+use pcbcraft_engine::placement::{Cell, KeepoutZone, Model, NetSpring, Pin, Rect};
 
 /// One parsed fixture: the model, the cell names and the pinned values.
 pub struct Fixture {
@@ -62,7 +62,11 @@ impl Fixture {
             let Some(&kind) = t.first() else { continue };
             match kind {
                 "board" => model.board = rect(&t)?,
-                "keepout" => model.keepouts.push(rect(&t)?),
+                "keepout" => model.keepouts.push(KeepoutZone {
+                    rect: rect(&t)?,
+                    owner: None,
+                    local_corners: vec![],
+                }),
                 "cell" => {
                     if t.len() < 7 {
                         return Err(format!("short cell line: {line}"));

@@ -16,7 +16,8 @@ pub(crate) mod walk;
 
 use super::{PadRef, pad, pad_hint};
 use crate::Error;
-use pcbcraft_doc::{Cutout, Id, Layer, Project};
+use pcbcraft_doc::fill::KeepoutKind;
+use pcbcraft_doc::{Cutout, Id, Layer, Project, keepout_shapes};
 use pcbcraft_geom::Point;
 use pcbcraft_geom::hull::octagon;
 use pcbcraft_geom::triangulate;
@@ -280,6 +281,18 @@ pub(crate) fn solid_hulls(p: &Project, layer: Layer, net: Id, width: f64) -> Vec
         let keep = clearance + width / 2.0 + MARGIN;
         hulls.extend(
             cutout_hulls(c, keep)
+                .into_iter()
+                .map(|pts| Hull { pts, net: 0 }),
+        );
+    }
+    let keep = clearance + width / 2.0 + MARGIN;
+    for area in keepout_shapes(p) {
+        if !area.blocks(KeepoutKind::Tracks, layer, net) {
+            continue;
+        }
+        let cut = Cutout::path(0, area.outline.clone(), vec![]);
+        hulls.extend(
+            cutout_hulls(&cut, keep)
                 .into_iter()
                 .map(|pts| Hull { pts, net: 0 }),
         );

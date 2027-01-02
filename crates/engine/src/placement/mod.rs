@@ -30,7 +30,7 @@ pub mod quadratic;
 pub mod rng;
 
 use anneal::anneal;
-pub use model::{Cell, Model, NetSpring, Pin, Rect, build_model};
+pub use model::{Cell, KeepoutZone, Model, NetSpring, Pin, Rect, build_model};
 pub use rng::Rng;
 
 /// The error text of a function that a later slice fills.

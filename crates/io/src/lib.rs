@@ -7213,12 +7213,17 @@ pub fn specctra_dsn(p: &Project) -> Result<String, String> {
         if area.owner.is_none() {
             continue;
         }
-        let kind = match (area.keepout.tracks, area.keepout.vias) {
-            (true, true) => "keepout",
-            (true, false) => "wire_keepout",
-            (false, true) => "via_keepout",
-            // The file has no word for an area that only stops pours or pads.
-            (false, false) => continue,
+        let kind = if area.keepout.tracks && area.keepout.vias {
+            "keepout"
+        } else if area.keepout.tracks {
+            "wire_keepout"
+        } else if area.keepout.vias {
+            "via_keepout"
+        } else if area.keepout.pads || area.forbid_footprints {
+            "place_keepout"
+        } else {
+            // Pour-only areas do not block routing or placement in the file.
+            continue;
         };
         let path: Result<Vec<String>, String> = area.outline.iter().map(point).collect();
         let path = path?.join(" ");
