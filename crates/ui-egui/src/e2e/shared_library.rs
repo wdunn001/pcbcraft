@@ -27,6 +27,15 @@ impl Fetcher for OnePart {
     }
 }
 
+/// Removes an offline shared-library cache folder when a story finishes or fails.
+struct OfflineCacheDir(std::path::PathBuf);
+
+impl Drop for OfflineCacheDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A host with no files, as when nothing can be reached.
 struct Gone;
 
@@ -481,6 +490,7 @@ fn a_newcomer_keeps_an_imported_archive_when_a_shared_part_arrives_later() -> Re
 fn a_newcomer_without_a_connection_still_finds_parts_read_before() -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("pcbcraft-shared-offline-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let cache = OfflineCacheDir(dir.clone());
     let (ctx, mut app) = found()?;
     app.use_open_source(repository("INA180A1IDBVR", |_| {})?, Some(dir.clone()));
     pick(&ctx, &mut app)?;
@@ -504,7 +514,7 @@ fn a_newcomer_without_a_connection_still_finds_parts_read_before() -> Result<(),
         "the place dialog is closed before going offline"
     );
     age_shared_index_listing(&dir)?;
-    app.use_open_source(Box::new(Gone), Some(dir));
+    app.use_open_source(Box::new(Gone), Some(dir.clone()));
     app.distributor_place_open(&ctx, part, "schematic", app.schematic.center, None);
     let answered = waits_until(&ctx, &mut app, |app| {
         app.distributor_place
@@ -515,6 +525,11 @@ fn a_newcomer_without_a_connection_still_finds_parts_read_before() -> Result<(),
     assert!(
         answered,
         "offline, the last index and parts read before still answer"
+    );
+    drop(cache);
+    assert!(
+        !dir.exists(),
+        "the offline cache folder is removed after the story"
     );
     Ok(())
 }
