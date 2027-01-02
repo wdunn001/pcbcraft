@@ -1188,6 +1188,49 @@ mod pad_places_tests {
         )
     }
 
+    fn pad_marked_absent_from_row(inner: &str) -> Result<bool, String> {
+        let xml = format!("<Pad-or-HoleStatus>{inner}</Pad-or-HoleStatus>");
+        let doc = Document::parse(&xml).map_err(|e| e.to_string())?;
+        pad_marked_absent(doc.root_element())
+    }
+
+    #[test]
+    fn unknown_pad_status_error_names_the_status() -> Result<(), String> {
+        match pad_marked_absent_from_row("<NotARealStatus/>") {
+            Err(err) if err.contains("NotARealStatus") => {}
+            other => {
+                return Err(format!(
+                    "expected unknown status error naming the tag, got {other:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_pad_status_removing_then_keeping_errors() -> Result<(), String> {
+        let inner = "<Center><x>0</x><y>-1300</y></Center><Deleted/><Excluded/>";
+        match pad_marked_absent_from_row(inner) {
+            Err(err) if err == "a pad has conflicting status." => {}
+            other => {
+                return Err(format!("expected conflicting status error, got {other:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_pad_status_keeping_then_removing_errors() -> Result<(), String> {
+        let inner = "<Center><x>0</x><y>-1300</y></Center><Excluded/><Deleted/>";
+        match pad_marked_absent_from_row(inner) {
+            Err(err) if err == "a pad has conflicting status." => {}
+            other => {
+                return Err(format!("expected conflicting status error, got {other:?}"));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn two_rows_same_centre_one_deleted_one_excluded_reports_conflict() -> Result<(), String> {
         let status = centre_status_rows("<Deleted/>", "<Excluded/>");
