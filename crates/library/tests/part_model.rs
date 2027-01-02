@@ -597,13 +597,19 @@ fn footprint_with_body_adds_no_body_left_out_note() -> Result<(), Boxed> {
 }
 
 fn front_array_with_pad_or_hole_status(status: &str) -> String {
-    CURRENT.replacen("</StandardArray>", &format!("{status}</StandardArray>"), 1)
+    CURRENT.replacen(
+        "                  </StandardArray>\n                </Location>",
+        &format!(
+            "                  </StandardArray>\n                  {status}\n                </Location>"
+        ),
+        1,
+    )
 }
 
 #[test]
 fn pad_or_hole_status_location_only_keeps_the_pad() -> Result<(), Boxed> {
     let xml = front_array_with_pad_or_hole_status(
-        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>",
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center></Pad-or-HoleStatus>",
     );
     let part = read_part_model(&xml)?;
     assert_eq!(part.footprints.len(), 1);
@@ -614,7 +620,7 @@ fn pad_or_hole_status_location_only_keeps_the_pad() -> Result<(), Boxed> {
 #[test]
 fn pad_or_hole_status_as_text_applies_or_fails_with_plain_reason() -> Result<(), Boxed> {
     let applied = front_array_with_pad_or_hole_status(
-        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>Deleted",
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>Deleted</Pad-or-HoleStatus>",
     );
     let part = read_part_model(&applied)?;
     assert!(part.footprints.is_empty());
@@ -625,7 +631,7 @@ fn pad_or_hole_status_as_text_applies_or_fails_with_plain_reason() -> Result<(),
     );
 
     let rejected = front_array_with_pad_or_hole_status(
-        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>Bogus",
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>Bogus</Pad-or-HoleStatus>",
     );
     let part = read_part_model(&rejected)?;
     assert!(part.footprints.is_empty());
@@ -642,7 +648,7 @@ fn pad_or_hole_status_as_text_applies_or_fails_with_plain_reason() -> Result<(),
 #[test]
 fn pad_or_hole_status_as_attribute_applies_or_fails_with_plain_reason() -> Result<(), Boxed> {
     let applied = front_array_with_pad_or_hole_status(
-        "<Pad-or-HoleStatus Deleted=\"true\"><Center><x>0</x><y>-1300</y></Center>",
+        "<Pad-or-HoleStatus Deleted=\"true\"><Center><x>0</x><y>-1300</y></Center></Pad-or-HoleStatus>",
     );
     let part = read_part_model(&applied)?;
     assert!(part.footprints.is_empty());
@@ -653,7 +659,7 @@ fn pad_or_hole_status_as_attribute_applies_or_fails_with_plain_reason() -> Resul
     );
 
     let value = front_array_with_pad_or_hole_status(
-        "<Pad-or-HoleStatus status=\"Deleted\"><Center><x>0</x><y>-1300</y></Center>",
+        "<Pad-or-HoleStatus status=\"Deleted\"><Center><x>0</x><y>-1300</y></Center></Pad-or-HoleStatus>",
     );
     let part = read_part_model(&value)?;
     assert!(part.footprints.is_empty());
@@ -664,7 +670,7 @@ fn pad_or_hole_status_as_attribute_applies_or_fails_with_plain_reason() -> Resul
     );
 
     let rejected = front_array_with_pad_or_hole_status(
-        "<Pad-or-HoleStatus note=\"Bogus\"><Center><x>0</x><y>-1300</y></Center>",
+        "<Pad-or-HoleStatus note=\"Bogus\"><Center><x>0</x><y>-1300</y></Center></Pad-or-HoleStatus>",
     );
     let part = read_part_model(&rejected)?;
     assert!(part.footprints.is_empty());
