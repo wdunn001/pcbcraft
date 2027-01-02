@@ -154,12 +154,7 @@ fn forward_fails_when_nothing_is_listening_on_the_loopback_port() -> Result<(), 
             .is_err(),
             "closed port {address}"
         );
-        assert!(
-            started.elapsed() < per_call_limit,
-            "{method} took {:?}, limit {:?}",
-            started.elapsed(),
-            per_call_limit
-        );
+        pcbcraft_clock::time_limit(method, started.elapsed(), per_call_limit);
     }
     Ok(())
 }
