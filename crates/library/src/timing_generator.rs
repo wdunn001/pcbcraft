@@ -197,7 +197,7 @@ pub struct GeneratedTimingPart {
 /// Generate a crystal or oscillator from frequency, package, ratings and pinout.
 ///
 /// # Rules
-/// - Frequency must be from 32 kHz to 200 MHz.
+/// - `frequency_hz` must be between [`TIMING_FREQUENCY_MIN_HZ`] and [`TIMING_FREQUENCY_MAX_HZ`].
 /// - Oscillators use four pad chip packages only.
 /// - Returns Err when a field is out of range or a rating is empty.
 ///
@@ -287,11 +287,24 @@ fn generate_hc49_crystal(frequency_hz: f64, load: &str) -> Result<GeneratedTimin
     })
 }
 
-fn validate_frequency(hz: f64) -> Result<(), String> {
-    if !hz.is_finite() || !(TIMING_FREQUENCY_MIN_HZ..=TIMING_FREQUENCY_MAX_HZ).contains(&hz) {
-        return Err("frequency must be from 32 kHz to 200 MHz".into());
+fn timing_frequency_band_label(min_hz: f64, max_hz: f64) -> String {
+    let min_khz = (min_hz / 1_000.0).round() as u64;
+    let max_mhz = (max_hz / 1_000_000.0).round() as u64;
+    format!("{min_khz} kHz to {max_mhz} MHz")
+}
+
+fn validate_frequency_in(hz: f64, min_hz: f64, max_hz: f64) -> Result<(), String> {
+    if !hz.is_finite() || !(min_hz..=max_hz).contains(&hz) {
+        return Err(format!(
+            "frequency must be from {}",
+            timing_frequency_band_label(min_hz, max_hz)
+        ));
     }
     Ok(())
+}
+
+fn validate_frequency(hz: f64) -> Result<(), String> {
+    validate_frequency_in(hz, TIMING_FREQUENCY_MIN_HZ, TIMING_FREQUENCY_MAX_HZ)
 }
 
 fn id_token(id: &str) -> String {
@@ -1475,5 +1488,20 @@ mod tests {
         assert_ne!(one_two_five.mpn, twelve_five.mpn);
         assert_ne!(one_two_five.symbol.name, twelve_five.symbol.name);
         Ok(())
+    }
+
+    #[test]
+    fn validate_frequency_in_error_uses_injected_limits_not_hardcoded_band() -> Result<(), String> {
+        const MIN_HZ: f64 = 1_000_000.0;
+        const MAX_HZ: f64 = 10_000_000.0;
+        let err = match validate_frequency_in(100.0, MIN_HZ, MAX_HZ) {
+            Err(message) => message,
+            Ok(()) => return Err("out-of-range frequency must be refused".into()),
+        };
+        if err.contains("1000 kHz to 10 MHz") {
+            Ok(())
+        } else {
+            Err(format!("error must name the injected limits, got: {err}"))
+        }
     }
 }
