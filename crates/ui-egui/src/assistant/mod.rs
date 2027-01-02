@@ -1422,16 +1422,10 @@ impl App {
         let dry = session
             .dry_run(&commands, expected)
             .map_err(|e| e.to_string())?;
-        let mut line = pcbcraft_assistant::summary_text(&dry.summary, session.revision);
-        if let Some(rules) =
+        let detail =
             pcbcraft_assistant::tool_rules_edit_detail(&request.name, &request.args, &session)
-        {
-            if !line.is_empty() {
-                line.push('\n');
-            }
-            line.push_str(&rules);
-        }
-        Ok((line, Some(dry.summary)))
+                .unwrap_or_default();
+        Ok((detail, Some(dry.summary)))
     }
 
     /// End the message: merge what it changed into one undo step and show the Undo row.

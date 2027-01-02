@@ -2,7 +2,8 @@
 use super::super::*;
 use super::support::*;
 use pcbcraft_assistant::{
-    ChatBackend, Event, HttpRequest, HttpResponse, PromptPart, RetrievalConfig, ToolRequest,
+    ChatBackend, Event, HttpRequest, HttpResponse, Item, PromptPart, RetrievalConfig, ToolRequest,
+    summary_text,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -111,6 +112,22 @@ fn with_calls_in(
 
 fn has_r1(app: &App) -> bool {
     app.project.components.iter().any(|c| c.reference == "R1")
+}
+
+/// The open review card's detail text and dry-run summary, if one is waiting.
+fn open_approval(app: &App) -> Option<(String, pcbcraft_engine::ChangeSummary)> {
+    app.assistant.transcript.items.iter().find_map(|i| {
+        let Item::Approval {
+            detail,
+            summary: Some(summary),
+            answer: None,
+            ..
+        } = i
+        else {
+            return None;
+        };
+        Some((detail.clone(), summary.clone()))
+    })
 }
 
 #[test]
@@ -849,6 +866,88 @@ fn a_newcomer_reviews_the_change_summary_and_applies_it() -> Result<(), String> 
         &mut app,
         "Undone. The board is back as it was."
     )?);
+    Ok(())
+}
+
+#[test]
+fn a_card_with_summary_rows_omits_duplicate_summary_line_from_detail() -> Result<(), String> {
+    let mut app = with_calls(vec![add_part("R1", "10k", 20.0)]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "add a resistor".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    let (detail, summary) = open_approval(&app).ok_or("a review card should be waiting")?;
+    let line = summary_text(&summary, app.revision);
+    assert!(
+        detail.is_empty() || !detail.contains(&line),
+        "detail must not repeat the dry-run summary line: {detail:?}"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Parts added")?,
+        "the card still draws summary rows"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rule_edit_card_still_shows_old_and_new_value_lines() -> Result<(), String> {
+    let clearance = {
+        let app = with_calls(vec![]);
+        app.project.board.clearance + 0.05
+    };
+    let mut app = with_calls(vec![(
+        "execute".into(),
+        json!({"command": "board.clearance.set", "params": {"clearance": clearance}}),
+    )]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "raise clearance".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    let (detail, _) = open_approval(&app).ok_or("a rules review card should be waiting")?;
+    assert!(
+        detail.contains("clearance") && detail.contains("->"),
+        "old and new values stay in detail: {detail}"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Size changed")?,
+        "summary rows still show for a board rules change"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_review_card_ui_test_fails_if_rule_lines_are_not_passed_to_the_card() -> Result<(), String> {
+    let batch_args = json!({"commands": [
+        {"command": "net.create", "params": {"name": "USB_D+"}},
+        {"command": "net.create", "params": {"name": "USB_D-"}},
+        {"command": "rules.profile_apply", "params": {"id": "usb2"}},
+    ]});
+    let mut app = with_calls(vec![("batch".into(), batch_args.clone())]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "apply the USB profile".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    let (detail, summary) = open_approval(&app).ok_or("a batch review card should be waiting")?;
+    let line = summary_text(&summary, app.revision);
+    assert!(
+        !detail.contains(&line),
+        "detail must not repeat the dry-run summary line: {detail:?}"
+    );
+    let session = app
+        .session
+        .lock()
+        .map_err(|_| "the design is busy".to_string())?;
+    let rules = pcbcraft_assistant::tool_rules_edit_detail("batch", &batch_args, &session)
+        .ok_or("the batch should include rules detail lines")?;
+    for rule_line in rules.lines() {
+        assert!(
+            detail.contains(rule_line),
+            "each rule line should appear in detail; missing {rule_line:?} in {detail:?}"
+        );
+    }
     Ok(())
 }
 

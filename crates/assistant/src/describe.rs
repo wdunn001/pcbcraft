@@ -1,6 +1,7 @@
 //! Plain-English text for what a batch would change.
 //!
-//! Context: the approval card shows [`summary_text`] before the user allows an edit.
+//! Context: the approval card shows [`summary_text`] in its collapsed line; summary rows carry
+//! the same counts for batch and execute cards. Rule edits also show old and new lines in detail.
 //! Rules: counts and names, no icons; the pane maps the text through its catalog.
 
 use pcbcraft_engine::ChangeSummary;
