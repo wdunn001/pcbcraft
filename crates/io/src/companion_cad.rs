@@ -2457,7 +2457,7 @@ mod tests {
         let saved = std::env::current_dir().map_err(|e| e.to_string())?;
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = with_working_directory(temp.path(), || {
+            let _ = with_working_directory(temp.path(), || -> Check {
                 let here = std::env::current_dir().map_err(|e| e.to_string())?;
                 if here == saved {
                     return Err(
