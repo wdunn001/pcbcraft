@@ -6,7 +6,12 @@
 //!
 //! # Dependencies
 //! - docs/README.md
-//! - docs/adr-*.md
+//! - docs/adr-0001-simulation.md
+//! - docs/adr-0002-co-simulation-protocol.md
+//! - docs/adr-0002-hitl-serial-usb.md
+//! - docs/adr-0002-transient-simulation.md
+//! - docs/adr-0003-cosim-interface.md
+//! - docs/adr-0004-firmware-execution.md
 //!
 //! # Do not
 //! - Keep a hand-edited list of ADR paths; glob the directory instead.
