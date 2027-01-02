@@ -225,8 +225,12 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.header.rows")).color(muted));
                 for rows in [1u32, 2] {
-                    let text = t!("library.dock.header.rows.n", count = rows);
-                    let tip = t!("library.dock.header.rows.tip", count = rows);
+                    let text = self
+                        .catalog
+                        .plural("library.dock.header.rows.n", rows as u64);
+                    let tip = self
+                        .catalog
+                        .plural("library.dock.header.rows.tip", rows as u64);
                     if chip(ui, &text, &tip, state.rows == rows) {
                         state.set_rows(rows);
                     }
