@@ -195,6 +195,40 @@ fn fetch_snapshot_body_for_path_check(status_data_rs: &str) -> Result<String, St
     Ok(strip_comments(&body))
 }
 
+const RUN_FN: &str = "pub fn run";
+
+/// Lists problems when `run`'s body no longer invokes a check the module header names.
+pub fn run_body_missing_required_calls(run_body: &str) -> Vec<String> {
+    let code = strip_comments(run_body);
+    let mut out = Vec::new();
+    if !code.contains("check_all(&docs)") {
+        out.push("run must call check_all on docs/ci.md".to_string());
+    }
+    if !code.contains("fetch_snapshot_covers_documented_paths(") {
+        out.push(
+            "run must call fetch_snapshot_covers_documented_paths on status_data.rs".to_string(),
+        );
+    }
+    out
+}
+
+/// Extracts the `run` function body from module source, stopping before `#[cfg(test)]`.
+fn run_body_from_module_source(module_src: &str) -> Result<String, String> {
+    let end = module_src.find("#[cfg(test)]").unwrap_or(module_src.len());
+    let src = &module_src[..end];
+    let fn_byte = src
+        .find(RUN_FN)
+        .ok_or_else(|| "status_refresh_doc.rs: missing `pub fn run`".to_string())?;
+    let fn_line = src[..fn_byte].matches('\n').count();
+    let lines: Vec<&str> = src.lines().collect();
+    let brace_line = (fn_line..lines.len())
+        .find(|&i| lines[i].contains('{'))
+        .ok_or_else(|| "status_refresh_doc.rs: `pub fn run` has no body".to_string())?;
+    let end_line = block_end(&lines, brace_line)
+        .ok_or_else(|| "status_refresh_doc.rs: unclosed `pub fn run` body".to_string())?;
+    Ok(lines[brace_line..=end_line].join("\n"))
+}
+
 /// Returns the index just past the block comment that opens at `start`.
 ///
 /// Block comments nest in Rust. An unclosed one runs to the end of the text.
@@ -362,14 +396,69 @@ mod tests {
             "header must not claim every API path is named in the doc: {rules}"
         );
         let src = include_str!("status_refresh_doc.rs");
+        let run_body = run_body_from_module_source(src).expect("module source includes run");
+        let missing = run_body_missing_required_calls(&run_body);
         assert!(
-            src.contains("check_all(&docs)")
-                && src.contains("fetch_snapshot_covers_documented_paths"),
-            "run must call both checks the header describes"
+            missing.is_empty(),
+            "run must call both checks the header describes: {missing:?}"
         );
         assert!(
             rules.contains("fetch_snapshot_covers_documented_paths"),
             "header must name the source path check: {rules}"
+        );
+    }
+
+    #[test]
+    fn run_body_requires_check_all() {
+        let body = r#"{
+    let docs = read(root, CI_DOC)?;
+    let status_data = read(root, STATUS_DATA_RS)?;
+    let mut problems = Vec::new();
+    problems.extend(fetch_snapshot_covers_documented_paths(&status_data));
+    Ok(())
+}"#;
+        let problems = run_body_missing_required_calls(body);
+        assert!(
+            problems.iter().any(|p| p.contains("check_all")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn run_body_requires_fetch_snapshot_covers_documented_paths() {
+        let body = r#"{
+    let docs = read(root, CI_DOC)?;
+    let mut problems = check_all(&docs);
+    Ok(())
+}"#;
+        let problems = run_body_missing_required_calls(body);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("fetch_snapshot_covers_documented_paths")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn run_call_assertion_ignores_test_module_text() {
+        let src = r#"
+pub fn run(root: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    fn decoy() {
+        let _ = "check_all(&docs)";
+        let _ = "fetch_snapshot_covers_documented_paths(&status_data)";
+    }
+}
+"#;
+        let run_body = run_body_from_module_source(src).expect("fixture has run");
+        assert!(
+            !run_body_missing_required_calls(&run_body).is_empty(),
+            "decoy strings in the test module must not satisfy the run-body check"
         );
     }
 
