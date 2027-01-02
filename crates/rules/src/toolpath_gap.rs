@@ -454,10 +454,16 @@ mod tests {
     /// Dense ring count for the timing board; deliberate gaps sit in this layout.
     const TIMING_BOARD_DENSE_SEGMENTS: usize = 6000;
 
-    /// Extra segments far from the dense layout so pairwise work grows without new gaps.
-    const TIMING_BOARD_FILLER_SEGMENTS: usize = 10_000;
+    /// Extra segments beside the dense layout so pairwise work grows without new gaps.
+    ///
+    /// The whole board then has 100,006 segments, which is about 5 billion pairs.
+    const TIMING_BOARD_FILLER_SEGMENTS: usize = 94_000;
 
     /// Wall clock budget of the indexed check; an overrun is noted, never asserted.
+    ///
+    /// A full scan would have to measure a pair every 0.6 ns to fit, which is about three
+    /// clock cycles at 5 GHz. One `segment_distance` call between separate segments does four
+    /// divisions and four point distances, so it cannot.
     const TIMING_BOARD_WALL_CLOCK: std::time::Duration = std::time::Duration::from_secs(3);
 
     /// Deliberate sub-minimum gaps used by the dense-board timing test.
@@ -494,12 +500,15 @@ mod tests {
         ),
     ];
 
-    /// Segments placed far from the dense ring so brute-force pair work grows without new gaps.
+    /// Segments above the dense ring so brute-force pair work grows without new gaps.
+    ///
+    /// They sit at least 2 mm apart, and the 300 columns keep the board inside the grid's
+    /// size limit. Past that limit distant rows would share cells and slow the indexed check.
     fn timing_board_filler_segments(first_path_id: u32, count: usize) -> Vec<ToolpathSegmentRef> {
         let mut segments = Vec::with_capacity(count);
         for index in 0..count {
-            let x = (index % 100) as f64 * 50.0;
-            let y = 10_000.0 + (index / 100) as f64 * 50.0;
+            let x = (index % 300) as f64 * 4.0;
+            let y = 400.0 + (index / 300) as f64 * 4.0;
             segments.push(seg([x, y], [x + 2.0, y], first_path_id + index as u32));
         }
         segments
