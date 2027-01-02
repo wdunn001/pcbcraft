@@ -7,8 +7,9 @@
 //! - Every note of the readers goes back to the caller with the name of its definition.
 //! - PartModel imports keep unlike geometry under a new name with a note, link symbols to the
 //!   footprint this import stored, and add or change no library entry when identical content is imported again
-//!   under the same name or a numbered copy (`name_2`, and so on) that already matches.
-//!   Revision and undo still advance with the caller's batch step.
+//!   under the same name or a numbered copy (`name_2`, and so on) that already
+//!   matches. A stored symbol whose value alone was edited is left as-is on re-import when every
+//!   other field matches. Revision and undo still advance with the caller's batch step.
 //!
 //! # Dependencies
 //! - crates/library/src/schlib.rs
@@ -143,6 +144,16 @@ fn symbol_same_content(stored: &SymbolDefinition, incoming: &SymbolDefinition) -
     stored == &normalized
 }
 
+/// True when every field matches except the value property.
+fn symbol_same_except_value(stored: &SymbolDefinition, incoming: &SymbolDefinition) -> bool {
+    let mut stored_norm = stored.clone();
+    let mut incoming_norm = incoming.clone();
+    incoming_norm.name.clone_from(&stored.name);
+    stored_norm.value.clear();
+    incoming_norm.value.clear();
+    stored_norm == incoming_norm
+}
+
 /// True when `candidate` is `base_2`, `base_3`, or another suffix from [`free_library_name`].
 fn is_numbered_copy_of(base: &str, candidate: &str) -> bool {
     let Some(tail) = candidate.strip_prefix(base) else {
@@ -218,7 +229,14 @@ fn plan_symbol_import(p: &Project, symbol: &SymbolDefinition) -> Result<SymbolIm
             write: false,
             note: None,
         }),
-        Some(_) => {
+        Some(existing) => {
+            if symbol_same_except_value(existing, symbol) {
+                return Ok(SymbolImportPlan {
+                    stored_name: existing.name.clone(),
+                    write: false,
+                    note: None,
+                });
+            }
             if let Some(existing) = p.library.symbols.iter().find(|s| {
                 symbol_same_content(s, symbol) && is_numbered_copy_of(&symbol.name, &s.name)
             }) {
@@ -512,6 +530,50 @@ mod tests {
         assert!(
             notes.contains("stored as TEST100_2"),
             "expected a rename note, got {notes}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reimport_after_value_only_edit_keeps_symbol_and_adds_no_numbered_copy() -> Result<(), String>
+    {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let mut s = Session::default();
+        s.execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        let edited = s
+            .project
+            .library
+            .symbols
+            .iter_mut()
+            .find(|sym| sym.name == "TEST100")
+            .ok_or("TEST100 is missing after first import")?;
+        edited.value = "USER_EDITED_VALUE".to_owned();
+        let before = s.project.library.symbols.len();
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(s.project.library.symbols.len(), before);
+        assert!(
+            !s.project
+                .library
+                .symbols
+                .iter()
+                .any(|sym| sym.name == "TEST100_2"),
+            "value-only edit must not trigger a numbered copy"
+        );
+        let kept = s
+            .project
+            .library
+            .symbols
+            .iter()
+            .find(|sym| sym.name == "TEST100")
+            .ok_or("TEST100 is missing after re-import")?;
+        assert_eq!(kept.value, "USER_EDITED_VALUE");
+        let notes = out["result"]["notes"].to_string();
+        assert!(
+            !notes.contains("stored as TEST100"),
+            "expected no rename note for TEST100, got {notes}"
         );
         Ok(())
     }
