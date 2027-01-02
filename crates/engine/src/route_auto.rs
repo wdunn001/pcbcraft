@@ -569,7 +569,8 @@ struct RouteConnectionOpts<'a> {
 /// After shove routing, record pushed line ids so improvement rip-up can undo
 /// the shove cleanly.
 ///
-/// When a step on the pushed net already shares ids with the push, non-protected
+/// When an earlier step already routed the pushed net and its `tracks` overlap
+/// the push or are empty because `keep_existing` protected its copper, non-protected
 /// ids merge there. Otherwise the full pushed line is stored on the connection
 /// that just routed as `foreign_shove` for revert on the next trial.
 fn record_shove_pushed_tracks(
@@ -594,7 +595,10 @@ fn record_shove_pushed_tracks(
         }
         let mut attached = false;
         for step in routed.iter_mut() {
-            if step.conn.net != net || step.tracks.is_disjoint(&used) {
+            if step.conn.net != net {
+                continue;
+            }
+            if step.tracks.is_disjoint(&used) && !step.tracks.is_empty() {
                 continue;
             }
             attached = true;
