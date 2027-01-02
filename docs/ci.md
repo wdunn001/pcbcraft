@@ -377,12 +377,14 @@ captures the three views in `WINDOW_SMOKE` in `xtask/src/lib.rs` from a real win
 needs a display (`--sheet PAGE` opens the schematic view at that page).
 
 Site product images use a different path. After `npm ci` in `site/`, run
-`site/scripts/reshoot.sh` from anywhere. It renders every shot in `site/shots.json`
-headlessly (`render_the_shot_catalog` in the shot harness, `WGPU_BACKEND=vulkan`, default
-output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` to rebuild
-`site/src/assets/screens/` using the crops in `site/src/data/screens.json`. Pass
-`NAME,NAME` to render only those shots. Each shot uses a fresh settings folder and the default
-dark theme.
+`site/scripts/reshoot.sh` from anywhere with no arguments. It renders every shot in
+`site/shots.json` headlessly (`render_the_shot_catalog` in the shot harness,
+`WGPU_BACKEND=vulkan`, default output `target/site-shots`), then runs
+`site/scripts/make-screens.mjs --captures` to rebuild `site/src/assets/screens/` using the
+crops in `site/src/data/screens.json`. Pass `NAME,NAME` to render only those named captures
+into the output folder; that run does not call `make-screens.mjs` and site images under
+`site/src/assets/screens/` are not rebuilt. Each shot uses a fresh settings folder and the
+default dark theme.
 
 User guide images come from `docs/shots/guide.scenes`, not from the site shot catalog. The
 `shots::docs` test drives the window, writes PNGs under `site/src/assets/guide/` when
