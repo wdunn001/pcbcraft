@@ -4717,6 +4717,80 @@ mod part_record_filter_tests {
         assert!(part_record_matches_search("soic", &part));
         assert!(!part_record_matches_search("nomatch", &part));
     }
+
+    fn app_with_project_part(part: Part) -> super::App {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = super::App::create(shared, super::Preferences::default(), None, None);
+        app.dock.hide_built_in = true;
+        app.dock.hide_installed = true;
+        app.dock.hide_online = true;
+        app.project.library.parts.push(part);
+        app
+    }
+
+    fn record_ids_from_dock_gather(app: &mut super::App, query: &str) -> Vec<u64> {
+        use super::{Card, Entry};
+        let ctx = egui::Context::default();
+        let mut ids = Vec::new();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let (cards, _, _) = app.dock_gather_cards(ui, query);
+            ids = cards
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Entry::Part(Card::Record(id)) => Some(id),
+                    _ => None,
+                })
+                .collect();
+        });
+        ids
+    }
+
+    #[test]
+    fn category_query_lists_project_part_when_only_category_matches_via_dock_gather_cards() {
+        let part = stub_part(
+            42,
+            "QX-77",
+            "North Pole Labs",
+            "Q",
+            "PKG-0402",
+            "ferroelectric",
+        );
+        let query = "ferroelectric";
+        assert!(
+            !super::finds(query, &part.mpn)
+                && !super::finds(query, &part.manufacturer)
+                && !super::finds(query, &part.symbol)
+                && !super::finds(query, &part.footprint)
+        );
+        let mut app = app_with_project_part(part);
+        let ids = record_ids_from_dock_gather(&mut app, query);
+        assert!(
+            ids.contains(&42),
+            "dock_gather_cards must list a project part when only its category matches the query"
+        );
+    }
+
+    #[test]
+    fn gather_path_still_filters_project_parts_with_part_record_matches_search() {
+        let part = stub_part(
+            43,
+            "QX-88",
+            "South Pole Labs",
+            "Q",
+            "PKG-0603",
+            "piezoelectric",
+        );
+        let query = "piezoelectric";
+        assert!(part_record_matches_search(query, &part));
+        assert!(!part_record_matches_search_without_category(query, &part));
+        let mut app = app_with_project_part(part);
+        let ids = record_ids_from_dock_gather(&mut app, query);
+        assert_eq!(
+            ids,
+            vec![43],
+            "gather must call part_record_matches_search; a category-only query lists nothing if category is skipped"
+        );
+    }
 }
 
 #[cfg(test)]
