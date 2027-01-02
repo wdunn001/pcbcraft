@@ -1689,6 +1689,132 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_2014_SLUG: &str = "cur-issue-2014";
+    const CUR_ISSUE_2014_SUMMARY: &str = "Remove this corner is enabled at three corners on the board outline and on a copper layer shape; pressing it is refused.";
+    const CUR_ISSUE_2014_NA_DOCS: &str =
+        "docs: n/a: behaviour already covered by layout e2e stories";
+
+    const CUR_ISSUE_3533_SLUG: &str = "cur-issue-3533";
+    const CUR_ISSUE_3533_CHANGESET: &str = ".changes/cur-issue-3533.md";
+
+    #[test]
+    fn change_note_describes_behaviour_change_not_only_a_test() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2014_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2014_SLUG, &text)
+            .map_err(|e| format!("parse issue 2014 changeset: {e}"))?;
+        if c.kind == "test" {
+            return Err(
+                "issue 2014 changeset must not be type test after behaviour fix (issue #3533)"
+                    .into(),
+            );
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["e2e story", "story checks", "story only"] {
+            if lower.contains(needle) {
+                return Err(format!(
+                    "issue 2014 summary must describe user behaviour, not only a story ({needle:?}, issue #3533)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_note_is_marked_user_visible_true() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2014_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2014_SLUG, &text)
+            .map_err(|e| format!("parse issue 2014 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 2014 changeset must be user_visible for release notes (issue #3533)".into(),
+            );
+        }
+        if c.issues != [2014] {
+            return Err(format!(
+                "issue 2014 changeset must list issue 2014, not {:?} (issue #3533)",
+                c.issues
+            ));
+        }
+        if c.summary != CUR_ISSUE_2014_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2014_SUMMARY:?}, got {:?} (issue #3533)",
+                c.summary
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_says_button_enabled_at_three_corners_and_press_refused() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2014_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2014_SLUG, &text)
+            .map_err(|e| format!("parse issue 2014 changeset: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["three corners", "enabled", "refused"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 2014 summary must say remove is enabled at three corners and refused ({needle:?}, issue #3533)"
+                ));
+            }
+        }
+        if !lower.contains("remove this corner") {
+            return Err("issue 2014 summary must name Remove this corner (issue #3533)".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_says_applies_to_board_outline_and_copper_layer_own_shape() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2014_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2014_SLUG, &text)
+            .map_err(|e| format!("parse issue 2014 changeset: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["board outline", "copper layer"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 2014 summary must cover board outline and copper layer shape ({needle:?}, issue #3533)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_2014_change_note_passes_check_with_docs_na() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2014_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !text.contains(CUR_ISSUE_2014_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_2014_NA_DOCS:?} (issue #3533)",
+                path.display()
+            ));
+        }
+        parse(CUR_ISSUE_2014_SLUG, &text)
+            .map_err(|e| format!("parse issue 2014 changeset: {e}"))?;
+        let path_3533 = find_changeset_file(&root, CUR_ISSUE_3533_SLUG)?;
+        let text_3533 = std::fs::read_to_string(&path_3533)
+            .map_err(|e| format!("read {}: {e}", path_3533.display()))?;
+        let pr = files(&[CUR_ISSUE_3533_CHANGESET, "xtask/src/changeset.rs"]);
+        let read_3533 = |p: &str| (p == CUR_ISSUE_3533_CHANGESET).then(|| text_3533.clone());
+        check(&pr, &[], &read_3533)
+            .map_err(|e| format!("issue 3533 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
     const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
     const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
     const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";

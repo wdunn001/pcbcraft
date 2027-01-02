@@ -1,8 +1,8 @@
 ---
-type: test
+type: fix
 area: layout
 issues: [2014]
-user_visible: false
-docs: n/a: e2e story only, no doc contract change
-summary: E2e story checks the board edge inspector keeps the corner pick when remove is refused.
+user_visible: true
+docs: n/a: behaviour already covered by layout e2e stories
+summary: Remove this corner is enabled at three corners on the board outline and on a copper layer shape; pressing it is refused.
 ---
