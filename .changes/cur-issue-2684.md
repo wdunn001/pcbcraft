@@ -1,6 +1,6 @@
 ---
 type: fix
-area: layout
+area: assistant
 issues: [2684]
 user_visible: true
 docs: [docs/mcp.md]
