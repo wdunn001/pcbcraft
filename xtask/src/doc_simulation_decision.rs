@@ -15,9 +15,20 @@ use std::path::Path;
 
 const ADR: &str = "docs/adr-0001-simulation.md";
 
+/// Repo-relative paths that `check` reads. Every `read` in `check` must use one of these.
+fn check_read_rel_paths() -> &'static [&'static str] {
+    &[ADR]
+}
+
 /// Validates that #1121 records all six simulation decisions in the ADR.
 pub fn check(root: &Path) -> Result<(), String> {
-    let text = read(root, ADR)?;
+    let &[rel] = check_read_rel_paths() else {
+        return Err(format!(
+            "check_read_rel_paths must list exactly one path (got {})",
+            check_read_rel_paths().len()
+        ));
+    };
+    let text = read(root, rel)?;
     let errors = check_text(&text);
     if errors.is_empty() {
         Ok(())
@@ -184,17 +195,62 @@ mod tests {
         listed
     }
 
-    #[test]
-    fn file_header_lists_only_paths_the_check_reads() -> Result<(), String> {
-        let listed = header_dependency_paths();
-        let expected = [ADR.to_string()];
-        if listed == expected {
+    fn sorted_path_strings(mut paths: Vec<String>) -> Vec<String> {
+        paths.sort();
+        paths
+    }
+
+    fn dependency_paths_match_read_paths(listed: &[String], reads: &[&str]) -> Result<(), String> {
+        let listed = sorted_path_strings(listed.to_vec());
+        let read = sorted_path_strings(reads.iter().map(|p| p.to_string()).collect());
+        if listed == read {
             Ok(())
         } else {
             Err(format!(
-                "header dependencies {listed:?} must match disk reads {expected:?}"
+                "header dependencies {listed:?} must match disk reads {read:?}"
             ))
         }
+    }
+
+    #[test]
+    fn file_header_lists_only_paths_the_check_reads() -> Result<(), String> {
+        dependency_paths_match_read_paths(&header_dependency_paths(), check_read_rel_paths())
+    }
+
+    #[test]
+    fn expected_paths_come_from_what_check_reads() -> Result<(), String> {
+        let disk_reads = check_read_rel_paths();
+        if disk_reads.is_empty() {
+            return Err("check_read_rel_paths must not be empty".to_string());
+        }
+        dependency_paths_match_read_paths(&header_dependency_paths(), disk_reads)
+    }
+
+    #[test]
+    fn new_read_without_header_entry_fails() -> Result<(), String> {
+        let listed = header_dependency_paths();
+        let extra = [ADR, "docs/adr-0002-transient-simulation.md"];
+        if dependency_paths_match_read_paths(&listed, &extra).is_err() {
+            Ok(())
+        } else {
+            Err("expected failure when check reads a path missing from the header".to_string())
+        }
+    }
+
+    #[test]
+    fn header_lists_file_check_does_not_read_fails() -> Result<(), String> {
+        let mut listed = header_dependency_paths();
+        listed.push("docs/doc-standard.md".to_string());
+        if dependency_paths_match_read_paths(&listed, check_read_rel_paths()).is_err() {
+            Ok(())
+        } else {
+            Err("expected failure when the header lists a path check does not read".to_string())
+        }
+    }
+
+    #[test]
+    fn header_and_check_reads_match_passes() -> Result<(), String> {
+        dependency_paths_match_read_paths(&header_dependency_paths(), check_read_rel_paths())
     }
 
     fn sample_section_ten_pins() -> &'static str {
