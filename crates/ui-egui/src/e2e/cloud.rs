@@ -18,6 +18,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+/// Fake-server write refusal for a non-writable entry. Must not contain
+/// [`READ_ONLY_SAVE_REFUSAL_MARK`], which is reserved for local read-only save refusal.
+const FAKE_CLOUD_READ_ONLY_WRITE_REFUSAL: &str = "write refused on shared file";
+
 fn sample_bytes() -> Result<Vec<u8>, String> {
     save_bytes(
         &pcbcraft_engine::Session::sample()
@@ -79,7 +83,9 @@ impl CloudBackend for CloudLog {
                 let saved = if entry.writable {
                     Ok(entry.clone())
                 } else {
-                    Err(Fault::Refused("reading only".to_owned()))
+                    Err(Fault::Refused(
+                        FAKE_CLOUD_READ_ONLY_WRITE_REFUSAL.to_owned(),
+                    ))
                 };
                 Some(Event::Saved {
                     uid: *uid,
@@ -786,5 +792,35 @@ fn without_a_service_url_no_share_control_appears() -> Result<(), String> {
     if crate::authoring::tests::tap(&ctx, &mut app, "Share…").is_ok() {
         return Err("the File menu should not list Share without a cloud service".into());
     }
+    Ok(())
+}
+
+#[test]
+fn fake_server_refusal_does_not_contain_read_only_save_refusal_mark() -> Result<(), String> {
+    if FAKE_CLOUD_READ_ONLY_WRITE_REFUSAL.contains(READ_ONLY_SAVE_REFUSAL_MARK) {
+        return Err(format!(
+            "fake server refusal must not reuse the local mark {:?}: {:?}",
+            READ_ONLY_SAVE_REFUSAL_MARK, FAKE_CLOUD_READ_ONLY_WRITE_REFUSAL
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn fake_server_only_message_fails_local_refusal_check() -> Result<(), String> {
+    let only_fake_server = FAKE_CLOUD_READ_ONLY_WRITE_REFUSAL;
+    if only_fake_server.contains(READ_ONLY_SAVE_REFUSAL_MARK) {
+        return Err(
+            "a user-visible string that only reflects the fake-server refusal must not pass the local refusal check".into(),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn read_only_share_stories_still_pass() -> Result<(), String> {
+    a_read_only_shared_design_saves_as_a_copy()?;
+    a_read_only_share_save_tool_offers_save_as_a_copy()?;
+    a_read_only_share_on_close_offers_save_as_a_copy()?;
     Ok(())
 }
