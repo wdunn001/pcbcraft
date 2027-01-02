@@ -833,6 +833,40 @@ mod tests {
         p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y
     }
 
+    fn segment_has_part_inside_rect(a: Point, b: Point, min: Point, max: Point) -> bool {
+        if point_in_rect(a, min, max) || point_in_rect(b, min, max) {
+            return true;
+        }
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+        let sides = [
+            (-dx, a.x - min.x),
+            (dx, max.x - a.x),
+            (-dy, a.y - min.y),
+            (dy, max.y - a.y),
+        ];
+        for (p, q) in sides {
+            if p.abs() < 1e-12 {
+                if q < 0.0 {
+                    return false;
+                }
+            } else {
+                let t = q / p;
+                if p < 0.0 {
+                    if t > t1 {
+                        return false;
+                    }
+                    t0 = t0.max(t);
+                } else if t < t0 {
+                    return false;
+                } else {
+                    t1 = t1.min(t);
+                }
+            }
+        }
+        t1 - t0 > 1e-9
+    }
+
     fn plus_mark_hidden_under_body(footprint: &FootprintDefinition) -> bool {
         let Some((inner_min, inner_max)) = fab_inner(footprint) else {
             return false;
@@ -841,9 +875,48 @@ mod tests {
         if segments.len() != 2 {
             return true;
         }
-        segments.iter().any(|(a, b)| {
-            point_in_rect(*a, inner_min, inner_max) && point_in_rect(*b, inner_min, inner_max)
-        })
+        segments
+            .iter()
+            .any(|(a, b)| segment_has_part_inside_rect(*a, *b, inner_min, inner_max))
+    }
+
+    fn footprint_with_crossing_plus_mark() -> FootprintDefinition {
+        const FAB: &str = "F.Fab";
+        let graphics = vec![
+            Graphic::Rectangle {
+                start: Point::new(-2.0, -2.0),
+                end: Point::new(2.0, 2.0),
+                width: 0.1,
+                fill: String::new(),
+                layer: FAB.into(),
+            },
+            Graphic::Line {
+                start: Point::new(2.2, -PLUS_MARK_ARM_MM),
+                end: Point::new(2.2, PLUS_MARK_ARM_MM),
+                width: PLUS_MARK_STROKE_MM,
+                layer: SILK.into(),
+            },
+            Graphic::Line {
+                start: Point::new(1.85, 0.0),
+                end: Point::new(2.55, 0.0),
+                width: PLUS_MARK_STROKE_MM,
+                layer: SILK.into(),
+            },
+        ];
+        FootprintDefinition {
+            name: "test_crossing_plus".into(),
+            description: String::new(),
+            keywords: String::new(),
+            pads: vec![],
+            graphics,
+            model: None,
+            rules: None,
+            box_body: None,
+            source: None,
+            raw_source: String::new(),
+            unsupported: vec![],
+            retained: vec![],
+        }
     }
 
     fn footprint_errors(part: &GeneratedPolarCap) -> Vec<String> {
@@ -861,6 +934,21 @@ mod tests {
         assert_eq!(body_l, body_w);
         generate_electrolytic(1000e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
         Ok(())
+    }
+
+    #[test]
+    fn a_plus_stroke_with_one_end_outside_but_crossing_the_body_is_hidden() {
+        let footprint = footprint_with_crossing_plus_mark();
+        let segments = silk_plus_segments(&footprint);
+        assert_eq!(
+            segments.len(),
+            2,
+            "fixture strokes must be recognised as a plus sign"
+        );
+        assert!(
+            plus_mark_hidden_under_body(&footprint),
+            "a plus stroke that crosses the fab body should count as hidden"
+        );
     }
 
     #[test]
