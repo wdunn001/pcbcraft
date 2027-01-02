@@ -401,10 +401,10 @@ fn a_current_number_that_is_also_an_old_number_resolves_to_the_current_issue() {
 #[test]
 fn overlapping_issue_number_emits_one_ambiguity_warning() {
     let mut snap = ambiguity_overlap_snapshot();
-    if let Some(list) = snap["issues"].as_array_mut() {
-        if let Some(row) = list.iter_mut().find(|i| i["number"] == 625) {
-            row["depends_line"] = json!("Depends on: #782");
-        }
+    if let Some(list) = snap["issues"].as_array_mut()
+        && let Some(row) = list.iter_mut().find(|i| i["number"] == 625)
+    {
+        row["depends_line"] = json!("Depends on: #782");
     }
     let ambig = ambiguity_warnings(&minimal_generate(snap));
     assert_eq!(ambig.len(), 1);
