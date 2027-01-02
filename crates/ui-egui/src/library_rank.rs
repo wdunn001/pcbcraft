@@ -1,6 +1,7 @@
 //! Puts the cards of the Library tab in the order the library crate ranks one
-//! search: exact part number, then package, then name, with a part listed by
-//! two sources shown once.
+//! search: exact part number, then package, then name. The same part from two
+//! shop sources appears once, except a saved part record is never merged with
+//! shop cards; a shop card with the same part number may stay listed beside it.
 //!
 //! # Rules
 //! - An empty search keeps the list as it is; ranking starts when the person types.
@@ -196,5 +197,91 @@ mod tests {
             shop("DigiKey", mpn, "311-10.0KFRCT-ND"),
         ];
         assert_eq!(order(mpn, cards).len(), 1, "unrelated repeats stay folded");
+    }
+
+    fn module_header_text() -> String {
+        const SRC: &str = include_str!("library_rank.rs");
+        SRC.lines()
+            .take_while(|line| line.starts_with("//!"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn ranked_doc_block() -> Result<String, String> {
+        const DOCK: &str = include_str!("library_dock.rs");
+        let needle = "fn ranked(query: &str";
+        let pos = DOCK
+            .find(needle)
+            .ok_or("ranked fn not found in library_dock.rs")?;
+        let before = &DOCK[..pos];
+        let mut doc_lines = Vec::new();
+        for line in before.lines().rev() {
+            if line.starts_with("///") {
+                doc_lines.push(line.to_owned());
+            } else if line.trim().is_empty() && doc_lines.is_empty() {
+                continue;
+            } else if !doc_lines.is_empty() {
+                break;
+            }
+        }
+        doc_lines.reverse();
+        if doc_lines.is_empty() {
+            return Err("ranked has no /// doc block in library_dock.rs".into());
+        }
+        Ok(doc_lines.join("\n"))
+    }
+
+    #[test]
+    fn module_header_states_part_record_exception() -> Result<(), String> {
+        let header = module_header_text();
+        let lower = header.to_lowercase();
+        if !lower.contains("part record") {
+            return Err("module header must mention saved part records".into());
+        }
+        if !lower.contains("shop") {
+            return Err("module header must mention shop cards".into());
+        }
+        if !(lower.contains("not merged") || lower.contains("never merged")) {
+            return Err(
+                "module header must say saved part records are not merged with shop cards".into(),
+            );
+        }
+        if !(lower.contains("beside") || lower.contains("next")) {
+            return Err(
+                "module header must say a shop card with the same part number may stay beside the record"
+                    .into(),
+            );
+        }
+        if lower.contains("two sources shown once") || lower.contains("listed by two sources") {
+            return Err(
+                "module header must not claim every duplicate part number is one entry without the part record exception"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn module_header_matches_library_dock_ranked_behavior() -> Result<(), String> {
+        let header = module_header_text();
+        let ranked = ranked_doc_block()?;
+        let header_lower = header.to_lowercase();
+        let ranked_lower = ranked.to_lowercase();
+        if !ranked_lower.contains("part record") {
+            return Err("ranked doc must state the part record rule".into());
+        }
+        if !ranked_lower.contains("never hides") {
+            return Err("ranked doc must say a part record never hides matching shop cards".into());
+        }
+        if !header_lower.contains("part record") {
+            return Err("module header must state the same part record exception as ranked".into());
+        }
+        if header_lower.contains("never hides") {
+            return Ok(());
+        }
+        if header_lower.contains("never merged") || header_lower.contains("not merged") {
+            return Ok(());
+        }
+        Err("module header must align with ranked: part records do not remove shop cards".into())
     }
 }
