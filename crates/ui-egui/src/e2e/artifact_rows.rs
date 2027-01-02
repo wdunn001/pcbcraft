@@ -41,39 +41,13 @@ fn add_plots(app: &mut App) -> Result<(Id, Id), String> {
     Ok((copper, place))
 }
 
-fn tree_rows(app: &App) -> Vec<String> {
-    let hidden: Vec<String> = vec![];
-    let rel = crate::selection::relations(&app.project, &app.subject);
-    let mut view = app.tree.clone();
-    let stale = view.stale_ids(&app.project, app.revision);
-    let env = layers_tree::Env {
-        project: &app.project,
-        tab: layers_tree::TreeTab::Layout,
-        colours: app.colours(),
-        hidden: &hidden,
-        focus: None,
-        selected: app.selected,
-        subject: Some(&app.subject),
-        relations: Some(&rel),
-        target: app.current_target(),
-        revision: app.revision,
-        parts_selected: 0,
-        show_empty: false,
-        stale: Some(&stale),
-    };
-    layers_tree::rows(&env, &mut view)
-        .iter()
-        .map(|r| r.key.clone())
-        .collect()
-}
-
 #[test]
 fn a_newcomer_sees_which_files_a_layer_makes() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     let (copper, place) = add_plots(&mut app)?;
     app.tree.expanded.insert("side:bottom/components".into());
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let keys = tree_rows(&app);
+    let keys = layout_tree_row_keys(&app);
     let want_copper = format!("side:top/copper/artifact:copper_plot:{copper}");
     let want_place = format!("side:bottom/components/artifact:placement:{place}");
     assert!(
@@ -190,7 +164,7 @@ fn a_newcomer_opens_a_layers_drill_file_from_the_tree() -> Result<(), String> {
     app.select(None);
     app.refresh();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let drill = tree_rows(&app)
+    let drill = layout_tree_row_keys(&app)
         .into_iter()
         .find(|k| k.starts_with("drills/artifact:drill:"))
         .ok_or("the drills row lists the drill file")?;
