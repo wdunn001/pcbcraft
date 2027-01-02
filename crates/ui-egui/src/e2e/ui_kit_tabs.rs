@@ -234,6 +234,24 @@ fn text_center(out: &egui::FullOutput, needle: &str) -> Option<Pos2> {
     })
 }
 
+/// Colour that will be painted for a laid-out galley: non-placeholder sections win, else fallback.
+fn galley_painted_ink(galley: &egui::Galley, fallback: Color32) -> Color32 {
+    for section in &galley.job.sections {
+        if section.format.color != Color32::PLACEHOLDER {
+            return section.format.color;
+        }
+    }
+    fallback
+}
+
+/// Painted ink for a text shape: override, else galley colour, else fallback for placeholder galleys.
+fn shape_painted_ink(text: &egui::epaint::TextShape) -> Color32 {
+    if let Some(ink) = text.override_text_color {
+        return ink;
+    }
+    galley_painted_ink(&text.galley, text.fallback_color)
+}
+
 fn text_ink(out: &egui::FullOutput, needle: &str) -> Option<Color32> {
     out.shapes.iter().find_map(|s| {
         let egui::Shape::Text(t) = &s.shape else {
@@ -242,7 +260,7 @@ fn text_ink(out: &egui::FullOutput, needle: &str) -> Option<Color32> {
         if !t.galley.text().contains(needle) {
             return None;
         }
-        Some(t.override_text_color.unwrap_or(t.fallback_color))
+        Some(shape_painted_ink(t))
     })
 }
 
@@ -486,6 +504,113 @@ fn a_newcomer_sees_empty_state_in_gallery() -> Result<(), String> {
             t.theme
         );
     }
+    Ok(())
+}
+
+/// Painted muted labels in the gallery match the theme token in both themes.
+#[test]
+fn status_item_gallery_passes_light_and_dark_theme() -> Result<(), String> {
+    for dark in [true, false] {
+        let t = Tokens::for_dark(dark);
+        let out = renders_tabs_page(dark);
+        for label in ["Ready", "0 errors", "3 warnings"] {
+            assert_eq!(
+                text_ink(&out, label),
+                Some(t.muted),
+                "theme {:?}: status label {label} should paint muted ink",
+                t.theme
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The gallery check fails when layout ink differs from the galley colour that is painted.
+#[test]
+fn status_item_label_uses_painted_muted_not_layout_only_ink() -> Result<(), String> {
+    let t = Tokens::for_dark(true);
+    let ctx = context(true);
+    frame(&ctx, vec![], |_| {});
+    let layout_only = t.text;
+    let galley = ctx.fonts_mut(|fonts| {
+        fonts.layout_no_wrap(
+            "Ready".to_owned(),
+            crate::fonts::Role::Caption.font(),
+            layout_only,
+        )
+    });
+    let mut out = egui::FullOutput::default();
+    out.shapes.push(egui::epaint::ClippedShape {
+        clip_rect: egui::Rect::EVERYTHING,
+        shape: egui::Shape::galley(egui::Pos2::ZERO, galley, t.muted),
+    });
+    assert_eq!(
+        text_ink(&out, "Ready"),
+        Some(layout_only),
+        "the check must read galley ink, not only the galley fallback colour"
+    );
+    assert_ne!(
+        text_ink(&out, "Ready"),
+        Some(t.muted),
+        "wrong layout ink with muted fallback must not pass the muted gallery check"
+    );
+    let gallery = renders_tabs_page(true);
+    assert_eq!(
+        text_ink(&gallery, "Ready"),
+        Some(t.muted),
+        "the unchanged widget still paints muted in the gallery"
+    );
+    Ok(())
+}
+
+/// Override beats galley colour; galley beats fallback except for placeholder galleys.
+#[test]
+fn text_ink_prefers_override_then_galley_not_fallback_for_normal_text() -> Result<(), String> {
+    let t = Tokens::for_dark(true);
+    let ctx = context(true);
+    frame(&ctx, vec![], |_| {});
+    let galley_ink = t.copper;
+    let galley = ctx.fonts_mut(|fonts| {
+        fonts.layout_no_wrap(
+            "Probe".to_owned(),
+            crate::fonts::Role::Caption.font(),
+            galley_ink,
+        )
+    });
+    let placeholder = ctx.fonts_mut(|fonts| {
+        fonts.layout_no_wrap(
+            "Hold".to_owned(),
+            crate::fonts::Role::Caption.font(),
+            Color32::PLACEHOLDER,
+        )
+    });
+    let overridden = ctx.fonts_mut(|fonts| {
+        fonts.layout_no_wrap(
+            "Force".to_owned(),
+            crate::fonts::Role::Caption.font(),
+            t.red,
+        )
+    });
+    let mut out = egui::FullOutput::default();
+    out.shapes.push(egui::epaint::ClippedShape {
+        clip_rect: egui::Rect::EVERYTHING,
+        shape: egui::Shape::galley(egui::Pos2::ZERO, galley, t.muted),
+    });
+    out.shapes.push(egui::epaint::ClippedShape {
+        clip_rect: egui::Rect::EVERYTHING,
+        shape: egui::Shape::galley(egui::Pos2::ZERO, placeholder, t.muted),
+    });
+    out.shapes.push(egui::epaint::ClippedShape {
+        clip_rect: egui::Rect::EVERYTHING,
+        shape: egui::Shape::galley_with_override_text_color(
+            egui::pos2(0.0, 20.0),
+            overridden,
+            t.gold,
+        ),
+    });
+    assert_eq!(text_ink(&out, "Probe"), Some(galley_ink));
+    assert_eq!(text_ink(&out, "Hold"), Some(t.muted));
+    assert_eq!(text_ink(&out, "Force"), Some(t.gold));
     Ok(())
 }
 
