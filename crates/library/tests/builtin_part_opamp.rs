@@ -41,7 +41,7 @@ fn pad(part: &GeneratedBuiltinPart, number: &str) -> Result<FootprintPad, String
 const TOL: f64 = 0.001;
 
 const OPAMP_AND_COMPARATOR_PARTS: &[&str] = &[
-    "lm741", "tl071", "lm358", "lm072", "lm324", "tl074", "lm393", "lm311",
+    "lm741", "tl071", "lm358", "tl072", "lm324", "tl074", "lm393", "lm311",
 ];
 
 /// Counterclockwise pads on two rows; pin 1 is the top left.
