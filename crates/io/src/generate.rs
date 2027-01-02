@@ -2499,7 +2499,11 @@ mod generate_tests {
     #[test]
     fn the_repeating_snapmaker_work_area_refusal_test_is_removed() -> Result<(), String> {
         let src = include_str!("generate.rs");
-        if src.contains("fn snapmaker_work_area_refusal_tests_pass_in_generate_rs") {
+        let duplicate_test_name = format!(
+            "fn snapmaker_{}_tests_pass_in_generate_rs",
+            "work_area_refusal"
+        );
+        if src.contains(&duplicate_test_name) {
             return Err("duplicate work area refusal test still present".into());
         }
         Ok(())
