@@ -1592,10 +1592,8 @@ mod tests {
         Ok(())
     }
 
-    fn stamped_inductor_on_one_net_project() -> Project {
-        use pcbcraft_doc::{ComponentField, Net, Pin};
-
-        let net = |id: u64, name: &str| Net {
+    fn inductor_refusal_test_net(id: u64, name: &str) -> Net {
+        Net {
             id,
             name: name.into(),
             private: false,
@@ -1612,101 +1610,80 @@ mod tests {
             temperature_rise: Default::default(),
             working_voltage: Default::default(),
             max_length: Default::default(),
-        };
-        let mut p = Project {
-            nets: vec![net(1, "GND"), net(2, "MID"), net(3, "VIN")],
-            ..Project::default()
-        };
-        let stamp = |model: &str| {
-            vec![ComponentField {
+        }
+    }
+
+    fn inductor_refusal_test_two_pin(
+        id: u64,
+        reference: &str,
+        value: &str,
+        model: &str,
+        kind: &str,
+        net_a: u64,
+        net_b: u64,
+    ) -> Component {
+        Component {
+            id,
+            reference: reference.into(),
+            value: value.into(),
+            kind: kind.into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(net_a),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(net_b),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
                 key: "sim.model".into(),
                 value: model.into(),
-            }]
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        }
+    }
+
+    fn stamped_inductor_on_one_net_project() -> Project {
+        let mut p = Project {
+            nets: vec![
+                inductor_refusal_test_net(1, "GND"),
+                inductor_refusal_test_net(2, "MID"),
+                inductor_refusal_test_net(3, "VIN"),
+            ],
+            ..Project::default()
         };
-        p.components.push(Component {
-            id: 10,
-            reference: "V1".into(),
-            value: "10".into(),
-            kind: "resistor".into(),
-            position: pcbcraft_geom::Point::default(),
-            rotation: 0.0,
-            pins: vec![
-                Pin {
-                    number: "1".into(),
-                    name: "1".into(),
-                    offset: pcbcraft_geom::Point::default(),
-                    net: Some(3),
-                    electrical_type: "passive".into(),
-                    direction: None,
-                    unit: 1,
-                    appearances: Default::default(),
-                },
-                Pin {
-                    number: "2".into(),
-                    name: "2".into(),
-                    offset: pcbcraft_geom::Point::default(),
-                    net: Some(1),
-                    electrical_type: "passive".into(),
-                    direction: None,
-                    unit: 1,
-                    appearances: Default::default(),
-                },
-            ],
-            units: vec![],
-            library_symbol: None,
-            library_footprint: None,
-            fields: stamp("V"),
-            sheet: 0,
-            compliance: Default::default(),
-            include_in_bom: true,
-            include_in_placement: true,
-            instance: Default::default(),
-            part: None,
-            prototype: Default::default(),
-            sourcing: Default::default(),
-        });
-        p.components.push(Component {
-            id: 11,
-            reference: "L1".into(),
-            value: "1m".into(),
-            kind: "inductor".into(),
-            position: pcbcraft_geom::Point::default(),
-            rotation: 0.0,
-            pins: vec![
-                Pin {
-                    number: "1".into(),
-                    name: "1".into(),
-                    offset: pcbcraft_geom::Point::default(),
-                    net: Some(2),
-                    electrical_type: "passive".into(),
-                    direction: None,
-                    unit: 1,
-                    appearances: Default::default(),
-                },
-                Pin {
-                    number: "2".into(),
-                    name: "2".into(),
-                    offset: pcbcraft_geom::Point::default(),
-                    net: Some(2),
-                    electrical_type: "passive".into(),
-                    direction: None,
-                    unit: 1,
-                    appearances: Default::default(),
-                },
-            ],
-            units: vec![],
-            library_symbol: None,
-            library_footprint: None,
-            fields: stamp("L"),
-            sheet: 0,
-            compliance: Default::default(),
-            include_in_bom: true,
-            include_in_placement: true,
-            instance: Default::default(),
-            part: None,
-            prototype: Default::default(),
-            sourcing: Default::default(),
-        });
+        p.components.push(inductor_refusal_test_two_pin(
+            10, "V1", "10", "V", "resistor", 3, 1,
+        ));
+        p.components.push(inductor_refusal_test_two_pin(
+            11, "L1", "1m", "L", "inductor", 2, 2,
+        ));
         p
     }
 
@@ -1724,86 +1701,26 @@ mod tests {
     }
 
     fn parallel_inductors_project() -> Project {
-        use pcbcraft_doc::{ComponentField, Net, Pin};
-
-        let net = |id: u64, name: &str| Net {
-            id,
-            name: name.into(),
-            private: false,
-            current: Default::default(),
-            impedance_target: Default::default(),
-            impedance_tolerance_pct: Default::default(),
-            instance: Default::default(),
-            insulation: Default::default(),
-            length_tolerance: Default::default(),
-            line_structure: Default::default(),
-            reference_layers: Default::default(),
-            return_path_rule: Default::default(),
-            target_length: Default::default(),
-            temperature_rise: Default::default(),
-            working_voltage: Default::default(),
-            max_length: Default::default(),
-        };
         let mut p = Project {
-            nets: vec![net(1, "GND"), net(2, "MID"), net(3, "VIN")],
+            nets: vec![
+                inductor_refusal_test_net(1, "GND"),
+                inductor_refusal_test_net(2, "MID"),
+                inductor_refusal_test_net(3, "VIN"),
+            ],
             ..Project::default()
         };
-        let two_pin =
-            |id: u64, reference: &str, value: &str, model: &str, kind: &str, a: u64, b: u64| {
-                Component {
-                    id,
-                    reference: reference.into(),
-                    value: value.into(),
-                    kind: kind.into(),
-                    position: pcbcraft_geom::Point::default(),
-                    rotation: 0.0,
-                    pins: vec![
-                        Pin {
-                            number: "1".into(),
-                            name: "1".into(),
-                            offset: pcbcraft_geom::Point::default(),
-                            net: Some(a),
-                            electrical_type: "passive".into(),
-                            direction: None,
-                            unit: 1,
-                            appearances: Default::default(),
-                        },
-                        Pin {
-                            number: "2".into(),
-                            name: "2".into(),
-                            offset: pcbcraft_geom::Point::default(),
-                            net: Some(b),
-                            electrical_type: "passive".into(),
-                            direction: None,
-                            unit: 1,
-                            appearances: Default::default(),
-                        },
-                    ],
-                    units: vec![],
-                    library_symbol: None,
-                    library_footprint: None,
-                    fields: vec![ComponentField {
-                        key: "sim.model".into(),
-                        value: model.into(),
-                    }],
-                    sheet: 0,
-                    compliance: Default::default(),
-                    include_in_bom: true,
-                    include_in_placement: true,
-                    instance: Default::default(),
-                    part: None,
-                    prototype: Default::default(),
-                    sourcing: Default::default(),
-                }
-            };
-        p.components
-            .push(two_pin(10, "V1", "10", "V", "resistor", 3, 1));
-        p.components
-            .push(two_pin(11, "R1", "1k", "R", "resistor", 3, 2));
-        p.components
-            .push(two_pin(12, "L1", "1m", "L", "inductor", 2, 1));
-        p.components
-            .push(two_pin(13, "L2", "1m", "L", "inductor", 2, 1));
+        p.components.push(inductor_refusal_test_two_pin(
+            10, "V1", "10", "V", "resistor", 3, 1,
+        ));
+        p.components.push(inductor_refusal_test_two_pin(
+            11, "R1", "1k", "R", "resistor", 3, 2,
+        ));
+        p.components.push(inductor_refusal_test_two_pin(
+            12, "L1", "1m", "L", "inductor", 2, 1,
+        ));
+        p.components.push(inductor_refusal_test_two_pin(
+            13, "L2", "1m", "L", "inductor", 2, 1,
+        ));
         p
     }
 
