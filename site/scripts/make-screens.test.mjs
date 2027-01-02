@@ -52,9 +52,22 @@ function reshootExecutableShotCatalog(script) {
   return m[1] ?? m[2] ?? m[3];
 }
 
+/** Rust executable text: drop line comments, block comments, and inline // comments. */
+function rustExecutableText(rs) {
+  const noBlocks = rs.replace(/\/\*[\s\S]*?\*\//g, '\n');
+  return noBlocks
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('//'))
+    .map((line) => {
+      const i = line.indexOf('//');
+      return i >= 0 ? line.slice(0, i).trimEnd() : line;
+    })
+    .join('\n');
+}
+
 function defaultShotCatalogInSiteCatalogRs(rs) {
   return /std::env::var\("PCBCRAFT_SHOT_CATALOG"\)\.unwrap_or\("site\/shots\.json"\.into\(\)\)/.test(
-    rs,
+    rustExecutableText(rs),
   );
 }
 
@@ -138,6 +151,19 @@ cargo test render_the_shot_catalog -- --ignored
   assert.match(fake, /site\/shots\.json/);
   assert.equal(reshootExecutableShotCatalog(fake), null);
   assert.doesNotMatch(shellExecutableText(fake), /site\/shots\.json/);
+});
+
+test('comment_only_site_shots_default_in_site_catalog_rs_does_not_satisfy_check', () => {
+  const fake = `fn render_the_shot_catalog() {
+    // let catalog = std::env::var("PCBCRAFT_SHOT_CATALOG").unwrap_or("site/shots.json".into());
+    let catalog = std::env::var("PCBCRAFT_SHOT_CATALOG").unwrap_or("other/catalog.json".into());
+}
+`;
+  assert.match(fake, /site\/shots\.json/);
+  assert.ok(
+    !defaultShotCatalogInSiteCatalogRs(fake),
+    'a commented-out site/shots.json default must not satisfy the check',
+  );
 });
 
 test('default_shot_catalog_in_site_catalog_rs_stays_site_shots_json', () => {
