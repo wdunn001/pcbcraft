@@ -2,7 +2,7 @@
 //!
 //! # Rules
 //! - USB-style legs with `D+` or `D-` also match `DP` and `DM` spellings on the board.
-//! - A leg also matches when the board net ends with `_` plus that leg (for example `SDA` and `I2C_SDA`).
+//! - A leg also matches when the board net name ends with `_` plus the full leg (for example `SDA` and `I2C_SDA`, or `CAN_H` and `BUS_CAN_H`).
 //!
 /// Returns whether `net_name` satisfies the profile leg `leg` (exact or USB alias).
 pub fn pair_leg_matches_net(leg: &str, net_name: &str) -> bool {
@@ -30,9 +30,8 @@ pub fn profile_leg_matches_net(leg: &str, net_name: &str) -> bool {
     if net_u == leg_u {
         return true;
     }
-    net_u
-        .rsplit_once('_')
-        .is_some_and(|(_, tail)| tail == leg_u)
+    let suffix = format!("_{leg_u}");
+    net_u.ends_with(&suffix)
 }
 
 #[cfg(test)]
@@ -54,6 +53,14 @@ mod tests {
     fn i2c_sda_leg_matches_a_prefixed_board_net_name() {
         assert!(profile_leg_matches_net("SDA", "I2C_SDA"));
         assert!(profile_leg_matches_net("SCL", "I2C_SCL"));
+    }
+
+    #[test]
+    fn class_net_with_underscore_matches_prefixed_board_net() {
+        assert!(profile_leg_matches_net("CAN_H", "BUS_CAN_H"));
+        assert!(profile_leg_matches_net("CAN_H", "CAN_H"));
+        assert!(profile_leg_matches_net("CAN_L", "VEHICLE_CAN_L"));
+        assert!(!profile_leg_matches_net("CAN_H", "BUS_CAN_H_EXTRA"));
     }
 
     #[test]
