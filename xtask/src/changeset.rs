@@ -1540,8 +1540,7 @@ summary: The library layout change file now ends with a newline.
     }
 
     const CUR_ISSUE_2235_SLUG: &str = "cur-issue-2235";
-    const CUR_ISSUE_2954_SLUG: &str = "cur-issue-2954";
-    const CUR_ISSUE_2954_CHANGESET: &str = ".changes/cur-issue-2954.md";
+    const CUR_ISSUE_2235_CHANGESET: &str = ".changes/cur-issue-2235.md";
     const CUR_ISSUE_2235_SUMMARY: &str = "When reference text repeats, each left-off part note in the exported parts list now follows its own component.";
     const CUR_ISSUE_2235_NA_DOCS: &str =
         "behaviour already shipped; this pull request only corrects the release note";
@@ -1617,20 +1616,21 @@ summary: The library layout change file now ends with a newline.
     #[test]
     fn change_file_checks_pass_for_cur_issue_2235() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let path_2235 = find_changeset_file(&root, CUR_ISSUE_2235_SLUG)?;
-        let text_2235 = std::fs::read_to_string(&path_2235)
-            .map_err(|e| format!("read {}: {e}", path_2235.display()))?;
-        parse(CUR_ISSUE_2235_SLUG, &text_2235)
+        let path = find_changeset_file(&root, CUR_ISSUE_2235_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_2235_SLUG, &text)
             .map_err(|e| format!("parse issue 2235 changeset: {e}"))?;
-        let path_2954 = find_changeset_file(&root, CUR_ISSUE_2954_SLUG)?;
-        let text_2954 = std::fs::read_to_string(&path_2954)
-            .map_err(|e| format!("read {}: {e}", path_2954.display()))?;
-        parse(CUR_ISSUE_2954_SLUG, &text_2954)
-            .map_err(|e| format!("parse issue 2954 changeset: {e}"))?;
-        let pr = files(&[CUR_ISSUE_2954_CHANGESET, "xtask/src/changeset.rs"]);
-        let read_2954 = |p: &str| (p == CUR_ISSUE_2954_CHANGESET).then(|| text_2954.clone());
-        check(&pr, &[], &read_2954)
-            .map_err(|e| format!("issue 2954 changeset should pass check: {e}"))?;
+        let pr = files(&[CUR_ISSUE_2235_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| {
+            if p == CUR_ISSUE_2235_CHANGESET {
+                Some(text.clone())
+            } else {
+                None
+            }
+        };
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 2235 changeset should pass check: {e}"))?;
         Ok(())
     }
 }
