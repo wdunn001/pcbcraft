@@ -1,13 +1,12 @@
-//! Helpers that write footprint graphics in the text form the library
-//! files use.
+//! Helpers that write footprint graphics in the text form library files use.
 //!
-//! Everything here is string building with no project access. Layers and
-//! fill modes are whitelisted, so a graphic this crate cannot render is
-//! rejected rather than written wrong.
+//! String building only, no project access. Layers and fill modes are
+//! whitelisted so unsupported graphics are rejected instead of mis-written.
 //!
 //! # Rules
-//! - Validate the graphic before emitting anything; an error means no
-//!   partial text reaches the writer.
+//! - Validate before emit; errors mean no partial text reaches the writer.
+//! - `pcbcraft.courtyard` exports as front courtyard `F.CrtYd`. Back courtyard
+//!   uses `B.CrtYd` when set explicitly; the alias does not mirror to the back.
 //!
 //! # Dependencies
 //! - crates/io/src/lib.rs (the `escape`, `line` and `quote` helpers)
@@ -18,7 +17,6 @@ use pcbcraft_library::Graphic;
 pub(super) fn kicad_graphic(g: &Graphic, rotation: f64) -> Result<String, String> {
     g.validate().map_err(|e| e.to_string())?;
     let supported_layer = |layer: &str| -> Result<String, String> {
-        // Generated footprints keep their courtyard on the native layer name.
         let layer = if layer == "pcbcraft.courtyard" {
             "F.CrtYd"
         } else {

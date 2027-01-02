@@ -9,7 +9,7 @@
 //! - crates/ui-egui/src/plot/legend.rs
 
 use egui::Ui;
-use pcbcraft_text::t;
+use pcbcraft_text::{active_number_tag, lookup, plural_category};
 
 pub(crate) mod axis;
 pub(crate) mod legend;
@@ -41,16 +41,18 @@ impl Default for PlotState {
 /// Draws the simulation plot frame.
 pub(crate) fn draw_plot(ui: &mut Ui, state: &mut PlotState) -> Result<(), String> {
     ui.label(egui::RichText::new(state.x_axis.range_caption()).weak());
-    ui.label(
-        egui::RichText::new(t!(
-            "sheet.sim.plot.trace_count",
-            count = state.legend.entry_count()
-        ))
-        .weak(),
-    );
+    let trace_count = state.legend.entry_count();
+    ui.label(egui::RichText::new(trace_count_caption(trace_count)).weak());
     let _ = map_log_axis(1_000_000.0, state.x_axis.min, state.x_axis.max);
     let _ = log_ticks(state.x_axis.min, state.x_axis.max);
     Err(NOT_BUILT.to_owned())
+}
+
+fn trace_count_caption(count: usize) -> String {
+    let count = count as u64;
+    let suffix = plural_category(&active_number_tag(), count).suffix();
+    let key = format!("sheet.sim.plot.traces.{suffix}");
+    lookup(&key, &[("count", &count.to_string())])
 }
 
 /// Maps a value onto the normalized log axis range.
@@ -61,4 +63,36 @@ pub(crate) fn map_log_axis(_value: f64, _start: f64, _end: f64) -> Result<f64, S
 /// Builds the major tick values for a log axis.
 pub(crate) fn log_ticks(_start: f64, _end: f64) -> Result<Vec<f64>, String> {
     Err(NOT_BUILT.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pcbcraft_text::{active_number_tag, lookup, plural_category};
+
+    /// An empty legend must not borrow the trace limit for the caption count.
+    #[test]
+    fn default_plot_trace_caption_uses_legend_entry_count() -> Result<(), String> {
+        let state = PlotState::default();
+        let count = state.legend.entry_count();
+        if count != 0 {
+            return Err(format!("expected empty legend, got {count} entries"));
+        }
+        let caption = trace_count_caption(count);
+        let suffix = plural_category(&active_number_tag(), 0).suffix();
+        let key = format!("sheet.sim.plot.traces.{suffix}");
+        let expected = lookup(&key, &[("count", "0")]);
+        if caption != expected {
+            return Err(format!(
+                "caption should match zero legend entries, got {caption:?}, expected {expected:?}"
+            ));
+        }
+        let inflated = trace_count_caption(state.trace_limit.max(count));
+        if caption == inflated {
+            return Err(
+                "caption must not use trace_limit when the legend has no entries".to_owned(),
+            );
+        }
+        Ok(())
+    }
 }

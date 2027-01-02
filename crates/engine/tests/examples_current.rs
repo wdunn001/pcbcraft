@@ -4,7 +4,8 @@
 //! - A design or library file holds the current format version and the same
 //!   fields a save of it would write, so opening it rewrites nothing.
 //! - The checks report only the findings listed here, and the exports run.
-//! - A file in `examples/` that no list here names fails the test.
+//! - Any file under `examples/`, including nested paths, that no list here
+//!   names fails the test. The `datasheet-spike` tree is out of scope.
 //! - `PCBCRAFT_BLESS=1` rewrites the saved designs and the library collection
 //!   through the app's own code. The showcase files come from
 //!   `cargo xtask showcase`, and the command scripts are edited by hand.
@@ -16,7 +17,8 @@
 use pcbcraft_doc::Project;
 use pcbcraft_engine::{Command, Session};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// Saved designs, each with the finding codes it is meant to show.
 const DESIGNS: [(&str, &[&str]); 4] = [
@@ -182,20 +184,76 @@ fn the_library_collection_is_current() -> Result<(), String> {
     )
 }
 
-#[test]
-fn every_example_file_is_covered() -> Result<(), String> {
+fn known_example_paths() -> HashSet<&'static str> {
     let mut known: Vec<&str> = DESIGNS.iter().map(|(name, _)| *name).collect();
     known.extend(SCRIPTS.iter().flat_map(|(files, _)| files.iter().copied()));
     known.push(LIBRARY);
-    known.extend(NOT_DESIGN_FILES);
-    for entry in std::fs::read_dir(examples()).map_err(|e| e.to_string())? {
-        let name = entry.map_err(|e| e.to_string())?.file_name();
-        let name = name.to_string_lossy();
-        assert!(
-            known.contains(&name.as_ref()),
-            "examples/{name} has no guard; add it to {}",
-            file!()
-        );
+    known.into_iter().collect()
+}
+
+/// Paths under `root`, relative with forward slashes, that are not in a guard list.
+/// Whole trees named in `NOT_DESIGN_FILES` at the top level are skipped.
+fn unguarded_example_paths(root: &Path) -> Result<Vec<String>, String> {
+    let known = known_example_paths();
+    let mut missing = Vec::new();
+    collect_unguarded(root, root, &known, &mut missing)?;
+    missing.sort();
+    Ok(missing)
+}
+
+fn collect_unguarded(
+    dir: &Path,
+    root: &Path,
+    known: &HashSet<&str>,
+    missing: &mut Vec<String>,
+) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|e| format!("strip_prefix: {e}"))?;
+        if path.is_dir() {
+            if rel.components().count() == 1
+                && NOT_DESIGN_FILES
+                    .iter()
+                    .any(|skip| rel.as_os_str() == std::ffi::OsStr::new(skip))
+            {
+                continue;
+            }
+            collect_unguarded(&path, root, known, missing)?;
+            continue;
+        }
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        if !known.contains(rel.as_str()) {
+            missing.push(rel);
+        }
     }
+    Ok(())
+}
+
+#[test]
+fn every_example_file_is_covered() -> Result<(), String> {
+    let unguarded = unguarded_example_paths(&examples())?;
+    if let Some(rel) = unguarded.into_iter().next() {
+        return Err(format!(
+            "examples/{rel} has no guard; add it to {}",
+            file!()
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_adding_a_nested_example_is_told_it_has_no_guard() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let file = dir.path().join("nested/new-design.pcbcraft");
+    let parent = file
+        .parent()
+        .ok_or("nested example has no parent directory")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    std::fs::write(&file, b"{}").map_err(|e| e.to_string())?;
+    let unguarded = unguarded_example_paths(dir.path())?;
+    assert_eq!(unguarded, ["nested/new-design.pcbcraft"]);
     Ok(())
 }
