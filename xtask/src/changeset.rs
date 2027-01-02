@@ -940,7 +940,75 @@ summary: The library layout change file now ends with a newline.
     }
 
     const LAYER_CHANGE_NOTE_SLUG: &str = "cur-issue-2182";
-    const LAYER_CHANGE_NOTE_SUMMARY: &str = "The English layer change title is still Layer change; other languages can show a translated title from the check.layer_change catalog entry.";
+
+    fn layer_change_summary_clauses(summary: &str) -> Vec<&str> {
+        summary
+            .split(['.', ';'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect()
+    }
+
+    fn layer_change_still_misleading(lower: &str) -> bool {
+        ["still translate", "still translated", "still translating"]
+            .iter()
+            .any(|phrase| lower.contains(phrase))
+    }
+
+    fn layer_change_clause_contradicts_unchanged(lower: &str) -> bool {
+        [
+            "no longer",
+            "not unchanged",
+            "being renamed",
+            "renamed",
+            "renaming",
+        ]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+    }
+
+    fn layer_change_clause_says_english_title_unchanged(clause: &str) -> bool {
+        let lower = clause.to_ascii_lowercase();
+        if !lower.contains("english") || !lower.contains("layer change") {
+            return false;
+        }
+        if layer_change_clause_contradicts_unchanged(&lower) {
+            return false;
+        }
+        if layer_change_still_misleading(&lower) {
+            return false;
+        }
+        if ["remains", "stays", "unchanged"]
+            .iter()
+            .any(|cue| lower.contains(cue))
+        {
+            return true;
+        }
+        lower.contains("still")
+    }
+
+    fn layer_change_summary_must_say_english_title_unchanged(summary: &str) -> Result<(), String> {
+        let clauses = layer_change_summary_clauses(summary);
+        let ok = if clauses.is_empty() {
+            layer_change_clause_says_english_title_unchanged(summary)
+        } else {
+            clauses
+                .iter()
+                .any(|clause| layer_change_clause_says_english_title_unchanged(clause))
+        };
+        if !ok {
+            return Err(
+                "layer change note summary must state in one clause that the English layer change title is unchanged (issue #2866)".into(),
+            );
+        }
+        if summary.contains("fallback") {
+            return Err(
+                "layer change note must not imply fallback vs catalog changed English (issue #2866)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_summary_says_the_english_title_is_unchanged() -> Result<(), String> {
@@ -950,24 +1018,57 @@ summary: The library layout change file now ends with a newline.
             std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         let c = parse(LAYER_CHANGE_NOTE_SLUG, &text)
             .map_err(|e| format!("parse layer change note: {e}"))?;
-        if c.summary != LAYER_CHANGE_NOTE_SUMMARY {
-            return Err(format!(
-                "expected summary {LAYER_CHANGE_NOTE_SUMMARY:?}, got {:?} (issue #2866)",
-                c.summary
-            ));
+        layer_change_summary_must_say_english_title_unchanged(&c.summary)
+    }
+
+    #[test]
+    fn a_reworded_summary_still_passes_when_english_title_unchanged() -> Result<(), String> {
+        let reworded = "The English title remains Layer change.";
+        layer_change_summary_must_say_english_title_unchanged(reworded)
+    }
+
+    #[test]
+    fn a_reworded_summary_passes_without_the_word_still() -> Result<(), String> {
+        let reworded = "The English title is unchanged: Layer change.";
+        layer_change_summary_must_say_english_title_unchanged(reworded)
+    }
+
+    #[test]
+    fn the_original_main_summary_still_passes() -> Result<(), String> {
+        const ORIGINAL: &str = "The English layer change title is still Layer change; other languages can show a translated title from the check.layer_change catalog entry.";
+        layer_change_summary_must_say_english_title_unchanged(ORIGINAL)
+    }
+
+    #[test]
+    fn english_layer_change_title_unchanged_phrase_passes() -> Result<(), String> {
+        layer_change_summary_must_say_english_title_unchanged(
+            "The English layer change title is unchanged.",
+        )
+    }
+
+    #[test]
+    fn a_summary_that_drops_english_title_unchanged_still_fails() -> Result<(), String> {
+        let missing =
+            "Locales can show a translated title from the check.layer_change catalog entry.";
+        if layer_change_summary_must_say_english_title_unchanged(missing).is_ok() {
+            return Err("summary without English unchanged cues should fail (issue #3521)".into());
         }
-        let lower = c.summary.to_ascii_lowercase();
-        for needle in ["english", "still", "layer change"] {
-            if !lower.contains(needle) {
-                return Err(format!(
-                    "layer change note summary must mention English unchanged ({needle:?}, issue #2866)"
-                ));
-            }
-        }
-        if c.summary.contains("fallback") {
+        Ok(())
+    }
+
+    #[test]
+    fn a_summary_with_all_words_but_not_unchanged_meaning_still_fails() -> Result<(), String> {
+        let misleading = "Other languages still translate the English layer change title from check.layer_change.";
+        if layer_change_summary_must_say_english_title_unchanged(misleading).is_ok() {
             return Err(
-                "layer change note must not imply fallback vs catalog changed English (issue #2866)"
+                "summary with translate still must not pass as English unchanged (issue #3521)"
                     .into(),
+            );
+        }
+        let renamed = "The English layer change title is still being renamed.";
+        if layer_change_summary_must_say_english_title_unchanged(renamed).is_ok() {
+            return Err(
+                "summary that says the title is renamed must not pass (issue #3521)".into(),
             );
         }
         Ok(())
