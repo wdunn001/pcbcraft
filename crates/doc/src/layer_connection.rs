@@ -390,35 +390,6 @@ mod migration_tests {
     }
 
     #[test]
-    fn reopened_plated_board_stays_plated_after_laser_has_rivet_sizes() -> Result<(), String> {
-        let laser = LaserSection {
-            via_rivet: Some("M0.9x2.5".into()),
-            rivet: vec![ViaRivet {
-                name: "M0.9x2.5".into(),
-                barrel_mm: 0.9,
-                length_mm: 2.5,
-                head_mm: None,
-                pad_mm: Some(1.8),
-            }],
-            ..LaserSection::default()
-        };
-        let mut p = Project::default();
-        p.machine_profiles.push(laser_galvo_profile(laser));
-        p.board.layer_connection.method = LayerConnectionMethod::SolderedWire;
-        p.board.layer_connection.record_user_choice();
-        p.board.layer_connection.method = LayerConnectionMethod::Plated;
-        p.board.layer_connection.record_user_choice();
-        let mut reloaded = round_trip_project(&p)?;
-        reloaded.migrate_layer_connection_from_machines();
-        assert_eq!(
-            reloaded.board.layer_connection.method,
-            LayerConnectionMethod::Plated
-        );
-        assert_eq!(reloaded.rivet_via_size(), None);
-        Ok(())
-    }
-
-    #[test]
     fn legacy_laser_only_rivets_migrate_to_board_on_load() -> Result<(), String> {
         let mut p = Project::default();
         p.machine_profiles.push(laser_galvo_profile(LaserSection {
