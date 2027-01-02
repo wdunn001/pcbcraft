@@ -810,6 +810,77 @@ mod tests {
         Ok(())
     }
 
+    const CUR_ISSUE_2684_SLUG: &str = "cur-issue-2684";
+    const ASSISTANT_RESET_SUMMARY: &str =
+        "Resetting Assistant preferences no longer reconnects assistants you disconnected.";
+
+    #[test]
+    fn cur_issue_2684_change_note_declares_area_assistant() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2684_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2684_SLUG, &text)
+            .map_err(|e| format!("parse assistant reset changeset: {e}"))?;
+        if c.area != "assistant" {
+            return Err(format!(
+                "assistant reset changeset must use area assistant, not {:?} (issue #3152)",
+                c.area
+            ));
+        }
+        if c.summary != ASSISTANT_RESET_SUMMARY {
+            return Err(format!(
+                "assistant reset summary must stay {:?}, got {:?} (issue #3152)",
+                ASSISTANT_RESET_SUMMARY, c.summary
+            ));
+        }
+        if !c.summary.contains("Assistant preferences") {
+            return Err(
+                "assistant reset changeset must still describe resetting Assistant preferences (issue #3152)".into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn release_changelog_groups_assistant_reset_under_assistant() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2684_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let assistant_reset = parse(CUR_ISSUE_2684_SLUG, &text)
+            .map_err(|e| format!("parse assistant reset changeset: {e}"))?;
+        let mut layout_decoy = assistant_reset.clone();
+        layout_decoy.slug = "layout-decoy".into();
+        layout_decoy.area = "layout".into();
+        layout_decoy.summary = "Tracks snap to the grid while you drag them.".into();
+        layout_decoy.issues = vec![99];
+        let changelog = render("0.0.0-test", "2026-01-02", &[layout_decoy, assistant_reset]);
+        let assistant_pos = changelog
+            .find("### assistant")
+            .ok_or("release changelog must have an assistant heading (issue #3152)")?;
+        let layout_pos = changelog
+            .find("### layout")
+            .ok_or("release changelog must have a layout heading for grouping (issue #3152)")?;
+        if assistant_pos >= layout_pos {
+            return Err("assistant heading must sort before layout (issue #3152)".into());
+        }
+        let assistant_section = &changelog[assistant_pos..layout_pos];
+        if !assistant_section.contains(ASSISTANT_RESET_SUMMARY) {
+            return Err(format!(
+                "assistant section must list {ASSISTANT_RESET_SUMMARY:?} (issue #3152)"
+            ));
+        }
+        let layout_section = &changelog[layout_pos..];
+        if layout_section.contains(ASSISTANT_RESET_SUMMARY) {
+            return Err(
+                "assistant reset summary must not appear under the layout heading (issue #3152)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     /// The #1799 library-tab note must not pick up Preferences Libraries tab wording (#1290).
     const LIBRARY_TAB_SLUG: &str = "library-sources-in-library-tab";
     const LIBRARY_TAB_SUMMARY: &str = "Library sources move to a Sources page in the Library tab; the old Libraries page is removed.";
