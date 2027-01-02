@@ -2385,11 +2385,16 @@ fn copper_findings(
             }
             if (a.net != b.net || a.net == 0) && a.layer == b.layer {
                 let required = copper_pair_clearance(project, a, b);
-                let (a_start, a_end) = copper_segment(a);
-                let (b_start, b_end) = copper_segment(b);
-                if segment_distance(a_start, a_end, b_start, b_end) - a.radius - b.radius > required
-                {
-                    continue;
+                // Pours store their anchor at one corner; segment distance from that
+                // point alone can clear a track that crosses the filled region.
+                if a.outline.is_none() && b.outline.is_none() {
+                    let (a_start, a_end) = copper_segment(a);
+                    let (b_start, b_end) = copper_segment(b);
+                    if segment_distance(a_start, a_end, b_start, b_end) - a.radius - b.radius
+                        > required
+                    {
+                        continue;
+                    }
                 }
                 let separation = gap(a, b);
                 if separation + 1e-6 < required {
