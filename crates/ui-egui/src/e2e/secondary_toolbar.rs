@@ -523,6 +523,34 @@ fn layout_row_tool_labels(
 }
 
 #[test]
+fn narrow_toolbar_overflows_to_more_without_clipping_more_button() -> Result<(), String> {
+    let size = egui::Vec2::new(320.0, 640.0);
+    let (ctx, mut app) = sample_app();
+    let wide = layout_row_tool_labels(&ctx, &mut app, egui::Vec2::new(1280.0, 640.0))?;
+    let narrow = layout_row_tool_labels(&ctx, &mut app, size)?;
+    REPLAY_SCREEN.with(|cell| cell.set(Some((size.x, size.y))));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let bar = tool_bar_rect(&ctx)?;
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    assert!(
+        narrow.len() < wide.len(),
+        "some Layout tools must move into More at 320 points: {narrow:?} of {wide:?}"
+    );
+    let more = super::audit::controls(&ctx, &app)
+        .into_iter()
+        .find(|c| c.id.as_deref() == Some("button:More"))
+        .ok_or_else(|| "More is on the Layout tool bar at 320 points".to_string())?;
+    assert!(
+        more.rect.min.x >= bar.left() - 0.5
+            && more.rect.max.x <= bar.right() + 0.5
+            && more.rect.min.y >= bar.top() - 0.5
+            && more.rect.max.y <= bar.bottom() + 0.5,
+        "More must sit fully inside the tool bar: bar {bar:?} more {more:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn main_toolbar_more_lists_overflow_tool_when_narrow() -> Result<(), String> {
     let narrow = egui::Vec2::new(320.0, 640.0);
     let wide = egui::Vec2::new(1280.0, 640.0);

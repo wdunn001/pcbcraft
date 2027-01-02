@@ -1122,8 +1122,7 @@ impl App {
                 + 24.0
         });
         right_w += hint_w;
-        let more_label = t!("toolbar.more");
-        let more_w = 2.0 * PAD + label_width(ui, &more_label) + 16.0 + 8.0;
+        let more_w = toolbar_more_reserve_width(ui);
         let avail = ui.available_width() - Self::PAGE_GUTTER - right_w - 16.0;
         let shown = toolbar_fit_count(&items, ui, avail, more_w, !hidden.is_empty());
         let tool_ws = if self.tab == Tab::Pcb {
@@ -1333,5 +1332,109 @@ impl App {
                 self.keepout_options(ui, t);
             }
         });
+    }
+}
+
+#[cfg(test)]
+fn toolbar_more_reserve_width_label_estimate(ui: &egui::Ui) -> f32 {
+    let more_label = t!("toolbar.more");
+    2.0 * PAD + label_width(ui, &more_label) + 16.0 + 8.0
+}
+
+#[cfg(test)]
+mod more_overflow {
+    use super::toolbar_more_reserve_width;
+    use crate::ui_kit::button::{self, Kind, Size};
+    use pcbcraft_text::t;
+
+    fn run_ui<T>(f: impl FnOnce(&mut egui::Ui) -> T) -> Result<T, String> {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut out = None;
+        let mut f = Some(f);
+        let mut full = ctx.run_ui(egui::RawInput::default(), |root| {
+            egui::CentralPanel::default().show(root, |ui| {
+                if let Some(f) = f.take() {
+                    out = Some(f(ui));
+                }
+            });
+        });
+        full.textures_delta.clear();
+        out.ok_or_else(|| "the frame did not run".to_owned())
+    }
+
+    #[test]
+    fn two_reserve_width_calculations_are_compared_and_difference_documented() -> Result<(), String>
+    {
+        let (measured, legacy, painted) = run_ui(|ui| {
+            let more_label = t!("toolbar.more");
+            let look = button::Look {
+                kind: Kind::Ghost,
+                size: Size::Normal,
+                icon: None,
+                label: &more_label,
+            };
+            let painted = button::measure(ui, &look).x + 16.0;
+            (
+                toolbar_more_reserve_width(ui),
+                super::toolbar_more_reserve_width_label_estimate(ui),
+                painted,
+            )
+        })?;
+        let delta = measured - legacy;
+        assert!(
+            measured > legacy,
+            "shared reserve {measured:.2} must exceed legacy label estimate {legacy:.2} (delta {delta:.2})"
+        );
+        let gap = measured - painted;
+        assert!(
+            (gap - 8.0).abs() < 0.05,
+            "shared reserve {measured:.2} must trail painted More width {painted:.2} by 8pt (gap {gap:.2})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn toolbar_row_uses_toolbar_more_reserve_width() {
+        let src = include_str!("toolbar.rs");
+        let body = src
+            .split("pub(crate) fn toolbar_row")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    fn ").next())
+            .unwrap_or("");
+        assert!(
+            body.contains("toolbar_more_reserve_width(ui)"),
+            "toolbar_row must reserve More width through toolbar_more_reserve_width"
+        );
+        assert!(
+            !body.contains("label_width(ui, &more_label)"),
+            "toolbar_row must not use the inline label estimate for More"
+        );
+    }
+
+    #[test]
+    fn layout_and_analyze_toolbars_share_the_more_overflow_helper() {
+        let toolbar = include_str!("toolbar.rs");
+        let analyze = include_str!("analyze/mod.rs");
+        let toolbar_src = toolbar.split("\n#[cfg(test)]").next().unwrap_or(toolbar);
+        let analyze_src = analyze.split("\n#[cfg(test)]").next().unwrap_or(analyze);
+        assert!(
+            toolbar_src.contains("pub(crate) fn toolbar_more_overflow"),
+            "toolbar.rs defines toolbar_more_overflow"
+        );
+        assert_eq!(
+            toolbar_src.matches("toolbar_more_overflow(").count(),
+            2,
+            "toolbar.rs defines and calls toolbar_more_overflow once"
+        );
+        assert_eq!(
+            analyze_src.matches("toolbar_more_overflow(").count(),
+            1,
+            "analyze/mod.rs calls toolbar_more_overflow once"
+        );
+        assert!(
+            !analyze_src.contains("(kit_icons::CHEVRON_DOWN.0)(ui.painter()"),
+            "analyze must not paint its own More chevron"
+        );
     }
 }
