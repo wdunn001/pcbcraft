@@ -1,5 +1,5 @@
 ---
-type: docs
+type: fix
 area: xtask
 issues: [3315]
 user_visible: false

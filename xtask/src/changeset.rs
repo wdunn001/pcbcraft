@@ -1621,4 +1621,58 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("issue 1381 changeset should pass check: {e}"))?;
         Ok(())
     }
+
+    const CUR_ISSUE_3315_SLUG: &str = "cur-issue-3315";
+    const CUR_ISSUE_3315_CHANGESET: &str = ".changes/cur-issue-3315.md";
+    const CUR_ISSUE_3526_SLUG: &str = "cur-issue-3526";
+    const CUR_ISSUE_3526_CHANGESET: &str = ".changes/cur-issue-3526.md";
+
+    #[test]
+    fn cur_issue_3315_change_note_says_type_fix() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3315_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3315_SLUG, &text)
+            .map_err(|e| format!("parse issue 3315 changeset: {e}"))?;
+        if c.kind != "fix" {
+            return Err(format!(
+                "issue 3315 changeset must be type fix, not {:?} (issue #3526)",
+                c.kind
+            ));
+        }
+        let pr = files(&[CUR_ISSUE_3315_CHANGESET]);
+        let read = |p: &str| (p == CUR_ISSUE_3315_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("on-disk {CUR_ISSUE_3315_CHANGESET} should pass check: {e}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3315_user_visible_stays_false() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3315_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3315_SLUG, &text)
+            .map_err(|e| format!("parse issue 3315 changeset: {e}"))?;
+        if c.user_visible {
+            return Err("issue 3315 changeset must keep user_visible false (issue #3526)".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cargo_xtask_changeset_check_passes_after_type_fix() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3526_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let pr = files(&[CUR_ISSUE_3526_CHANGESET, "xtask/src/changeset.rs"]);
+        let read_text = text.clone();
+        let read = move |p: &str| (p == CUR_ISSUE_3526_CHANGESET).then(|| read_text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3526 changeset should pass changeset check: {e}"))?;
+        Ok(())
+    }
 }
