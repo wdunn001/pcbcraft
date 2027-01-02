@@ -1903,4 +1903,88 @@ summary: The library layout change file now ends with a newline.
         }
         Ok(())
     }
+
+    const CUR_ISSUE_1841_SLUG: &str = "cur-issue-1841";
+    const CUR_ISSUE_1841_SUMMARY: &str = "Add typed-in pin tables and sampled land checks against cited datasheet pages for built-in parts the tests name.";
+    const CUR_ISSUE_3721_SLUG: &str = "cur-issue-3721";
+    const CUR_ISSUE_3721_CHANGESET: &str = ".changes/cur-issue-3721.md";
+
+    fn load_cur_issue_1841_changeset(root: &Path) -> Result<Changeset, String> {
+        let path = find_changeset_file(root, CUR_ISSUE_1841_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_1841_SLUG, &text).map_err(|e| format!("parse issue 1841 changeset: {e}"))
+    }
+
+    #[test]
+    fn summary_does_not_claim_audit_removed() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_1841_changeset(&root)?;
+        if c.summary != CUR_ISSUE_1841_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_1841_SUMMARY:?}, got {:?} (issue #3721)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for forbidden in ["remove", "removed", "audit", "tautological"] {
+            if lower.contains(forbidden) {
+                return Err(format!(
+                    "issue 1841 summary must not claim an audit was removed ({forbidden:?}, issue #3721)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_does_not_claim_every_builtin_package() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_1841_changeset(&root)?;
+        let lower = c.summary.to_ascii_lowercase();
+        for forbidden in ["every built-in", "every package", "all built-in"] {
+            if lower.contains(forbidden) {
+                return Err(format!(
+                    "issue 1841 summary must not claim full built-in package coverage ({forbidden:?}, issue #3721)"
+                ));
+            }
+        }
+        if !lower.contains("sampled") {
+            return Err(
+                "issue 1841 summary must say land checks are sampled, not exhaustive (issue #3721)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_does_not_claim_every_pad_unless_tests_do() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_1841_changeset(&root)?;
+        let lower = c.summary.to_ascii_lowercase();
+        for forbidden in ["every pad", "all pads", "each pad"] {
+            if lower.contains(forbidden) {
+                return Err(format!(
+                    "issue 1841 summary must not claim every pad is checked ({forbidden:?}, issue #3721)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3721_change_note_checks_pass() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3721_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_3721_SLUG, &text)
+            .map_err(|e| format!("parse issue 3721 changeset: {e}"))?;
+        let pr = files(&[CUR_ISSUE_3721_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| (p == CUR_ISSUE_3721_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3721 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 }
