@@ -7,6 +7,8 @@ use super::support::*;
 
 const WINDOW: egui::Vec2 = egui::Vec2::new(1280.0, 900.0);
 const LEFT_SCROLL_X: f32 = 150.0;
+/// Same cap as `fiber_laser_ui` and `placement_machine_ui` output machine pickers.
+const PICKER_COMBO_MAX_WIDTH: f32 = 260.0;
 
 fn very_long_machine_name() -> String {
     "Workshop floor unit with an extra long label that must not widen the Manufacture aside "
@@ -27,6 +29,15 @@ fn manufacture_app() -> Result<(egui::Context, App, std::path::PathBuf), String>
 fn settle_manufacture_outputs(ctx: &egui::Context, app: &mut App) {
     app.change_tab(Tab::PlotFiles);
     for _ in 0..6 {
+        frame_at(ctx, app, WINDOW, vec![], egui::Modifiers::NONE);
+    }
+}
+
+fn widen_manufacture_left_aside(ctx: &egui::Context, app: &mut App) {
+    let window = WINDOW.x;
+    let widths = crate::aside::aside_widths(window, false);
+    crate::aside::set_left_aside_width(ctx, window, false, widths.left_max);
+    for _ in 0..4 {
         frame_at(ctx, app, WINDOW, vec![], egui::Modifiers::NONE);
     }
 }
@@ -101,6 +112,23 @@ fn assert_aside_width_capped(
     Ok(())
 }
 
+fn combo_rect(ctx: &egui::Context, app: &App, combo_id: &str) -> Result<egui::Rect, String> {
+    super::audit::controls(ctx, app)
+        .into_iter()
+        .find(|c| c.id.as_deref() == Some(combo_id))
+        .map(|c| c.rect)
+        .ok_or_else(|| format!("{combo_id} should be on screen after the long name is selected"))
+}
+
+fn assert_combo_width_capped(ctx: &egui::Context, app: &App, combo_id: &str) -> Result<(), String> {
+    let width = combo_rect(ctx, app, combo_id)?.width();
+    assert!(
+        width <= PICKER_COMBO_MAX_WIDTH + 0.5,
+        "the {combo_id} picker should stay at most {PICKER_COMBO_MAX_WIDTH} wide, got {width}"
+    );
+    Ok(())
+}
+
 #[test]
 fn fiber_laser_long_machine_name_side_panel_width_capped() -> Result<(), String> {
     let (ctx, mut app, folder) = manufacture_app()?;
@@ -116,10 +144,12 @@ fn fiber_laser_long_machine_name_side_panel_width_capped() -> Result<(), String>
         scrolled_to_at_size(&ctx, &mut app, "Fiber laser", LEFT_SCROLL_X, WINDOW)?,
         "Manufacture outputs list includes the fiber laser row"
     );
+    widen_manufacture_left_aside(&ctx, &mut app);
     pick_output_machine(&ctx, &mut app, "combobox:Laser", &short_name)?;
     let short_width = left_aside_width(&ctx)?;
     pick_output_machine(&ctx, &mut app, "combobox:Laser", &long_name)?;
     assert_aside_width_capped(&ctx, short_width, "fiber laser")?;
+    assert_combo_width_capped(&ctx, &app, "combobox:Laser")?;
     let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }
@@ -134,10 +164,12 @@ fn placement_long_machine_name_side_panel_width_capped() -> Result<(), String> {
         scrolled_to_at_size(&ctx, &mut app, "Pick and place file", LEFT_SCROLL_X, WINDOW,)?,
         "Manufacture outputs list includes the pick and place row"
     );
+    widen_manufacture_left_aside(&ctx, &mut app);
     pick_output_machine(&ctx, &mut app, "combobox:Machine", &short_name)?;
     let short_width = left_aside_width(&ctx)?;
     pick_output_machine(&ctx, &mut app, "combobox:Machine", &long_name)?;
     assert_aside_width_capped(&ctx, short_width, "pick and place")?;
+    assert_combo_width_capped(&ctx, &app, "combobox:Machine")?;
     let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }
