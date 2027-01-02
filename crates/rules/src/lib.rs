@@ -1008,15 +1008,15 @@ fn touching(a: &Copper, b: &Copper) -> bool {
 pub(crate) fn gap(a: &Copper, b: &Copper) -> f64 {
     // Poured copper is measured to its real edges and any knockouts inside them,
     // not to a corner anchor or to the zone outline alone.
-    if let Some(outline) = &a.outline {
-        if !a.pad {
-            return pour_gap(outline, a, b);
-        }
+    if let Some(outline) = &a.outline
+        && !a.pad
+    {
+        return pour_gap(outline, a, b);
     }
-    if let Some(outline) = &b.outline {
-        if !b.pad {
-            return pour_gap(outline, b, a);
-        }
+    if let Some(outline) = &b.outline
+        && !b.pad
+    {
+        return pour_gap(outline, b, a);
     }
     match (&a.outline, &b.outline) {
         (Some(a_points), Some(b_points)) => {
