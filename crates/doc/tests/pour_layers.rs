@@ -405,7 +405,7 @@ fn too_much_copper_within_reach_is_still_refused() -> Result<(), String> {
     let (project, zone) = pour_with_vias(2_100, 0)?;
     let refused = zone_fill(&project, &zone).err().unwrap_or_default();
     assert!(
-        refused.contains("more than 2048 copper items"),
+        refused.contains("zone 1") && refused.contains("more than 2048 copper items within reach"),
         "refused with: {refused:?}"
     );
     Ok(())

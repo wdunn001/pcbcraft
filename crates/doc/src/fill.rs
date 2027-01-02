@@ -147,7 +147,7 @@ pub fn zone_fill(project: &Project, zone: &CopperZone) -> Result<ZoneFill, Strin
     }
     if items.len() > MAX_FILL_ITEMS {
         return Err(format!(
-            "zone {} sits on a layer with more than {MAX_FILL_ITEMS} copper items to pour around",
+            "zone {} has more than {MAX_FILL_ITEMS} copper items within reach to pour around",
             zone.id
         ));
     }
