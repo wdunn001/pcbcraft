@@ -55,13 +55,12 @@ fn rust_and_config_sources(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Str
             }
             rust_and_config_sources(&path, out)?;
         } else {
-            let is_source = path.extension().is_some_and(|x| x == "rs")
-                || path.file_name().is_some_and(|n| {
-                    n == "Cargo.toml"
-                        || n == "nextest.toml"
-                        || n.ends_with(".yml")
-                        || n.ends_with(".yaml")
-                });
+            let is_source = path
+                .extension()
+                .is_some_and(|x| x == "rs" || x == "yml" || x == "yaml")
+                || path
+                    .file_name()
+                    .is_some_and(|n| n == "Cargo.toml" || n == "nextest.toml");
             if is_source {
                 out.push(path);
             }
