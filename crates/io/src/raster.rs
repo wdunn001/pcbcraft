@@ -2248,16 +2248,16 @@ mod tests {
             name: "SIG".into(),
             ..Default::default()
         });
-        let mut inner = CopperZone {
+        let inner = CopperZone {
             id: 10,
             net: 1,
             layer: Layer::Front,
             outline: vec![
-                Point::new(29.0, 11.0),
-                Point::new(37.0, 11.0),
-                Point::new(37.0, 19.0),
-                Point::new(29.0, 19.0),
-                Point::new(29.0, 11.0),
+                Point::new(30.0, 12.0),
+                Point::new(36.0, 12.0),
+                Point::new(36.0, 18.0),
+                Point::new(30.0, 18.0),
+                Point::new(30.0, 12.0),
             ],
             cutouts: vec![],
             filled: true,
@@ -2268,13 +2268,6 @@ mod tests {
                 ..Default::default()
             }),
         };
-        inner.outline = vec![
-            Point::new(30.0, 12.0),
-            Point::new(36.0, 12.0),
-            Point::new(36.0, 18.0),
-            Point::new(30.0, 18.0),
-            Point::new(30.0, 12.0),
-        ];
         p.board.zones.push(inner);
         p.board.zones.push(CopperZone {
             id: 11,
