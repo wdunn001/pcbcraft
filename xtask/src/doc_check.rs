@@ -1192,6 +1192,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Err(message) = crate::doc_simulation_decision::check(&root) {
         errors.push(message);
     }
+    if let Err(message) = crate::layout_md_testpoint::check(&root) {
+        errors.push(message);
+    }
     let readme =
         std::fs::read_to_string(root.join(README_MD)).map_err(|e| format!("{README_MD}: {e}"))?;
     let docs_index = std::fs::read_to_string(root.join(DOCS_README_MD))

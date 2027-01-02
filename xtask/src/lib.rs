@@ -44,6 +44,7 @@ mod e2e_budget;
 mod guide_check;
 mod guide_reference;
 mod i18n;
+mod layout_md_testpoint;
 mod lint;
 mod package_helpers;
 mod packaging_id;
