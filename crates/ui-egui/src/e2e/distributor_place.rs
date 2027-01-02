@@ -73,13 +73,12 @@ fn app_with_distributors(
     Ok(app)
 }
 
-/// The sample design with the parts list beside the Schematic.
-fn parts_list() -> Result<(egui::Context, App), String> {
-    let store = Arc::new(MemoryKeyStore::default());
-    store
-        .set(keys::MOUSER_API_KEY, "fake-mouser-key")
-        .map_err(|e| e.to_string())?;
-    let mut app = app_with_distributors(Arc::new(MouserRecorded), store)?;
+/// Opens the sample design on Schematic with the library dock and the given distributor wiring.
+fn parts_list_with_distributors(
+    http: Arc<dyn HttpClient>,
+    store: Arc<MemoryKeyStore>,
+) -> Result<(egui::Context, App), String> {
+    let mut app = app_with_distributors(http, store)?;
     app.tool_call("sample_design", json!({}));
     app.dock.roots = Some(Vec::new());
     app.region().left_tab = "library".to_owned();
@@ -92,6 +91,15 @@ fn parts_list() -> Result<(egui::Context, App), String> {
     Ok((ctx, app))
 }
 
+/// The sample design with the parts list beside the Schematic.
+fn parts_list() -> Result<(egui::Context, App), String> {
+    let store = Arc::new(MemoryKeyStore::default());
+    store
+        .set(keys::MOUSER_API_KEY, "fake-mouser-key")
+        .map_err(|e| e.to_string())?;
+    parts_list_with_distributors(Arc::new(MouserRecorded), store)
+}
+
 /// The sample design with a Digi-Key key and no Mouser key.
 fn parts_list_digikey() -> Result<(egui::Context, App), String> {
     let store = Arc::new(MemoryKeyStore::default());
@@ -101,17 +109,7 @@ fn parts_list_digikey() -> Result<(egui::Context, App), String> {
     store
         .set(keys::DIGIKEY_CLIENT_SECRET, FAKE_DIGIKEY_SECRET)
         .map_err(|e| e.to_string())?;
-    let mut app = app_with_distributors(Arc::new(DigikeyRecorded), store)?;
-    app.tool_call("sample_design", json!({}));
-    app.dock.roots = Some(Vec::new());
-    app.region().left_tab = "library".to_owned();
-    let ctx = egui::Context::default();
-    for _ in 0..3 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
-    app.change_tab(Tab::Schematic);
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    Ok((ctx, app))
+    parts_list_with_distributors(Arc::new(DigikeyRecorded), store)
 }
 
 fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
