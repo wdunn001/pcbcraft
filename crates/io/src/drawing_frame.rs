@@ -359,6 +359,22 @@ impl<P: DrawPage + ?Sized> DrawPage for MappedDrawPage<'_, P> {
         );
         self.inner.text(mapped, size * self.scale, rgb, value)
     }
+
+    fn text_turned(
+        &mut self,
+        at: Point,
+        size: f64,
+        rgb: [f64; 3],
+        value: &str,
+        clockwise_deg: f64,
+    ) -> Result<(), String> {
+        let mapped = Point::new(
+            self.origin.x + at.x * self.scale,
+            self.origin.y + at.y * self.scale,
+        );
+        self.inner
+            .text_turned(mapped, size * self.scale, rgb, value, clockwise_deg)
+    }
 }
 
 /// Draw the frame and scaled view content onto any plot surface.

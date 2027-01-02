@@ -641,16 +641,40 @@ fn specctra_pin(footprint: &pcbcraft_doc::Footprint, index: usize) -> String {
 fn specctra_layer_id(p: &Project, layer: pcbcraft_doc::Layer) -> String {
     p.layer_name(layer)
 }
+/// Clockwise turn on screen for a drawing text graphic, matching the board and
+/// sheet canvas (`paint_turned_text`).
+fn project_graphic_text_turn(g: &pcbcraft_doc::Graphic) -> f64 {
+    if g.rotation.abs() < 1e-9 {
+        0.0
+    } else if g.layer == "board" {
+        -g.rotation
+    } else {
+        g.rotation
+    }
+}
+
 /// SVG fragment for one project graphic: its outline as a stroked polyline, or a
 /// text element for the text shape.
 fn project_graphic_svg(g: &pcbcraft_doc::Graphic) -> String {
     if g.shape == "text" {
         let anchor = g.points.first().copied().unwrap_or_default();
+        let spin = {
+            let clockwise = project_graphic_text_turn(g);
+            if clockwise.abs() < 1e-9 {
+                String::new()
+            } else {
+                format!(
+                    " transform=\"rotate({} {} {})\"",
+                    clockwise, anchor.x, anchor.y
+                )
+            }
+        };
         return format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"{}\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"{}\" dominant-baseline=\"text-before-edge\"{}>{}</text>",
             anchor.x,
             anchor.y,
             g.width,
+            spin,
             escape(&g.text)
         );
     }
@@ -1066,6 +1090,18 @@ pub trait DrawPage {
         fill: bool,
     ) -> Result<(), String>;
     fn text(&mut self, at: Point, size: f64, rgb: [f64; 3], value: &str) -> Result<(), String>;
+    /// Draw text turned clockwise on screen about `at`, the anchor corner.
+    fn text_turned(
+        &mut self,
+        at: Point,
+        size: f64,
+        rgb: [f64; 3],
+        value: &str,
+        clockwise_deg: f64,
+    ) -> Result<(), String> {
+        let _ = clockwise_deg;
+        self.text(at, size, rgb, value)
+    }
 }
 /// Contract: crates/io/src/lib.rs
 impl DrawPage for PdfPage {
@@ -1085,9 +1121,34 @@ impl DrawPage for PdfPage {
     fn text(&mut self, at: Point, size: f64, rgb: [f64; 3], value: &str) -> Result<(), String> {
         PdfPage::text(self, at, size, rgb, value)
     }
+    fn text_turned(
+        &mut self,
+        at: Point,
+        size: f64,
+        rgb: [f64; 3],
+        value: &str,
+        clockwise_deg: f64,
+    ) -> Result<(), String> {
+        PdfPage::text_turned(self, at, size, rgb, value, clockwise_deg)
+    }
 }
 const PDF_MAX_OPS: usize = 20_000;
 const PDF_K: f64 = 72.0 / 25.4;
+/// Ascender height as a fraction of em size for the embedded PDF Helvetica font.
+const PDF_TEXT_ASCENT_EM: f64 = 0.718;
+
+/// PDF user-space text-matrix origin when `at` is the top-left anchor corner.
+fn pdf_text_left_top_matrix_origin(
+    anchor_user: (f64, f64),
+    size_mm: f64,
+    page_scale: f64,
+    clockwise_deg: f64,
+) -> (f64, f64) {
+    let ascent = size_mm * PDF_TEXT_ASCENT_EM * PDF_K * page_scale;
+    let alpha = (-clockwise_deg).to_radians();
+    let (sin, cos) = alpha.sin_cos();
+    (anchor_user.0 + sin * ascent, anchor_user.1 - cos * ascent)
+}
 
 impl PdfPage {
     pub(crate) fn new() -> Self {
@@ -1242,29 +1303,109 @@ impl PdfPage {
         self.op("h")?;
         self.op(if fill { "B" } else { "S" })
     }
+    fn pdf_font_ops(&self, size: f64) -> String {
+        if self.pdf_font {
+            format!(
+                "/F1 {} Tf",
+                Self::n((size * PDF_K * self.scale).clamp(4.0, 72.0))
+            )
+        } else {
+            format!(
+                "/Helvetica findfont {} scalefont setfont",
+                Self::n((size * PDF_K * self.scale).clamp(4.0, 72.0))
+            )
+        }
+    }
     fn text(&mut self, at: Point, size: f64, rgb: [f64; 3], value: &str) -> Result<(), String> {
         if value.is_empty() {
             return Ok(());
         }
         let (x, y) = self.at(at);
+        let font = self.pdf_font_ops(size);
         self.color(rgb, false)?;
         self.op(&format!(
-            "BT {} {} {} Td ({}) Tj ET",
-            if self.pdf_font {
-                format!(
-                    "/F1 {} Tf",
-                    Self::n((size * PDF_K * self.scale).clamp(4.0, 72.0))
-                )
-            } else {
-                format!(
-                    "/Helvetica findfont {} scalefont setfont",
-                    Self::n((size * PDF_K * self.scale).clamp(4.0, 72.0))
-                )
-            },
+            "BT {font} {} {} Td ({}) Tj ET",
             Self::n(x),
             Self::n(y),
             Self::escape(value),
         ))
+    }
+    fn text_turned(
+        &mut self,
+        at: Point,
+        size: f64,
+        rgb: [f64; 3],
+        value: &str,
+        clockwise_deg: f64,
+    ) -> Result<(), String> {
+        if value.is_empty() {
+            return Ok(());
+        }
+        let anchor_user = self.at(at);
+        let (x, y) = pdf_text_left_top_matrix_origin(anchor_user, size, self.scale, clockwise_deg);
+        let font = self.pdf_font_ops(size);
+        self.color(rgb, false)?;
+        if clockwise_deg.abs() < 1e-9 {
+            return self.op(&format!(
+                "BT {font} {} {} Td ({}) Tj ET",
+                Self::n(x),
+                Self::n(y),
+                Self::escape(value),
+            ));
+        }
+        let alpha = (-clockwise_deg).to_radians();
+        let (sin, cos) = alpha.sin_cos();
+        self.op(&format!(
+            "BT {font} {} {} {} {} {} {} Tm ({}) Tj ET",
+            Self::n(cos),
+            Self::n(sin),
+            Self::n(-sin),
+            Self::n(cos),
+            Self::n(x),
+            Self::n(y),
+            Self::escape(value),
+        ))
+    }
+}
+
+#[cfg(test)]
+impl PdfPage {
+    fn fit_project_view(&mut self, project: &Project, view: &str) {
+        let content_bounds = vector_plot_content_bounds(project, view);
+        if let Some(layout) = uses_drawing_frame(project, view)
+            .then(|| drawing_frame_layout(project, 0, content_bounds.0, content_bounds.1))
+        {
+            self.fit_to(
+                layout.width_mm * PDF_K,
+                layout.height_mm * PDF_K,
+                0.0,
+                Point::new(0.0, 0.0),
+                Point::new(layout.width_mm, layout.height_mm),
+            );
+        } else {
+            self.fit(content_bounds.0, content_bounds.1);
+        }
+    }
+
+    fn design_anchor_on_page(&self, project: &Project, view: &str, anchor: Point) -> Point {
+        let content_bounds = vector_plot_content_bounds(project, view);
+        if let Some(layout) = uses_drawing_frame(project, view)
+            .then(|| drawing_frame_layout(project, 0, content_bounds.0, content_bounds.1))
+        {
+            let (origin, scale) =
+                content_plot_transform(&layout, content_bounds.0, content_bounds.1);
+            Point::new(origin.x + anchor.x * scale, origin.y + anchor.y * scale)
+        } else {
+            anchor
+        }
+    }
+
+    fn plot_scale(&self) -> f64 {
+        self.scale
+    }
+
+    fn user_at(&self, p: Point) -> (f64, f64) {
+        self.at(p)
     }
 }
 
@@ -1294,7 +1435,13 @@ fn pdf_graphic(
 fn pdf_project_graphic(page: &mut impl DrawPage, g: &pcbcraft_doc::Graphic) -> Result<(), String> {
     if g.shape == "text" {
         let anchor = g.points.first().copied().unwrap_or_default();
-        return page.text(anchor, g.width.max(1.0), [0.0, 0.0, 0.0], &g.text);
+        return page.text_turned(
+            anchor,
+            g.width.max(1.0),
+            [0.0, 0.0, 0.0],
+            &g.text,
+            project_graphic_text_turn(g),
+        );
     }
     let points = g.outline().unwrap_or_else(|| g.points.clone());
     page.path(&points, [0.1, 0.45, 0.35], g.width.min(0.4), false)
@@ -8023,11 +8170,11 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
             }
         }
         for t in &p.board.texts {
-            let spin = if t.rotation == 0.0 {
+            let extras = if t.rotation.abs() < 1e-9 {
                 String::new()
             } else {
                 format!(
-                    " transform=\"rotate({} {} {})\"",
+                    " dominant-baseline=\"text-before-edge\" transform=\"rotate({} {} {})\"",
                     -t.rotation, t.position.x, t.position.y
                 )
             };
@@ -8041,7 +8188,7 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
                 } else {
                     "#9ec5ff"
                 },
-                spin,
+                extras,
                 escape(&board_text(p, t))
             ));
         }
@@ -13940,12 +14087,149 @@ mod tests {
         project.validate()?;
         let pcb = svg(&project, "pcb")?;
         assert!(
-            pcb.contains("<text x=\"10\" y=\"5\" font-size=\"2\" fill=\"#dbe7f2\" transform=\"rotate(-90 10 5)\">Acme Labs</text>"),
+            pcb.contains("<text x=\"10\" y=\"5\" font-size=\"2\" fill=\"#dbe7f2\" dominant-baseline=\"text-before-edge\" transform=\"rotate(-90 10 5)\">Acme Labs</text>"),
             "a turned label must render with its angle about the anchor"
         );
         assert!(
             pcb.contains("<text x=\"30\" y=\"5\" font-size=\"1\" fill=\"#9ec5ff\">Rev B</text>"),
             "an upright label keeps the plain form"
+        );
+        Ok(())
+    }
+    fn project_with_rotated_graphic_text(
+        layer: &str,
+        rotation: f64,
+        text: &str,
+    ) -> Result<Project, String> {
+        let mut project = Project::default();
+        project.graphics.push(pcbcraft_doc::Graphic {
+            id: 1,
+            layer: layer.into(),
+            shape: "text".into(),
+            points: vec![Point::new(10.0, 5.0)],
+            width: 2.0,
+            text: text.into(),
+            rotation,
+            sublayer: String::new(),
+            color: Default::default(),
+        });
+        project.validate()?;
+        Ok(project)
+    }
+    #[test]
+    fn board_text_at_ninety_degrees_appears_rotated_in_svg() -> Result<(), String> {
+        let project = project_with_rotated_graphic_text("board", 90.0, "EDGE")?;
+        let pcb = svg(&project, "pcb")?;
+        assert!(
+            pcb.contains(
+                "<text x=\"10\" y=\"5\" font-size=\"2\" dominant-baseline=\"text-before-edge\" transform=\"rotate(-90 10 5)\">EDGE</text>"
+            ),
+            "a turned board drawing must match the canvas turn about its anchor"
+        );
+        Ok(())
+    }
+    #[test]
+    fn board_text_at_ninety_degrees_appears_rotated_in_pdf() -> Result<(), String> {
+        let project = project_with_rotated_graphic_text("board", 90.0, "EDGE")?;
+        let pdf_bytes = pdf_document(&project, "pcb")?;
+        let pdf = String::from_utf8_lossy(&pdf_bytes);
+        assert!(
+            pdf.contains("0.000 1.000 -1.000 0.000") && pdf.contains("(EDGE)"),
+            "a turned board drawing must set a ninety degree text matrix at the anchor"
+        );
+        Ok(())
+    }
+    #[test]
+    fn schematic_text_at_ninety_degrees_appears_rotated_in_svg() -> Result<(), String> {
+        let project = project_with_rotated_graphic_text("schematic", 90.0, "NOTE")?;
+        let schematic = svg(&project, "schematic")?;
+        assert!(
+            schematic.contains(
+                "<text x=\"10\" y=\"5\" font-size=\"2\" dominant-baseline=\"text-before-edge\" transform=\"rotate(90 10 5)\">NOTE</text>"
+            ),
+            "a turned sheet drawing must match the canvas turn about its anchor"
+        );
+        Ok(())
+    }
+    #[test]
+    fn schematic_text_at_ninety_degrees_appears_rotated_in_pdf() -> Result<(), String> {
+        let project = project_with_rotated_graphic_text("schematic", 90.0, "NOTE")?;
+        let pdf_bytes = pdf_document(&project, "schematic")?;
+        let pdf = String::from_utf8_lossy(&pdf_bytes);
+        assert!(
+            pdf.contains("0.000 -1.000 1.000 0.000") && pdf.contains("(NOTE)"),
+            "a turned sheet drawing must set a ninety degree text matrix at the anchor"
+        );
+        Ok(())
+    }
+    #[test]
+    fn rotated_text_svg_and_pdf_match_canvas_direction_and_anchor() -> Result<(), String> {
+        for (layer, view, rotation, clockwise, matrix) in [
+            (
+                "board",
+                "pcb",
+                90.0_f64,
+                -90.0_f64,
+                "0.000 1.000 -1.000 0.000",
+            ),
+            (
+                "schematic",
+                "schematic",
+                90.0_f64,
+                90.0_f64,
+                "0.000 -1.000 1.000 0.000",
+            ),
+        ] {
+            let project = project_with_rotated_graphic_text(layer, rotation, "MARK")?;
+            let vector = svg(&project, view)?;
+            assert!(
+                vector.contains("dominant-baseline=\"text-before-edge\"")
+                    && vector.contains(&format!("transform=\"rotate({clockwise} 10 5)\"")),
+                "{layer} SVG must hang text from the top-left anchor like the canvas"
+            );
+            let pdf_bytes = pdf_document(&project, view)?;
+            let pdf = String::from_utf8_lossy(&pdf_bytes);
+            let mut page = PdfPage::new();
+            page.fit_project_view(&project, view);
+            let anchor = Point::new(10.0, 5.0);
+            let draw_anchor = page.design_anchor_on_page(&project, view, anchor);
+            let (ax, ay) = page.user_at(draw_anchor);
+            let ascent = 2.0 * PDF_TEXT_ASCENT_EM * PDF_K * page.plot_scale();
+            let (sin_a, cos_a) = (-clockwise).to_radians().sin_cos();
+            let tx = ax + sin_a * ascent;
+            let ty = ay - cos_a * ascent;
+            let tm = format!("{matrix} {} {} Tm", PdfPage::n(tx), PdfPage::n(ty),);
+            assert!(
+                pdf.contains(&tm) && pdf.contains("(MARK)"),
+                "{layer} PDF must turn about the top-left anchor: expected {tm}"
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    fn pdf_plain_text_stays_at_baseline_anchor() -> Result<(), String> {
+        let mut page = PdfPage::new();
+        page.fit(Point::new(0.0, 0.0), Point::new(50.0, 50.0));
+        let at = Point::new(10.0, 20.0);
+        page.text(at, 3.0, [0.0, 0.0, 0.0], "LBL")?;
+        let (x, y) = page.at(at);
+        assert!(
+            page.ops
+                .contains(&format!("{} {} Td (LBL)", PdfPage::n(x), PdfPage::n(y))),
+            "plain PDF text must place the baseline at the anchor"
+        );
+        Ok(())
+    }
+    #[test]
+    fn framed_schematic_pdf_turns_project_graphic_text() -> Result<(), String> {
+        let mut project = project_with_rotated_graphic_text("schematic", 90.0, "NOTE")?;
+        project.drawing_frame.enabled = true;
+        project.drawing_frame.page_size = "A4".into();
+        let pdf_bytes = pdf_document(&project, "schematic")?;
+        let pdf = String::from_utf8_lossy(&pdf_bytes);
+        assert!(
+            pdf.contains("0.000 -1.000 1.000 0.000") && pdf.contains("(NOTE)"),
+            "a framed schematic PDF must still rotate drawing text through the mapped plot page"
         );
         Ok(())
     }
