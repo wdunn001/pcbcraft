@@ -26,7 +26,6 @@ const COLUMN_LEFT_TOL: f32 = 1.0;
 const OLD_CANVAS_MAX_WIDTH: f32 = 560.0;
 /// Side-by-side layout used a fixed canvas height before issue #1545.
 const OLD_CANVAS_HEIGHT: f32 = 180.0;
-const APERTURE_COLUMN_MIN: f32 = 120.0;
 /// Below this plot panel width the loaded viewer stacks vertically (`plot_viewer.rs`).
 const LOADED_STACK_BELOW: f32 = 520.0;
 /// Side-by-side layout stories target a plot panel only a few points wider than the stack breakpoint.
@@ -37,8 +36,6 @@ const JUST_ABOVE_STACK: egui::Vec2 = egui::Vec2::new(580.0, 1000.0);
 /// The canvas never went below this width before issue #2062, even when the apertures column
 /// needed the space.
 const OLD_CANVAS_FLOOR: f32 = 180.0;
-/// Minimum aperture column width in the side-by-side layout (`plot_viewer.rs`).
-const APERTURE_LIST_MIN: f32 = 130.0;
 /// Narrow reserved-column layout kept the canvas below this width at 1280 points (issue #1545).
 const REGRESSION_CANVAS_MAX: f32 = 320.0;
 /// Short enough that the Manufacture centre scrolls with a loaded plot package.
@@ -52,6 +49,13 @@ const SCROLL_LANE_Y: f32 = 240.0;
 /// Canvas height that must be on screen before the pointer goes to it.
 const CANVAS_VISIBLE_MIN: f32 = 40.0;
 const CANVAS_REVEAL_MAX_STEPS: usize = 80;
+/// Layout rects can be a fraction of a point narrow; stay aligned with [`crate::plot_viewer::APERTURE_LIST_MIN`].
+const APERTURE_COLUMN_WIDTH_ROUNDING: f32 = 0.5;
+
+/// Returns whether the medium width story accepts this apertures column width.
+fn medium_width_aperture_column_meets_minimum(width: f32) -> bool {
+    width + APERTURE_COLUMN_WIDTH_ROUNDING >= crate::plot_viewer::APERTURE_LIST_MIN
+}
 
 /// Gerber without layer metadata so the viewer shows the filename guess hint.
 const GUESS_HINT_GERBER: &str =
@@ -438,7 +442,7 @@ fn a_newcomer_reads_the_apertures_beside_the_plot_at_a_medium_width() -> Result<
         clip.max.x
     );
     assert!(
-        column.width() >= APERTURE_COLUMN_MIN,
+        medium_width_aperture_column_meets_minimum(column.width()),
         "the apertures column should stay wide enough to read: width {}",
         column.width()
     );
@@ -511,7 +515,7 @@ fn a_newcomer_keeps_the_apertures_column_wide_just_above_the_stack_breakpoint() 
         clip.max.x
     );
     assert!(
-        column.width() >= APERTURE_LIST_MIN,
+        medium_width_aperture_column_meets_minimum(column.width()),
         "the apertures column should keep its reserved width: width {}",
         column.width()
     );
@@ -726,4 +730,38 @@ fn wheel_outside_plot_canvas_scrolls_page() -> Result<(), String> {
         "wheel outside the canvas should scroll the page: canvas top at {before}, then {after}"
     );
     Ok(())
+}
+
+#[test]
+fn a_medium_width_test_matches_app_aperture_minimum_within_rounding() {
+    let min = crate::plot_viewer::APERTURE_LIST_MIN;
+    assert!(
+        medium_width_aperture_column_meets_minimum(min),
+        "the app minimum width should pass the medium width check"
+    );
+    assert!(
+        medium_width_aperture_column_meets_minimum(min - APERTURE_COLUMN_WIDTH_ROUNDING),
+        "sub-point shrink within rounding should still pass"
+    );
+}
+
+#[test]
+fn the_test_reads_aperture_list_min_so_the_two_minimums_cannot_drift() {
+    let min = crate::plot_viewer::APERTURE_LIST_MIN;
+    assert!(
+        medium_width_aperture_column_meets_minimum(min),
+        "the check should use the same floor as the plot viewer"
+    );
+    assert!(
+        !medium_width_aperture_column_meets_minimum(min - APERTURE_COLUMN_WIDTH_ROUNDING - 0.1),
+        "widths below the app minimum should fail even with rounding"
+    );
+}
+
+#[test]
+fn a_125_point_wide_apertures_column_fails_the_medium_width_test() {
+    assert!(
+        !medium_width_aperture_column_meets_minimum(125.0),
+        "125 points is narrower than the app promises"
+    );
 }
