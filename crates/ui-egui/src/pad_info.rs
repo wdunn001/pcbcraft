@@ -10,8 +10,8 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/canvas.rs (`paint_board`, `paint_schematic`)
+//! - crates/ui-egui/src/mcu_pin_table.rs (`is_firmware_design_mcu`)
 //! - crates/ui-egui/src/properties.rs (`part_properties`)
-//! - crates/engine/src/pin_map.rs (`pin_map_detail`)
 //!
 //! # Do not
 //! - Size a pad label from the zoom alone; the pad decides how large it can be.
@@ -22,7 +22,6 @@ use crate::theme;
 use crate::ui_kit::section::section;
 use egui::{Pos2, Stroke, Vec2, epaint::TextShape};
 use pcbcraft_doc::Component;
-use pcbcraft_doc::firmware_design::load_firmware_context;
 
 /// The smallest point size a pad number is drawn at.
 pub(crate) const MIN_NUMBER_POINTS: f32 = 6.0;
@@ -512,13 +511,10 @@ impl App {
 
     /// Pin, name, function and net of every pin; a row lights its pad.
     pub(crate) fn pin_table_section(&mut self, ui: &mut egui::Ui, c: &Component) {
+        if crate::mcu_pin_table::is_firmware_design_mcu(self, c) {
+            return;
+        }
         let rows = pin_rows(&self.project, c);
-        let functions = load_firmware_context(&self.project)
-            .ok()
-            .filter(|ctx| ctx.mcu_component.id == c.id)
-            .and_then(|_| pcbcraft_engine::pin_map_detail(&self.project).ok())
-            .map(|detail| detail.rows)
-            .unwrap_or_default();
         let t = theme::tokens(ui.ctx());
         let mut picked = None;
         section(ui, "pins", &t!("props.pins"), &t!("props.pins.tip"), |ui| {
@@ -542,11 +538,7 @@ impl App {
                             ui.end_row();
                             for row in &rows {
                                 let lit = self.pin_lit(c.id, &row.number);
-                                let function = functions
-                                    .iter()
-                                    .find(|f| f.pin == row.number && !f.function.is_empty())
-                                    .map(|f| f.function.clone())
-                                    .unwrap_or_else(|| type_words(&row.electrical_type));
+                                let function = type_words(&row.electrical_type);
                                 let net = row
                                     .net
                                     .clone()
@@ -569,11 +561,13 @@ impl App {
                 });
         });
         if let Some(number) = picked {
-            self.pin_focus = Some(PinFocus {
-                component: c.id,
-                number,
-            });
+            self.focus_pin_from_properties(c.id, number);
         }
+    }
+
+    /// Keep a pin lit on the board and schematic after it is chosen in Properties.
+    pub(crate) fn focus_pin_from_properties(&mut self, component: Id, number: String) {
+        self.pin_focus = Some(PinFocus { component, number });
     }
 }
 

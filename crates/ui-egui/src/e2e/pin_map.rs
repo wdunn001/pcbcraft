@@ -114,6 +114,114 @@ pub(crate) fn firmware_project() -> Project {
     project
 }
 
+/// Like `firmware_project`, but symbol pins use package numbers separate from MCU names.
+pub(crate) fn firmware_project_packaged_pin_numbers() -> Project {
+    let design_text = include_str!("../../../library/tests/fixtures/firmware-design.toml");
+    let mcu_text = include_str!("../../../library/tests/fixtures/stm32f405-fixture.mcu.toml");
+    let mut project = Project::default();
+    project.files.push(EmbeddedFile {
+        name: "firmware-design.toml".into(),
+        data: design_text.into(),
+        encoding: String::new(),
+    });
+    project.files.push(EmbeddedFile {
+        name: "stm32f405-fixture.mcu.toml".into(),
+        data: mcu_text.into(),
+        encoding: String::new(),
+    });
+    project.components.push(Component {
+        id: 1,
+        reference: "U1".into(),
+        value: "STM32F405".into(),
+        kind: "mcu".into(),
+        position: Point { x: 0.0, y: 0.0 },
+        rotation: 0.0,
+        pins: vec![
+            Pin {
+                number: "22".into(),
+                name: "PA5".into(),
+                offset: Point { x: 0.0, y: 0.0 },
+                net: Some(10),
+                electrical_type: "bidirectional".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+            Pin {
+                number: "23".into(),
+                name: "PA6".into(),
+                offset: Point { x: 0.0, y: 0.0 },
+                net: Some(10),
+                electrical_type: "bidirectional".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+            Pin {
+                number: "1".into(),
+                name: "VDD".into(),
+                offset: Point { x: 0.0, y: 0.0 },
+                net: Some(11),
+                electrical_type: "power_in".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+        ],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![],
+        sheet: 0,
+        compliance: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+        instance: Default::default(),
+        part: None,
+        prototype: Default::default(),
+        sourcing: Default::default(),
+    });
+    project.nets.push(Net {
+        id: 10,
+        name: "SPI_SCK".into(),
+        ..Net::default()
+    });
+    project.nets.push(Net {
+        id: 11,
+        name: "+3V3".into(),
+        ..Net::default()
+    });
+    project
+}
+
+fn properties_paints_in_section(
+    ctx: &egui::Context,
+    app: &mut App,
+    section: &str,
+    text: &str,
+) -> Result<bool, String> {
+    let _tall = TallScope::enter();
+    let mut saw_section = false;
+    for _ in 0..6 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                let c = t.pos + t.galley.size() / 2.0;
+                if c.x < PROPERTIES_LEFT {
+                    continue;
+                }
+                if t.galley.text() == section {
+                    saw_section = true;
+                }
+                if saw_section && t.galley.text() == text {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[test]
 fn a_newcomer_exports_the_pin_map_of_the_board() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -212,6 +320,38 @@ fn select_firmware_mcu(app: &mut App, shared: &pcbcraft_mcp::SharedSession) -> R
     app.selected = Some(id);
     app.load_properties();
     Ok(())
+}
+
+fn select_resistor(app: &mut App, shared: &pcbcraft_mcp::SharedSession) -> Result<(), String> {
+    let id = shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "R1")
+        .map(|c| c.id)
+        .ok_or("the project has the resistor")?;
+    app.selected = Some(id);
+    app.load_properties();
+    Ok(())
+}
+
+fn properties_paints(ctx: &egui::Context, app: &mut App, title: &str) -> Result<bool, String> {
+    let _tall = TallScope::enter();
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        if output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let c = text.pos + text.galley.size() / 2.0;
+                return c.x >= PROPERTIES_LEFT && text.galley.text() == title;
+            }
+            false
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn has_peripheral_code(app: &App, code: &str) -> bool {
@@ -358,6 +498,161 @@ fn a_newcomer_moves_an_invalid_function_with_fix() -> Result<(), String> {
         design_text(&shared)?.contains("pin = \"PA9\"\nfunction = \"USART1_TX\""),
         "USART1_TX moved to PA9: {}",
         app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_pin_functions_once_for_the_firmware_mcu() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = firmware_project();
+    app.refresh();
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        properties_paints(&ctx, &mut app, &t!("props.mcu_pins").to_uppercase())?,
+        "Properties shows the MCU pin function section"
+    );
+    assert!(
+        !properties_paints(&ctx, &mut app, &t!("props.pins").to_uppercase())?,
+        "Properties should not also show the general Pins section"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_still_sees_mcu_conflicts_status_and_fix_on_firmware_mcu() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = conflicting_usart_project()?;
+    {
+        let mut s = shared
+            .lock()
+            .map_err(|_| "the session is busy".to_string())?;
+        s.revision += 1;
+    }
+    app.refresh();
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        properties_paints(&ctx, &mut app, &t!("props.mcu_pins.conflicts", count = 2))?,
+        "the conflict count stays on the MCU table"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, &t!("props.mcu_pins.fix"))?,
+        "Fix stays on the MCU table rows"
+    );
+    assert!(
+        !properties_paints(&ctx, &mut app, &t!("props.pins").to_uppercase())?,
+        "the general Pins section should not duplicate the MCU table"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_lights_a_pad_from_the_mcu_pin_table() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = firmware_project_packaged_pin_numbers();
+    app.refresh();
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let mcu = shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "U1")
+        .map(|c| c.id)
+        .ok_or("the project has the microcontroller")?;
+    tap_properties_text(&ctx, &mut app, "22")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let picked = app
+        .pin_focus
+        .as_ref()
+        .is_some_and(|p| p.component == mcu && p.number == "22");
+    assert!(
+        picked,
+        "choosing package pin 22 in the MCU table lights that pin, not the MCU name"
+    );
+    assert!(
+        app.pin_lit(mcu, "22"),
+        "pad highlighting uses the package number after the table row is chosen"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_every_pin_name_and_unassigned_rows_on_firmware_mcu() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = firmware_project_packaged_pin_numbers();
+    app.refresh();
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let mcu_section = t!("props.mcu_pins").to_uppercase();
+    assert!(
+        properties_paints_in_section(&ctx, &mut app, &mcu_section, "PA5")?,
+        "an assigned pin with a package number still shows its MCU name"
+    );
+    assert!(
+        properties_paints_in_section(&ctx, &mut app, &mcu_section, "VDD")?,
+        "an unassigned power pin still appears in the MCU table"
+    );
+    assert!(
+        properties_paints_in_section(&ctx, &mut app, &mcu_section, "+3V3")?,
+        "the unassigned pin still shows its net"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_still_sees_the_general_pin_table_on_other_parts() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = firmware_project();
+    app.refresh();
+    let ctx = egui::Context::default();
+    select_resistor(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        properties_paints(&ctx, &mut app, &t!("props.pins").to_uppercase())?,
+        "a resistor still gets the general Pins section"
+    );
+    assert!(
+        !properties_paints(&ctx, &mut app, &t!("props.mcu_pins").to_uppercase())?,
+        "non-firmware parts should not get the MCU-only pin function section"
     );
     Ok(())
 }
