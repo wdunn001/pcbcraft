@@ -656,10 +656,24 @@ mod tests {
             .filter(|r| r.kind == "switching_loop")
             .collect();
         assert_eq!(loops.len(), 1, "expected one switching loop risk");
-        assert!(
-            loops[0].score > severity_base("warning"),
-            "weighted score should sit on the shared severity scale"
+        assert_eq!(
+            loops[0].score, 120.0,
+            "750 mm² loop should cap at warning 40 times 3 on the shared scale"
         );
+        let error_long = score_finding(&Finding {
+            code: "net_electrically_long",
+            severity: "error".into(),
+            message: "CLK routed 300.0 mm, longer than 100.0 mm for rise".into(),
+            objects: vec![1],
+            hint: None,
+            markers: Default::default(),
+        });
+        if loops[0].score >= error_long {
+            return Err(format!(
+                "switching loop from emc_risks should rank below an error-level long net: {} vs {error_long}",
+                loops[0].score
+            ));
+        }
         Ok(())
     }
 
