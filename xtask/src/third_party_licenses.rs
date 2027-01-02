@@ -196,6 +196,14 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
     pattern == "*" || pattern == name
 }
 
+fn member_tokens_from_array_inner(inner: &str) -> Vec<String> {
+    inner
+        .split(',')
+        .map(|part| part.trim().trim_matches('"').to_owned())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
 fn parse_workspace_members(manifest: &str) -> Result<Vec<String>, String> {
     let mut in_members = false;
     let mut members = Vec::new();
@@ -204,32 +212,22 @@ fn parse_workspace_members(manifest: &str) -> Result<Vec<String>, String> {
         if trimmed.starts_with("members") && trimmed.contains('[') {
             in_members = true;
             if let Some(rest) = trimmed.split('[').nth(1) {
-                let piece = rest.trim_end_matches(']').trim().trim_matches('"');
-                if !piece.is_empty() {
-                    members.push(piece.to_owned());
+                if let Some((inner, _)) = rest.split_once(']') {
+                    members.extend(member_tokens_from_array_inner(inner));
+                    in_members = false;
+                } else {
+                    members.extend(member_tokens_from_array_inner(rest));
                 }
-            }
-            if trimmed.contains(']') {
-                in_members = false;
             }
             continue;
         }
         if in_members {
-            if trimmed.contains(']') {
-                let piece = trimmed
-                    .trim_end_matches(']')
-                    .trim()
-                    .trim_matches(['"', ',']);
-                if !piece.is_empty() {
-                    members.push(piece.to_owned());
-                }
+            if let Some((inner, _)) = trimmed.split_once(']') {
+                members.extend(member_tokens_from_array_inner(inner));
                 in_members = false;
                 continue;
             }
-            let piece = trimmed.trim().trim_matches(['"', ',']);
-            if !piece.is_empty() {
-                members.push(piece.to_owned());
-            }
+            members.extend(member_tokens_from_array_inner(trimmed));
         }
     }
     if members.is_empty() {
@@ -385,6 +383,7 @@ fn check_texts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     const SAMPLE_LOCK: &str = r#"
 version = 4
@@ -484,5 +483,30 @@ zvariant_utils 4.2.1  (MIT)\n";
                 .is_err_and(|err| { err.contains("duplicate zvariant_utils 4.2.1") })
         );
         Ok(())
+    }
+
+    #[test]
+    fn workspace_members_on_one_line_are_split() -> Result<(), String> {
+        let manifest = r#"
+[workspace]
+members = ["crates/*", "apps/*", "xtask", "xtask/data"]
+"#;
+        let parsed = parse_workspace_members(manifest)?;
+        assert_eq!(
+            parsed,
+            vec![
+                "crates/*".to_owned(),
+                "apps/*".to_owned(),
+                "xtask".to_owned(),
+                "xtask/data".to_owned(),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_committed_listing_matches_the_repository_lockfile() -> Result<(), String> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        check(&root)
     }
 }

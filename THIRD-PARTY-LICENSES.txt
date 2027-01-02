@@ -1,6 +1,6 @@
 Third-party software in PCBCraft
 
-PCBCraft is built from the 690 crates below, resolved from Cargo.lock.
+PCBCraft is built from the 692 crates below, resolved from Cargo.lock.
 Generated from `cargo metadata` (crate name, version, SPDX licence expression). The full licence texts
 ship with each crate's source. PCBCraft's own licence is in LICENSE-MIT and LICENSE-APACHE, and NOTICE.
 Other third-party material (fonts, icons, library fixtures) is listed in NOTICE and ATTRIBUTION.md.
@@ -133,6 +133,7 @@ document-features 0.2.12  (MIT OR Apache-2.0)
 downcast-rs 1.2.1  (MIT/Apache-2.0)
 dpi 0.1.2  (Apache-2.0 AND MIT)
 dunce 1.0.5  (CC0-1.0 OR MIT-0 OR Apache-2.0)
+dune-core 0.12.1  (BSD-3-Clause AND ECL-2.0)
 dune-netlist 0.12.1  (BSD-3-Clause)
 dune-raw 0.12.1  (BSD-3-Clause)
 duplicate 2.0.0  (MIT OR Apache-2.0)
@@ -268,6 +269,7 @@ indexmap 2.15.0  (Apache-2.0 OR MIT)
 inflections 1.1.1  (MIT)
 inout 0.1.4  (MIT OR Apache-2.0)
 interpol 0.2.1  (MIT)
+ipc2581 0.3.3  (MIT OR Apache-2.0)
 is-docker 0.2.0  (MIT)
 is-wsl 0.4.0  (MIT)
 itertools 0.10.5  (MIT/Apache-2.0)
