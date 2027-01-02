@@ -1,8 +1,9 @@
 //! Properties and rotation for board silk and mask graphics drawn on the layout.
 //!
 //! Context: free board graphics could be picked and moved, but the tree named
-//! them by shape kind only and Properties showed read-only rows. This file adds
-//! editable words, stroke or text size, top or bottom fabrication side, and
+//! them by shape kind only and Properties showed read-only rows. Board lines
+//! imported without a print layer had the same gap. This file adds editable
+//! words, stroke or text size, top or bottom fabrication side, and
 //! ties the R shortcut to `graphic.rotate` and board silk text to `text.set`.
 //! Local rules: every change is an engine command; drafts live in egui memory
 //! until a field commits.
@@ -30,9 +31,26 @@ fn board_fabrication_graphic(project: &Project, id: Id) -> Option<Graphic> {
         .graphics
         .iter()
         .find(|g| {
-            g.id == id && g.layer == "board" && GRAPHIC_SUBLAYERS.contains(&g.sublayer.as_str())
+            g.id == id
+                && g.layer == "board"
+                && (g.sublayer.is_empty() || GRAPHIC_SUBLAYERS.contains(&g.sublayer.as_str()))
         })
         .cloned()
+}
+
+fn fabrication_kind_index(sublayer: &str) -> usize {
+    if sublayer.ends_with("Mask") { 1 } else { 0 }
+}
+
+fn fabrication_sublayer(kind: usize, front: bool) -> &'static str {
+    match (kind, front) {
+        (0, true) => "F.SilkS",
+        (0, false) => "B.SilkS",
+        (1, true) => "F.Mask",
+        (1, false) => "B.Mask",
+        (_, true) => "F.SilkS",
+        (_, false) => "B.SilkS",
+    }
 }
 
 fn board_silk_text(project: &Project, id: Id) -> Option<BoardText> {
@@ -235,9 +253,13 @@ impl App {
         } else {
             t!("props.graphic.width.tip")
         };
+        let empty_sublayer = graphic.sublayer.is_empty();
         let mut width = graphic.width;
         let mut width_changed = false;
+        let mut kind_pick = fabrication_kind_index(&graphic.sublayer);
+        let mut kind_changed = false;
         let mut side_pick = graphic_side_index(&graphic.sublayer);
+        let mut side_changed = false;
         let text_key = egui::Id::new(("graphic-text-draft", id));
         let mut text_commit: Option<String> = None;
         section(
@@ -272,6 +294,32 @@ impl App {
                     max: 1000.0,
                     ..NumberSpec::default()
                 };
+                if empty_sublayer {
+                    let fab_label = t!("props.graphic.fabrication");
+                    let silk_label = t!("props.graphic.fabrication_silk");
+                    let mask_label = t!("props.graphic.fabrication_mask");
+                    let (silk_tip, mask_tip) = (
+                        t!("props.graphic.fabrication_silk.tip"),
+                        t!("props.graphic.fabrication_mask.tip"),
+                    );
+                    let items = [
+                        Segment::text(&silk_label, &silk_tip),
+                        Segment::text(&mask_label, &mask_tip),
+                    ];
+                    kind_changed = form_row(ui, FormWidth::Aside, &fab_label, None, None, |ui| {
+                        segmented_styled(
+                            ui,
+                            "graphic-fabrication",
+                            &mut kind_pick,
+                            &items,
+                            SegmentedStyle {
+                                group_name: Some(&fab_label),
+                                ..Default::default()
+                            },
+                        )
+                        .changed()
+                    });
+                }
                 width_changed = form_row(ui, FormWidth::Aside, &width_label, None, None, |ui| {
                     number_field(
                         ui,
@@ -292,7 +340,7 @@ impl App {
                     Segment::text(&top_label, &top_tip),
                     Segment::text(&bottom_label, &bottom_tip),
                 ];
-                form_row(ui, FormWidth::Aside, &side_label, None, None, |ui| {
+                side_changed = form_row(ui, FormWidth::Aside, &side_label, None, None, |ui| {
                     segmented_styled(
                         ui,
                         "graphic-side",
@@ -302,7 +350,8 @@ impl App {
                             group_name: Some(&side_label),
                             ..Default::default()
                         },
-                    );
+                    )
+                    .changed()
                 });
                 ui.horizontal(|ui| {
                     if secondary_button(
@@ -331,7 +380,10 @@ impl App {
             self.run("graphic.set", json!({"id": id, "width": width}));
         }
         let want_front = side_pick == 0;
-        if let Some(next) = flipped_sublayer(&graphic.sublayer, want_front)
+        if empty_sublayer && (kind_changed || side_changed) {
+            let next = fabrication_sublayer(kind_pick, want_front);
+            self.run("graphic.set", json!({"id": id, "sublayer": next}));
+        } else if let Some(next) = flipped_sublayer(&graphic.sublayer, want_front)
             && next != graphic.sublayer.as_str()
         {
             self.run("graphic.set", json!({"id": id, "sublayer": next}));
@@ -356,5 +408,51 @@ impl App {
         {
             self.run("graphic.rotate", json!({"id": id, "degrees": 90.0}));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pcbcraft_geom::Point;
+
+    fn board_line(id: Id, sublayer: &str) -> Graphic {
+        Graphic {
+            id,
+            layer: "board".into(),
+            shape: "line".into(),
+            points: vec![Point::new(0.0, 0.0), Point::new(1.0, 0.0)],
+            width: 0.15,
+            text: String::new(),
+            rotation: 0.0,
+            sublayer: sublayer.into(),
+            color: String::new(),
+        }
+    }
+
+    #[test]
+    fn selecting_board_drawing_with_empty_sublayer_shows_word_or_stroke_controls() {
+        let mut project = Project::default();
+        project.graphics.push(board_line(1, ""));
+        assert!(
+            board_fabrication_graphic(&project, 1).is_some(),
+            "an empty sublayer board line is editable"
+        );
+        project.graphics.push(board_line(2, "F.SilkS"));
+        assert!(board_fabrication_graphic(&project, 2).is_some());
+        project.graphics.push(board_line(3, "F.Cu"));
+        assert!(
+            board_fabrication_graphic(&project, 3).is_none(),
+            "a copper sublayer is not a fabrication graphic"
+        );
+    }
+
+    #[test]
+    fn empty_sublayer_drawing_can_move_to_silk_or_mask_or_panel_explains_why_not() {
+        assert_eq!(fabrication_sublayer(0, true), "F.SilkS");
+        assert_eq!(fabrication_sublayer(0, false), "B.SilkS");
+        assert_eq!(fabrication_sublayer(1, true), "F.Mask");
+        assert_eq!(fabrication_sublayer(1, false), "B.Mask");
+        assert!(flipped_sublayer("", true).is_none());
     }
 }
