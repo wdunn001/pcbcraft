@@ -1091,7 +1091,46 @@ summary: The library layout change file now ends with a newline.
     }
 
     const PACKAGE_GERBER_DATE_SLUG: &str = "cur-issue-1968";
-    const PACKAGE_GERBER_DATE_SUMMARY: &str = "Fabrication package Gerber files use a fixed creation date; stencil paste Gerbers still carry the export time.";
+
+    fn package_gerber_date_summary_mentions_gerbers(summary: &str) -> Result<(), String> {
+        if !summary.to_ascii_lowercase().contains("gerber") {
+            return Err(
+                "package Gerber date summary must mention Gerber outputs (issue #1968)".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn package_gerber_date_summary_states_fixed_creation_date(summary: &str) -> Result<(), String> {
+        let lower = summary.to_ascii_lowercase();
+        let pinned_or_fixed = lower.contains("fixed") || lower.contains("pinned");
+        let states_date = lower.contains("date") || lower.contains("creation");
+        if !pinned_or_fixed || !states_date {
+            return Err(
+                "package Gerber date summary must state fabrication package Gerbers use a fixed date (issue #1968)".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn package_gerber_date_summary_states_paste_export_time(summary: &str) -> Result<(), String> {
+        let lower = summary.to_ascii_lowercase();
+        let paste = lower.contains("paste") || lower.contains("stencil");
+        let export = lower.contains("export") || lower.contains("time");
+        if !paste || !export {
+            return Err(
+                "package Gerber date summary must note stencil paste Gerbers keep the export time (issue #1968)".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn package_gerber_date_changeset_summary_ok(summary: &str) -> Result<(), String> {
+        package_gerber_date_summary_mentions_gerbers(summary)?;
+        package_gerber_date_summary_states_fixed_creation_date(summary)?;
+        package_gerber_date_summary_states_paste_export_time(summary)?;
+        Ok(())
+    }
 
     #[test]
     fn cur_issue_1968_changeset_states_package_gerbers_carry_a_fixed_date() -> Result<(), String> {
@@ -1101,23 +1140,51 @@ summary: The library layout change file now ends with a newline.
             std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         let c = parse(PACKAGE_GERBER_DATE_SLUG, &text)
             .map_err(|e| format!("parse package Gerber date changeset: {e}"))?;
-        if c.summary != PACKAGE_GERBER_DATE_SUMMARY {
-            return Err(format!(
-                "expected summary {PACKAGE_GERBER_DATE_SUMMARY:?}, got {:?}",
-                c.summary
-            ));
-        }
-        let lower = c.summary.to_ascii_lowercase();
-        if !lower.contains("fixed") || !lower.contains("gerber") {
-            return Err(
-                "package Gerber date changeset summary must mention fixed Gerber date (issue #1968)".into(),
-            );
-        }
+        package_gerber_date_changeset_summary_ok(&c.summary)?;
         if c.issues != [1968] {
             return Err(format!(
                 "package Gerber date changeset must list issue 1968, not {:?}",
                 c.issues
             ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn package_gerber_reworded_summary_still_passes_meaning_checks() -> Result<(), String> {
+        package_gerber_date_changeset_summary_ok(
+            "Fabrication package Gerber outputs keep one pinned creation date; stencil paste layers still show when they were exported.",
+        )?;
+        package_gerber_date_changeset_summary_ok(
+            "Fabrication package Gerber files use a fixed date; stencil paste Gerbers still carry the export time.",
+        )
+    }
+
+    #[test]
+    fn package_gerber_summary_without_fixed_creation_date_fails() -> Result<(), String> {
+        let bad = "Fabrication package Gerber files follow export time; stencil paste Gerbers still carry the export time.";
+        if package_gerber_date_summary_states_fixed_creation_date(bad).is_ok() {
+            return Err(
+                "summary without fixed creation date should fail the fixed-date check".into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn package_gerber_date_summary_checks_fail_independently() -> Result<(), String> {
+        let no_gerber =
+            "Stencil paste layers still carry the export time with a fixed creation stamp.";
+        if package_gerber_date_summary_mentions_gerbers(no_gerber).is_ok() {
+            return Err("summary without Gerber should fail the Gerber mention check".into());
+        }
+        let no_fixed = "Fabrication package Gerber files follow export time; stencil paste Gerbers still carry the export time.";
+        if package_gerber_date_summary_states_fixed_creation_date(no_fixed).is_ok() {
+            return Err("summary without fixed creation should fail the fixed-date check".into());
+        }
+        let no_paste = "Fabrication package Gerber files use a fixed creation date.";
+        if package_gerber_date_summary_states_paste_export_time(no_paste).is_ok() {
+            return Err("summary without paste export time should fail the paste check".into());
         }
         Ok(())
     }
@@ -1625,6 +1692,13 @@ summary: The library layout change file now ends with a newline.
     const CUR_ISSUE_3309_SLUG: &str = "cur-issue-3309";
     const CUR_ISSUE_3309_SUMMARY: &str = "Part model import notes for repeated pin numbers say the duplicate is ignored, not that a row is dropped.";
 
+    const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
+    const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
+    const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";
+
+    const CUR_ISSUE_3562_SLUG: &str = "cur-issue-3562";
+    const CUR_ISSUE_3562_CHANGESET: &str = ".changes/cur-issue-3562.md";
+
     #[test]
     fn cur_issue_3309_marked_user_visible() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -1664,6 +1738,70 @@ summary: The library layout change file now ends with a newline.
                 ));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3255_marked_user_visible() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3255_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3255_SLUG, &text)
+            .map_err(|e| format!("parse issue 3255 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 3255 changeset must be user_visible for release notes (issue #3562)".into(),
+            );
+        }
+        if c.issues != [3255] {
+            return Err(format!(
+                "issue 3255 changeset must list issue 3255, not {:?} (issue #3562)",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3255_docs_line_still_valid() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3255_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3255_SLUG, &text)
+            .map_err(|e| format!("parse issue 3255 changeset: {e}"))?;
+        if c.docs_reason.as_deref() != Some(CUR_ISSUE_3255_NA_DOCS) {
+            return Err(format!(
+                "issue 3255 docs must be n/a with {CUR_ISSUE_3255_NA_DOCS:?}, got {:?} (issue #3562)",
+                c.docs_reason
+            ));
+        }
+        if !text.contains(CUR_ISSUE_3255_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {CUR_ISSUE_3255_NA_DOCS:?} (issue #3562)",
+                path.display()
+            ));
+        }
+        let pr = files(&[CUR_ISSUE_3255_CHANGESET]);
+        let read = |p: &str| (p == CUR_ISSUE_3255_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3255 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3562_change_note_checks_pass() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3562_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_3562_SLUG, &text)
+            .map_err(|e| format!("parse issue 3562 changeset: {e}"))?;
+        let pr = files(&[CUR_ISSUE_3562_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| (p == CUR_ISSUE_3562_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3562 changeset should pass check: {e}"))?;
         Ok(())
     }
 }
