@@ -571,8 +571,9 @@ struct RouteConnectionOpts<'a> {
 ///
 /// When an earlier step already routed the pushed net and its `tracks` overlap
 /// the push or are empty because `keep_existing` protected its copper, non-protected
-/// ids merge there. Otherwise the full pushed line is stored on the connection
-/// that just routed as `foreign_shove` for revert on the next trial.
+/// ids and a matching `foreign_shove` line merge on that step so improvement can
+/// revert pre-placed copper. Otherwise the full pushed line is stored on the
+/// connection that just routed as `foreign_shove` for revert on the next trial.
 fn record_shove_pushed_tracks(
     run_result: &Value,
     routed: &mut [RoutedConnection],
@@ -607,6 +608,11 @@ fn record_shove_pushed_tracks(
                     step.tracks.insert(id);
                 }
             }
+            step.foreign_shove.push(ForeignShoveLine {
+                net,
+                tracks: used.clone(),
+            });
+            break;
         }
         if !attached {
             foreign.push(ForeignShoveLine { net, tracks: used });
@@ -794,7 +800,10 @@ fn improve_routed(
                 rip_vias.extend(step.vias.iter().copied());
             }
         }
-        for step in &routed[start..start + span] {
+        for step in routed.iter() {
+            if !trial_nets.contains(&step.conn.net) {
+                continue;
+            }
             for line in &step.foreign_shove {
                 revert_foreign_shove_line(
                     p,
