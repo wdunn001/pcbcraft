@@ -114,12 +114,18 @@ impl Wizard {
     }
 }
 
+/// Drag speed for wizard length fields: 0.05 mm per step, in project units.
+fn wizard_length_drag_speed(project_unit: &str) -> f64 {
+    pcbcraft_text::length_mm_to_project(0.05, project_unit)
+}
+
 fn field(ui: &mut egui::Ui, label_key: &str, tip_key: &str, value: &mut f64, project_unit: &str) {
     let label = lookup(label_key, &[]);
     let tip = lookup(tip_key, &[]);
+    let speed = wizard_length_drag_speed(project_unit);
     ui.horizontal(|ui| {
         ui.label(&label);
-        crate::number_entry::length_mm_drag(ui, value, project_unit, 3, |d| d.speed(0.05))
+        crate::number_entry::length_mm_drag(ui, value, project_unit, 3, |d| d.speed(speed))
             .named(&label)
             .on_hover_text(tip);
     });
@@ -396,6 +402,27 @@ mod tests {
         let b = &def.pads[1];
         let gap = (b.position.x - a.position.x).abs() - a.size.x / 2.0 - b.size.x / 2.0;
         gap < 0.0
+    }
+
+    #[test]
+    fn drag_speed_uses_length_mm_to_project() {
+        let mm = wizard_length_drag_speed("mm");
+        let mil = wizard_length_drag_speed("mil");
+        assert!((mm - 0.05).abs() < 1e-12);
+        assert!((mil - 0.05 / 0.0254).abs() < 1e-9);
+        assert!((mil / mm - 1.0 / 0.0254).abs() < 1e-6);
+    }
+
+    #[test]
+    fn same_drag_delta_stores_same_mm_in_mm_mil_and_inch_projects() {
+        for unit in ["mm", "mil", "inch"] {
+            let step = wizard_length_drag_speed(unit);
+            let back_mm = pcbcraft_text::length_project_to_mm(step, unit);
+            assert!(
+                (back_mm - 0.05).abs() < 1e-12,
+                "unit {unit}: one speed step should be 0.05 mm, got {back_mm}"
+            );
+        }
     }
 
     #[test]
