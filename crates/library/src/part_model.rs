@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Most XML nodes read from one file.
 const MAX_NODES: u32 = 2_000_000;
 /// Most open element tags nested at once in the raw XML text.
-const MAX_ELEMENT_DEPTH: usize = 64;
+pub const MAX_ELEMENT_DEPTH: usize = 64;
 /// Most packages, pins or pads taken from one file.
 const MAX_PACKAGES: usize = 32;
 const MAX_PINS: usize = 4096;
