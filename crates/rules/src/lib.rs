@@ -1007,8 +1007,11 @@ fn ring_edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
         .zip(ring.iter().cycle().skip(1))
         .map(|(a, b)| (*a, *b))
 }
-/// Whether `point` lies inside the closed ring.
-fn in_ring(point: Point, ring: &[Point]) -> bool {
+/// True when a point is inside a closed ring.
+fn point_in_polygon(point: Point, ring: &[Point]) -> bool {
+    if ring.is_empty() {
+        return false;
+    }
     ring_edges(ring).fold(false, |within, (a, b)| {
         let crosses = (a.y > point.y) != (b.y > point.y)
             && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
@@ -1018,8 +1021,9 @@ fn in_ring(point: Point, ring: &[Point]) -> bool {
 /// Distance between the copper of a pour piece with knockouts and `other`,
 /// negative or zero when they meet.
 fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
-    let on_copper =
-        |p: Point| in_ring(p, outline) && !pour.cutouts.iter().any(|hole| in_ring(p, hole));
+    let on_copper = |p: Point| {
+        point_in_polygon(p, outline) && !pour.cutouts.iter().any(|hole| point_in_polygon(p, hole))
+    };
     let rings = || std::iter::once(outline).chain(pour.cutouts.iter().map(Vec::as_slice));
     // Copper that starts inside a knockout can only meet the pour at the edge of
     // that knockout, so the other rings need no measuring. Copper that reaches
@@ -1030,7 +1034,7 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
         None => Some(start),
     };
     let around = first
-        .and_then(|p| pour.cutouts.iter().find(|hole| in_ring(p, hole)))
+        .and_then(|p| pour.cutouts.iter().find(|hole| point_in_polygon(p, hole)))
         .map(Vec::as_slice);
     let near = || {
         around
@@ -1063,8 +1067,9 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
         return centre - other.radius - pour.outline_error;
     };
     let errors = pour.outline_error + other.outline_error;
-    let on_other =
-        |p: Point| in_ring(p, points) && !other.cutouts.iter().any(|hole| in_ring(p, hole));
+    let on_other = |p: Point| {
+        point_in_polygon(p, points) && !other.cutouts.iter().any(|hole| point_in_polygon(p, hole))
+    };
     if points.iter().any(|p| on_copper(*p)) || near().flatten().any(|p| on_other(*p)) {
         return -errors;
     }
@@ -1915,20 +1920,6 @@ pub fn erc(project: &Project) -> Vec<Finding> {
             && !project.rule_region_excluded(f.code, &f.objects)
     });
     result
-}
-/// True when a point is inside an implicitly closed polygon.
-fn point_in_polygon(p: Point, polygon: &[Point]) -> bool {
-    let mut inside = false;
-    let edges = polygon
-        .iter()
-        .zip(polygon.iter().skip(1))
-        .chain(std::iter::once((&polygon[polygon.len() - 1], &polygon[0])));
-    for (a, b) in edges {
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-    }
-    inside
 }
 /// Signed clearance from a copper segment to the board edge: positive when
 /// both ends are inside, measured to the traced outline when one is set and
@@ -3743,6 +3734,11 @@ mod tests {
         component_template,
     };
     use pcbcraft_library::{Drill, FootprintDefinition, FootprintPad, SymbolDefinition};
+
+    #[test]
+    fn empty_ring_returns_false_for_point_inside_test() {
+        assert!(!point_in_polygon(Point::new(0.0, 0.0), &[] as &[Point],));
+    }
 
     fn ic_pad_definition() -> FootprintPad {
         FootprintPad {

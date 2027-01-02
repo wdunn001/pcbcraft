@@ -1059,6 +1059,7 @@ summary: The library layout change file now ends with a newline.
     const MAIN_GUIDE_REFRESH_SUMMARY: &str = "Command and checks references cover interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
 
     const PLUGIN_EXPORT_SLUG: &str = "cur-issue-1181";
+    const PLUGIN_EXPORT_TOOLTIP_SLUG: &str = "cur-issue-2715";
     const REDUCED_MOTION_TEST_SLUG: &str = "cur-issue-1295";
 
     #[test]
@@ -1144,16 +1145,49 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    #[test]
+    fn plugin_export_tooltip_change_note_has_area_ui() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PLUGIN_EXPORT_TOOLTIP_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PLUGIN_EXPORT_TOOLTIP_SLUG, &text)
+            .map_err(|e| format!("parse plugin export tooltip changeset: {e}"))?;
+        if c.area != "ui" {
+            return Err(format!(
+                "plugin export tooltip changeset must use area ui, not {:?} (issue #3111)",
+                c.area
+            ));
+        }
+        if c.issues != [2715] {
+            return Err(format!(
+                "plugin export tooltip changeset must stay on issue 2715, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
     const PIC_R2_SLUG: &str = "cur-issue-992-r2";
     const PIC_FEATURE_SLUG: &str = "cur-issue-992";
     const PIC_R2_CHANGESET: &str = ".changes/cur-issue-992-r2.md";
-    const PIC_R2_NA_DOCS: &str =
-        "docs: n/a: tests only, the PIC parts and their documentation are already in the app";
-    const PIC_R2_SUMMARY: &str =
-        "Tests now check built-in PIC pinouts, pad layout, fabrication outline, and MCU category.";
+    const PIC_FEATURE_DOC_PATHS: &str = "[crates/library/data/parts/SCHEMA.md, crates/library/src/builtin_part/mod.rs, crates/ui-egui/src/library_dock_part.rs]";
 
-    #[test]
-    fn cur_issue_992_r2_changeset_is_a_test_note_not_a_second_pic_feature() -> Result<(), String> {
+    fn with_frontmatter_field(text: &str, key: &str, value: &str) -> String {
+        let prefix = format!("{key}:");
+        text.lines()
+            .map(|line| {
+                if line.starts_with(&prefix) {
+                    format!("{key}: {value}")
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn read_pic_r2_and_feature_changesets() -> Result<(String, Changeset, Changeset), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let r2_path = find_changeset_file(&root, PIC_R2_SLUG)?;
         let feature_path = find_changeset_file(&root, PIC_FEATURE_SLUG)?;
@@ -1165,6 +1199,13 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("parse {PIC_R2_SLUG} changeset: {e}"))?;
         let feature = parse(PIC_FEATURE_SLUG, &feature_text)
             .map_err(|e| format!("parse {PIC_FEATURE_SLUG} changeset: {e}"))?;
+        Ok((r2_text, r2, feature))
+    }
+
+    fn pic_r2_changeset_must_be_test_note(
+        r2: &Changeset,
+        feature: &Changeset,
+    ) -> Result<(), String> {
         if r2.summary == feature.summary {
             return Err(
                 "cur-issue-992-r2 must not repeat cur-issue-992 summary (issue #2105)".into(),
@@ -1179,33 +1220,75 @@ summary: The library layout change file now ends with a newline.
         if r2.user_visible {
             return Err("cur-issue-992-r2 must keep user_visible false (issue #2105)".into());
         }
-        if !r2_text.contains(PIC_R2_NA_DOCS) {
-            return Err(format!(
-                "changeset at {} must keep {PIC_R2_NA_DOCS:?} (issue #2105)",
-                r2_path.display()
-            ));
+        if !r2.docs.is_empty() || r2.docs_reason.is_none() {
+            return Err(
+                "cur-issue-992-r2 must use docs n/a with a reason, not a file list (issue #2105)"
+                    .into(),
+            );
         }
-        if r2.summary != PIC_R2_SUMMARY {
-            return Err(format!(
-                "expected summary {PIC_R2_SUMMARY:?}, got {:?} (issue #2105)",
-                r2.summary
-            ));
-        }
+        Ok(())
+    }
+
+    fn pic_r2_check_passes_for_text(r2_text: &str) -> Result<(), String> {
         let pr = files(&[
             PIC_R2_CHANGESET,
             "crates/library/tests/builtin_part_pic.rs",
             "crates/ui-egui/src/library_dock_part.rs",
         ]);
-        let good = r2_text.clone();
+        let good = r2_text.to_string();
         let read_good = move |p: &str| (p == PIC_R2_CHANGESET).then(|| good.clone());
         check(&pr, &[], &read_good)
+    }
+
+    #[test]
+    fn cur_issue_992_r2_changeset_is_a_test_note_not_a_second_pic_feature() -> Result<(), String> {
+        let (r2_text, r2, feature) = read_pic_r2_and_feature_changesets()?;
+        pic_r2_changeset_must_be_test_note(&r2, &feature)?;
+        pic_r2_check_passes_for_text(&r2_text)
             .map_err(|e| format!("on-disk {PIC_R2_CHANGESET} should pass check: {e}"))?;
-        let stale_docs = r2_text.replace(
-            PIC_R2_NA_DOCS,
-            "docs: [crates/library/data/parts/SCHEMA.md, crates/library/src/builtin_part/mod.rs, crates/ui-egui/src/library_dock_part.rs]",
-        );
-        let read_stale = move |p: &str| (p == PIC_R2_CHANGESET).then(|| stale_docs.clone());
-        if check(&pr, &[], &read_stale).is_ok() {
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_992_r2_fails_when_type_is_not_test() -> Result<(), String> {
+        let (r2_text, _, feature) = read_pic_r2_and_feature_changesets()?;
+        let bad = with_frontmatter_field(&r2_text, "type", "chore");
+        let r2 = parse(PIC_R2_SLUG, &bad).map_err(|e| format!("parse mutated changeset: {e}"))?;
+        if pic_r2_changeset_must_be_test_note(&r2, &feature).is_ok() {
+            return Err("type chore should fail pic r2 structural rules".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_992_r2_fails_when_user_visible_is_true() -> Result<(), String> {
+        let (r2_text, _, feature) = read_pic_r2_and_feature_changesets()?;
+        let bad = with_frontmatter_field(&r2_text, "user_visible", "true");
+        let r2 = parse(PIC_R2_SLUG, &bad).map_err(|e| format!("parse mutated changeset: {e}"))?;
+        if pic_r2_changeset_must_be_test_note(&r2, &feature).is_ok() {
+            return Err("user_visible true should fail pic r2 structural rules".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_992_r2_fails_when_summary_repeats_cur_issue_992() -> Result<(), String> {
+        let (r2_text, _, feature) = read_pic_r2_and_feature_changesets()?;
+        let bad = with_frontmatter_field(&r2_text, "summary", &feature.summary);
+        let r2 = parse(PIC_R2_SLUG, &bad).map_err(|e| format!("parse mutated changeset: {e}"))?;
+        if pic_r2_changeset_must_be_test_note(&r2, &feature).is_ok() {
+            return Err("duplicate feature summary should fail pic r2 structural rules".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_992_r2_fails_when_docs_lists_files_not_in_simulated_file_list()
+    -> Result<(), String> {
+        let (r2_text, r2, feature) = read_pic_r2_and_feature_changesets()?;
+        pic_r2_changeset_must_be_test_note(&r2, &feature)?;
+        let stale = with_frontmatter_field(&r2_text, "docs", PIC_FEATURE_DOC_PATHS);
+        if pic_r2_check_passes_for_text(&stale).is_ok() {
             return Err(format!(
                 "restored feature docs list on {PIC_R2_CHANGESET} should fail check (issue #2105)"
             ));

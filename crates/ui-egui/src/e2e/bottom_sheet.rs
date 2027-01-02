@@ -4,7 +4,7 @@ use super::super::bottom_sheet::SheetTab;
 use super::super::*;
 use super::layers::pcb_app;
 use super::support::*;
-use crate::ui_kit::rows::{self, OutputLineStatus};
+use crate::ui_kit::rows::{self, OutputLineStatus, OutputLogLine};
 use pcbcraft_assistant::Item;
 use pcbcraft_doc::Id;
 
@@ -148,12 +148,88 @@ fn frame_paints(output: &egui::FullOutput, needle: &str) -> bool {
     })
 }
 
+/// One `HH:MM` stamp from the Output log row, with where it was painted.
+struct OutputLogStamp {
+    clip: egui::Rect,
+    screen: egui::Rect,
+    center: egui::Pos2,
+}
+
+fn looks_like_output_line_stamp(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 5
+        && b[2] == b':'
+        && b[0].is_ascii_digit()
+        && b[1].is_ascii_digit()
+        && b[3].is_ascii_digit()
+        && b[4].is_ascii_digit()
+}
+
+fn output_log_stamps(output: &egui::FullOutput) -> Vec<OutputLogStamp> {
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| {
+            let egui::Shape::Text(text) = &clipped.shape else {
+                return None;
+            };
+            if !looks_like_output_line_stamp(text.galley.text()) {
+                return None;
+            }
+            let screen = text.galley.rect.translate(text.pos.to_vec2());
+            Some(OutputLogStamp {
+                clip: clipped.clip_rect,
+                center: screen.center(),
+                screen,
+            })
+        })
+        .collect()
+}
+
+fn log_row_rect(stamp: &OutputLogStamp) -> egui::Rect {
+    let half = rows::OUTPUT_LOG_ROW_HEIGHT / 2.0;
+    egui::Rect::from_min_max(
+        egui::pos2(stamp.clip.min.x, stamp.center.y - half),
+        egui::pos2(stamp.clip.max.x, stamp.center.y + half),
+    )
+}
+
+/// Icon column to the left of the mono time, matching [`rows::output_log_row`].
+fn status_icon_zone(stamp: &OutputLogStamp) -> egui::Rect {
+    let time_left = stamp.screen.min.x;
+    let row = log_row_rect(stamp);
+    egui::Rect::from_min_max(
+        egui::pos2(
+            time_left - 8.0 - crate::ui_kit::icons::ICON_SIZE - 4.0,
+            row.min.y - 2.0,
+        ),
+        egui::pos2(time_left - 4.0, row.max.y + 2.0),
+    )
+}
+
+fn qualifies_status_icon_circle(c: &egui::epaint::CircleShape) -> bool {
+    c.stroke.width > 0.0 && c.radius >= 3.0
+}
+
+fn circle_counts_for_output_status_icon(center: egui::Pos2, stamp: &OutputLogStamp) -> bool {
+    status_icon_zone(stamp).contains(center)
+}
+
 fn frame_paints_status_icon(output: &egui::FullOutput) -> bool {
-    output.shapes.iter().any(|shape| {
-        matches!(
-            &shape.shape,
-            egui::Shape::Circle(c) if c.stroke.width > 0.0 && c.radius >= 3.0
-        )
+    let stamps = output_log_stamps(output);
+    if stamps.is_empty() {
+        return false;
+    }
+    output.shapes.iter().any(|clipped| {
+        let egui::Shape::Circle(c) = &clipped.shape else {
+            return false;
+        };
+        if !qualifies_status_icon_circle(c) {
+            return false;
+        }
+        stamps
+            .iter()
+            .any(|stamp| circle_counts_for_output_status_icon(c.center, stamp))
     })
 }
 
@@ -268,6 +344,67 @@ fn a_newcomer_sees_a_time_and_status_on_each_output_line() -> Result<(), String>
     assert!(
         frame_paints_status_icon(&output),
         "the Output tab paints a status icon on the log line"
+    );
+    Ok(())
+}
+
+#[test]
+fn status_icon_counts_only_inside_log_row_or_beside_timestamp() -> Result<(), String> {
+    let ctx = crate::ui_kit::testing::context(true);
+    let line = OutputLogLine {
+        at_secs: 45_000,
+        status: OutputLineStatus::Ok,
+        text: "Wrote six files",
+    };
+    let out = crate::ui_kit::testing::frame(&ctx, vec![], |ui| {
+        rows::output_log_row(ui, &line);
+    });
+    assert!(
+        frame_paints_status_icon(&out),
+        "a real output row paints its status icon beside the stamp"
+    );
+    Ok(())
+}
+
+#[test]
+fn status_icon_check_fails_when_row_icon_not_painted() -> Result<(), String> {
+    use crate::fonts::Role;
+    use egui::Color32;
+    let ctx = crate::ui_kit::testing::context(true);
+    let out = crate::ui_kit::testing::frame(&ctx, vec![], |ui| {
+        let galley =
+            ui.painter()
+                .layout_no_wrap("12:34".to_owned(), Role::Mono.font(), Color32::WHITE);
+        ui.painter()
+            .galley(egui::pos2(120.0, 300.0), galley, Color32::WHITE);
+    });
+    assert!(
+        !frame_paints_status_icon(&out),
+        "a stamp alone must not count as a status icon"
+    );
+    Ok(())
+}
+
+#[test]
+fn status_icon_check_fails_when_decoy_circle_elsewhere_in_window() -> Result<(), String> {
+    use crate::fonts::Role;
+    use egui::{Color32, Stroke};
+    let ctx = crate::ui_kit::testing::context(true);
+    let out = crate::ui_kit::testing::frame(&ctx, vec![], |ui| {
+        let galley =
+            ui.painter()
+                .layout_no_wrap("08:00".to_owned(), Role::Mono.font(), Color32::WHITE);
+        ui.painter()
+            .galley(egui::pos2(120.0, 500.0), galley, Color32::WHITE);
+        ui.painter().circle_stroke(
+            egui::pos2(40.0, 40.0),
+            6.0,
+            Stroke::new(1.4, Color32::WHITE),
+        );
+    });
+    assert!(
+        !frame_paints_status_icon(&out),
+        "a decoy circle away from the log row must not satisfy the check"
     );
     Ok(())
 }
@@ -499,8 +636,11 @@ fn a_newcomer_opens_the_make_folder_without_freezing_the_window() -> Result<(), 
     settle(&ctx, &mut app);
     let start = pcbcraft_clock::instant_now();
     authoring::tests::tap(&ctx, &mut app, "Open folder")?;
-    let ms = start.elapsed().as_secs_f64() * 1000.0;
-    assert!(ms < 2000.0, "Open folder took {ms:.0} ms on the UI thread");
+    pcbcraft_clock::time_limit(
+        "Open folder on the UI thread",
+        start.elapsed(),
+        std::time::Duration::from_secs(2),
+    );
     settle(&ctx, &mut app);
     assert!(
         app.message.contains("Opened the make folder"),

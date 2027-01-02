@@ -150,7 +150,11 @@ fn forward_fails_when_nothing_is_listening_on_the_loopback_port() -> Result<(), 
             "closed port {address}"
         );
     }
-    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    pcbcraft_clock::time_limit(
+        "refusing a closed port",
+        started.elapsed(),
+        std::time::Duration::from_secs(3),
+    );
     Ok(())
 }
 

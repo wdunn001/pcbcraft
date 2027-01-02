@@ -2526,6 +2526,91 @@ mod tests {
     }
 
     #[test]
+    fn relocated_save_copies_step_sidecar_named_in_model_step_sidecar_field() -> Check {
+        let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let model_rel = "companion-cad/design/pkg/pkg.solidcraft";
+        let model_dir = source_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg");
+        std::fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
+        let step_name = "named-body.step";
+        let step_bytes = b"step-bytes-from-named-sidecar-field";
+        std::fs::write(model_dir.join(step_name), step_bytes).map_err(|e| e.to_string())?;
+        let stub = json!({
+            "format": COMPANION_FORMAT_STAMP,
+            "name": "pkg",
+            "units": "mm",
+            "metadata": {
+                COMPANION_METADATA_KEY: {
+                    "schema": COMPANION_SCHEMA,
+                    "kind": "footprint_body",
+                    "step_sidecar": step_name,
+                    "body_id": "body-1",
+                }
+            }
+        });
+        let stub_bytes = serde_json::to_vec(&stub).map_err(|e| e.to_string())?;
+        std::fs::write(model_dir.join("pkg.solidcraft"), &stub_bytes).map_err(|e| e.to_string())?;
+        let previous = source_root.path().join("design.pcbcraft");
+        let new_design = dest_root.path().join("design.pcbcraft");
+        let project = project_with_companion_model_path(model_rel)?;
+        copy_companion_folder_for_relocated_save(&project, &previous, &new_design)?;
+        let copied = dest_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg")
+            .join(step_name);
+        let bytes = std::fs::read(&copied).map_err(|e| e.to_string())?;
+        assert_eq!(
+            bytes.as_slice(),
+            step_bytes,
+            "Save As must copy a STEP sidecar named in step_sidecar metadata"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn relocated_save_copies_default_named_step_sidecar() -> Check {
+        let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let model_rel = "companion-cad/design/pkg/pkg.solidcraft";
+        let model_dir = source_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg");
+        std::fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
+        std::fs::write(
+            model_dir.join("pkg.solidcraft"),
+            b"stub-without-step-sidecar-metadata",
+        )
+        .map_err(|e| e.to_string())?;
+        let step_bytes = b"step-bytes-from-default-pkg-step";
+        std::fs::write(model_dir.join("pkg.step"), step_bytes).map_err(|e| e.to_string())?;
+        let previous = source_root.path().join("design.pcbcraft");
+        let new_design = dest_root.path().join("design.pcbcraft");
+        let project = project_with_companion_model_path(model_rel)?;
+        copy_companion_folder_for_relocated_save(&project, &previous, &new_design)?;
+        let copied = dest_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg")
+            .join("pkg.step");
+        let bytes = std::fs::read(&copied).map_err(|e| e.to_string())?;
+        assert_eq!(
+            bytes.as_slice(),
+            step_bytes,
+            "Save As must copy the default stem.step sidecar beside a companion model"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn relocated_save_refuses_companion_model_path_that_escapes_with_parent_dir() -> Check {
         let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
         let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;

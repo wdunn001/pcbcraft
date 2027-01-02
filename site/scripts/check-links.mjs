@@ -2,6 +2,7 @@
 // that points at the built tree. HTML entities in attribute values are decoded before query,
 // fragment, and file lookup. Literal href/src inside inline code or script bodies is ignored.
 // Root-absolute paths must use SITE_BASE; relative paths resolve from the page URL.
+// Hrefs that encode a slash (%2F) are reported; other segment decoding still applies.
 // External, protocol and fragment-only values are skipped.
 // Run: `SITE_BASE=/ node scripts/check-links.mjs` after `npm run build`.
 // Tests: node --test scripts/check-links.mjs (including link resolution fixtures).
@@ -73,6 +74,12 @@ export function resolveInternalPath(pagePath, link) {
   return resolved.pathname;
 }
 
+/** True when the link path still contains an encoded slash (%2F or %2f). */
+export function linkPathEncodesSlash(link) {
+  const path = link.split(/[#?]/, 1)[0];
+  return /%2[fF]/.test(path);
+}
+
 /** Decodes percent-encoding in each pathname segment for filesystem lookup. */
 export function decodePathnameSegments(pathname) {
   const parts = pathname.split('/');
@@ -133,15 +140,79 @@ export function linkPathFromAttributeValue(decoded) {
   return path;
 }
 
+/** Index of the `>` that closes an HTML open tag, ignoring `>` inside quoted attribute values. */
+function indexOfOpenTagEnd(s, tagStart) {
+  let quote = null;
+  for (let i = tagStart + 1; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Keeps only HTML tag tokens in a fragment (drops text nodes between tags). */
+function tagTokensOnly(fragment) {
+  const parts = [];
+  let pos = 0;
+  while (pos < fragment.length) {
+    const lt = fragment.indexOf('<', pos);
+    if (lt < 0) break;
+    const end = indexOfOpenTagEnd(fragment, lt);
+    if (end < 0) break;
+    parts.push(fragment.slice(lt, end + 1));
+    pos = end + 1;
+  }
+  return parts.join('');
+}
+
+export function replaceTagRegions(html, tagName, transform) {
+  const openRe = new RegExp(`<${tagName}\\b`, 'gi');
+  let out = '';
+  let cursor = 0;
+  let m;
+  while ((m = openRe.exec(html)) !== null) {
+    const start = m.index;
+    out += html.slice(cursor, start);
+    const openEnd = indexOfOpenTagEnd(html, start);
+    if (openEnd < 0) {
+      out += html.slice(start, start + m[0].length);
+      cursor = start + m[0].length;
+      openRe.lastIndex = cursor;
+      continue;
+    }
+    const closeRe = new RegExp(`</${tagName}\\s*>`, 'gi');
+    closeRe.lastIndex = openEnd + 1;
+    const closeM = closeRe.exec(html);
+    if (!closeM) {
+      out += html.slice(start, openEnd + 1);
+      cursor = openEnd + 1;
+      openRe.lastIndex = cursor;
+      continue;
+    }
+    const end = closeM.index + closeM[0].length;
+    out += transform(html.slice(start, end));
+    cursor = end;
+    openRe.lastIndex = end;
+  }
+  out += html.slice(cursor);
+  return out;
+}
+
 /** HTML with script bodies removed and inline code text stripped so literal href/src examples are skipped. */
 export function htmlForLinkScan(html) {
   let scan = html;
-  scan = scan.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (block) => {
-    const openEnd = block.indexOf('>');
+  scan = replaceTagRegions(scan, 'script', (block) => {
+    const openEnd = indexOfOpenTagEnd(block, 0);
     if (openEnd < 0) return block;
     return `${block.slice(0, openEnd + 1)}</script>`;
   });
-  scan = scan.replace(/<code\b[^>]*>[\s\S]*?<\/code>/gi, (block) => (block.match(/<[^>]*>/g) ?? []).join(''));
+  scan = replaceTagRegions(scan, 'code', (block) => tagTokensOnly(block));
   return scan;
 }
 
@@ -155,14 +226,12 @@ export function collectLinkProblems(distDir, basePath) {
       const link = linkPathFromAttributeValue(decodeHtmlEntities(m[1]));
       if (shouldSkipLinkTarget(link)) continue;
       let sitePath;
-      let rel;
       if (link.startsWith('/') && !link.startsWith('//')) {
         if (!link.startsWith(basePath)) {
           problems.push(`${file}: ${link} skips the base ${basePath}`);
           continue;
         }
         sitePath = link;
-        rel = link.slice(basePath.length);
       } else {
         sitePath = resolveInternalPath(pagePath, link);
         if (!sitePath) continue;
@@ -170,14 +239,17 @@ export function collectLinkProblems(distDir, basePath) {
           problems.push(`${file}: ${link} skips the base ${basePath}`);
           continue;
         }
-        rel = sitePath.slice(basePath.length);
+      }
+      if (linkPathEncodesSlash(link)) {
+        problems.push(`${file}: ${link} encodes a slash in the path`);
+        continue;
       }
       const decodedPath = tryDecodePathname(sitePath);
       if (decodedPath === null) {
         problems.push(`${file}: ${link} has invalid percent-encoding`);
         continue;
       }
-      rel = decodedPath.slice(basePath.length);
+      const rel = decodedPath.slice(basePath.length);
       checked++;
       if (!distRelExists(distDir, rel)) problems.push(`${file}: ${link} not found in dist`);
     }
@@ -356,6 +428,56 @@ test('script_body_literal_href_and_src_are_ignored', () => {
   );
 });
 
+const unterminatedScriptOpener = '<script <!-- "';
+
+test('unterminated_match_is_skipped_and_scanning_continues', () => {
+  const html = `${unterminatedScriptOpener}\n<script>masked</script>\ntail`;
+  const marked = replaceTagRegions(html, 'script', (block) => `[${block}]`);
+  assert.match(marked, /\[<script>masked<\/script>\]/);
+  assert.match(marked, /tail$/);
+});
+
+test('literal_href_inside_following_script_is_not_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        `${unterminatedScriptOpener}\n<script>var x = 'href="not-a-link"';</script>`,
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('broken_link_after_unterminated_match_is_still_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        `${unterminatedScriptOpener}\n<script>noop</script>\n<a href="gone-page/">bad</a>`,
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /gone-page\//);
+    },
+  );
+});
+
+test('skipping_unterminated_match_does_not_duplicate_or_lose_content', () => {
+  const html = `head${unterminatedScriptOpener}mid<script>body</script>tail`;
+  assert.equal(
+    replaceTagRegions(html, 'script', (block) => block),
+    html,
+  );
+});
+
 test('broken_href_inside_code_element_is_still_reported', () => {
   withLinkFixture(
     (distDir) => {
@@ -383,6 +505,61 @@ test('script_tag_src_attribute_is_still_checked', () => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.equal(problems.length, 1);
       assert.match(problems[0], /absent\.js/);
+    },
+  );
+});
+
+test('broken_script_src_is_reported_when_earlier_quoted_attribute_contains_gt', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<script data-tip="use > here" src="absent-after-gt.js"></script>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /absent-after-gt\.js/);
+    },
+  );
+});
+
+test('broken_href_on_anchor_inside_code_is_reported_when_earlier_quoted_attribute_contains_gt', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<p><code><a title="x > y" href="missing-after-gt/">link</a></code></p>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /missing-after-gt\//);
+    },
+  );
+});
+
+test('literal_href_and_src_in_script_bodies_and_inline_code_still_ignored', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'ok.js'), '');
+      writeFileSync(
+        join(distDir, 'index.html'),
+        [
+          readFileSync(join(linkFixtures, 'inline-code.html'), 'utf8'),
+          readFileSync(join(linkFixtures, 'script-body.html'), 'utf8'),
+          '<script data-note="a > b" src="ok.js">const x = \'href="fake.js"\';</script>',
+        ].join('\n'),
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
     },
   );
 });
@@ -451,6 +628,74 @@ test('relative_link_with_non_ascii_filename_passes', () => {
       mkdirSync(join(distDir, 'docs'), { recursive: true });
       writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="caf\u00e9.html">x</a>');
       writeFileSync(join(distDir, 'docs', 'caf\u00e9.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('encoded_slash_in_relative_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="a%2Fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /a%2Fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('encoded_slash_lowercase_in_relative_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="a%2fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /a%2fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('encoded_slash_in_root_absolute_link_is_reported_with_page_and_link', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs', 'a'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/docs/a%2Fb.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'a', 'b.html'), '<p>decoy</p>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /\/docs\/a%2Fb\.html/);
+      assert.match(problems[0], /encodes a slash/);
+    },
+  );
+});
+
+test('percent_twenty_in_path_still_passes_when_target_file_exists', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'has space.html'), '<p>ok</p>');
     },
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, '/');
@@ -535,6 +780,54 @@ test('entity_href_to_missing_file_still_reported', () => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.equal(problems.length, 1);
       assert.match(problems[0], /no&file\.html not found in dist/);
+    },
+  );
+});
+
+function collectLinkProblemsFunctionSource() {
+  const src = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  const open = src.indexOf('export function collectLinkProblems');
+  assert.ok(open >= 0, 'collectLinkProblems export');
+  const brace = src.indexOf('{', open);
+  let depth = 0;
+  for (let i = brace; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') {
+      depth--;
+      if (depth === 0) return src.slice(open, i + 1);
+    }
+  }
+  throw new Error('collectLinkProblems body not found');
+}
+
+test('dead_rel_assignments_are_gone_in_collect_link_problems', () => {
+  const body = collectLinkProblemsFunctionSource();
+  assert.doesNotMatch(body, /\brel\s*=\s*link\.slice\(/);
+  assert.doesNotMatch(body, /\brel\s*=\s*sitePath\.slice\(/);
+});
+
+test('rel_is_declared_where_decoded_path_is_sliced', () => {
+  const body = collectLinkProblemsFunctionSource();
+  const relDecls = [...body.matchAll(/\b(?:const|let)\s+rel\s*=/g)];
+  assert.equal(relDecls.length, 1);
+  assert.match(body, /\bconst\s+rel\s*=\s*decodedPath\.slice\(/);
+});
+
+test('link_check_tests_still_pass_after_refactor', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(
+        join(distDir, 'docs', 'index.html'),
+        '<a href="/docs/has%20space.html">abs</a> <a href="caf\u00e9.html">rel</a>',
+      );
+      writeFileSync(join(distDir, 'docs', 'has space.html'), '<p>abs</p>');
+      writeFileSync(join(distDir, 'docs', 'caf\u00e9.html'), '<p>rel</p>');
+    },
+    (distDir) => {
+      const { problems, checked } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+      assert.equal(checked, 2);
     },
   );
 });

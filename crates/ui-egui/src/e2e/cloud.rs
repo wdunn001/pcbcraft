@@ -514,9 +514,10 @@ fn a_read_only_shared_design_saves_as_a_copy() -> Result<(), String> {
         return Err("a read-only shared design must not save in place".into());
     }
     press_save_shortcut(&ctx, &mut app);
-    if !app.message.contains(READ_ONLY_SAVE_REFUSAL_MARK) {
+    let refusal_in_message = app.message.matches(READ_ONLY_SAVE_REFUSAL_MARK).count();
+    if refusal_in_message != 1 {
         return Err(format!(
-            "Save on a read-only share should show the cloud refusal once: {}",
+            "Save on a read-only share should show the cloud refusal once (saw {refusal_in_message}): {}",
             app.message
         ));
     }

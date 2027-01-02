@@ -1494,10 +1494,10 @@ mod tests {
             "bench: {} crowded label drafts with pads and courtyards laid out in {elapsed:?}",
             drafts.len()
         );
-        assert!(
-            elapsed < Duration::from_millis(500),
-            "{} crowded labels with pads and courtyards laid out in {elapsed:?}",
-            drafts.len()
+        pcbcraft_clock::time_limit(
+            "the crowded label layout",
+            elapsed,
+            Duration::from_millis(500),
         );
         Ok(())
     }
@@ -1959,7 +1959,7 @@ mod tests {
         const COLS: i32 = 40;
         const ROWS: i32 = 25;
         const PITCH_PX: f32 = 200.0;
-        const LIMIT_MS: u64 = 200;
+        const LIMIT: Duration = Duration::from_millis(200);
         let mut drafts = Vec::with_capacity((COLS * ROWS) as usize);
         let mut footprint_pads = Vec::with_capacity((COLS * ROWS) as usize);
         for row in 0..ROWS {
@@ -2009,10 +2009,7 @@ mod tests {
             "each part is measured at most four times (two for reference, two for value): {measured} for {} parts",
             drafts.len()
         );
-        assert!(
-            elapsed < Duration::from_millis(LIMIT_MS),
-            "1000 sparse part labels with pads placed in {elapsed:?}"
-        );
+        pcbcraft_clock::time_limit("the sparse label layout", elapsed, LIMIT);
         Ok(())
     }
 
