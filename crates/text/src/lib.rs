@@ -1694,6 +1694,10 @@ mod tests {
                 tip.contains('3'),
                 "{locale} shape.corner.too_few should name three corners: {tip}"
             );
+            assert_ne!(
+                tip, english,
+                "{locale} shape.corner.too_few should be translated, not English fallback: {tip}"
+            );
         }
     }
 
