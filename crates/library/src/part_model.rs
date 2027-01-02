@@ -842,6 +842,7 @@ fn largest_dimension(n: Node<'_, '_>, name: &str) -> Option<f64> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BoxBodyOmission {
     MissingPackageShape,
+    MissingOutline,
     NonRectangularOutline,
     UnusableOutlineSize,
     MissingHeight,
@@ -853,6 +854,7 @@ enum BoxBodyOmission {
 fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
     let detail = match reason {
         BoxBodyOmission::MissingPackageShape => "the package shape is missing",
+        BoxBodyOmission::MissingOutline => "the package outline is missing",
         BoxBodyOmission::NonRectangularOutline => "the package outline is not a rectangle",
         BoxBodyOmission::UnusableOutlineSize => "the package outline size is missing or zero",
         BoxBodyOmission::MissingHeight => "the package height is missing",
@@ -871,7 +873,15 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
         return Some(BoxBodyOmission::MissingPackageShape);
     };
     let Some(outline) = child(shape, "Rectangle") else {
-        return Some(BoxBodyOmission::NonRectangularOutline);
+        let has_outline = shape
+            .children()
+            .filter(Node::is_element)
+            .any(|c| c.tag_name().name() != "ShapeCenter");
+        return Some(if has_outline {
+            BoxBodyOmission::NonRectangularOutline
+        } else {
+            BoxBodyOmission::MissingOutline
+        });
     };
     if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
         return Some(BoxBodyOmission::TurnedOutline);

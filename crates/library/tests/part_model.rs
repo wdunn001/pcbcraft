@@ -585,7 +585,52 @@ fn missing_package_shape_gets_shape_reason_with_height_present() -> Result<(), B
 }
 
 #[test]
-fn non_rectangular_outline_gets_outline_reason_with_height_present() -> Result<(), Boxed> {
+fn package_with_no_outline_says_outline_is_missing() -> Result<(), Boxed> {
+    let xml = CURRENT.replacen(
+        r#"          <Rectangle>
+            <Dimension1><Minimum>2900</Minimum><Maximum>3100</Maximum></Dimension1>
+            <Dimension2><Minimum>1500</Minimum><Maximum>1700</Maximum></Dimension2>
+            <Angle>0</Angle>
+          </Rectangle>
+"#,
+        "",
+        1,
+    );
+    let part = read_part_model(&xml)?;
+    assert!(part.footprints.first().ok_or("no fp")?.box_body.is_none());
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("outline is missing"), "{note}");
+    assert!(!note.contains("not a rectangle"), "{note}");
+    assert!(!note.contains("height is missing"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn polygon_outline_says_not_a_rectangle() -> Result<(), Boxed> {
+    let xml = CURRENT.replacen(
+        r#"<Rectangle>
+            <Dimension1><Minimum>2900</Minimum><Maximum>3100</Maximum></Dimension1>
+            <Dimension2><Minimum>1500</Minimum><Maximum>1700</Maximum></Dimension2>
+            <Angle>0</Angle>
+          </Rectangle>"#,
+        r#"<Polygon>
+            <Vertex><x>0</x><y>0</y></Vertex>
+            <Vertex><x>3100</x><y>0</y></Vertex>
+            <Vertex><x>3100</x><y>1700</y></Vertex>
+          </Polygon>"#,
+        1,
+    );
+    let part = read_part_model(&xml)?;
+    assert!(part.footprints.first().ok_or("no fp")?.box_body.is_none());
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("not a rectangle"), "{note}");
+    assert!(!note.contains("outline is missing"), "{note}");
+    assert!(!note.contains("height is missing"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn circular_outline_still_says_not_a_rectangle() -> Result<(), Boxed> {
     let xml = CURRENT.replacen(
         r#"<Rectangle>
             <Dimension1><Minimum>2900</Minimum><Maximum>3100</Maximum></Dimension1>
