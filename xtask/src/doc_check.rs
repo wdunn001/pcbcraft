@@ -1663,12 +1663,32 @@ mod tests {
     }
 
     #[test]
-    fn comma_separated_command_names_on_a_dependency_line_are_not_paths() {
+    fn track_add_and_zone_place_are_not_reported_as_missing_paths() {
         let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add`, `zone.place`\n");
         let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
         assert!(
             bad.is_empty(),
             "command names must not be treated as file paths: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn track_add_and_zone_place_on_contract_line_are_not_reported_as_missing_paths() {
+        let text = fx("|//!\n|//! Contract: `track.add`, `zone.place`\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
+        assert!(
+            bad.is_empty(),
+            "command names on a Contract line must not be treated as file paths: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn track_add_and_zone_place_on_implementations_are_not_reported_as_missing_paths() {
+        let text = fx("|//!\n|//! # Implementations\n|//! - `track.add`, `zone.place`\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
+        assert!(
+            bad.is_empty(),
+            "command names under # Implementations must not be treated as file paths: {bad:?}"
         );
     }
 
