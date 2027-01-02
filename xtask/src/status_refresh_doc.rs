@@ -408,7 +408,7 @@ mod tests {
             "- On non-push events deploy queries completed CI workflow runs; that query is outside `cargo xtask status-data --refresh`.",
             "- Deploy queries completed CI workflow runs; that query is outside `cargo xtask status-data --refresh`.",
         );
-        let problems = check_all(&ci_with_status_section(section));
+        let problems = check_all(&ci_with_status_section(&section));
         assert!(
             problems.iter().any(|p| p.contains("`non-push`")),
             "{problems:?}"
@@ -419,7 +419,7 @@ mod tests {
     fn refresh_doc_check_names_missing_queries_completed_ci_workflow_runs() {
         let section =
             SAMPLE_SECTION.replace("queries completed CI workflow runs", "queries CI runs");
-        let problems = check_all(&ci_with_status_section(section));
+        let problems = check_all(&ci_with_status_section(&section));
         assert!(
             problems
                 .iter()
@@ -434,7 +434,7 @@ mod tests {
             "; that query is outside `cargo xtask status-data --refresh`.",
             ".",
         );
-        let problems = check_all(&ci_with_status_section(section));
+        let problems = check_all(&ci_with_status_section(&section));
         assert!(
             problems
                 .iter()
