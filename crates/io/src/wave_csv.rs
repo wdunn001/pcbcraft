@@ -124,10 +124,10 @@ pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
 
 fn listed_error_to_csv_row_column(why: &str, name: &str, col: usize) -> String {
     let prefix = format!("waveform {name} goes back in time at index ");
-    if let Some(rest) = why.strip_prefix(&prefix) {
-        if let Ok(index) = rest.parse::<usize>() {
-            return format!("row {}: time decreases", index + 2);
-        }
+    if let Some(rest) = why.strip_prefix(&prefix)
+        && let Ok(index) = rest.parse::<usize>()
+    {
+        return format!("row {}: time decreases", index + 2);
     }
     format!("column {col}: {why}")
 }
