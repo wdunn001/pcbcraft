@@ -27,7 +27,7 @@ style = "dual"
 pitch_mm = 0.65
 span_mm = 7.125
 pad_width_mm = 0.38
-pad_length_mm = 1.0
+pad_length_mm = 1.475
 basis = "derived"
 
 [[package.pin]]
