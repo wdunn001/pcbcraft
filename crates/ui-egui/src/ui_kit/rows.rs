@@ -486,13 +486,14 @@ pub fn output_log_row(ui: &mut Ui, line: &OutputLogLine<'_>) -> Response {
     let time_galley = ui
         .painter()
         .layout_no_wrap(time, Role::Mono.font(), t.muted);
+    let time_size = time_galley.size();
     let time_x = icon_rect.max.x + 8.0;
     ui.painter().galley(
-        pos2(time_x, rect.center().y - time_galley.size().y / 2.0),
+        pos2(time_x, rect.center().y - time_size.y / 2.0),
         time_galley,
         t.muted,
     );
-    let text_x = time_x + time_galley.size().x + 8.0;
+    let text_x = time_x + time_size.x + 8.0;
     let text_galley =
         ui.painter()
             .layout_no_wrap(line.text.to_owned(), Role::Caption.font(), t.muted);
