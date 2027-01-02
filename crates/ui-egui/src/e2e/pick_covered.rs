@@ -168,6 +168,8 @@ fn schematic_covered(app: &mut App, ctx: &egui::Context) -> Result<(Point, Id, I
 }
 
 /// Where on screen a world point lands, clamped inside the canvas.
+/// The round-trip check uses the board or schematic camera for the open tab,
+/// like `screen_of`.
 fn screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
     let rect = app.canvas_rect;
     if rect.width() < 40.0 || rect.height() < 40.0 {
@@ -175,11 +177,16 @@ fn screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
             "the canvas should have a size before a click: {rect:?}"
         ));
     }
+    let camera = if app.tab == Tab::Pcb {
+        app.pcb
+    } else {
+        app.schematic
+    };
     let mut at = screen_of(app, world);
     at.x = at.x.clamp(rect.min.x + 5.0, rect.max.x - 5.0);
     at.y = at.y.clamp(rect.min.y + 5.0, rect.max.y - 5.0);
-    let back = app.pcb.world(at, rect);
-    if back.distance(world) * f64::from(app.pcb.zoom) > 6.0 {
+    let back = camera.world(at, rect);
+    if back.distance(world) * f64::from(camera.zoom) > 6.0 {
         return Err(format!(
             "the click should land on the stack, not {back:?} (wanted {world:?})"
         ));
@@ -187,24 +194,45 @@ fn screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
     Ok(at)
 }
 
-/// Like [`screen_for_click`] on the schematic tab.
-fn schematic_screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
+#[test]
+fn screen_for_click_uses_open_tab_camera() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let (spot, _, _) = schematic_covered(&mut app, &ctx)?;
+    let at = screen_for_click(&app, spot)?;
     let rect = app.canvas_rect;
-    if rect.width() < 40.0 || rect.height() < 40.0 {
-        return Err(format!(
-            "the canvas should have a size before a click: {rect:?}"
-        ));
-    }
-    let mut at = screen_of(app, world);
-    at.x = at.x.clamp(rect.min.x + 5.0, rect.max.x - 5.0);
-    at.y = at.y.clamp(rect.min.y + 5.0, rect.max.y - 5.0);
-    let back = app.schematic.world(at, rect);
-    if back.distance(world) * f64::from(app.schematic.zoom) > 6.0 {
-        return Err(format!(
-            "the click should land on the stack, not {back:?} (wanted {world:?})"
-        ));
-    }
-    Ok(at)
+    let schematic_err =
+        app.schematic.world(at, rect).distance(spot) * f64::from(app.schematic.zoom);
+    assert!(
+        schematic_err <= 6.0,
+        "the schematic camera should round-trip the click, error {schematic_err}"
+    );
+    let board_err = app.pcb.world(at, rect).distance(spot) * f64::from(app.pcb.zoom);
+    assert!(
+        board_err > 6.0,
+        "the board camera must not be the one that validates schematic clicks"
+    );
+    Ok(())
+}
+
+#[test]
+fn canvas_clamp_and_six_pixel_landing_unchanged() -> Result<(), String> {
+    let (app, _) = sample(Tab::Pcb);
+    let rect = app.canvas_rect;
+    assert!(
+        rect.width() >= 40.0 && rect.height() >= 40.0,
+        "the fixture should give the canvas a size"
+    );
+    let world = app.pcb.center;
+    let at = screen_for_click(&app, world)?;
+    const MARGIN: f32 = 5.0;
+    assert!(at.x >= rect.min.x + MARGIN && at.x <= rect.max.x - MARGIN);
+    assert!(at.y >= rect.min.y + MARGIN && at.y <= rect.max.y - MARGIN);
+    let err = app.pcb.world(at, rect).distance(world) * f64::from(app.pcb.zoom);
+    assert!(
+        err <= 6.0,
+        "the landing check should stay within six pixels"
+    );
+    Ok(())
 }
 
 /// Click a world point with the pointer, keeping the hit on the canvas.
@@ -316,7 +344,7 @@ fn a_newcomer_picks_the_covered_wire_from_the_right_click_list_on_the_schematic(
 -> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
     let (spot, part, wire) = schematic_covered(&mut app, &ctx)?;
-    let at = schematic_screen_for_click(&app, spot)?;
+    let at = screen_for_click(&app, spot)?;
     right_click(&ctx, &mut app, at);
     assert_eq!(
         app.selected,
