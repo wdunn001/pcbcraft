@@ -1303,8 +1303,32 @@ impl PdfPage {
         self.op("h")?;
         self.op(if fill { "B" } else { "S" })
     }
+    fn pdf_font_ops(&self, size: f64) -> String {
+        if self.pdf_font {
+            format!(
+                "/F1 {} Tf",
+                Self::n((size * PDF_K * self.scale).clamp(4.0, 72.0))
+            )
+        } else {
+            format!(
+                "/Helvetica findfont {} scalefont setfont",
+                Self::n((size * PDF_K * self.scale).clamp(4.0, 72.0))
+            )
+        }
+    }
     fn text(&mut self, at: Point, size: f64, rgb: [f64; 3], value: &str) -> Result<(), String> {
-        PdfPage::text_turned(self, at, size, rgb, value, 0.0)
+        if value.is_empty() {
+            return Ok(());
+        }
+        let (x, y) = self.at(at);
+        let font = self.pdf_font_ops(size);
+        self.color(rgb, false)?;
+        self.op(&format!(
+            "BT {font} {} {} Td ({}) Tj ET",
+            Self::n(x),
+            Self::n(y),
+            Self::escape(value),
+        ))
     }
     fn text_turned(
         &mut self,
@@ -1319,17 +1343,7 @@ impl PdfPage {
         }
         let anchor_user = self.at(at);
         let (x, y) = pdf_text_left_top_matrix_origin(anchor_user, size, self.scale, clockwise_deg);
-        let font = if self.pdf_font {
-            format!(
-                "/F1 {} Tf",
-                Self::n((size * PDF_K * self.scale).clamp(4.0, 72.0))
-            )
-        } else {
-            format!(
-                "/Helvetica findfont {} scalefont setfont",
-                Self::n((size * PDF_K * self.scale).clamp(4.0, 72.0))
-            )
-        };
+        let font = self.pdf_font_ops(size);
         self.color(rgb, false)?;
         if clockwise_deg.abs() < 1e-9 {
             return self.op(&format!(
@@ -14173,18 +14187,31 @@ mod tests {
             page.fit_project_view(&project, view);
             let anchor = Point::new(10.0, 5.0);
             let draw_anchor = page.design_anchor_on_page(&project, view, anchor);
-            let (tx, ty) = pdf_text_left_top_matrix_origin(
-                page.user_at(draw_anchor),
-                2.0,
-                page.plot_scale(),
-                clockwise,
-            );
+            let (ax, ay) = page.user_at(draw_anchor);
+            let ascent = 2.0 * PDF_TEXT_ASCENT_EM * PDF_K * page.plot_scale();
+            let (sin_a, cos_a) = (-clockwise).to_radians().sin_cos();
+            let tx = ax + sin_a * ascent;
+            let ty = ay - cos_a * ascent;
             let tm = format!("{matrix} {} {} Tm", PdfPage::n(tx), PdfPage::n(ty),);
             assert!(
                 pdf.contains(&tm) && pdf.contains("(MARK)"),
                 "{layer} PDF must turn about the top-left anchor: expected {tm}"
             );
         }
+        Ok(())
+    }
+    #[test]
+    fn pdf_plain_text_stays_at_baseline_anchor() -> Result<(), String> {
+        let mut page = PdfPage::new();
+        page.fit(Point::new(0.0, 0.0), Point::new(50.0, 50.0));
+        let at = Point::new(10.0, 20.0);
+        page.text(at, 3.0, [0.0, 0.0, 0.0], "LBL")?;
+        let (x, y) = page.at(at);
+        assert!(
+            page.ops
+                .contains(&format!("{} {} Td (LBL)", PdfPage::n(x), PdfPage::n(y))),
+            "plain PDF text must place the baseline at the anchor"
+        );
         Ok(())
     }
     #[test]
