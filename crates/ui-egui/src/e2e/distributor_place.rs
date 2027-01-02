@@ -182,12 +182,30 @@ fn at_view_center(app: &App) -> Point {
     canvas::snap(app.schematic.center)
 }
 
-fn placed_at(app: &App, at: Point) -> Result<(), String> {
+/// Whether the expected point came from the view center or from a click or drop.
+enum PlacementExpect {
+    AtViewCenter,
+    AtClickOrDrop,
+}
+
+/// Failure text when a placed part's position does not match `expected`.
+fn placement_mismatch_message(actual: Point, expected: Point, kind: PlacementExpect) -> String {
+    match kind {
+        PlacementExpect::AtViewCenter => {
+            format!("the part is at {actual:?}, expected {expected:?}")
+        }
+        PlacementExpect::AtClickOrDrop => {
+            format!("the part lands at the click or drop: got {actual:?}, expected {expected:?}")
+        }
+    }
+}
+
+fn placed_at(app: &App, at: Point, kind: PlacementExpect) -> Result<(), String> {
     let part = app.project.components.last().ok_or("nothing was placed")?;
     assert!(
         (part.position.x - at.x).abs() < 1e-6 && (part.position.y - at.y).abs() < 1e-6,
-        "the part lands under the pointer: {:?} and {at:?}",
-        part.position
+        "{}",
+        placement_mismatch_message(part.position, at, kind)
     );
     Ok(())
 }
@@ -212,7 +230,7 @@ fn a_newcomer_clicks_a_row_and_then_clicks_the_schematic() -> Result<(), String>
         "the click on the drawing places it: {}",
         app.message
     );
-    placed_at(&app, expected)
+    placed_at(&app, expected, PlacementExpect::AtClickOrDrop)
 }
 
 /// Right click a search row and choose Place on schematic.
@@ -276,7 +294,7 @@ fn a_newcomer_places_a_distributor_part_from_its_menu_at_the_view_center() -> Re
         "the menu entry places the part: {}",
         app.message
     );
-    placed_at(&app, expected)
+    placed_at(&app, expected, PlacementExpect::AtViewCenter)
 }
 
 #[test]
@@ -321,7 +339,7 @@ fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String
         "a double click places one part: {}",
         app.message
     );
-    placed_at(&app, expected)
+    placed_at(&app, expected, PlacementExpect::AtViewCenter)
 }
 
 #[test]
@@ -416,7 +434,7 @@ fn a_newcomer_drags_a_distributor_diode_onto_the_schematic() -> Result<(), Strin
     let part = app.project.components.last().ok_or("no part")?;
     assert!(part.reference.starts_with('D'), "{}", part.reference);
     assert_eq!(part.pins[0].name, "K");
-    placed_at(&app, expected)
+    placed_at(&app, expected, PlacementExpect::AtClickOrDrop)
 }
 
 #[test]
@@ -556,7 +574,7 @@ fn a_newcomer_places_an_installed_part_with_the_mouse() -> Result<(), String> {
     let expected = drop_point(&app, at);
     tap_at(&ctx, &mut app, at)?;
     assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
-    placed_at(&app, expected)?;
+    placed_at(&app, expected, PlacementExpect::AtClickOrDrop)?;
     key(&ctx, &mut app, egui::Key::Escape);
 
     let at = app.canvas_rect.center() - egui::vec2(100.0, 60.0);
@@ -573,6 +591,51 @@ fn a_newcomer_places_an_installed_part_with_the_mouse() -> Result<(), String> {
         app.project.components.len() == before + 2
     });
     assert!(dropped, "dragging the row places it: {}", app.message);
+    Ok(())
+}
+
+#[test]
+fn view_center_failure_does_not_mention_pointer() -> Result<(), String> {
+    let actual = Point::new(1.0, 2.0);
+    let expected = Point::new(3.0, 4.0);
+    let message = placement_mismatch_message(actual, expected, PlacementExpect::AtViewCenter);
+    assert!(
+        !message.to_ascii_lowercase().contains("pointer"),
+        "view center failures must not mention the pointer: {message}"
+    );
+    Ok(())
+}
+
+#[test]
+fn placement_failure_shows_actual_and_expected_position() -> Result<(), String> {
+    let actual = Point::new(1.0, 2.0);
+    let expected = Point::new(3.0, 4.0);
+    for kind in [
+        PlacementExpect::AtViewCenter,
+        PlacementExpect::AtClickOrDrop,
+    ] {
+        let message = placement_mismatch_message(actual, expected, kind);
+        assert!(
+            message.contains(&format!("{actual:?}")),
+            "the actual position is shown: {message}"
+        );
+        assert!(
+            message.contains(&format!("{expected:?}")),
+            "the expected position is shown: {message}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn click_and_drag_placement_failures_still_read_correctly() -> Result<(), String> {
+    let actual = Point::new(0.0, 0.0);
+    let expected = Point::new(10.0, 20.0);
+    let message = placement_mismatch_message(actual, expected, PlacementExpect::AtClickOrDrop);
+    assert!(
+        message.contains("click") && message.contains("drop"),
+        "click and drag failures should name the gesture: {message}"
+    );
     Ok(())
 }
 
