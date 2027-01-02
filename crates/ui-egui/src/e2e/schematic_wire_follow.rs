@@ -92,6 +92,52 @@ fn pin_of(app: &App, part: Id) -> Result<Point, String> {
         .ok_or_else(|| "pin 1 should still exist".into())
 }
 
+/// Two resistors on SIG with a Z wire from the first pin 2 to the second pin 1.
+struct TwoResistorSigZWire {
+    a: Id,
+    b: Id,
+    net: Id,
+    wire: Id,
+}
+
+fn two_resistors_sig_z_wire(app: &mut App) -> Result<TwoResistorSigZWire, String> {
+    let (a, _) = resistor(app, 0.0, 0.0)?;
+    let (b, _) = resistor(app, 50.0, 18.0)?;
+    let from = app
+        .project
+        .component(a)
+        .and_then(|c| c.pin_position("2"))
+        .ok_or("pin 2 should exist on the first part")?;
+    let to = pin_of(app, b)?;
+    app.run("net.create", json!({"name": "SIG"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let mid = Point::new((from.x + to.x) / 2.0, from.y);
+    let elbow = Point::new(mid.x, to.y);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [from, mid, elbow, to],
+            "pins": [
+                {"component": a, "pin": "2"},
+                {"component": b, "pin": "1"}
+            ],
+            "net": net
+        }),
+    );
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the wire should be placed")?
+        .id;
+    Ok(TwoResistorSigZWire { a, b, net, wire })
+}
+
 fn wiring_findings(app: &App) -> Vec<String> {
     pcbcraft_doc::schematic_wiring_breaks(&app.project)
         .into_iter()
@@ -634,40 +680,8 @@ fn a_newcomer_group_move_slides_wired_parts_together_when_a_refused_part_sits_in
 #[test]
 fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
-    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
-    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
-    let from = app
-        .project
-        .component(a)
-        .and_then(|c| c.pin_position("2"))
-        .ok_or("pin 2 should exist on the first part")?;
-    let to = pin_of(&app, b)?;
-    app.run("net.create", json!({"name": "SIG"}));
-    let net = app
-        .project
-        .nets
-        .last()
-        .map(|n| n.id)
-        .ok_or("the net should be created")?;
-    let mid = Point::new((from.x + to.x) / 2.0, from.y);
-    let elbow = Point::new(mid.x, to.y);
-    app.run(
-        "wire.place",
-        json!({
-            "points": [from, mid, elbow, to],
-            "pins": [
-                {"component": a, "pin": "2"},
-                {"component": b, "pin": "1"}
-            ],
-            "net": net
-        }),
-    );
-    let wire = app
-        .project
-        .drawn_wires
-        .last()
-        .ok_or("the wire should be placed")?
-        .id;
+    let setup = two_resistors_sig_z_wire(&mut app)?;
+    let TwoResistorSigZWire { a, b, wire, .. } = setup;
     let before = app
         .project
         .drawn_wires
@@ -695,40 +709,8 @@ fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String
 #[test]
 fn a_newcomer_group_moves_two_parts_with_the_wire_in_the_selection() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
-    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
-    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
-    let from = app
-        .project
-        .component(a)
-        .and_then(|c| c.pin_position("2"))
-        .ok_or("pin 2 should exist on the first part")?;
-    let to = pin_of(&app, b)?;
-    app.run("net.create", json!({"name": "SIG"}));
-    let net = app
-        .project
-        .nets
-        .last()
-        .map(|n| n.id)
-        .ok_or("the net should be created")?;
-    let mid = Point::new((from.x + to.x) / 2.0, from.y);
-    let elbow = Point::new(mid.x, to.y);
-    app.run(
-        "wire.place",
-        json!({
-            "points": [from, mid, elbow, to],
-            "pins": [
-                {"component": a, "pin": "2"},
-                {"component": b, "pin": "1"}
-            ],
-            "net": net
-        }),
-    );
-    let wire = app
-        .project
-        .drawn_wires
-        .last()
-        .ok_or("the wire should be placed")?
-        .id;
+    let setup = two_resistors_sig_z_wire(&mut app)?;
+    let TwoResistorSigZWire { a, b, wire, .. } = setup;
     let before = app
         .project
         .drawn_wires
@@ -792,40 +774,18 @@ fn a_newcomer_group_move_counts_only_objects_that_slid() -> Result<(), String> {
 fn a_newcomer_group_move_with_a_loose_wire_and_an_attached_wire_selected_together()
 -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
-    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
-    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
+    let setup = two_resistors_sig_z_wire(&mut app)?;
+    let TwoResistorSigZWire {
+        a,
+        b,
+        net,
+        wire: attached,
+    } = setup;
     let from = app
         .project
         .component(a)
         .and_then(|c| c.pin_position("2"))
         .ok_or("pin 2 should exist on the first part")?;
-    let to = pin_of(&app, b)?;
-    app.run("net.create", json!({"name": "SIG"}));
-    let net = app
-        .project
-        .nets
-        .last()
-        .map(|n| n.id)
-        .ok_or("the net should be created")?;
-    let mid = Point::new((from.x + to.x) / 2.0, from.y);
-    let elbow = Point::new(mid.x, to.y);
-    app.run(
-        "wire.place",
-        json!({
-            "points": [from, mid, elbow, to],
-            "pins": [
-                {"component": a, "pin": "2"},
-                {"component": b, "pin": "1"}
-            ],
-            "net": net
-        }),
-    );
-    let attached = app
-        .project
-        .drawn_wires
-        .last()
-        .ok_or("the attached wire should be placed")?
-        .id;
     let loose_origin = Point::new(from.x + 40.0, from.y + 30.0);
     app.run(
         "wire.place",
