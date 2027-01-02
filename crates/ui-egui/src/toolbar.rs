@@ -175,6 +175,8 @@ pub(crate) fn toolbar_more_reserve_width(ui: &egui::Ui) -> f32 {
 ///
 /// # Rules
 /// - Matches the Layout and Schematic strips and the Analyze tool bar.
+/// - Each caller supplies its own menu rows inside the `menu` closure.
+/// - Does not close the menu when a row is chosen; the caller must close it after handling the choice.
 ///
 /// # Dependencies
 /// - crates/ui-egui/src/ui_kit/button.rs (`paint_button`, `measure`)
@@ -1333,5 +1335,38 @@ impl App {
                 self.keepout_options(ui, t);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod more_overflow {
+    fn toolbar_more_overflow_doc(toolbar_src: &str) -> Option<&str> {
+        let start = toolbar_src.find("/// The ghost More control")?;
+        let rest = &toolbar_src[start..];
+        let end = rest.find("pub(crate) fn toolbar_more_overflow")?;
+        Some(&rest[..end])
+    }
+
+    #[test]
+    fn a_newcomer_reads_that_each_caller_supplies_menu_rows() {
+        let toolbar = include_str!("toolbar.rs");
+        let toolbar_src = toolbar.split("\n#[cfg(test)]").next().unwrap_or(toolbar);
+        assert!(
+            toolbar_more_overflow_doc(toolbar_src)
+                .is_some_and(|doc| doc.contains("Each caller supplies its own menu rows")),
+            "rustdoc tells callers they supply menu rows"
+        );
+    }
+
+    #[test]
+    fn a_newcomer_reads_that_each_caller_closes_the_menu_after_a_row() {
+        let toolbar = include_str!("toolbar.rs");
+        let toolbar_src = toolbar.split("\n#[cfg(test)]").next().unwrap_or(toolbar);
+        assert!(
+            toolbar_more_overflow_doc(toolbar_src).is_some_and(|doc| {
+                doc.contains("the caller must close it after handling the choice")
+            }),
+            "rustdoc tells callers they close the menu after a row is chosen"
+        );
     }
 }
