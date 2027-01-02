@@ -22,6 +22,11 @@ import {
   astroDocRedirectPublicPath,
   astroDocRedirects,
 } from './doc-redirects.mjs';
+import {
+  assertFrozenOldAddressesCoveredByRedirectMap,
+  assertRedirectMapMatchesFrozenOldAddresses,
+  frozenDocRedirectSourceKeys,
+} from './doc-redirect-old-addresses.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const linkFixtures = join(here, 'fixtures', 'link-gate');
@@ -588,8 +593,24 @@ test('missing_docs_index_card_target_fails_npm_run_test_links_and_names_page_and
     },
   );
 });
+test('removing_one_map_entry_fails_the_redirect_guard', () => {
+  const redirects = { ...astroDocRedirects(base) };
+  const removed = frozenDocRedirectSourceKeys[0];
+  delete redirects[removed];
+  assert.throws(
+    () => assertFrozenOldAddressesCoveredByRedirectMap(redirects),
+    (err) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, new RegExp(removed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(err.message, /redirect map missing old address/);
+      return true;
+    },
+  );
+});
+
 test('each_doc_redirect_has_a_page_that_points_at_the_new_url', () => {
   const redirects = astroDocRedirects(base);
+  assertRedirectMapMatchesFrozenOldAddresses(redirects);
   for (const [sourceKey, to] of Object.entries(redirects)) {
     const from = astroDocRedirectPublicPath(base, sourceKey);
     const source = distPageFromRedirectSource(sourceKey);
