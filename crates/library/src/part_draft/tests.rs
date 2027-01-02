@@ -80,9 +80,6 @@ fn datasheet_pages(draft: &PartDraft) -> Vec<String> {
     for pin in &draft.pins {
         stamp_heading(&mut pages, pin.page, "Pin Configuration and Functions");
     }
-    stamp_heading(&mut pages, draft.package.family.page, "Package outline");
-    stamp_heading(&mut pages, draft.package.pin_count.page, "Package outline");
-    stamp_heading(&mut pages, draft.package.sides.page, "Package outline");
     for field in F::PACKAGE {
         stamp_heading(&mut pages, draft.field(field).page, "Package outline");
     }
@@ -755,7 +752,9 @@ fn the_question_holds_the_right_pages_and_closes_their_tags() -> Outcome {
         pins.pages.len(),
         "a page cannot end its own block"
     );
-    assert_eq!(pick_pages(Topic::Package, &draft, &pages), [40, 41]);
+    let package = pick_pages(Topic::Package, &draft, &pages);
+    assert!(package.contains(&4), "{package:?}");
+    assert_eq!(package, [4, 40, 41]);
     assert_eq!(pick_pages(Topic::Pins, &draft, &[]), [0u32; 0]);
     Ok(())
 }
