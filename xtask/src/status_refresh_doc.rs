@@ -589,7 +589,7 @@ fn other_helper() {{
         );
         let problems = fetch_snapshot_requests_are_documented(&decoy_open);
         assert!(
-            problems.iter().any(|p| p.contains("milestones")),
+            problems.is_empty(),
             "decoy open brace must not pull in paths from other_helper: {problems:?}"
         );
     }
