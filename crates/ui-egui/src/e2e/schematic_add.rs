@@ -47,6 +47,23 @@ fn marks_near(output: &egui::FullOutput, at: egui::Pos2, reach: f32) -> usize {
     n
 }
 
+/// True when the frame paints `label` as text within `reach` pixels of `at`.
+fn text_near(output: &egui::FullOutput, at: egui::Pos2, label: &str, reach: f32) -> bool {
+    fn walk(shape: &egui::Shape, at: egui::Pos2, label: &str, reach: f32) -> bool {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().any(|s| walk(s, at, label, reach)),
+            egui::Shape::Text(text) => {
+                text.galley.text() == label && text.pos.distance(at) <= reach
+            }
+            _ => false,
+        }
+    }
+    output
+        .shapes
+        .iter()
+        .any(|clipped| walk(&clipped.shape, at, label, reach))
+}
+
 fn schematic_preview_without(
     project: &pcbcraft_doc::Project,
     shape: &str,
@@ -717,19 +734,36 @@ fn a_newcomer_draws_a_schematic_box_and_a_heading() -> Result<(), String> {
     use super::modifiers::{click, screen_of};
     use super::support::type_into;
     let (mut app, ctx) = sample(Tab::Schematic);
+    let c = app.schematic.center;
+    let corner_a = Point::new(c.x - 12.0, c.y - 8.0);
+    let corner_b = Point::new(c.x + 18.0, c.y + 7.0);
+    let rects_before = app
+        .project
+        .graphics
+        .iter()
+        .filter(|g| g.layer == "schematic" && g.shape == "rect")
+        .count();
     tap_strip(&ctx, &mut app, "icon:tool-box")?;
-    app.canvas_click(Point::new(20.0, 30.0), 10.0);
-    app.canvas_click(Point::new(50.0, 45.0), 10.0);
+    app.canvas_click(corner_a, 10.0);
+    app.canvas_click(corner_b, 10.0);
     let rect = app
         .project
         .graphics
         .iter()
-        .find(|g| g.layer == "schematic" && g.shape == "rect")
+        .filter(|g| g.layer == "schematic" && g.shape == "rect")
+        .nth(rects_before)
         .ok_or_else(|| format!("a box is on the sheet: {}", app.message))?;
     assert_eq!(rect.layer, "schematic");
-    let box_corner = rect.points[0];
+    assert_eq!(
+        rect.points.len(),
+        2,
+        "the box stores its corners on the sheet"
+    );
+    let rect_corners = [rect.points[0], rect.points[1]];
     tap_strip(&ctx, &mut app, "icon:tool-text")?;
-    let note_at = Point::new(22.0, 28.0);
+    let lo_x = rect_corners[0].x.min(rect_corners[1].x);
+    let lo_y = rect_corners[0].y.min(rect_corners[1].y);
+    let note_at = Point::new(lo_x, lo_y - 2.0);
     let at = screen_of(&app, note_at);
     click(&ctx, &mut app, at, egui::Modifiers::NONE);
     type_into(&ctx, &mut app, "textinput:Sheet text", "Block title")?;
@@ -740,15 +774,19 @@ fn a_newcomer_draws_a_schematic_box_and_a_heading() -> Result<(), String> {
         .find(|g| g.layer == "schematic" && g.shape == "text" && g.text == "Block title")
         .ok_or_else(|| format!("the heading is on the sheet: {}", app.message))?;
     assert_eq!(text.layer, "schematic");
+    let heading_anchor = text.points[0];
     let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let box_on_canvas = screen_of(&app, box_corner);
+    for corner in &rect_corners {
+        let on_canvas = screen_of(&app, *corner);
+        assert!(
+            marks_near(&output, on_canvas, 12.0) > 0,
+            "the canvas draws the box outline near {corner:?}"
+        );
+    }
+    let heading_on_canvas = screen_of(&app, heading_anchor);
     assert!(
-        marks_near(&output, box_on_canvas, 12.0) > 0,
-        "the canvas draws the box outline"
-    );
-    assert!(
-        paints_text(&ctx, &mut app, "Block title")?,
-        "the canvas shows the heading text"
+        text_near(&output, heading_on_canvas, "Block title", 24.0),
+        "the canvas draws the heading text at its anchor"
     );
     let full = pcbcraft_io::preview_png(&app.project, "schematic")
         .map_err(|e| format!("plot with shapes failed: {e}"))?;
