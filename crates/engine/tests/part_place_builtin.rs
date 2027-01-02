@@ -1,13 +1,47 @@
 //! Embedded cited parts place through `library.builtin.place` and `part.place`.
 
+use pcbcraft_engine::Error;
 use pcbcraft_engine::Session;
 use pcbcraft_engine::library::read_tool;
 use pcbcraft_engine::user_config::UserConfig;
-use pcbcraft_library::listing::{ListingSource, PartListing};
+use pcbcraft_library::listing::{ListingSource, PartListing, package_key};
 use pcbcraft_library::{
     builtin_ids, generate_builtin_part, load_builtin, pin_electrical_type_for_kind,
 };
 use serde_json::json;
+
+fn placed_footprint_name(session: &Session, mpn: &str) -> Result<String, String> {
+    let placed = session
+        .project
+        .components
+        .iter()
+        .find(|c| c.value == mpn)
+        .ok_or_else(|| format!("{mpn} is not on the schematic"))?;
+    placed
+        .library_footprint
+        .as_ref()
+        .map(|f| f.definition.name.clone())
+        .ok_or_else(|| format!("{mpn} has no library footprint"))
+}
+
+fn place_builtin_on_schematic(
+    session: &mut Session,
+    part_id: &str,
+    package_id: Option<&str>,
+) -> Result<(), String> {
+    let mut args = json!({
+        "part_id": part_id,
+        "target": "schematic",
+        "position": {"x": 25.0, "y": 25.0},
+    });
+    if let Some(id) = package_id {
+        args["package_id"] = json!(id);
+    }
+    session
+        .execute("library.builtin.place", args, None)
+        .map_err(|e| format!("{part_id}: {e}"))?;
+    Ok(())
+}
 
 #[test]
 fn library_builtin_place_puts_a_regulator_on_the_schematic() -> Result<(), String> {
@@ -34,6 +68,139 @@ fn library_builtin_place_puts_a_regulator_on_the_schematic() -> Result<(), Strin
     assert!(
         placed.library_footprint.is_some(),
         "{id}: the placed part has no footprint"
+    );
+    Ok(())
+}
+
+#[test]
+fn places_builtin_with_non_default_package_variant_id() -> Result<(), String> {
+    let part_id = "lm358";
+    let variant = "soic8";
+    let file = load_builtin(part_id)?;
+    let default_id = file
+        .package
+        .first()
+        .map(|p| p.id.as_str())
+        .ok_or("lm358 has no package")?;
+    assert_ne!(
+        variant, default_id,
+        "the test needs a non-default package variant"
+    );
+    let want = generate_builtin_part(&file, variant)?;
+    let mpn = file.part.mpn;
+    let mut session = Session::default();
+    place_builtin_on_schematic(&mut session, part_id, Some(variant))?;
+    assert_eq!(
+        placed_footprint_name(&session, &mpn)?,
+        want.footprint.name,
+        "the placed footprint must match package {variant}"
+    );
+    Ok(())
+}
+
+#[test]
+fn places_builtin_with_canonical_package_key() -> Result<(), String> {
+    let part_id = "lm358";
+    let file = load_builtin(part_id)?;
+    let pkg = file
+        .package
+        .iter()
+        .find(|p| p.id == "soic8")
+        .ok_or("lm358 has no soic8 package")?;
+    let key = package_key(&pkg.label).key;
+    assert_eq!(key, "soic-8", "SOIC-8 label should key as soic-8");
+    let want = generate_builtin_part(&file, "soic8")?;
+    let mpn = file.part.mpn;
+    let mut session = Session::default();
+    place_builtin_on_schematic(&mut session, part_id, Some(&key))?;
+    assert_eq!(
+        placed_footprint_name(&session, &mpn)?,
+        want.footprint.name,
+        "the placed footprint must match canonical key {key}"
+    );
+    Ok(())
+}
+
+#[test]
+fn single_undo_after_builtin_place_removes_component_symbol_and_footprint() -> Result<(), Error> {
+    let part_id = "lm7805";
+    let file = load_builtin(part_id).map_err(|e| Error::Invalid(e))?;
+    let want = generate_builtin_part(&file, &file.package[0].id).map_err(|e| Error::Invalid(e))?;
+    let symbol_name = want.symbol.name.clone();
+    let footprint_name = want.footprint.name.clone();
+    let mpn = file.part.mpn;
+    let mut session = Session::default();
+    let components_before = session.project.components.len();
+    let library_before = session.project.library.clone();
+    session
+        .execute(
+            "library.builtin.place",
+            json!({
+                "part_id": part_id,
+                "target": "schematic",
+                "position": {"x": 25.0, "y": 25.0},
+            }),
+            None,
+        )
+        .map_err(|e| Error::Invalid(format!("{part_id}: {e}")))?;
+    assert_eq!(
+        session.project.components.len(),
+        components_before + 1,
+        "placement adds one component"
+    );
+    assert!(
+        session.project.components.iter().any(|c| c.value == mpn),
+        "the part is on the schematic before undo"
+    );
+    assert!(
+        session
+            .project
+            .library
+            .symbols
+            .iter()
+            .any(|s| s.name == symbol_name),
+        "the symbol is in the library before undo"
+    );
+    assert!(
+        session
+            .project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == footprint_name),
+        "the footprint is in the library before undo"
+    );
+    session.undo()?;
+    assert_eq!(
+        session.project.components.len(),
+        components_before,
+        "one undo removes the component"
+    );
+    assert!(
+        !session.project.components.iter().any(|c| c.value == mpn),
+        "the part is gone from the schematic after undo"
+    );
+    assert_eq!(
+        session.project.library, library_before,
+        "one undo removes the imported symbol and footprint"
+    );
+    assert!(
+        !session
+            .project
+            .library
+            .symbols
+            .iter()
+            .any(|s| s.name == symbol_name),
+        "the imported symbol is gone after undo"
+    );
+    assert!(
+        !session
+            .project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == footprint_name),
+        "the imported footprint is gone after undo"
     );
     Ok(())
 }
