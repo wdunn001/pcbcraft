@@ -180,10 +180,119 @@ fn request_kinds_in_fetch_snapshot(body: &str) -> BTreeSet<&str> {
 
 const FETCH_SNAPSHOT_FN: &str = "fn fetch_snapshot";
 
+/// True when `byte` starts `fn fetch_snapshot` as a function item name, not a longer identifier.
+fn is_exact_fetch_snapshot_fn_at(src: &str, byte: usize) -> bool {
+    if !src[byte..].starts_with(FETCH_SNAPSHOT_FN) {
+        return false;
+    }
+    let after_name = byte + FETCH_SNAPSHOT_FN.len();
+    if let Some(next) = src.as_bytes().get(after_name) {
+        let c = *next as char;
+        if c == '_' || c.is_ascii_alphanumeric() {
+            return false;
+        }
+    }
+    !is_in_comment_or_string_at(src, byte)
+}
+
+/// True when `byte` lies inside a line or block comment or a string or character literal.
+fn is_in_comment_or_string_at(src: &str, target: usize) -> bool {
+    let bytes = src.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if i >= target {
+            return false;
+        }
+        if bytes.get(i) == Some(&b'/') && bytes.get(i + 1) == Some(&b'/') {
+            let end = src[i..].find('\n').map(|n| i + n).unwrap_or(src.len());
+            if target < end {
+                return true;
+            }
+            i = if end < src.len() { end + 1 } else { end };
+            continue;
+        }
+        if bytes.get(i) == Some(&b'/') && bytes.get(i + 1) == Some(&b'*') {
+            let close = src[i + 2..]
+                .find("*/")
+                .map(|p| i + 2 + p + 2)
+                .unwrap_or(src.len());
+            if target < close {
+                return true;
+            }
+            i = close;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            let end = string_literal_end(src, i);
+            if target < end && target > i {
+                return true;
+            }
+            i = end;
+            continue;
+        }
+        if bytes[i] == b'\'' {
+            let end = char_literal_end(src, i);
+            if target < end && target > i {
+                return true;
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn string_literal_end(src: &str, start: usize) -> usize {
+    let bytes = src.as_bytes();
+    let mut i = start + 1;
+    let mut escape = false;
+    while i < bytes.len() {
+        if escape {
+            escape = false;
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            escape = true;
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            return i + 1;
+        }
+        i += 1;
+    }
+    src.len()
+}
+
+fn char_literal_end(src: &str, start: usize) -> usize {
+    let bytes = src.as_bytes();
+    let mut i = start + 1;
+    if bytes.get(i) == Some(&b'\\') {
+        i += 2;
+    } else {
+        i += 1;
+    }
+    if bytes.get(i) == Some(&b'\'') {
+        i += 1;
+    }
+    i
+}
+
 fn fetch_snapshot_body_for_path_check(status_data_rs: &str) -> Result<String, String> {
-    let fn_byte = status_data_rs
-        .find(FETCH_SNAPSHOT_FN)
-        .ok_or_else(|| format!("{STATUS_DATA_RS}: missing `{FETCH_SNAPSHOT_FN}`"))?;
+    let mut search = 0usize;
+    let fn_byte = loop {
+        let Some(rel) = status_data_rs[search..].find(FETCH_SNAPSHOT_FN) else {
+            break None;
+        };
+        let candidate = search + rel;
+        if is_exact_fetch_snapshot_fn_at(status_data_rs, candidate) {
+            break Some(candidate);
+        }
+        search = candidate + 1;
+    }
+    .ok_or_else(|| format!("{STATUS_DATA_RS}: missing `{FETCH_SNAPSHOT_FN}`"))?;
     let fn_line = status_data_rs[..fn_byte].matches('\n').count();
     let lines: Vec<&str> = status_data_rs.lines().collect();
     let brace_line = (fn_line..lines.len())
@@ -515,6 +624,35 @@ fn other_helper() {{
     #[test]
     fn documented_path_in_fetch_snapshot_body_passes() {
         let src = minimal_fetch_snapshot_fixture("", "");
+        let problems = fetch_snapshot_covers_documented_paths(&src);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn prefixed_fetch_snapshot_name_before_real_one_is_not_selected() {
+        let src = format!(
+            r#"
+fn fetch_snapshot_page() {{
+    let _ = format!("repos/{{repo}}/milestones?per_page=30");
+}}
+
+{fixture}
+"#,
+            fixture = minimal_fetch_snapshot_fixture("", "").trim()
+        );
+        let problems = fetch_snapshot_covers_documented_paths(&src);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn comment_containing_fn_fetch_snapshot_before_real_one_is_not_selected() {
+        let src = format!(
+            r#"
+// {FETCH_SNAPSHOT_FN} decoy path repos/{{repo}}/milestones
+{fixture}
+"#,
+            fixture = minimal_fetch_snapshot_fixture("", "").trim()
+        );
         let problems = fetch_snapshot_covers_documented_paths(&src);
         assert!(problems.is_empty(), "{problems:?}");
     }
