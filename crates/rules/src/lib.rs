@@ -1096,8 +1096,24 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
         })
     };
     let Some(points) = &other.outline else {
-        let centre = nearest(start, end, f64::INFINITY);
-        return centre - other.radius - pour.outline_error;
+        let samples = [start, middle, end];
+        if samples.iter().any(|p| on_copper(*p)) {
+            return -other.radius - pour.outline_error;
+        }
+        if pour.cutouts.is_empty() {
+            let centre = nearest(start, end, f64::INFINITY);
+            return centre - other.radius - pour.outline_error;
+        }
+        let mut best = samples
+            .iter()
+            .map(|p| region_point_distance(outline, &pour.cutouts, *p))
+            .fold(f64::INFINITY, f64::min);
+        for hole in &pour.cutouts {
+            for (a, b) in ring_edges(hole) {
+                best = best.min(segment_distance(a, b, start, end));
+            }
+        }
+        return best - other.radius - pour.outline_error;
     };
     let errors = pour.outline_error + other.outline_error;
     let on_other =
