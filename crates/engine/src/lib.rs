@@ -42974,6 +42974,45 @@ mod tests {
     }
 
     #[test]
+    fn hole_set_hardware_rejects_out_of_range_and_missing_hole_and_undoes() -> Result<(), Error> {
+        let mut s = Session::default();
+        let id = s.execute(
+            "board.hole_place",
+            json!({"position":{"x":30.0,"y":20.0},"diameter":3.2}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        for bad in [
+            json!({"id": id, "screw_head_diameter": 0.0}),
+            json!({"id": id, "screw_head_diameter": 100.1}),
+            json!({"id": id, "washer_diameter": 0.0}),
+            json!({"id": id, "standoff_diameter": 101.0}),
+        ] {
+            assert!(s.execute("board.hole_set_hardware", bad, None).is_err());
+        }
+        assert!(
+            s.execute(
+                "board.hole_set_hardware",
+                json!({"id": 9_999, "screw_head_diameter": 8.0}),
+                None,
+            )
+            .is_err()
+        );
+        let before = s.project.board.holes[0].clone();
+        s.execute(
+            "board.hole_set_hardware",
+            json!({"id": id, "screw_head_diameter": 8.0, "standoff_diameter": 6.0}),
+            None,
+        )?;
+        assert_eq!(s.project.board.holes[0].screw_head_diameter, Some(8.0));
+        assert_eq!(s.project.board.holes[0].standoff_diameter, Some(6.0));
+        s.undo()?;
+        assert_eq!(s.project.board.holes[0], before);
+        Ok(())
+    }
+
+    #[test]
     fn unplated_holes_drill_move_resize_and_keep_copper_away() -> Result<(), Error> {
         let mut s = Session::default();
         let net = s.execute("net.create", json!({"name":"GND"}), None)?["result"]["id"]
