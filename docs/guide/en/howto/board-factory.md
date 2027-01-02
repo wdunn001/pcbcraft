@@ -6,7 +6,7 @@ kind: howto
 
 A factory needs one file for each layer and a drill file.
 
-1. Run the [checks](checks.md) and fix every error.
+1. Run the [checks](checks.md) and fix what you can. When errors or unrouted nets remain, export shows the finding counts first. You can open the list or export anyway.
 2. Choose {{ui:menu.file}}, then {{ui:library.project_library.export}}, then {{seen:Copper and drill files}}.
 3. Click {{ui:library.project_library.export}}.
 

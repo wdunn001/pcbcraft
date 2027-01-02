@@ -40,3 +40,7 @@ The menus are {{ui:menu.file}}, {{ui:menu.edit}}, {{ui:menu.view}} and {{ui:menu
 ## Tours
 
 {{ui:menu.help}}, then {{ui:menu.help.tours}}, walks you through the window and placing your first part.
+
+## Glossary and calculators
+
+{{ui:menu.help}}, then {{ui:menu.help.reference}}, opens the Help Reference panel. Press F1 from anywhere. It lists glossary terms and runs read-only calculators. Nothing there changes the open design.
