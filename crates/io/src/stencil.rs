@@ -206,7 +206,7 @@ fn paste_margin(p: &Project, footprint: &Footprint) -> f64 {
 
 /// Whether the pad takes stencil paste on `layer`: a surface-mounted pad on
 /// the face its part sits on, as the paste Gerber decides it.
-fn pad_on_layer(fp: &Footprint, pad: &Pad, layer: Layer) -> bool {
+pub(crate) fn pad_on_layer(fp: &Footprint, pad: &Pad, layer: Layer) -> bool {
     crate::gerber::pad_is_smd(pad) && crate::gerber::pad_on_side(fp, pad, layer)
 }
 
@@ -937,6 +937,26 @@ mod stencil_tests {
         assert!(manifest.contains("area_ratio_warnings"));
         assert!(files.contains_key("paste-top.gbr"));
         assert!(files.contains_key("stencil-cut-bottom.svg"));
+        Ok(())
+    }
+
+    #[test]
+    fn stencil_export_output_unchanged_after_shared_paste_rule() -> Result<(), String> {
+        let p = back_smd_fixture()?;
+        let files = stencil_files(&p, &StencilOptions::default())?;
+        assert_eq!(files.len(), 4, "paste gerbers, one cut side, and manifest");
+        assert!(files.contains_key("paste-top.gbr"));
+        assert!(files.contains_key("paste-bottom.gbr"));
+        assert!(files.contains_key("stencil-cut-bottom.svg"));
+        assert!(!files.contains_key("stencil-cut-top.svg"));
+        assert_eq!(
+            paste_opening_path_count(files.get("stencil-cut-bottom.svg").ok_or("bottom cut")?)?,
+            1
+        );
+        let cuts = stencil_cut_files(&p, &StencilOptions::default())?;
+        assert_eq!(cuts.len(), 1);
+        assert_eq!(cuts[0].name, "stencil-cut-bottom.svg");
+        assert_eq!(cuts[0].side, Layer::Back);
         Ok(())
     }
 

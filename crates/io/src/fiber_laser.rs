@@ -254,7 +254,7 @@ fn side_has_paste_openings(p: &Project, side: Layer) -> bool {
     p.board.footprints.iter().any(|fp| {
         fp.pads
             .iter()
-            .any(|pad| gerber::pad_on_side(fp, pad, side) && gerber::pad_is_smd(pad))
+            .any(|pad| stencil::pad_on_layer(fp, pad, side))
     })
 }
 
@@ -265,7 +265,7 @@ fn paste(p: &Project, side: Layer, reduction_pct: f64, kerf_mm: f64) -> Result<V
     for fp in &p.board.footprints {
         let margin = gerber::footprint_margin(p, fp, false).unwrap_or(gerber::DEFAULT_PASTE_MARGIN);
         for pad in &fp.pads {
-            if !gerber::pad_on_side(fp, pad, side) || !gerber::pad_is_smd(pad) {
+            if !stencil::pad_on_layer(fp, pad, side) {
                 continue;
             }
             rings.extend(
@@ -2342,8 +2342,7 @@ mod tests {
             .any(|end| name.ends_with(end))
     }
 
-    #[test]
-    fn the_package_matches_its_golden_file() -> Result<(), String> {
+    fn two_sided_fiber_laser_golden_text() -> Result<String, String> {
         let mut p = two_sided_with_paste()?;
         rivets_on_board(&mut p, Some(1.5));
         let package = fiber_laser_package(&p, &machine()?, &FiberLaserOptions::default())?;
@@ -2353,10 +2352,106 @@ mod tests {
             .filter(|(name, _)| golden_package_file(name))
             .collect();
         parts.sort_by(|a, b| a.0.cmp(&b.0));
-        let actual: String = parts
+        Ok(parts
             .into_iter()
             .map(|(name, text)| format!("=== {name}\n{text}"))
-            .collect();
+            .collect())
+    }
+
+    fn paste_opening_ring_points(rings: &[Ring]) -> Vec<(i64, i64)> {
+        let mut out = Vec::new();
+        for ring in rings {
+            for p in ring {
+                out.push((
+                    (p.x * 1_000_000.0).round() as i64,
+                    (p.y * 1_000_000.0).round() as i64,
+                ));
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn side_has_paste_openings_uses_stencil_pad_on_layer_rule() -> Result<(), String> {
+        let p = two_sided_with_paste()?;
+        for side in [Layer::Front, Layer::Back] {
+            let expected = p.board.footprints.iter().any(|fp| {
+                fp.pads
+                    .iter()
+                    .any(|pad| stencil::pad_on_layer(fp, pad, side))
+            });
+            if side_has_paste_openings(&p, side) != expected {
+                return Err(format!(
+                    "side_has_paste_openings on {side:?} disagreed with stencil::pad_on_layer"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn paste_uses_stencil_pad_on_layer_rule() -> Result<(), String> {
+        let p = two_sided_with_paste()?;
+        let kerf_mm = 0.1;
+        let reduction_pct = 5.0;
+        let got = paste(&p, Layer::Front, reduction_pct, kerf_mm)?;
+        let mut expected = Vec::new();
+        for fp in &p.board.footprints {
+            let margin =
+                gerber::footprint_margin(&p, fp, false).unwrap_or(gerber::DEFAULT_PASTE_MARGIN);
+            for pad in &fp.pads {
+                if !stencil::pad_on_layer(fp, pad, Layer::Front) {
+                    continue;
+                }
+                expected.extend(
+                    stencil::opening_rings(fp, pad, margin, reduction_pct, kerf_mm)
+                        .ok_or_else(|| "expected paste opening rings".to_string())?,
+                );
+            }
+        }
+        if paste_opening_ring_points(&got) != paste_opening_ring_points(&expected) {
+            return Err("paste openings disagreed with stencil::pad_on_layer filter".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fiber_laser_paste_does_not_repeat_gerber_pad_on_side_and_pad_is_smd() -> Result<(), String> {
+        let src = include_str!("fiber_laser.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .ok_or("expected a test module")?;
+        for pattern in [
+            "pad_on_side(fp, pad, side) && gerber::pad_is_smd",
+            "gerber::pad_on_side(fp, pad, side) && gerber::pad_is_smd",
+            "!gerber::pad_on_side(fp, pad, side) || !gerber::pad_is_smd",
+        ] {
+            if src.contains(pattern) {
+                return Err(format!(
+                    "paste eligibility must use stencil::pad_on_layer, found {pattern:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fiber_laser_export_output_unchanged_after_shared_paste_rule() -> Result<(), String> {
+        let actual = two_sided_fiber_laser_golden_text()?;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/fiber_laser_two_sided.golden");
+        if let Err(err) = pcbcraft_testkit::check_golden(&path, &actual) {
+            return Err(format!(
+                "{err}\nactual output for review\n<<<GOLDEN\n{actual}GOLDEN>>>"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_package_matches_its_golden_file() -> Result<(), String> {
+        let actual = two_sided_fiber_laser_golden_text()?;
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/fiber_laser_two_sided.golden");
         if let Err(err) = pcbcraft_testkit::check_golden(&path, &actual) {
