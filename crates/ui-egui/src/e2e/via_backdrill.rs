@@ -1,3 +1,14 @@
+//! End-to-end stories for via back-drill: stub readout in the project unit, drill table
+//! rows, and warning colour when the stack leaves too much barrel. Each `a_newcomer_*` test
+//! drives the real window like a first-time user.
+//!
+//! # Rules
+//! - Tests act through the helpers in `support` and the shared session; they assert on what
+//!   the user would see.
+//!
+//! # Dependencies
+//! - crates/ui-egui/src/e2e/support.rs
+//! - crates/ui-egui/src/authoring.rs (`authoring::tests::tap`)
 use super::super::*;
 use super::support::*;
 
@@ -23,7 +34,7 @@ fn six_layer_stack(app: &mut App) {
 }
 
 fn place_via_and_enable_backdrill_from_bottom(
-    app: &mut App,
+    mut app: &mut App,
     ctx: &egui::Context,
 ) -> Result<(pcbcraft_doc::Id, pcbcraft_doc::BackDrill), String> {
     six_layer_stack(app);
