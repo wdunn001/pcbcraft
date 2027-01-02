@@ -1292,6 +1292,7 @@ mod tests {
     /// # Rules
     /// - Every text below is painted by one widget only, and matched whole, so taking
     ///   any widget off the page fails the test.
+    /// - Each number field paints its unit at the right of the box (`mm` four times, `deg` once).
     #[test]
     fn the_rows_gallery_paints_every_row_and_field_widget() -> Result<(), String> {
         for dark in [true, false] {
@@ -1339,6 +1340,25 @@ mod tests {
                         "the rows page (dark={dark}) is missing the {widget} text: {needle}"
                     ));
                 }
+            }
+            let unit_texts = |label: &str| {
+                out.shapes
+                    .iter()
+                    .filter(|s| {
+                        matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label)
+                    })
+                    .count()
+            };
+            let mm_units = unit_texts("mm");
+            if mm_units < 4 {
+                return Err(format!(
+                    "the rows page (dark={dark}) should paint mm on four number fields, saw {mm_units}"
+                ));
+            }
+            if unit_texts("deg") < 1 {
+                return Err(format!(
+                    "the rows page (dark={dark}) is missing the deg unit on the rotation field"
+                ));
             }
             let footprint_combo = out
                 .platform_output
