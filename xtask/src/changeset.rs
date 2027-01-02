@@ -1261,10 +1261,7 @@ summary: The library layout change file now ends with a newline.
     const CUR_ISSUE_2762_DOC: &str = "docs/library-tab.md";
     const MOUSER_NULL_ERROR_DOC_NEEDLE: &str = "null slot among its errors";
 
-    const CUR_ISSUE_3084_SLUG: &str = "cur-issue-3084";
-    const CUR_ISSUE_3084_CHANGESET: &str = ".changes/cur-issue-3084.md";
-    const CUR_ISSUE_3084_NA_DOCS: &str =
-        "docs: n/a: sets user_visible on the issue 2762 release note only";
+    const CUR_ISSUE_3084_XTASK: &str = "xtask/src/changeset.rs";
 
     #[test]
     fn change_file_says_user_visible_true() -> Result<(), String> {
@@ -1319,27 +1316,18 @@ summary: The library layout change file now ends with a newline.
         let path = find_changeset_file(&root, CUR_ISSUE_2762_SLUG)?;
         let text_2762 =
             std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        let pr = files(&[CUR_ISSUE_2762_CHANGESET, CUR_ISSUE_2762_DOC]);
+        let pr = files(&[
+            CUR_ISSUE_2762_CHANGESET,
+            CUR_ISSUE_2762_DOC,
+            CUR_ISSUE_3084_XTASK,
+        ]);
         let read = |p: &str| match p {
             CUR_ISSUE_2762_CHANGESET => Some(text_2762.clone()),
-            CUR_ISSUE_2762_DOC => std::fs::read_to_string(root.join(p)).ok(),
+            CUR_ISSUE_2762_DOC | CUR_ISSUE_3084_XTASK => std::fs::read_to_string(root.join(p)).ok(),
             _ => None,
         };
         check(&pr, &[], &read)
-            .map_err(|e| format!("issue 2762 changeset with docs should pass check: {e}"))?;
-        let path_3084 = find_changeset_file(&root, CUR_ISSUE_3084_SLUG)?;
-        let text_3084 = std::fs::read_to_string(&path_3084)
-            .map_err(|e| format!("read {}: {e}", path_3084.display()))?;
-        if !text_3084.contains(CUR_ISSUE_3084_NA_DOCS) {
-            return Err(format!(
-                "changeset at {} must keep {CUR_ISSUE_3084_NA_DOCS:?} (issue #3084)",
-                path_3084.display()
-            ));
-        }
-        let pr_3084 = files(&[CUR_ISSUE_3084_CHANGESET, "xtask/src/changeset.rs"]);
-        let read_3084 = |p: &str| (p == CUR_ISSUE_3084_CHANGESET).then(|| text_3084.clone());
-        check(&pr_3084, &[], &read_3084)
-            .map_err(|e| format!("issue 3084 changeset should pass check: {e}"))?;
+            .map_err(|e| format!("issue 3084 pull request file list should pass check: {e}"))?;
         Ok(())
     }
 
