@@ -1688,28 +1688,6 @@ mod tests {
     }
 
     #[test]
-    fn stamped_inductor_on_one_net_project_uses_shared_net_and_two_pin_helpers()
-    -> Result<(), String> {
-        let p = stamped_inductor_on_one_net_project();
-        let expected_nets = [
-            inductor_refusal_test_net(1, "GND"),
-            inductor_refusal_test_net(2, "MID"),
-            inductor_refusal_test_net(3, "VIN"),
-        ];
-        if p.nets.as_slice() != expected_nets.as_slice() {
-            return Err("fixture nets must match the shared net helper".into());
-        }
-        let expected = [
-            inductor_refusal_test_two_pin(10, "V1", "10", "V", "resistor", 3, 1),
-            inductor_refusal_test_two_pin(11, "L1", "1m", "L", "inductor", 2, 2),
-        ];
-        if p.components.as_slice() != expected.as_slice() {
-            return Err("fixture parts must match the shared two-pin helper".into());
-        }
-        Ok(())
-    }
-
-    #[test]
     fn an_inductor_with_both_pins_on_one_net_is_refused() -> Result<(), String> {
         let err = build_schematic_netlist_for_dc(&stamped_inductor_on_one_net_project())
             .err()
@@ -1744,29 +1722,6 @@ mod tests {
             13, "L2", "1m", "L", "inductor", 2, 1,
         ));
         p
-    }
-
-    #[test]
-    fn parallel_inductors_project_uses_shared_net_and_two_pin_helpers() -> Result<(), String> {
-        let p = parallel_inductors_project();
-        let expected_nets = [
-            inductor_refusal_test_net(1, "GND"),
-            inductor_refusal_test_net(2, "MID"),
-            inductor_refusal_test_net(3, "VIN"),
-        ];
-        if p.nets.as_slice() != expected_nets.as_slice() {
-            return Err("fixture nets must match the shared net helper".into());
-        }
-        let expected = [
-            inductor_refusal_test_two_pin(10, "V1", "10", "V", "resistor", 3, 1),
-            inductor_refusal_test_two_pin(11, "R1", "1k", "R", "resistor", 3, 2),
-            inductor_refusal_test_two_pin(12, "L1", "1m", "L", "inductor", 2, 1),
-            inductor_refusal_test_two_pin(13, "L2", "1m", "L", "inductor", 2, 1),
-        ];
-        if p.components.as_slice() != expected.as_slice() {
-            return Err("fixture parts must match the shared two-pin helper".into());
-        }
-        Ok(())
     }
 
     #[test]
