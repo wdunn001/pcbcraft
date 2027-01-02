@@ -467,22 +467,6 @@ fn terminal_in_repeat_pin_note(name: &str) -> String {
     short
 }
 
-/// One note when the same table ignores two or more distinct repeated pin numbers.
-fn repeat_pin_plural_note(package_id: &str, pins: &[&str]) -> String {
-    let list = pins.join(", ");
-    if package_id.is_empty() {
-        format!(
-            "The pin table repeats pin numbers {}; later uses of those numbers are ignored.",
-            list
-        )
-    } else {
-        format!(
-            "The pin table for package {} repeats pin numbers {}; later uses of those numbers are ignored.",
-            package_id, list
-        )
-    }
-}
-
 /// One note for an ignored reuse of a pin number in the same table.
 fn repeat_pin_note(package_id: &str, pin: &str, terminal: &str) -> String {
     let terminal = terminal_in_repeat_pin_note(terminal);
@@ -502,9 +486,8 @@ fn repeat_pin_note(package_id: &str, pin: &str, terminal: &str) -> String {
 /// The pin tables, each with the id of its package (empty when the file has one for all).
 ///
 /// # Rules
-/// - A pin number that already appeared in the same table is not used again. When more than one
-///   distinct number repeats, one plural note lists them. Otherwise each ignored use is named in
-///   `missing` with its terminal and package id when the file gives one, up to
+/// - A pin number that already appeared in the same table is not used again; each ignored use is
+///   named in `missing` with its terminal and package id when the file gives one, up to
 ///   [`MAX_REPEAT_PIN_NOTES`] distinct notes per table.
 fn pin_tables<'a, 'i>(
     root: Node<'a, 'i>,
@@ -516,7 +499,6 @@ fn pin_tables<'a, 'i>(
         let package_id = text(holder, "PackageID");
         let mut table: Vec<Terminal> = Vec::new();
         let mut seen: BTreeSet<&str> = BTreeSet::new();
-        let mut duplicate_uses: Vec<(String, String)> = Vec::new();
         let mut repeat_pin_notes_listed = 0usize;
         let mut repeat_pin_notes_omitted = 0usize;
         for map in children(holder, "TerminalMap") {
@@ -538,7 +520,16 @@ fn pin_tables<'a, 'i>(
                     if seen.insert(pin) {
                         numbers.push(pin.to_owned());
                     } else {
-                        duplicate_uses.push((terminal.clone(), pin.to_owned()));
+                        let note = repeat_pin_note(package_id, pin, &terminal);
+                        if missing.contains(&note) {
+                            continue;
+                        }
+                        if repeat_pin_notes_listed < MAX_REPEAT_PIN_NOTES {
+                            missing.insert(note);
+                            repeat_pin_notes_listed += 1;
+                        } else {
+                            repeat_pin_notes_omitted += 1;
+                        }
                     }
                 }
                 if !numbers.is_empty() {
@@ -547,25 +538,6 @@ fn pin_tables<'a, 'i>(
                         numbers,
                         kind,
                     });
-                }
-            }
-        }
-        let repeated_numbers: BTreeSet<&str> =
-            duplicate_uses.iter().map(|(_, pin)| pin.as_str()).collect();
-        if repeated_numbers.len() > 1 {
-            let pins: Vec<&str> = repeated_numbers.into_iter().collect();
-            missing.insert(repeat_pin_plural_note(package_id, &pins));
-        } else {
-            for (terminal, pin) in duplicate_uses {
-                let note = repeat_pin_note(package_id, &pin, &terminal);
-                if missing.contains(&note) {
-                    continue;
-                }
-                if repeat_pin_notes_listed < MAX_REPEAT_PIN_NOTES {
-                    missing.insert(note);
-                    repeat_pin_notes_listed += 1;
-                } else {
-                    repeat_pin_notes_omitted += 1;
                 }
             }
         }

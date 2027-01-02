@@ -265,17 +265,6 @@ fn repeat_pin_note(missing: &[String]) -> Option<&str> {
     repeat_pin_notes(missing).into_iter().next()
 }
 
-fn plural_repeat_pin_fixture_xml() -> String {
-    minimal_pin_table(
-        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
-        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>2</TerminalNumber></TerminalMap>
-        <TerminalMap><TerminalName>C</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
-        <TerminalMap><TerminalName>D</TerminalName><TerminalNumber>2</TerminalNumber></TerminalMap>"#,
-    )
-}
-
-const PLURAL_REPEAT_PIN_LIST_PHRASE: &str = "repeats pin numbers 1, 2;";
-
 fn minimal_pin_table(rows: &str) -> String {
     format!(
         r#"<PartModel>
@@ -371,45 +360,34 @@ fn repeated_pin_number_in_one_table_adds_note_naming_that_number() -> Result<(),
 
 #[test]
 fn repeat_pin_plural_note_ignores_numbers_not_rows() -> Result<(), Boxed> {
-    let part = read_part_model(&plural_repeat_pin_fixture_xml())?;
-    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
-    assert!(note.contains(PLURAL_REPEAT_PIN_LIST_PHRASE));
-    assert!(note.contains("later uses of those numbers are ignored"));
-    assert!(!note.contains("row is dropped"));
-    Ok(())
-}
-
-#[test]
-fn repeat_pin_plural_note_lists_numbers_with_semicolon() -> Result<(), Boxed> {
-    let part = read_part_model(&plural_repeat_pin_fixture_xml())?;
-    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>2</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>C</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>D</TerminalName><TerminalNumber>2</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let notes = repeat_pin_notes(&part.missing);
+    assert_eq!(notes.len(), 2);
     assert!(
-        note.contains(PLURAL_REPEAT_PIN_LIST_PHRASE),
-        "expected the comma-separated list with a semicolon, got: {note}"
+        notes
+            .iter()
+            .any(|n| n.contains("pin number 1 at terminal C"))
     );
-    Ok(())
-}
-
-#[test]
-fn repeat_pin_plural_note_matches_current_production_text() -> Result<(), Boxed> {
-    let part = read_part_model(&plural_repeat_pin_fixture_xml())?;
-    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
-    assert_eq!(
-        note,
-        "The pin table repeats pin numbers 1, 2; later uses of those numbers are ignored."
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("pin number 2 at terminal D"))
     );
-    Ok(())
-}
-
-#[test]
-fn repeat_pin_plural_note_rejects_wrong_list_shape() -> Result<(), Boxed> {
-    let part = read_part_model(&plural_repeat_pin_fixture_xml())?;
-    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
-    assert!(!note.contains("repeats pin numbers 1, 2, 3;"));
-    assert!(!note.contains("repeats pin numbers 1, 2 later"));
-    assert!(!note.contains("repeats pin numbers 1; 2;"));
-    assert!(!note.contains("repeats pin numbers 1, 1;"));
-    assert!(note.contains(PLURAL_REPEAT_PIN_LIST_PHRASE));
+    assert!(!notes.iter().any(|n| n.contains("row is dropped")));
+    let mut got: Vec<&str> = notes;
+    let mut expected = [
+        "The pin table repeats pin number 1 at terminal C; that use is ignored.",
+        "The pin table repeats pin number 2 at terminal D; that use is ignored.",
+    ];
+    got.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(got, expected);
     Ok(())
 }
 
