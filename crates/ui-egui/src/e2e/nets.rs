@@ -1176,7 +1176,13 @@ fn older_design_open_fixture() -> Result<
         .component(r2)
         .and_then(|c| c.pin_position("1"))
         .ok_or("R2 pin 1 should exist")?;
-    let vcc_points = vec![pin_vcc_a, Point::new(pin_vcc_b.x, pin_vcc_a.y), pin_vcc_b];
+    let elbow_y = pin_vcc_a.y + 5.0;
+    let vcc_points = vec![
+        pin_vcc_a,
+        Point::new(pin_vcc_a.x, elbow_y),
+        Point::new(pin_vcc_b.x, elbow_y),
+        pin_vcc_b,
+    ];
     build_session
         .execute(
             "wire.place",
@@ -1268,14 +1274,12 @@ fn assert_older_design_open_preserves_drawn_wire(
         .iter()
         .find(|w| w.id == expected_drawn.id)
         .ok_or_else(|| "the drawn wire on VCC should survive opening an older design".to_owned())?;
-    assert_eq!(
-        after.net, expected_drawn.net,
-        "the opened drawn wire should stay on the same net"
-    );
-    assert_eq!(
-        after.points, expected_drawn.points,
-        "the opened drawn wire should keep every vertex from before open"
-    );
+    if after.net != expected_drawn.net {
+        return Err("the opened drawn wire should stay on the same net".into());
+    }
+    if after.points != expected_drawn.points {
+        return Err("the opened drawn wire should keep every vertex from before open".into());
+    }
     Ok(())
 }
 
