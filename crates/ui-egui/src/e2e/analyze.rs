@@ -1001,6 +1001,212 @@ fn eye_board_with_usb_pair() -> Result<App, String> {
     Ok(app)
 }
 
+fn eye_board_with_two_routed_pairs() -> Result<(App, pcbcraft_doc::Id, pcbcraft_doc::Id), String> {
+    let mut app = eye_board_with_usb_pair()?;
+    let usb_id = app
+        .project
+        .board
+        .diff_pairs
+        .iter()
+        .find(|pair| pair.name == "USB")
+        .map(|pair| pair.id)
+        .ok_or("the USB pair should exist")?;
+    app.run(
+        "component.add",
+        json!({"kind":"resistor","reference":"R3","value":"1 k","position":{"x":10.0,"y":40.0}}),
+    );
+    app.run(
+        "component.add",
+        json!({"kind":"resistor","reference":"R4","value":"1 k","position":{"x":50.0,"y":40.0}}),
+    );
+    for pin in ["1", "2"] {
+        app.run(
+            "wire.connect",
+            json!({"from":{"component":3,"pin":pin},"to":{"component":4,"pin":pin}}),
+        );
+    }
+    let nets: Vec<pcbcraft_doc::Id> = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "R3")
+        .ok_or("the third part exists")?
+        .pins
+        .iter()
+        .filter_map(|p| p.net)
+        .collect();
+    let net_p = *nets.first().ok_or("link positive net")?;
+    let net_n = *nets.get(1).ok_or("link negative net")?;
+    app.run(
+        "board.set_diffpair",
+        json!({"name":"LINK","net_p":net_p,"net_n":net_n,"gap":0.3}),
+    );
+    app.run("board.sync", json!({}));
+    let link_id = app
+        .project
+        .board
+        .diff_pairs
+        .iter()
+        .find(|pair| pair.name == "LINK")
+        .map(|pair| pair.id)
+        .ok_or("the LINK pair should exist")?;
+    let link_len = 50.0;
+    let link_width = 0.25;
+    for (net, y) in [(net_p, 40.15), (net_n, 39.85)] {
+        app.run(
+            "track.add",
+            json!({
+                "net": net,
+                "start": {"x": 10.0, "y": y},
+                "end": {"x": 10.0 + link_len, "y": y},
+                "width": link_width,
+            }),
+        );
+    }
+    app.refresh();
+    Ok((app, usb_id, link_id))
+}
+
+#[test]
+fn eye_diagram_shows_pair_list_when_multiple_routed_pairs() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (mut app, _, _) = eye_board_with_two_routed_pairs()?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    control_center(&ctx, &mut app, "combobox:Differential pair")?;
+    Ok(())
+}
+
+#[test]
+fn eye_diagram_marks_the_pair_in_use() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (mut app, usb_id, _) = eye_board_with_two_routed_pairs()?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let active =
+        pcbcraft_rules::eye_design_channel(&app.project, app.project.eye_diagram.diff_pair_id)
+            .map(|ch| ch.pair_id);
+    assert_eq!(
+        active,
+        Some(usb_id),
+        "USB should be the first routed pair in use"
+    );
+    assert_eq!(
+        app.analyze.eye.source_pair_name.as_deref(),
+        Some("USB"),
+        "the page should label the USB pair as the channel source"
+    );
+    Ok(())
+}
+
+#[test]
+fn choosing_a_pair_updates_length_width_and_dielectric_height() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (mut app, _, link_id) = eye_board_with_two_routed_pairs()?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    choose_combo_option(&ctx, &mut app, "combobox:Differential pair", "LINK")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(app.project.eye_diagram.diff_pair_id, Some(link_id));
+    assert!(
+        (app.analyze.eye.channel_length_mm - 50.0).abs() < 2.0,
+        "LINK length should replace the USB channel length"
+    );
+    assert!(
+        (app.analyze.eye.trace_width_mm - 0.25).abs() < 0.05,
+        "LINK width should show on the page"
+    );
+    assert!(
+        (app.analyze.eye.dielectric_mm - 1.6).abs() < 0.05,
+        "dielectric height should still come from the board stackup"
+    );
+    Ok(())
+}
+
+#[test]
+fn pair_choice_persists_with_design_and_undoes_in_one_step() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (mut app, _, link_id) = eye_board_with_two_routed_pairs()?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    choose_combo_option(&ctx, &mut app, "combobox:Differential pair", "LINK")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(app.project.eye_diagram.diff_pair_id, Some(link_id));
+    undo(&mut app)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.project.eye_diagram.diff_pair_id.is_none(),
+        "one undo should clear the stored eye pair choice"
+    );
+    Ok(())
+}
+
+#[test]
+fn opening_eye_diagram_page_does_not_change_design() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (mut app, _, _) = eye_board_with_two_routed_pairs()?;
+    let (revision, undoable) = session_revision_and_undo(&app)?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..6 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let (after_revision, after_undoable) = session_revision_and_undo(&app)?;
+    assert_eq!(after_revision, revision);
+    assert_eq!(after_undoable, undoable);
+    assert!(
+        app.project.eye_diagram.diff_pair_id.is_none(),
+        "opening the page must not call eye.set_settings"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_picks_between_two_routed_pairs_on_the_eye_page() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (mut app, _, _) = eye_board_with_two_routed_pairs()?;
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "Eye diagram")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    control_center(&ctx, &mut app, "combobox:Differential pair")?;
+    choose_combo_option(&ctx, &mut app, "combobox:Differential pair", "LINK")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "0.250 mm")? || paints_text(&ctx, &mut app, "0.25 mm")?,
+        "trace width for LINK should be visible: {}",
+        painted(&ctx, &mut app)
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_eye_diagram_starts_from_the_usb_differential_pair() -> Result<(), String> {
     let _tall = TallScope::enter();

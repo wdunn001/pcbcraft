@@ -55,6 +55,26 @@ fn resolve_pair(
         .find(|pair| pair_has_route(project, pair))
 }
 
+/// Every declared differential pair that has routed copper, in board order.
+pub fn eye_routed_pairs(project: &Project) -> Vec<EyeDesignChannel> {
+    project
+        .board
+        .diff_pairs
+        .iter()
+        .filter(|pair| pair_has_route(project, pair))
+        .filter_map(|pair| {
+            let (length, width, height) = diffpair_impedance::routed_channel_dims(project, pair)?;
+            Some(EyeDesignChannel {
+                pair_id: pair.id,
+                pair_name: pair.name.clone(),
+                channel_length_mm: length,
+                trace_width_mm: width,
+                dielectric_mm: height,
+            })
+        })
+        .collect()
+}
+
 /// Routed channel dimensions for the eye page from the stored or first routed pair.
 pub fn eye_design_channel(
     project: &Project,
@@ -180,6 +200,58 @@ mod tests {
         assert!((ch.channel_length_mm - 25.0).abs() < 1e-6);
         assert!((ch.trace_width_mm - 0.35).abs() < 1e-6);
         assert!((ch.dielectric_mm - 1.6).abs() < 1e-6);
+        Ok(())
+    }
+
+    #[test]
+    fn eye_routed_pairs_lists_only_routed_pairs_in_board_order() -> Result<(), String> {
+        let mut p = usb_pair_project(20.0, 0.3);
+        p.nets.push(Net {
+            id: 3,
+            name: "CLK_P".into(),
+            ..Default::default()
+        });
+        p.nets.push(Net {
+            id: 4,
+            name: "CLK_N".into(),
+            ..Default::default()
+        });
+        p.board.diff_pairs.push(DiffPair {
+            id: 11,
+            name: "CLK".into(),
+            net_p: 3,
+            net_n: 4,
+            gap: 0.3,
+            length_tolerance: None,
+            profile: None,
+            target_impedance: None,
+            impedance_tolerance: None,
+            equal_vias: Default::default(),
+            max_uncoupled_length: Default::default(),
+            skew_limit_mm: Default::default(),
+            skew_limit_ps: Default::default(),
+        });
+        let routed = super::eye_routed_pairs(&p);
+        assert_eq!(routed.len(), 1, "CLK has no copper yet");
+        assert_eq!(routed[0].pair_name, "USB");
+
+        for (id, net) in [(102, 3), (103, 4)] {
+            p.board.tracks.push(Track {
+                id,
+                net,
+                layer: Layer::Front,
+                width: 0.2,
+                start: Point::new(0.0, 5.0),
+                end: Point::new(40.0, 5.0),
+                arc: None,
+                preserved: Default::default(),
+            });
+        }
+        let both = super::eye_routed_pairs(&p);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].pair_name, "USB");
+        assert_eq!(both[1].pair_name, "CLK");
+        assert!((both[1].channel_length_mm - 40.0).abs() < 1e-6);
         Ok(())
     }
 

@@ -7,7 +7,7 @@
 //! words; method and uncertainty sentences sit beside the measurements.
 //!
 //! # Dependencies
-//! - crates/rules/src/eye_diagram.rs (`eye_estimate`, `eye_design_channel`)
+//! - crates/rules/src/eye_diagram.rs (`eye_estimate`, `eye_design_channel`, `eye_routed_pairs`)
 //! - crates/engine/src/eye.rs (`eye.set_settings`)
 //! - crates/ui-egui/src/analyze/mod.rs (`App`, `State`)
 //! - crates/ui-egui/src/ui_kit/card.rs (`card`)
@@ -32,7 +32,7 @@ use pcbcraft_rules::{
     EYE_PANEL_DEFAULT_BIT_RATE_HZ, EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
     EYE_PANEL_DEFAULT_DIELECTRIC_MM, EYE_PANEL_DEFAULT_PRBS_ORDER,
     EYE_PANEL_DEFAULT_TRACE_WIDTH_MM, EyeEstimateOutput, eye_design_channel, eye_estimate,
-    eye_input_from_controls,
+    eye_input_from_controls, eye_routed_pairs,
 };
 use serde_json::json;
 
@@ -220,7 +220,53 @@ impl App {
             Some(&t!("analyze.eye.controls.caption")),
             |_| {},
             |ui| {
-                if let Some(name) = &self.analyze.eye.source_pair_name {
+                let routed_pairs = eye_routed_pairs(&self.project);
+                let active_channel =
+                    eye_design_channel(&self.project, self.project.eye_diagram.diff_pair_id);
+                let active_pair_id = active_channel.as_ref().map(|c| c.pair_id);
+                if routed_pairs.len() > 1 {
+                    let names: Vec<String> = routed_pairs
+                        .iter()
+                        .map(|pair| pair.pair_name.clone())
+                        .collect();
+                    let options: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let mut picker_index = routed_pairs
+                        .iter()
+                        .position(|pair| Some(pair.pair_id) == active_pair_id)
+                        .unwrap_or(0);
+                    form_row(
+                        ui,
+                        FormWidth::Page,
+                        &t!("analyze.eye.pair"),
+                        None,
+                        None,
+                        |ui| {
+                            if select(
+                                ui,
+                                "eye_pair",
+                                &mut picker_index,
+                                &options,
+                                &t!("analyze.eye.pair"),
+                                &t!("analyze.eye.pair.tip"),
+                                200.0,
+                            )
+                            .changed()
+                            {
+                                let picked = &routed_pairs[picker_index];
+                                let hz = self.analyze.eye.bit_rate_mbps * 1.0e6;
+                                if hz.is_finite()
+                                    && (pcbcraft_doc::EYE_DIAGRAM_MIN_BIT_RATE_HZ
+                                        ..=EYE_DIAGRAM_MAX_BIT_RATE_HZ)
+                                        .contains(&hz)
+                                {
+                                    self.eye_persist_settings(Some(picked.pair_id), hz);
+                                    self.ensure_eye_synced();
+                                }
+                                changed = true;
+                            }
+                        },
+                    );
+                } else if let Some(name) = &self.analyze.eye.source_pair_name {
                     let line = t!("analyze.eye.from_pair", name = name.as_str());
                     let tip = t!("analyze.eye.from_pair.tip");
                     ui.label(fonts::caption(&line).color(tokens.muted))
@@ -320,6 +366,42 @@ impl App {
                         }
                     },
                 );
+                if self.analyze.eye.source_pair_name.is_some() {
+                    let width_tip = t!("analyze.eye.trace_width.tip");
+                    form_row(
+                        ui,
+                        FormWidth::Page,
+                        &t!("analyze.eye.trace_width"),
+                        Some(width_tip.as_str()),
+                        None,
+                        |ui| {
+                            ui.label(
+                                fonts::mono(t!(
+                                    "analyze.value.mm",
+                                    value = format!("{:.3}", self.analyze.eye.trace_width_mm)
+                                ))
+                                .color(tokens.text),
+                            );
+                        },
+                    );
+                    let dielectric_tip = t!("analyze.eye.dielectric.tip");
+                    form_row(
+                        ui,
+                        FormWidth::Page,
+                        &t!("analyze.eye.dielectric"),
+                        Some(dielectric_tip.as_str()),
+                        None,
+                        |ui| {
+                            ui.label(
+                                fonts::mono(t!(
+                                    "analyze.value.mm",
+                                    value = format!("{:.3}", self.analyze.eye.dielectric_mm)
+                                ))
+                                .color(tokens.text),
+                            );
+                        },
+                    );
+                }
             },
         );
         if changed {
@@ -512,6 +594,38 @@ mod tests {
             state.dielectric_mm, EYE_PANEL_DEFAULT_DIELECTRIC_MM,
             "dielectric default"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn pair_picker_has_tooltip_and_accessible_name() -> Result<(), String> {
+        use crate::ui_kit::select::select;
+        use crate::ui_kit::testing::{context, frame};
+
+        let ctx = context(true);
+        let mut sel = 0usize;
+        let out = frame(&ctx, vec![], |ui| {
+            select(
+                ui,
+                "eye_pair",
+                &mut sel,
+                &["USB", "LINK"],
+                &t!("analyze.eye.pair"),
+                &t!("analyze.eye.pair.tip"),
+                200.0,
+            );
+        });
+        let named = out
+            .platform_output
+            .accesskit_update
+            .map(|update| {
+                update.nodes.iter().any(|(_, node)| {
+                    node.role() == egui::accesskit::Role::ComboBox
+                        && node.label() == Some(t!("analyze.eye.pair").as_str())
+                })
+            })
+            .unwrap_or(false);
+        assert!(named, "eye pair picker has no accessible name");
         Ok(())
     }
 

@@ -130,6 +130,46 @@ mod tests {
     }
 
     #[test]
+    fn pair_choice_persists_with_design_and_undoes_in_one_step() -> Result<(), Error> {
+        let mut p = pair_project();
+        p.nets.push(Net {
+            id: 3,
+            name: "B_P".into(),
+            ..Default::default()
+        });
+        p.nets.push(Net {
+            id: 4,
+            name: "B_N".into(),
+            ..Default::default()
+        });
+        p.board.diff_pairs.push(DiffPair {
+            id: 6,
+            name: "SECOND".into(),
+            net_p: 3,
+            net_n: 4,
+            gap: 0.3,
+            length_tolerance: None,
+            profile: None,
+            target_impedance: None,
+            impedance_tolerance: None,
+            equal_vias: Default::default(),
+            max_uncoupled_length: Default::default(),
+            skew_limit_mm: Default::default(),
+            skew_limit_ps: Default::default(),
+        });
+        let mut s = Session {
+            project: p,
+            ..Default::default()
+        };
+        s.execute("eye.set_settings", json!({"diff_pair_id": 6}), None)?;
+        assert_eq!(s.project.eye_diagram.diff_pair_id, Some(6));
+        assert!(s.can_undo(), "pair choice should be one undo step");
+        s.undo()?;
+        assert_eq!(s.project.eye_diagram.diff_pair_id, None);
+        Ok(())
+    }
+
+    #[test]
     fn set_settings_refuses_unknown_pair_and_empty_body() -> Result<(), Error> {
         let mut s = Session {
             project: pair_project(),
