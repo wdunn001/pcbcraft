@@ -324,6 +324,18 @@ fn a_machine_without_feeder_banks_reports_no_shortage() -> Result<(), String> {
 }
 
 #[test]
+fn builtin_neoden_4_profile_loads_and_plans_showcase_unchanged() -> Result<(), String> {
+    let profile = builtin_machine_profile("neoden-4")?;
+    let plan = plan_placement(&showcase()?, &profile.pick_place, None);
+    assert!(
+        !plan.problems.iter().any(|q| q.code == "placement_feeders"),
+        "{:?}",
+        plan.problems
+    );
+    Ok(())
+}
+
+#[test]
 fn more_nozzle_types_than_slots_is_a_problem() -> Result<(), String> {
     let mut pp: PickPlaceSection = yy1()?.pick_place;
     pp.nozzle_slots = 2;
