@@ -569,10 +569,10 @@ fn open_library_3d_models_fetch_only_when_the_person_asks() -> Result<(), String
         .part_sources
         .open()
         .ok_or("the open library should be on")?;
-    let off = library_online::import_open(&source, "Device/R", false)?;
+    let off = library_online::import_open(source.as_ref(), "Device/R", false)?;
     assert!(off.get("model").is_none());
     assert_eq!(off["notices"].as_array().map(|a| a.len()), Some(2));
-    let on = library_online::import_open(&source, "Device/R", true)?;
+    let on = library_online::import_open(source.as_ref(), "Device/R", true)?;
     assert!(on.get("model").is_some());
     assert_eq!(on["notices"].as_array().map(|a| a.len()), Some(3));
     assert!(

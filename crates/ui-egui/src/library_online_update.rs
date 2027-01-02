@@ -346,7 +346,7 @@ impl App {
         let fetch_3d = self.preferences.fetch_open_library_3d;
         let sku_copy = sku.clone();
         let reply = spawn_read(ctx, move || {
-            crate::library_online::import_open(&source, &sku_copy, fetch_3d)
+            crate::library_online::import_open(source.as_ref(), &sku_copy, fetch_3d)
         });
         crate::library_dock::dock_set_pending(
             self,

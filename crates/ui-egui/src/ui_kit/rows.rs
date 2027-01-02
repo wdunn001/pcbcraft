@@ -460,6 +460,7 @@ pub fn output_line_time_hhmm(secs: u64) -> String {
 ///
 /// # Rules
 /// - 36 high, 12 side padding, icon then Mono time then caption text.
+/// - A message wider than the row ends with an ellipsis at the right edge.
 /// - Status is shown by icon shape, not colour alone.
 ///
 /// # Do not
@@ -493,14 +494,25 @@ pub fn output_log_row(ui: &mut Ui, line: &OutputLogLine<'_>) -> Response {
         t.muted,
     );
     let text_x = time_x + 44.0;
-    let text_galley =
-        ui.painter()
-            .layout_no_wrap(line.text.to_owned(), Role::Caption.font(), t.muted);
-    ui.painter().galley(
-        pos2(text_x, rect.center().y - text_galley.size().y / 2.0),
-        text_galley,
+    let text_right = rect.max.x - 12.0;
+    let room = (text_right - text_x).max(0.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        line.text.to_owned(),
+        Role::Caption.font(),
         t.muted,
     );
+    if room > 0.0 {
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    }
+    let text_galley = ui.painter().layout_job(job);
+    let message_clip = Rect::from_min_max(pos2(text_x, rect.min.y), pos2(text_right, rect.max.y));
+    ui.painter()
+        .with_clip_rect(message_clip.intersect(ui.clip_rect()))
+        .galley(
+            pos2(text_x, rect.center().y - text_galley.size().y / 2.0),
+            text_galley,
+            t.muted,
+        );
     response.on_hover_text(line.text)
 }
 

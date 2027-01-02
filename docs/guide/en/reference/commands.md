@@ -489,7 +489,7 @@ The commands the engine accepts. The command line and the assistant server use t
 | `rules.preset_apply` | Apply a named fabrication capability preset to the board rules in one undo step | `name` |
 | `rules.preset_list` | List the built-in fabrication capability presets |  |
 | `rules.profile_add` | Add one interface rule profile to the project library from TOML text | `toml` |
-| `rules.profile_apply` | Apply a built-in profile by id or a profile TOML file from disk; optional dry run returns the plan without changing the design | `dry_run` (optional), `id` (optional), `limits` (optional), `nets_override` (optional), `path` (optional), `text` (optional) |
+| `rules.profile_apply` | Apply a built-in profile by id or a profile TOML file from disk; optional dry run returns the plan without changing the design. Without a net list, each profile class net name matches every board net whose name ends with _ plus that name | `dry_run` (optional), `id` (optional), `limits` (optional), `nets_override` (optional), `path` (optional), `text` (optional) |
 | `rules.profile_list` | List built-in, user and project interface rule profiles with origin, metadata and content counts |  |
 | `rules.profile_read` | Read one interface rule profile by built-in id or file path: the nets it catches, its pairs, every value with its source, its bus template name and unsupported fields | `id` (optional), `nets_override` (optional), `path` (optional), `text` (optional) |
 | `rules.profile_remove` | Remove one interface rule profile from the project library by id | `confirm` (optional), `id` |

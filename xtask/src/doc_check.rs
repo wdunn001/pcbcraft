@@ -1087,12 +1087,20 @@ pub fn check_doc_standard_markdown(
     errors
 }
 
+/// True when the shot catalog calls into `e2e_session` via a crate path or a `use` import.
+fn shot_catalog_text_uses_e2e_session(text: &str) -> bool {
+    if text.contains("crate::e2e_session::") {
+        return true;
+    }
+    text.contains("use crate::e2e_session") && text.contains("e2e_session::")
+}
+
 /// The shot catalog file header must list `e2e_session.rs` when `app_for` calls `private_config`.
 fn check_shot_catalog_e2e_session_dependency(rel: &str, text: &str) -> Vec<String> {
     if rel != SHOT_CATALOG_RS {
         return Vec::new();
     }
-    if !text.contains("crate::e2e_session::") {
+    if !shot_catalog_text_uses_e2e_session(text) {
         return Vec::new();
     }
     let blocks = parse_blocks(text);
@@ -2251,12 +2259,49 @@ mod tests {
     }
 
     #[test]
-    fn a_newcomer_is_told_when_the_shot_catalog_header_omits_e2e_session() {
+    fn shot_catalog_missing_e2e_session_dep_with_crate_path_still_reports_error() {
         let body = "|//! Headless renders.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
             |fn app_for() { let _ = crate::e2e_session::private_config(\"x\"); }\n";
         let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(body));
         assert_eq!(bad.len(), 1);
         assert!(bad[0].contains(E2E_SESSION_RS));
+    }
+
+    #[test]
+    fn shot_catalog_missing_e2e_session_dep_with_use_import_reports_error() {
+        let body = "|//! Headless renders.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
+            |use crate::e2e_session;\n|fn app_for() { let _ = e2e_session::private_config(\"x\"); }\n";
+        let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(body));
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains(E2E_SESSION_RS));
+    }
+
+    #[test]
+    fn shot_catalog_e2e_session_dependency_both_import_styles() {
+        let dep = format!("|//! - {E2E_SESSION_RS}\n");
+        for body in [
+            "|//! Headless.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
+                |fn app_for() { let _ = crate::e2e_session::private_config(\"x\"); }\n",
+            "|//! Headless.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
+                |use crate::e2e_session;\n|fn app_for() { let _ = e2e_session::private_config(\"x\"); }\n",
+        ] {
+            let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(body));
+            assert_eq!(bad.len(), 1, "{body}");
+            assert!(bad[0].contains(E2E_SESSION_RS));
+        }
+        for body in [
+            format!(
+                "|//! Headless.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n{dep}\
+                |fn app_for() {{ let _ = crate::e2e_session::private_config(\"x\"); }}\n"
+            ),
+            format!(
+                "|//! Headless.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n{dep}\
+                |use crate::e2e_session;\n|fn app_for() {{ let _ = e2e_session::private_config(\"x\"); }}\n"
+            ),
+        ] {
+            let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(&body));
+            assert!(bad.is_empty(), "{body}");
+        }
     }
 
     /// The `fn` identifier on a line, if the line declares a function.

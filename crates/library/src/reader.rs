@@ -1017,15 +1017,6 @@ fn pad_chamfer(
     Ok(Some(PadChamfer { ratio, corners }))
 }
 
-/// A custom pad is supported when its primitives are exactly one filled,
-/// zero-width polygon that contains the pad's anchor. Its copper is then that
-/// polygon alone. Anything else is recorded as unsupported.
-/// The keepout area a footprint `zone` node states.
-///
-/// # Rules
-/// - `None` when the node is not a zone, pours copper, or has a shape that cannot be kept
-///   exactly. The caller then reports the node as unsupported.
-/// - Only `not_allowed` forbids: older files leave out the kinds they did not know.
 fn footprint_zone_layers(node: &Node) -> Vec<String> {
     let mut layers: Vec<String> = Vec::new();
     for holder in node
@@ -1129,6 +1120,12 @@ fn normalize_zone_arcs(arcs: &mut Vec<Option<Point>>, vertices: usize) {
     }
 }
 
+/// The keepout area a footprint `zone` node states.
+///
+/// # Rules
+/// - `None` when the node is not a zone, pours copper, or has a shape that cannot be kept
+///   exactly. The caller then reports the node as unsupported.
+/// - Only `not_allowed` forbids: older files leave out the kinds they did not know.
 fn footprint_keepout(node: &Node) -> Result<Option<crate::FootprintKeepout>, Error> {
     if node.name() != "zone" {
         return Ok(None);
@@ -1191,6 +1188,9 @@ fn footprint_copper_zone(node: &Node) -> Result<Option<crate::FootprintCopperZon
     }))
 }
 
+/// A custom pad is supported when its primitives are exactly one filled,
+/// zero-width polygon that contains the pad's anchor. Its copper is then that
+/// polygon alone. Anything else is recorded as unsupported.
 fn custom_pad_polygon(
     pad: &Node,
     anchor: Point,

@@ -281,6 +281,10 @@ fn tooltip_is_open(ctx: &egui::Context, widget: egui::Id) -> bool {
 
 /// Hover `control` without taking the pointer off the page first. `true` is proof of its
 /// tooltip; `false` only means the control must be hovered again from a clean page.
+///
+/// # Rules
+/// - Stops at the first frame that shows the tooltip. The second frame is for a control whose
+///   tooltip waits until the one of the control before has closed.
 fn shows_tooltip_straight_away(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     let Some(before) = same_control(ctx, app, control) else {
         return false;
@@ -293,9 +297,13 @@ fn shows_tooltip_straight_away(ctx: &egui::Context, app: &mut App, control: &Con
             vec![egui::Event::PointerMoved(pos)],
             egui::Modifiers::NONE,
         );
+        if tooltip_is_open(ctx, control.widget)
+            && same_control(ctx, app, control).is_some_and(|after| after.rect.contains(pos))
+        {
+            return true;
+        }
     }
-    tooltip_is_open(ctx, control.widget)
-        && same_control(ctx, app, control).is_some_and(|after| after.rect.contains(pos))
+    false
 }
 
 fn shows_tooltip_from_a_clean_page(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
@@ -890,10 +898,20 @@ fn the_quick_tooltip_check_never_passes_a_control_the_full_check_fails() -> Resu
         .filter(|c| c.enabled && c.id.is_some())
         .take(8)
     {
+        let frames_before = ctx.cumulative_frame_nr();
         let quick = shows_tooltip_straight_away(&ctx, &mut app, control);
+        let frames_between = ctx.cumulative_frame_nr();
         let full = shows_tooltip_from_a_clean_page(&ctx, &mut app, control);
+        let quick_frames = frames_between - frames_before;
+        let full_frames = ctx.cumulative_frame_nr() - frames_between;
         if quick {
             quick_hits += 1;
+            if quick_frames >= full_frames {
+                problems.push(format!(
+                    "the quick tooltip check of {:?} took {quick_frames} frames and the full check {full_frames}, so it saves the page walks no time",
+                    control.id
+                ));
+            }
             if !full {
                 problems.push(format!(
                     "{:?} passed only the quick tooltip check",
