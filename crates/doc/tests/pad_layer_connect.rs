@@ -175,8 +175,8 @@ fn an_oval_pad_reached_at_its_long_end_still_exports_on_an_inner_layer() -> Resu
 }
 
 #[test]
-fn a_rotated_oval_pad_reached_at_its_long_end_by_a_track_still_exports_on_an_inner_layer(
-) -> Result<(), String> {
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_track_still_exports_on_an_inner_layer()
+-> Result<(), String> {
     let net = 1u64;
     let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
     let long_end = rotated_oval_long_end_world();
@@ -203,8 +203,8 @@ fn a_rotated_oval_pad_reached_at_its_long_end_by_a_track_still_exports_on_an_inn
 }
 
 #[test]
-fn a_rotated_oval_pad_reached_at_its_long_end_by_a_zone_still_exports_on_an_inner_layer(
-) -> Result<(), String> {
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_zone_still_exports_on_an_inner_layer()
+-> Result<(), String> {
     let net = 1u64;
     let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
     let long_end = rotated_oval_long_end_world();
@@ -274,8 +274,8 @@ fn guard_fails_when_via_centre_is_0_7_mm_from_pad_centre() -> Result<(), String>
 }
 
 #[test]
-fn a_rotated_oval_pad_reached_at_its_long_end_by_a_via_still_exports_on_an_inner_layer(
-) -> Result<(), String> {
+fn a_rotated_oval_pad_reached_at_its_long_end_by_a_via_still_exports_on_an_inner_layer()
+-> Result<(), String> {
     let net = 1u64;
     let (mut project, footprint, pad, inner) = rotated_oval_fixture(net)?;
     let long_end = rotated_oval_long_end_world();
