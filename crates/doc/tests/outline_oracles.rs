@@ -83,13 +83,62 @@ fn graphic_tree_label_names_shapes_in_plain_words() {
         sublayer: "F.SilkS".into(),
         color: String::new(),
     };
-    assert_eq!(line.tree_label(), "Line 10, 20 to 30, 40");
+    assert_eq!(line.tree_label(), "Line 10.00, 20.00 to 30.00, 40.00");
     let note = Graphic {
         shape: "text".into(),
         text: "REV A".into(),
         ..line.clone()
     };
     assert_eq!(note.tree_label(), "Text “REV A”");
+}
+
+fn board_graphic(shape: &str, points: Vec<Point>) -> Graphic {
+    Graphic {
+        id: 1,
+        layer: "board".into(),
+        shape: shape.into(),
+        points,
+        width: 0.15,
+        text: String::new(),
+        rotation: 0.0,
+        sublayer: "F.SilkS".into(),
+        color: String::new(),
+    }
+}
+
+#[test]
+fn two_close_line_endpoints_get_distinct_tree_labels() {
+    let line_a = board_graphic("line", vec![Point::new(10.0, 20.0), Point::new(30.0, 40.0)]);
+    let line_b = board_graphic("line", vec![Point::new(10.4, 20.0), Point::new(30.0, 40.0)]);
+    assert_ne!(line_a.tree_label(), line_b.tree_label());
+}
+
+#[test]
+fn two_close_arcs_get_distinct_tree_labels() {
+    let arc_a = board_graphic(
+        "arc",
+        vec![
+            Point::new(10.0, 20.0),
+            Point::new(15.0, 25.0),
+            Point::new(30.0, 40.0),
+        ],
+    );
+    let arc_b = board_graphic(
+        "arc",
+        vec![
+            Point::new(10.4, 20.0),
+            Point::new(15.0, 25.0),
+            Point::new(30.4, 40.0),
+        ],
+    );
+    assert_ne!(arc_a.tree_label(), arc_b.tree_label());
+}
+
+#[test]
+fn two_close_circles_get_distinct_tree_labels() {
+    let circle_a = board_graphic("circle", vec![Point::new(10.0, 20.0)]);
+    let circle_b = board_graphic("circle", vec![Point::new(10.4, 20.0)]);
+    assert_ne!(circle_a.tree_label(), circle_b.tree_label());
 }
 
 #[test]

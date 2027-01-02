@@ -1609,7 +1609,7 @@ impl Graphic {
     }
 
     fn tree_point(p: &Point) -> String {
-        format!("{}, {}", p.x.round(), p.y.round())
+        format!("{:.2}, {:.2}", p.x, p.y)
     }
 }
 /// Centre and radius of the unique circle through three points, or none when the
