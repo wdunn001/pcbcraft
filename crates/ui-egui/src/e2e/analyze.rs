@@ -725,19 +725,7 @@ fn press_narrow(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), S
 
 /// Close the Analyze tool bar More menu after a disabled overflow tool was found there.
 fn dismiss_narrow_more(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
-    if control_named(ctx, app, "More").is_ok() {
-        press_narrow(ctx, app, "More")?;
-    } else {
-        for _ in 0..3 {
-            frame_at(
-                ctx,
-                app,
-                NARROW_TOOLBAR,
-                vec![egui::Event::PointerGone],
-                egui::Modifiers::NONE,
-            );
-        }
-    }
+    press_narrow(ctx, app, "More")?;
     settled_narrow(ctx, app);
     Ok(())
 }
@@ -795,6 +783,41 @@ fn reach_toolbar_button(
     Err(format!(
         "{label} is not on the toolbar row or in More at 320 points"
     ))
+}
+
+#[test]
+fn dismiss_narrow_more_errors_when_more_control_missing() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    app.change_tab(Tab::Files);
+    settled_narrow(&ctx, &mut app);
+    assert!(
+        control_named(&ctx, &app, "More").is_err(),
+        "Files tab at 320 points should not expose the Analyze More button"
+    );
+    match dismiss_narrow_more(&ctx, &mut app) {
+        Ok(()) => {
+            return Err("dismiss_narrow_more should fail when More is missing".to_string());
+        }
+        Err(err) => assert!(
+            err.contains("More"),
+            "the error should name the missing More control: {err}"
+        ),
+    }
+    Ok(())
+}
+
+#[test]
+fn dismiss_narrow_more_does_not_return_ok_after_pointer_gone_only() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    app.change_tab(Tab::Files);
+    settled_narrow(&ctx, &mut app);
+    assert!(
+        dismiss_narrow_more(&ctx, &mut app).is_err(),
+        "dismiss_narrow_more must not return Ok when More was never found"
+    );
+    Ok(())
 }
 
 #[test]

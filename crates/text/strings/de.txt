@@ -6576,7 +6576,7 @@ board.via_span.remove.tip = Keine Vias mehr auf dieser Spanne erlauben. Wird abg
 board.via_span.span_label = Spanne
 board.via_span.spans_section = VIA-SPANNEN
 board.via_span.start_layer = Startlage
-board.via_span.start_layer.tip = Die obere Kupferlage, die dieses Via berührt. Durchgehend verbindet beide Außenlagen; blind endet auf einer Außenlage; vergraben bleibt innen; Mikro ist ein flaches, lasergebohrtes Blind-Via. Aufgeführt sind nur erlaubte Lagen.
+board.via_span.start_layer.tip = Die obere Kupferlage, die dieses Via berührt. Durchgehend verbindet beide Außenlagen; blind erreicht eine; vergraben erreicht keine. Ein flaches, nicht tiefer als sein Loch breit ist, ist Mikro. Aufgeführt sind nur erlaubte Lagen.
 board.via_span.to = bis
 board.via_span.tree_line = {from} bis {to} · {kind}
 

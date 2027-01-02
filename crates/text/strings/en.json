@@ -6913,7 +6913,7 @@
   "board.via_span.span_label": "Span",
   "board.via_span.spans_section": "VIA SPANS",
   "board.via_span.start_layer": "Start layer",
-  "board.via_span.start_layer.tip": "The upper copper layer this via touches. Through joins both outer layers; blind reaches one; buried reaches neither. A shallow one, no deeper than its hole is wide, is micro. Only allowed layers are listed.",
+  "board.via_span.start_layer.tip": "The upper copper layer this via touches. Through joins both outer layers; blind reaches one; buried reaches neither. Micro is at most 0.25 mm deep and no deeper than its hole is wide. Only allowed layers are listed.",
   "board.via_span.to": "to",
   "board.via_span.tree_line": "{from} to {to} · {kind}",
   "file.dialogs.all_parts": "All parts",

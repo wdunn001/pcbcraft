@@ -6649,7 +6649,7 @@ board.via_span.remove.tip = Deja de permitir vías en este tramo. Se rechaza mie
 board.via_span.span_label = Tramo
 board.via_span.spans_section = TRAMOS DE VÍA
 board.via_span.start_layer = Capa inicial
-board.via_span.start_layer.tip = La capa de cobre superior que toca esta vía. Pasante cruza las dos capas exteriores; ciega termina en una capa exterior; enterrada queda dentro; micro es una ciega poco profunda taladrada con láser. Solo aparecen las capas permitidas.
+board.via_span.start_layer.tip = La capa de cobre superior que toca esta vía. Pasante une las dos capas exteriores; ciega llega a una; enterrada no llega a ninguna. Una poco profunda, no más honda que ancha su agujero, es micro. Solo aparecen las capas permitidas.
 board.via_span.to = a
 board.via_span.tree_line = {from} a {to} · {kind}
 

@@ -6576,7 +6576,7 @@ board.via_span.remove.tip = Ne plus autoriser de vias sur cet intervalle. Refus�
 board.via_span.span_label = Intervalle
 board.via_span.spans_section = INTERVALLES DE VIA
 board.via_span.start_layer = Couche de début
-board.via_span.start_layer.tip = La couche de cuivre supérieure que touche ce via. Traversant relie les deux faces ; borgne s'arrête sur une face ; enterré reste à l'intérieur ; micro est un borgne peu profond percé au laser. Seules les couches autorisées sont listées.
+board.via_span.start_layer.tip = La couche de cuivre supérieure que touche ce via. Traversant relie les deux faces ; borgne atteint une ; enterré n'atteint aucune. Peu profond, pas plus profond que large son trou, c'est un micro. Seules les couches autorisées sont listées.
 board.via_span.to = à
 board.via_span.tree_line = {from} à {to} · {kind}
 

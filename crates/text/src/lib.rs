@@ -1644,6 +1644,59 @@ mod tests {
     }
 
     #[test]
+    fn de_es_and_fr_start_layer_tip_matches_english_micro_meaning() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        let english = lookup(KEY, &[]);
+        assert!(
+            english.contains("no deeper than its hole is wide"),
+            "en.json {KEY} should name the micro depth rule: {english}"
+        );
+        for (tag, blob, needle) in [
+            ("de", GERMAN_DE, "nicht tiefer als sein Loch breit"),
+            ("es", SPANISH_ES, "no más honda que ancha"),
+            ("fr", FRENCH_FR, "pas plus profond que large"),
+        ] {
+            let tip = Catalog::english().with_language(tag, blob).get(KEY);
+            assert!(
+                tip.contains(needle),
+                "{tag}.txt {KEY} should match the English micro depth rule: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_translated_start_layer_tip_equates_micro_with_blind_only() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        for (tag, blob, forbidden) in [
+            ("de", GERMAN_DE, "Mikro ist ein"),
+            ("de", GERMAN_DE, "Blind-Via"),
+            ("es", SPANISH_ES, "micro es una ciega"),
+            ("fr", FRENCH_FR, "micro est un borgne"),
+        ] {
+            let tip = Catalog::english().with_language(tag, blob).get(KEY);
+            assert!(
+                !tip.contains(forbidden),
+                "{tag}.txt {KEY} should not equate micro with blind only: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_translated_start_layer_tip_mentions_laser_drilling_for_micro() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        for (tag, blob) in [("de", GERMAN_DE), ("es", SPANISH_ES), ("fr", FRENCH_FR)] {
+            let lower = Catalog::english()
+                .with_language(tag, blob)
+                .get(KEY)
+                .to_lowercase();
+            assert!(
+                !lower.contains("laser") && !lower.contains("láser"),
+                "{tag}.txt {KEY} should not say micro vias are laser drilled: {lower}"
+            );
+        }
+    }
+
+    #[test]
     fn french_place_by_rule_none_uses_negation_ne() {
         let french = Catalog::english().with_language("fr", FRENCH_FR);
         let none = french.get("board.inspector.place_by_rule.none");
