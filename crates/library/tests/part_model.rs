@@ -274,6 +274,28 @@ fn minimal_pin_table(rows: &str) -> String {
     )
 }
 
+fn minimal_pin_table_for_package(package_id: &str, rows: &str) -> String {
+    format!(
+        r#"<PartModel>
+      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
+      <PackageTerminalMap><PackageID>{package_id}</PackageID>{rows}</PackageTerminalMap>
+    </PartModel>"#
+    )
+}
+
+fn long_package_id_with_suffix(prefix: char, suffix: &str) -> String {
+    format!("{}{suffix}", prefix.to_string().repeat(150))
+}
+
+fn long_package_ids_same_ends_different_middle(middle_a: &str, middle_b: &str) -> (String, String) {
+    let head = "A".repeat(150);
+    let tail = "Z".repeat(40);
+    (
+        format!("{head}{middle_a}{tail}"),
+        format!("{head}{middle_b}{tail}"),
+    )
+}
+
 #[test]
 fn repeated_pin_note_names_ignored_terminal() -> Result<(), Boxed> {
     let xml = minimal_pin_table(
@@ -515,6 +537,115 @@ fn repeated_pin_note_shortens_a_long_terminal_name() -> Result<(), Boxed> {
     let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
     assert!(note.contains("..."));
     assert!(!note.contains(&long));
+    Ok(())
+}
+
+#[test]
+fn long_package_id_is_shortened_in_repeated_pin_number_note() -> Result<(), Boxed> {
+    let package_id = "p".repeat(200);
+    let xml = minimal_pin_table_for_package(
+        &package_id,
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains("..."));
+    assert!(!note.contains(&package_id));
+    assert!(note.contains("package"));
+    Ok(())
+}
+
+#[test]
+fn long_package_id_is_shortened_in_further_repeats_not_listed_note() -> Result<(), Boxed> {
+    let package_id = "q".repeat(200);
+    let mut rows = String::from(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    for i in 0..40 {
+        rows.push_str(&format!(
+            r#"<TerminalMap><TerminalName>T{i}</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#
+        ));
+    }
+    let part = read_part_model(&minimal_pin_table_for_package(&package_id, &rows))?;
+    let summary = part
+        .missing
+        .iter()
+        .find(|m| m.contains("further repeated pin numbers that are not listed"))
+        .ok_or("no further repeats summary")?;
+    assert!(summary.contains("..."));
+    assert!(!summary.contains(&package_id));
+    Ok(())
+}
+
+#[test]
+fn short_package_id_appears_unchanged_in_repeated_pin_notes() -> Result<(), Boxed> {
+    let xml = minimal_pin_table_for_package(
+        "PKG_SHORT",
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains("package PKG_SHORT"));
+    Ok(())
+}
+
+#[test]
+fn two_tables_with_same_starting_long_package_ids_stay_separate_notes() -> Result<(), Boxed> {
+    let id_a = long_package_id_with_suffix('A', "-ONE");
+    let id_b = long_package_id_with_suffix('A', "-TWO");
+    let row = r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#;
+    let xml = format!(
+        r#"<PartModel>
+      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
+      <PackageTerminalMap><PackageID>{id_a}</PackageID>{row}</PackageTerminalMap>
+      <PackageTerminalMap><PackageID>{id_b}</PackageID>{row}</PackageTerminalMap>
+    </PartModel>"#
+    );
+    let part = read_part_model(&xml)?;
+    let notes = repeat_pin_notes(&part.missing);
+    assert_eq!(notes.len(), 2);
+    assert!(notes[0] != notes[1]);
+    assert!(notes.iter().any(|n| n.contains("-ONE")));
+    assert!(notes.iter().any(|n| n.contains("-TWO")));
+    Ok(())
+}
+
+#[test]
+fn two_tables_with_long_package_ids_that_share_shortened_ends_stay_separate_notes()
+-> Result<(), Boxed> {
+    let (id_a, id_b) = long_package_ids_same_ends_different_middle("-ONE", "-TWO");
+    let row = r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#;
+    let xml = format!(
+        r#"<PartModel>
+      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
+      <PackageTerminalMap><PackageID>{id_a}</PackageID>{row}</PackageTerminalMap>
+      <PackageTerminalMap><PackageID>{id_b}</PackageID>{row}</PackageTerminalMap>
+    </PartModel>"#
+    );
+    let part = read_part_model(&xml)?;
+    let notes = repeat_pin_notes(&part.missing);
+    assert_eq!(notes.len(), 2);
+    assert_ne!(notes[0], notes[1]);
+    Ok(())
+}
+
+#[test]
+fn long_package_id_in_notes_is_covered_by_test() -> Result<(), Boxed> {
+    let package_id = long_package_id_with_suffix('z', "-END");
+    let xml = minimal_pin_table_for_package(
+        &package_id,
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains("..."));
+    assert!(note.contains("-END"));
+    assert!(!note.contains(&package_id));
     Ok(())
 }
 
