@@ -50626,6 +50626,67 @@ mod tests {
     }
 
     #[test]
+    fn adding_a_laser_profile_does_not_resize_new_vias_on_a_plated_board() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        assert_eq!(
+            s.project.board.layer_connection.method,
+            pcbcraft_doc::LayerConnectionMethod::Plated
+        );
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        let net = s.project.nets.first().map(|n| n.id).ok_or_else(missing)?;
+        s.execute(
+            "via.place",
+            json!({"net": net, "position": {"x": 7.0, "y": 7.0}}),
+            None,
+        )?;
+        let via = s.project.board.vias.last().ok_or_else(missing)?;
+        assert_eq!((via.diameter, via.drill), (0.8, 0.4));
+        Ok(())
+    }
+
+    #[test]
+    fn adding_a_laser_profile_does_not_resize_new_vias_for_a_different_picked_rivet()
+    -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "board.layer_connection.set",
+            json!({
+                "method": "rivet",
+                "via_rivet": "M1.2x3.0",
+                "rivet": [
+                    {
+                        "name": "M0.9x2.5",
+                        "barrel_mm": 0.9,
+                        "length_mm": 2.5,
+                        "pad_mm": 1.8
+                    },
+                    {
+                        "name": "M1.2x3.0",
+                        "barrel_mm": 1.2,
+                        "length_mm": 3.0,
+                        "pad_mm": 2.4
+                    }
+                ]
+            }),
+            None,
+        )?;
+        s.execute(
+            "machine.add",
+            json!({"preset":"commarker-b6-mopa-150"}),
+            None,
+        )?;
+        let net = s.project.nets.first().map(|n| n.id).ok_or_else(missing)?;
+        s.execute(
+            "via.place",
+            json!({"net": net, "position": {"x": 8.0, "y": 8.0}}),
+            None,
+        )?;
+        let via = s.project.board.vias.last().ok_or_else(missing)?;
+        assert_eq!((via.diameter, via.drill), (2.4, 1.25));
+        Ok(())
+    }
+
+    #[test]
     fn machine_set_refuses_rivet_fields_on_a_laser_profile() -> Result<(), Error> {
         let mut s = Session::sample()?;
         s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
