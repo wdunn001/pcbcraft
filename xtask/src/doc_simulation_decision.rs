@@ -208,33 +208,32 @@ mod tests {
     }
 
     fn sample_adr_with_section_ten(section_ten_body: &str) -> String {
-        format!(
-            "## 1. Decision\n\nSuperseded by section 10.\n\n\
-             ## 7. Out of version one\n\nSuperseded by section 10.\n\n\
-             no longer holds\n\
-             ## 10. The engine\n\n{section_ten_body}"
+        adr_with_scope_sections(
+            "Superseded by section 10 (#1121) for transient and AC.",
+            "Superseded by section 10. Level 2 covers transient and AC after #1121.",
         )
+        .replace(sample_section_ten_pins(), section_ten_body)
     }
 
     #[test]
-    fn docs_check_simulation_decision_reads_adr_from_disk() -> Result<(), String> {
-        check(&crate::root()?)
-    }
-
-    #[test]
-    fn missing_pause_and_resume_fails() -> Result<(), String> {
-        let body = sample_section_ten_pins().replace("pause and resume", "");
-        let text = sample_adr_with_section_ten(&body);
+    fn fully_valid_sample_decision_record_has_no_check_errors() -> Result<(), String> {
+        let text = sample_adr_with_section_ten(sample_section_ten_pins());
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("choice 1")) {
+        if errs.is_empty() {
             Ok(())
         } else {
-            Err(format!("expected choice 1 error, got {errs:?}"))
+            Err(format!(
+                "expected no errors for a complete sample decision record, got {errs:?}"
+            ))
         }
     }
 
     #[test]
-    fn a_newcomer_is_told_when_each_choice_is_removed_from_section_ten() -> Result<(), String> {
+    fn negative_checks_start_from_passing_sample_single_violation_each() -> Result<(), String> {
+        let baseline = sample_adr_with_section_ten(sample_section_ten_pins());
+        if !check_text(&baseline).is_empty() {
+            return Err("passing sample must have no check errors".to_string());
+        }
         let removals: [(&str, &str); 6] = [
             ("pause and resume added", "choice 1"),
             (
@@ -250,24 +249,40 @@ mod tests {
             let body = sample_section_ten_pins().replace(needle, "");
             let text = sample_adr_with_section_ten(&body);
             let errs = check_text(&text);
-            if errs.iter().any(|e| e.contains(label)) {
+            if errs.len() == 1 && errs[0].contains(label) {
                 continue;
             }
             return Err(format!(
-                "expected error mentioning {label} after removing {needle:?}, got {errs:?}"
+                "expected exactly one error mentioning {label} after removing {needle:?}, got {errs:?}"
             ));
         }
         Ok(())
     }
 
     #[test]
+    fn docs_check_simulation_decision_reads_adr_from_disk() -> Result<(), String> {
+        check(&crate::root()?)
+    }
+
+    #[test]
+    fn missing_pause_and_resume_fails() -> Result<(), String> {
+        let body = sample_section_ten_pins().replace("pause and resume", "");
+        let text = sample_adr_with_section_ten(&body);
+        let errs = check_text(&text);
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("choice 1")) {
+            Ok(())
+        } else {
+            Err(format!("expected only choice 1 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
     fn a_newcomer_is_told_when_a_choice_appears_only_outside_section_ten() -> Result<(), String> {
         let outside = sample_section_ten_pins();
-        let text = format!(
-            "## 1. Decision\n\nSuperseded by section 10.\n\n\
-             ## 7. Out of version one\n\nSuperseded by section 10.\n\n\
-             ## 8. Licence notes\n\n{outside}no longer holds\n\
-             ## 10. The engine\n\n(empty)\n"
+        let mut text = sample_adr_with_section_ten("(empty)\n");
+        text = text.replace(
+            "## 8. Licence notes\n\nno longer holds",
+            &format!("## 8. Licence notes\n\n{outside}no longer holds"),
         );
         let errs = check_text(&text);
         if errs.len() >= 4 {
@@ -284,25 +299,27 @@ mod tests {
         let body = sample_section_ten_pins().replace("licence exception", "");
         let text = sample_adr_with_section_ten(&body);
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("choice 2")) {
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("choice 2")) {
             Ok(())
         } else {
-            Err(format!("expected choice 2 error, got {errs:?}"))
+            Err(format!("expected only choice 2 error, got {errs:?}"))
         }
     }
 
     #[test]
     fn a_newcomer_is_told_when_the_supersession_note_is_missing() -> Result<(), String> {
         let text = sample_adr_with_section_ten(sample_section_ten_pins()).replace(
-            "## 1. Decision\n\nSuperseded by section 10.",
-            "## 1. Decision\n\n",
+            "Superseded by section 10 (#1121) for transient and AC.",
+            "Transient and AC scope is TBD.",
         );
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("section 1 must note")) {
+        if errs.iter().any(|e| e.contains("section 1 must note"))
+            && errs.iter().any(|e| e.contains("section 1 must point"))
+        {
             Ok(())
         } else {
             Err(format!(
-                "expected section 1 supersession error, got {errs:?}"
+                "expected section 1 supersession and scope errors, got {errs:?}"
             ))
         }
     }
@@ -312,10 +329,10 @@ mod tests {
         let body = sample_section_ten_pins().replace("Levels 1 to 3", "");
         let text = sample_adr_with_section_ten(&body);
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("choice 3")) {
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("choice 3")) {
             Ok(())
         } else {
-            Err(format!("expected choice 3 error, got {errs:?}"))
+            Err(format!("expected only choice 3 error, got {errs:?}"))
         }
     }
 
@@ -324,10 +341,10 @@ mod tests {
         let body = sample_section_ten_pins().replace("fingerprint", "");
         let text = sample_adr_with_section_ten(&body);
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("choice 4")) {
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("choice 4")) {
             Ok(())
         } else {
-            Err(format!("expected choice 4 error, got {errs:?}"))
+            Err(format!("expected only choice 4 error, got {errs:?}"))
         }
     }
 
@@ -336,10 +353,10 @@ mod tests {
         let body = sample_section_ten_pins().replace("never shipped", "");
         let text = sample_adr_with_section_ten(&body);
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("choice 5")) {
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("choice 5")) {
             Ok(())
         } else {
-            Err(format!("expected choice 5 error, got {errs:?}"))
+            Err(format!("expected only choice 5 error, got {errs:?}"))
         }
     }
 
@@ -348,10 +365,10 @@ mod tests {
         let text =
             sample_adr_with_section_ten(sample_section_ten_pins()).replace("no longer holds", "");
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("section 8")) {
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("section 8")) {
             Ok(())
         } else {
-            Err(format!("expected section 8 error, got {errs:?}"))
+            Err(format!("expected only section 8 error, got {errs:?}"))
         }
     }
 
@@ -360,10 +377,10 @@ mod tests {
         let mut text = sample_adr_with_section_ten(sample_section_ten_pins());
         text.push_str("\nStill open in #1121\n");
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("still open")) {
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("still open")) {
             Ok(())
         } else {
-            Err(format!("expected still open error, got {errs:?}"))
+            Err(format!("expected only still open error, got {errs:?}"))
         }
     }
 
@@ -372,18 +389,20 @@ mod tests {
         let body = sample_section_ten_pins().replace("pinned copy under `vendor/dune-core`", "");
         let text = sample_adr_with_section_ten(&body);
         let errs = check_text(&text);
-        if errs.iter().any(|e| e.contains("choice 6")) {
+        if errs.len() == 1 && errs.iter().all(|e| e.contains("choice 6")) {
             Ok(())
         } else {
-            Err(format!("expected choice 6 error, got {errs:?}"))
+            Err(format!("expected only choice 6 error, got {errs:?}"))
         }
     }
 
     #[test]
     fn choices_only_outside_section_10_fail() -> Result<(), String> {
         let choices = sample_section_ten_pins();
-        let misplaced =
-            format!("## 8. Licence\n{choices}\nno longer holds\n\n## 10. The engine\nTBD.\n");
+        let misplaced = sample_adr_with_section_ten("TBD.\n").replace(
+            "## 8. Licence notes\n\nno longer holds",
+            &format!("## 8. Licence notes\n\n{choices}\nno longer holds"),
+        );
         let errs = check_text(&misplaced);
         for number in 1..=6 {
             let label = format!("choice {number}");
