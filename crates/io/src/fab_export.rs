@@ -646,10 +646,11 @@ fn paste_ap(pad: &pcbcraft_doc::Pad, margin_mm: f64) -> Ap {
     }
 }
 
-fn pad_on_back(pad: &pcbcraft_doc::Pad) -> bool {
-    pad.geometry
-        .as_ref()
-        .is_some_and(|g| !g.layers.is_empty() && !g.layers.iter().any(|l| l.starts_with("F.")))
+fn pad_on_back(fp: &pcbcraft_doc::Footprint, pad: &pcbcraft_doc::Pad) -> bool {
+    match &pad.geometry {
+        None => fp.board_side() == Layer::Back,
+        Some(g) => !g.layers.is_empty() && !g.layers.iter().any(|l| l.starts_with("F.")),
+    }
 }
 
 fn pad_is_smd(pad: &pcbcraft_doc::Pad) -> bool {
@@ -1034,7 +1035,7 @@ pub(crate) fn gerber_files_at(
         for pad in &f.pads {
             let world = f.place(pad.offset);
             let through = pad_is_through(pad);
-            let is_back = pad_on_back(pad);
+            let is_back = pad_on_back(f, pad);
             let ap = pad_ap(pad);
             let net = pad.net.and_then(|id| net_name(p, id));
             let part = reference.map(|r| (r, pad.number.as_str()));
@@ -1073,22 +1074,35 @@ pub(crate) fn gerber_files_at(
 
             let mask_on_front = through || !is_back;
             let mask_on_back = through || is_back;
-            let region_kind = if pad_is_smd(pad) {
-                if crate::gerber_fidelity::pad_mask_defined(f, pad) {
-                    1
-                } else {
-                    2
+            if pad.geometry.is_none() {
+                let d_um = ((pad.diameter + 2.0 * mask_margin).max(0.001) * 1_000.0).round() as u64;
+                let mask_ap = Ap::Circle(d_um.max(1));
+                if mask_on_front {
+                    let code = mask_front.code(mask_ap.clone())?;
+                    mask_front.flash(code, world.x, world.y)?;
+                }
+                if mask_on_back {
+                    let code = mask_back.code(mask_ap)?;
+                    mask_back.flash(code, world.x, world.y)?;
                 }
             } else {
-                0
-            };
-            if mask_on_front && !mask_ring.is_empty() {
-                let code = mask_front.code(Ap::Region(region_kind))?;
-                mask_front.fill(code, &outline_ring(&mask_ring))?;
-            }
-            if mask_on_back && !mask_ring.is_empty() {
-                let code = mask_back.code(Ap::Region(region_kind))?;
-                mask_back.fill(code, &outline_ring(&mask_ring))?;
+                let region_kind = if pad_is_smd(pad) {
+                    if crate::gerber_fidelity::pad_mask_defined(f, pad) {
+                        1
+                    } else {
+                        2
+                    }
+                } else {
+                    0
+                };
+                if mask_on_front && !mask_ring.is_empty() {
+                    let code = mask_front.code(Ap::Region(region_kind))?;
+                    mask_front.fill(code, &outline_ring(&mask_ring))?;
+                }
+                if mask_on_back && !mask_ring.is_empty() {
+                    let code = mask_back.code(Ap::Region(region_kind))?;
+                    mask_back.fill(code, &outline_ring(&mask_ring))?;
+                }
             }
 
             if pad_is_smd(pad) {

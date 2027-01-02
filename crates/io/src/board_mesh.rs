@@ -1982,7 +1982,13 @@ pub fn board_mesh_with_dir(
 /// Which copper sides a pad touches, and whether it has copper at all.
 pub(crate) fn pad_sides(fp: &Footprint, pad: &Pad) -> (bool, bool, bool) {
     match &pad.geometry {
-        None => (true, false, true),
+        None => {
+            if fp.board_side() == Layer::Back {
+                (false, true, true)
+            } else {
+                (true, false, true)
+            }
+        }
         Some(g) => {
             if g.pad_type == "np_thru_hole" || g.pad_type == "unplated" {
                 return (false, false, false);

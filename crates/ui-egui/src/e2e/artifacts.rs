@@ -597,7 +597,7 @@ fn a_newcomer_opens_their_factory_zip_and_hides_a_layer() -> Result<(), String> 
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
-    // The practice board's starter pads write no copper flashes or holes, so give it two vias.
+    // Starter pads flash on copper; two vias add drill tools beside those apertures.
     let net = app
         .project
         .nets
@@ -667,7 +667,7 @@ fn a_newcomer_opens_their_factory_zip_and_hides_a_layer() -> Result<(), String> 
     );
     for row in &expected_apertures {
         assert!(
-            paints_text_tall(&ctx, &mut app, row)?,
+            scrolled_to(&ctx, &mut app, row)?,
             "the aperture table should list {row}"
         );
     }

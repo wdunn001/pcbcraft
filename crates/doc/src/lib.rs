@@ -2157,7 +2157,7 @@ impl Footprint {
     /// layers, surface pads only on the part's own side.
     pub fn pad_on_copper(&self, pad: &Pad, layer: Layer) -> bool {
         match pad.geometry.as_ref() {
-            None => layer == Layer::Front,
+            None => self.board_side() == layer,
             Some(g) if g.pad_type == "thru_hole" || g.layers.iter().any(|l| l == "*.Cu") => true,
             Some(_) => self.board_side() == layer,
         }

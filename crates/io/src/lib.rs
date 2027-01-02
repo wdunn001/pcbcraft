@@ -4691,14 +4691,18 @@ fn gerber_files_core(
     }
     for f in &p.board.footprints {
         for pad in &f.pads {
-            let Some(g) = pad.geometry.as_ref() else {
-                continue;
-            };
-            if g.pad_type == "unplated" {
+            if pad
+                .geometry
+                .as_ref()
+                .is_some_and(|g| g.pad_type == "unplated")
+            {
                 continue;
             }
             let world = f.pad_world_position(pad);
-            let through = g.pad_type == "thru_hole" || g.drill.is_some();
+            let through = pad
+                .geometry
+                .as_ref()
+                .is_some_and(|g| g.pad_type == "thru_hole" || g.drill.is_some());
             let layers = f.pad_geometry_layers(pad);
             let on_back = f.board_side() == pcbcraft_doc::Layer::Back
                 || (!layers.is_empty() && !layers.iter().any(|l| l.starts_with("F.")));
@@ -14436,6 +14440,154 @@ mod tests {
             total_d03 > 0,
             "the export should include at least one D03 flash overall"
         );
+        Ok(())
+    }
+
+    fn gerber_flash_points(text: &str) -> Result<Vec<Point>, String> {
+        let mut out = Vec::new();
+        for line in text.lines() {
+            if let Some(body) = line.strip_suffix("D03*") {
+                let (x, y) = body
+                    .strip_prefix('X')
+                    .and_then(|l| l.split_once('Y'))
+                    .ok_or("gerber flash without coordinates")?;
+                out.push(Point::new(
+                    x.parse::<f64>().map_err(|e| e.to_string())? / 1e6,
+                    y.parse::<f64>().map_err(|e| e.to_string())? / 1e6,
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    fn part_without_library_footprint(
+        side: pcbcraft_doc::Layer,
+        position: Point,
+    ) -> Result<Project, String> {
+        let mut project = Project::default();
+        project.nets.push(pcbcraft_doc::Net {
+            id: 1,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        project.components.push(pcbcraft_doc::Component {
+            sheet: 0,
+            id: 2,
+            reference: "U1".into(),
+            value: "part".into(),
+            kind: "ic".into(),
+            position,
+            rotation: 0.0,
+            pins: vec![
+                pcbcraft_doc::Pin {
+                    number: "1".into(),
+                    name: String::new(),
+                    offset: Point::default(),
+                    net: Some(1),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                pcbcraft_doc::Pin {
+                    number: "2".into(),
+                    name: String::new(),
+                    offset: Point::default(),
+                    net: None,
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let starter_pad = |number: &str, x: f64| pcbcraft_doc::Pad {
+            number: number.into(),
+            offset: Point::new(x, 0.0),
+            diameter: 1.6,
+            net: if number == "1" { Some(1) } else { None },
+            castellated: None,
+            geometry: None,
+        };
+        project.board.footprints.push(pcbcraft_doc::Footprint {
+            id: 3,
+            component: 2,
+            position,
+            rotation: 0.0,
+            locked: None,
+            pads: vec![starter_pad("1", -2.5), starter_pad("2", 2.5)],
+            preserved: Default::default(),
+            side: if side == pcbcraft_doc::Layer::Back {
+                Some(pcbcraft_doc::Layer::Back)
+            } else {
+                None
+            },
+        });
+        project.validate().map_err(|e| e.to_string())?;
+        Ok(project)
+    }
+
+    #[test]
+    fn a_part_without_a_footprint_has_copper_under_every_mask_opening() -> Result<(), String> {
+        let project =
+            part_without_library_footprint(pcbcraft_doc::Layer::Front, Point::new(10.0, 10.0))?;
+        let files = gerber_files(&project)?;
+        let front_cu = &files["pcb-F.Cu.gbr"];
+        let front_mask = &files["pcb-F.Mask.gbr"];
+        assert!(
+            front_cu.contains("C,1.6*%"),
+            "starter pads flash as circles of their diameter: {front_cu}"
+        );
+        let copper = gerber_flash_points(front_cu)?;
+        let mask = gerber_flash_points(front_mask)?;
+        assert_eq!(copper.len(), 2, "both starter pads hit the top copper");
+        assert_eq!(mask.len(), 2, "both starter pads open the top mask");
+        for at in &mask {
+            assert!(
+                copper.iter().any(|p| p.distance(*at) < 1e-6),
+                "mask opening at {at:?} has no matching copper flash: {copper:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_back_side_part_without_a_footprint_flashes_on_the_back_copper() -> Result<(), String> {
+        let project =
+            part_without_library_footprint(pcbcraft_doc::Layer::Back, Point::new(20.0, 15.0))?;
+        let files = gerber_files(&project)?;
+        let back_cu = &files["pcb-B.Cu.gbr"];
+        let front_cu = &files["pcb-F.Cu.gbr"];
+        let back_mask = &files["pcb-B.Mask.gbr"];
+        assert!(
+            back_cu.contains("C,1.6*%"),
+            "back mounted starter pads flash on bottom copper: {back_cu}"
+        );
+        let copper = gerber_flash_points(back_cu)?;
+        assert_eq!(copper.len(), 2, "both pads land on the back copper layer");
+        assert!(
+            gerber_flash_points(front_cu)?.is_empty(),
+            "starter pads on the back must not flash on front copper"
+        );
+        let mask = gerber_flash_points(back_mask)?;
+        assert_eq!(mask.len(), 2, "back mask opens for both pads");
+        for at in &mask {
+            assert!(
+                copper.iter().any(|p| p.distance(*at) < 1e-6),
+                "back mask opening at {at:?} has no matching copper: {copper:?}"
+            );
+        }
         Ok(())
     }
 
