@@ -737,7 +737,7 @@ pub fn anneal(model: &mut Model, settings: &PlacementSettings) -> Result<AnnealO
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::placement::{Cell, NetSpring, Pin, Rect};
+    use crate::placement::{Cell, KeepoutZone, NetSpring, Pin, Rect};
 
     fn cell(id: u64, x: f64, fixed: bool) -> Cell {
         Cell {
@@ -947,7 +947,7 @@ mod tests {
             cells: vec![square(1, 4.0, 0.0, false), square(2, -20.0, 0.0, true)],
             nets: vec![net(0, 1)],
             board: board(50.0),
-            keepouts: vec![super::model::KeepoutZone {
+            keepouts: vec![KeepoutZone {
                 rect: Rect {
                     x0: -2.0,
                     y0: -5.0,

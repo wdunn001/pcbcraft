@@ -113,19 +113,24 @@ pub struct NetSpring {
     pub pins: Vec<Pin>,
 }
 
+/// A rectangle other parts must not overlap.
+///
+/// # Rules
+/// - The optional `owner` is the footprint that carries the zone and may lie
+///   inside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeepoutZone {
+    /// Zone bounds in board millimetres.
+    pub rect: Rect,
+    /// Footprint id that may overlap this zone, if any.
+    pub owner: Option<u64>,
+}
+
 /// The whole board as a placement problem.
 ///
 /// # Rules
 /// - `board` is the outline rectangle; the edge clearance is applied by the
 ///   steps that need it, not stored here.
-/// A rectangle other parts must not overlap. The optional owner is the
-/// footprint that carries the zone and may lie inside it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct KeepoutZone {
-    pub rect: Rect,
-    pub owner: Option<u64>,
-}
-
 /// - `keepouts` are zones no cell box may overlap; they never move.
 ///
 /// # Dependencies
