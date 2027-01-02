@@ -81,33 +81,6 @@ fn a_newcomer_finds_anything_through_one_tree() -> Result<(), String> {
     Ok(())
 }
 
-/// Visible Layout tree row keys for the current view state.
-fn layout_tree_row_keys(app: &App) -> Vec<String> {
-    let hidden: Vec<String> = vec![];
-    let rel = crate::selection::relations(&app.project, &app.subject);
-    let mut view = app.tree.clone();
-    let stale = view.stale_ids(&app.project, app.revision);
-    let env = layers_tree::Env {
-        project: &app.project,
-        tab: layers_tree::TreeTab::Layout,
-        colours: app.colours(),
-        hidden: &hidden,
-        focus: None,
-        selected: app.selected,
-        subject: Some(&app.subject),
-        relations: Some(&rel),
-        target: app.current_target(),
-        revision: app.revision,
-        parts_selected: 0,
-        show_empty: false,
-        stale: Some(&stale),
-    };
-    layers_tree::rows(&env, &mut view)
-        .iter()
-        .map(|r| r.key.clone())
-        .collect()
-}
-
 /// Reach a tree row with the keyboard cursor and settle focus.
 fn focus_tree_row(ctx: &egui::Context, app: &mut App, key: &str) {
     app.tree.focus_row(key);

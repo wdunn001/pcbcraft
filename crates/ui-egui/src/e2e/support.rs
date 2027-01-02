@@ -2093,6 +2093,44 @@ pub(crate) fn tap_left(ctx: &egui::Context, app: &mut App, label: &str) -> Resul
     Ok(())
 }
 
+/// Row keys the Layout layers tree would list for `app` right now.
+///
+/// Builds the same `layers_tree::Env` as the live tree with no hidden rows,
+/// no layer focus, and `show_empty` off. Stories use this to walk rows by
+/// keyboard without scraping the accessibility tree.
+///
+/// # Rules
+/// - Call after `refresh` when artifacts or visibility changed the tree.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/layers_tree.rs
+/// - crates/ui-egui/src/selection.rs (`relations`)
+pub(crate) fn layout_tree_row_keys(app: &App) -> Vec<String> {
+    let hidden: Vec<String> = vec![];
+    let rel = crate::selection::relations(&app.project, &app.subject);
+    let mut view = app.tree.clone();
+    let stale = view.stale_ids(&app.project, app.revision);
+    let env = layers_tree::Env {
+        project: &app.project,
+        tab: layers_tree::TreeTab::Layout,
+        colours: app.colours(),
+        hidden: &hidden,
+        focus: None,
+        selected: app.selected,
+        subject: Some(&app.subject),
+        relations: Some(&rel),
+        target: app.current_target(),
+        revision: app.revision,
+        parts_selected: 0,
+        show_empty: false,
+        stale: Some(&stale),
+    };
+    layers_tree::rows(&env, &mut view)
+        .iter()
+        .map(|r| r.key.clone())
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) use crate::e2e_session::{private_config, session_with};
 
@@ -2429,6 +2467,65 @@ mod paints_text_in_dialog_doc {
         );
         Ok(())
     }
+}
+
+fn e2e_story_source(name: &str) -> Result<String, String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/e2e")
+        .join(name);
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+#[test]
+fn one_shared_helper_returns_visible_layout_tree_row_keys() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    assert!(
+        app.tool_call("sample_design", json!({})),
+        "sample_design should load"
+    );
+    app.change_tab(Tab::Pcb);
+    app.refresh();
+    let keys = layout_tree_row_keys(&app);
+    assert!(!keys.is_empty(), "the layout tree lists rows");
+    assert!(
+        keys.iter().any(|k| k == "root"),
+        "the board row is visible: {keys:?}"
+    );
+    assert!(
+        keys.iter().any(|k| k.starts_with("side:top")),
+        "a top side row is visible: {keys:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn layers_story_uses_shared_helper_not_local_copy() -> Result<(), String> {
+    let source = e2e_story_source("layers.rs")?;
+    assert!(
+        !source.contains("fn layout_tree_row_keys("),
+        "layers.rs should not define its own layout_tree_row_keys"
+    );
+    assert!(
+        source.contains("layout_tree_row_keys(&app)"),
+        "layers.rs should call the shared layout_tree_row_keys helper"
+    );
+    Ok(())
+}
+
+#[test]
+fn artifact_rows_story_uses_shared_helper_not_local_copy() -> Result<(), String> {
+    let source = e2e_story_source("artifact_rows.rs")?;
+    assert!(
+        !source.contains("fn tree_rows("),
+        "artifact_rows.rs should not define a local tree_rows helper"
+    );
+    assert!(
+        source.contains("layout_tree_row_keys(&app)"),
+        "artifact_rows.rs should call the shared layout_tree_row_keys helper"
+    );
+    Ok(())
 }
 
 /// Recents and other host files stay in each test's own folder and never touch
