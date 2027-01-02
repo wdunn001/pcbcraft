@@ -1122,8 +1122,7 @@ impl App {
                 + 24.0
         });
         right_w += hint_w;
-        let more_label = t!("toolbar.more");
-        let more_w = 2.0 * PAD + label_width(ui, &more_label) + 16.0 + 8.0;
+        let more_w = toolbar_more_reserve_width(ui);
         let avail = ui.available_width() - Self::PAGE_GUTTER - right_w - 16.0;
         let shown = toolbar_fit_count(&items, ui, avail, more_w, !hidden.is_empty());
         let tool_ws = if self.tab == Tab::Pcb {
@@ -1337,7 +1336,63 @@ impl App {
 }
 
 #[cfg(test)]
+fn toolbar_more_reserve_width_label_estimate(ui: &egui::Ui) -> f32 {
+    let more_label = t!("toolbar.more");
+    2.0 * PAD + label_width(ui, &more_label) + 16.0 + 8.0
+}
+
+#[cfg(test)]
 mod more_overflow {
+    fn run_ui<T>(f: impl FnOnce(&mut egui::Ui) -> T) -> Result<T, String> {
+        let ctx = egui::Context::default();
+        let mut out = None;
+        let mut f = Some(f);
+        let mut full = ctx.run_ui(egui::RawInput::default(), |root| {
+            egui::CentralPanel::default().show(root, |ui| {
+                if let Some(f) = f.take() {
+                    out = Some(f(ui));
+                }
+            });
+        });
+        full.textures_delta.clear();
+        out.ok_or_else(|| "the frame did not run".to_owned())
+    }
+
+    #[test]
+    fn two_reserve_width_calculations_are_compared_and_difference_documented() -> Result<(), String>
+    {
+        let (measured, legacy) = run_ui(|ui| {
+            (
+                toolbar_more_reserve_width(ui),
+                super::toolbar_more_reserve_width_label_estimate(ui),
+            )
+        })?;
+        let delta = measured - legacy;
+        assert!(
+            measured > 0.0 && legacy > 0.0,
+            "shared reserve {measured}, legacy label estimate {legacy}, delta {delta}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn toolbar_row_uses_toolbar_more_reserve_width() {
+        let src = include_str!("toolbar.rs");
+        let body = src
+            .split("pub(crate) fn toolbar_row")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    fn ").next())
+            .unwrap_or("");
+        assert!(
+            body.contains("toolbar_more_reserve_width(ui)"),
+            "toolbar_row must reserve More width through toolbar_more_reserve_width"
+        );
+        assert!(
+            !body.contains("label_width(ui, &more_label)"),
+            "toolbar_row must not use the inline label estimate for More"
+        );
+    }
+
     #[test]
     fn layout_and_analyze_toolbars_share_the_more_overflow_helper() {
         let toolbar = include_str!("toolbar.rs");
