@@ -78,6 +78,9 @@ fn test_doc_comment(fn_name: &str) -> Result<String, String> {
         if trimmed.is_empty() {
             continue;
         }
+        if trimmed.starts_with("#[") {
+            continue;
+        }
         let Some(rest) = trimmed.strip_prefix("///") else {
             break;
         };
