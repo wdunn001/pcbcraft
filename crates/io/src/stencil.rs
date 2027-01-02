@@ -6,7 +6,8 @@
 //! - Export packages name stencil cuts from each package record template in
 //!   `crates/io/src/export_package.rs`, not `STENCIL_CUT_FILE_NAME`.
 
-use crate::gerber::gerber_paste_stencil;
+use crate::gerber::gerber_paste_stencil_at;
+use crate::package::PACKAGE_CREATION_DATE;
 use pcbcraft_doc::{Footprint, Layer, Pad, Project};
 use pcbcraft_geom::Point;
 use pcbcraft_geom::poly::{self, Ring};
@@ -472,11 +473,11 @@ pub fn stencil_files(
     let mut map = BTreeMap::new();
     map.insert(
         "paste-top.gbr".into(),
-        gerber_paste_stencil(p, Layer::Front)?,
+        gerber_paste_stencil_at(p, Layer::Front, PACKAGE_CREATION_DATE)?,
     );
     map.insert(
         "paste-bottom.gbr".into(),
-        gerber_paste_stencil(p, Layer::Back)?,
+        gerber_paste_stencil_at(p, Layer::Back, PACKAGE_CREATION_DATE)?,
     );
     let mut names = vec!["paste-top.gbr".to_string(), "paste-bottom.gbr".to_string()];
     if options.cut_file {
@@ -528,11 +529,11 @@ pub fn paste_gerber_files(p: &Project) -> Result<BTreeMap<String, String>, Strin
     let mut map = BTreeMap::new();
     map.insert(
         "paste-top.gbr".into(),
-        gerber_paste_stencil(p, Layer::Front)?,
+        gerber_paste_stencil_at(p, Layer::Front, PACKAGE_CREATION_DATE)?,
     );
     map.insert(
         "paste-bottom.gbr".into(),
-        gerber_paste_stencil(p, Layer::Back)?,
+        gerber_paste_stencil_at(p, Layer::Back, PACKAGE_CREATION_DATE)?,
     );
     Ok(map)
 }
@@ -660,10 +661,76 @@ mod stencil_tests {
     }
 
     #[test]
+    fn paste_gerber_bytes_match_across_two_clock_values() -> Result<(), String> {
+        let p = back_smd_fixture()?;
+        let opts = StencilOptions {
+            cut_file: false,
+            ..StencilOptions::default()
+        };
+        let early_files = crate::with_fixed_clock(1_700_000_000, || paste_gerber_files(&p))?;
+        let late_files = crate::with_fixed_clock(1_800_000_000, || paste_gerber_files(&p))?;
+        assert_eq!(
+            early_files, late_files,
+            "paste_gerber_files must not depend on the export clock"
+        );
+        let early_stencil = crate::with_fixed_clock(1_700_000_000, || stencil_files(&p, &opts))?;
+        let late_stencil = crate::with_fixed_clock(1_800_000_000, || stencil_files(&p, &opts))?;
+        assert_eq!(
+            early_stencil, late_stencil,
+            "stencil_files must not depend on the export clock"
+        );
+        Ok(())
+    }
+
+    fn paste_creation_date_line() -> String {
+        format!("%TF.CreationDate,{PACKAGE_CREATION_DATE}*%")
+    }
+
+    #[test]
+    fn paste_gerbers_ignore_export_clock_in_fabrication_package() -> Result<(), String> {
+        let p = back_smd_fixture()?;
+        let line = paste_creation_date_line();
+        let files = crate::with_fixed_clock(1_700_000_000, || paste_gerber_files(&p))?;
+        let top = files.get("paste-top.gbr").ok_or("missing paste-top.gbr")?;
+        let bottom = files
+            .get("paste-bottom.gbr")
+            .ok_or("missing paste-bottom.gbr")?;
+        if !top.contains(&line) {
+            return Err("top paste Gerber must carry the package creation date".into());
+        }
+        if !bottom.contains(&line) {
+            return Err("bottom paste Gerber must carry the package creation date".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn paste_gerbers_ignore_export_clock_in_stencil_package() -> Result<(), String> {
+        let p = back_smd_fixture()?;
+        let line = paste_creation_date_line();
+        let opts = StencilOptions {
+            cut_file: false,
+            ..StencilOptions::default()
+        };
+        let files = crate::with_fixed_clock(1_800_000_000, || stencil_files(&p, &opts))?;
+        let top = files.get("paste-top.gbr").ok_or("missing paste-top.gbr")?;
+        let bottom = files
+            .get("paste-bottom.gbr")
+            .ok_or("missing paste-bottom.gbr")?;
+        if !top.contains(&line) {
+            return Err("stencil top paste must carry the package creation date".into());
+        }
+        if !bottom.contains(&line) {
+            return Err("stencil bottom paste must carry the package creation date".into());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn stencil_paste_gerber_keeps_bottom_coordinates() -> Result<(), String> {
         let p = back_smd_fixture()?;
         let fab = crate::gerber::gerber_paste(&p, Layer::Back)?;
-        let stencil = gerber_paste_stencil(&p, Layer::Back)?;
+        let stencil = crate::gerber::gerber_paste_stencil(&p, Layer::Back)?;
         assert!(
             fab.contains("X30000000Y20000000"),
             "fab paste keeps design x on the bottom"

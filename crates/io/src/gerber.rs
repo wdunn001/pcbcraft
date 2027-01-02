@@ -629,19 +629,29 @@ pub fn gerber_mask(p: &Project, layer: Layer) -> Result<String, String> {
 /// `DEFAULT_PASTE_MARGIN` when unset. A negative margin shrinks the opening, as
 /// the library rule documents. Through-hole pads get no paste.
 pub fn gerber_paste(p: &Project, layer: Layer) -> Result<String, String> {
-    gerber_paste_layer(p, layer, false)
+    gerber_paste_at(p, layer, false, &crate::gerber_job::now_utc())
 }
 
 /// Paste layer for a laser-cut stencil order: the same design coordinates as
 /// every other layer, with fiducials as their own apertures.
 pub fn gerber_paste_stencil(p: &Project, layer: Layer) -> Result<String, String> {
-    gerber_paste_layer(p, layer, true)
+    gerber_paste_stencil_at(p, layer, &crate::gerber_job::now_utc())
 }
 
-fn gerber_paste_layer(
+/// Like [`gerber_paste_stencil`], with the `%TF.CreationDate` packages pin.
+pub(crate) fn gerber_paste_stencil_at(
+    p: &Project,
+    layer: Layer,
+    creation: &str,
+) -> Result<String, String> {
+    gerber_paste_at(p, layer, true, creation)
+}
+
+fn gerber_paste_at(
     p: &Project,
     layer: Layer,
     include_fiducials: bool,
+    creation: &str,
 ) -> Result<String, String> {
     p.validate()?;
     let mut sheet = Sheet::new(file_scale(p));
@@ -670,13 +680,7 @@ fn gerber_paste_layer(
         // never reaches here, and the top side is the harmless default.
         _ => ("Paste,Top", "top paste stencil"),
     };
-    Ok(sheet.finish(
-        &crate::gerber_job::now_utc(),
-        function,
-        "Positive",
-        comment,
-        &[],
-    ))
+    Ok(sheet.finish(creation, function, "Positive", comment, &[]))
 }
 
 /// Silk opening boxes on one side, in board coordinates: every pad and via mask
