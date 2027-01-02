@@ -784,7 +784,10 @@ fn a_newcomer_keeps_the_setup_wizard_open_when_finish_is_refused() -> Result<(),
     app.home_open = true;
     app.preferences.setup_wizard_seen = true;
     if !app.tool_call("new_design", json!({})) {
-        return Err(format!("blank design for stack shrink refusal: {}", app.message));
+        return Err(format!(
+            "blank design for stack shrink refusal: {}",
+            app.message
+        ));
     }
     if !app.tool_call("board.stackup_add_pair", json!({"after": "F.Cu"})) {
         return Err(format!(
