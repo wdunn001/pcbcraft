@@ -42,7 +42,8 @@ inclusion flags, bill of materials grouping.
 Front SMD and plated through-hole pads (circle, rectangle, roundrect, oval).
 Unplated footprint pads plus board mounting holes, routed slots and rectangular
 edge notches. Straight, two-segment orthogonal and arc tracks. Vias, including
-stitch grids, follow plated holes, rivets or soldered wire from design rules.
+stitch grids, follow plated holes, rivets or soldered wire from design rules;
+`board.layer_connection.set` chooses the method.
 Teardrop copper grown where tracks meet pads and vias, removed in one pass,
 exported with other filled copper. Poured zones with
 cutouts; unfilled zones are outline only. Rectangular or polygonal outline,
