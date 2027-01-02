@@ -697,6 +697,12 @@ fn a_newcomer_reloads_after_a_cloud_save_conflict_and_saves_again() -> Result<()
             "reload should keep the same cloud entry, not {entry_after_reload}"
         ));
     }
+    let etag_before_second_save = cloud.etag_on_server(CLOUD_PATH, None);
+    if etag_before_second_save != "v2" {
+        return Err(format!(
+            "the fake server should be at v2 after reload, not {etag_before_second_save}"
+        ));
+    }
     app.tool_call(
         "component.add",
         json!({"kind": "resistor", "position": {"x": 20.0, "y": 9.0}}),
@@ -728,6 +734,12 @@ fn a_newcomer_reloads_after_a_cloud_save_conflict_and_saves_again() -> Result<()
     }
     if !has_target(&app) {
         return Err("a successful save should keep the cloud target".into());
+    }
+    let etag_after_second_save = cloud.etag_on_server(CLOUD_PATH, None);
+    if etag_after_second_save != "v3" {
+        return Err(format!(
+            "the second save should advance the fake server version to v3, not {etag_after_second_save}"
+        ));
     }
     Ok(())
 }
