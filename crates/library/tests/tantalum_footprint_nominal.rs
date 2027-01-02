@@ -13,8 +13,11 @@ const MOLDED_POLARISED_CAP_FAB_PREFIX: &str = "CAPMP";
 const TOL: f64 = 0.01;
 const RATIO_TOL: f64 = 1e-6;
 
+/// One IPC-7351B nominal CAPMP row: pattern name, body size, pad geometry, roundrect, height hundredths.
+type IpcNominalCapmpRow = (&'static str, f64, f64, f64, f64, f64, f64, u32);
+
 /// IPC-7351B nominal CAPMP land patterns (density level B) for cases A to D.
-const IPC_NOMINAL_CAPMP: [(&str, f64, f64, f64, f64, f64, f64, u32); 4] = [
+const IPC_NOMINAL_CAPMP: [IpcNominalCapmpRow; 4] = [
     ("CAPMP3216X18N", 3.2, 1.6, 1.35, 1.4, 1.35, 0.185185, 180),
     (
         "CAPMP3528X21N",
