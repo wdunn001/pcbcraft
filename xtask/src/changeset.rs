@@ -1498,6 +1498,47 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_ISSUE_1561_SLUG: &str = "cur-issue-1561";
+
+    #[test]
+    fn change_note_says_failing_fab_drawing_at_board_pdf_is_not_replaced_by_board_drawing()
+    -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1561_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1561_SLUG, &text)
+            .map_err(|e| format!("parse issue 1561 changeset: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["fab_drawing", "board.pdf", "not replaced", "not written"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 1561 summary must say a failing fab_drawing at board.pdf is not replaced and leaves no board pdf ({needle:?}, issue #2531)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_note_says_job_with_no_other_output_returns_error() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_1561_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_1561_SLUG, &text)
+            .map_err(|e| format!("parse issue 1561 changeset: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["no other output", "returns an error"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 1561 summary must say a job with no other output returns an error ({needle:?}, issue #2531)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn cur_issue_2024_changeset_notes_distributor_search_after_upgrade() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");

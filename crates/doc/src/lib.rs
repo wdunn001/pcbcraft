@@ -3271,6 +3271,10 @@ impl Project {
     ///   other kinds are untouched.
     /// - A record whose path was edited away from `board.pdf` stays `fab_drawing`
     ///   and does not stand in for `pdf`.
+    /// - At run time a linked `fab_drawing` at `board.pdf` blocks the job `pdf`
+    ///   kind; a failed fabrication drawing is not replaced by the pcb board
+    ///   drawing, `board.pdf` is not written, and a job with no other output
+    ///   returns an error.
     /// - Intentional records on format 5 files are preserved; readers call this
     ///   only when the file still records format 4 or older.
     ///
