@@ -678,7 +678,7 @@ mod tests {
                     number: "1".into(),
                     offset: Point::new(-1.0, 0.0),
                     diameter: 1.0,
-                    net: None,
+                    net: Some(1),
                     castellated: None,
                     geometry: None,
                 },
@@ -686,7 +686,7 @@ mod tests {
                     number: "2".into(),
                     offset: Point::new(1.0, 0.0),
                     diameter: 1.0,
-                    net: None,
+                    net: Some(2),
                     castellated: None,
                     geometry: None,
                 },
@@ -694,7 +694,7 @@ mod tests {
                     number: "3".into(),
                     offset: Point::new(0.0, -1.0),
                     diameter: 1.0,
-                    net: None,
+                    net: Some(3),
                     castellated: None,
                     geometry: None,
                 },
@@ -729,15 +729,23 @@ mod tests {
         let anchor = footprint_anchor(&p, 10).ok_or("buck footprint")?;
         let nets: BTreeSet<Id> = [1, 2, 3].into_iter().collect();
         let points = collect_net_points(&p, &nets, anchor, LOOP_RADIUS_MM);
+        for track in &p.board.tracks {
+            if !nets.contains(&track.net) {
+                continue;
+            }
+            for end in [track.start, track.end] {
+                if end.distance(anchor) > LOOP_RADIUS_MM + 1e-6 {
+                    assert!(
+                        !points.contains(&end),
+                        "distant track end must not be collected: {:?}",
+                        end
+                    );
+                }
+            }
+        }
         assert!(
-            points.is_empty(),
-            "no loop geometry should fall inside the radius: {:?}",
-            points
-        );
-        assert_eq!(
-            bbox_area(&points),
-            0.0,
-            "an empty point set must not borrow distant track ends"
+            bbox_area(&points) <= SWITCHING_LOOP_LIMIT_MM2 + 1e-6,
+            "distant VIN, SW and GND tracks must not inflate the loop area"
         );
         Ok(())
     }
