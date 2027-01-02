@@ -614,17 +614,13 @@ fn a_newcomer_finds_a_covered_track_listed_under_its_net_in_the_layers_tree() ->
         paints_text_tall(&ctx, &mut app, &track_label)?,
         "the covered track stays listed under its net without a tree search"
     );
-    // Start the stack over: the tall screen above moved the canvas.
-    app.select(None);
-    for _ in 0..3 {
-        frame(&ctx, &mut app, vec![], Modifiers::NONE);
-    }
-    click_world(&ctx, &mut app, spot, Modifiers::NONE)?;
-    click_world(&ctx, &mut app, spot, Modifiers::NONE)?;
-    assert_eq!(app.selected, Some(track), "{}", app.message);
-    for _ in 0..3 {
-        frame(&ctx, &mut app, vec![], Modifiers::NONE);
-    }
+    tap_left(&ctx, &mut app, &track_label)?;
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    assert_eq!(
+        app.selected,
+        Some(track),
+        "picking the covered track in the tree selects it even when a part sits on top on the canvas"
+    );
     assert_eq!(
         app.tree.cursor.as_deref(),
         Some(format!("side:top/copper/net:{net}/track:{track}").as_str()),
@@ -652,14 +648,24 @@ fn pick_covered_file_doc() -> Result<String, String> {
     Ok(doc_lines.join("\n"))
 }
 
+/// True when `src` defines an e2e story function named `story`.
+fn e2e_story_defined(src: &str, story: &str) -> bool {
+    let needle = format!("fn {story}(");
+    src.contains(&needle)
+}
+
 #[test]
 fn pick_covered_header_schematic_wire_lists_right_click_only() -> Result<(), String> {
     let doc = pick_covered_file_doc()?;
-    if doc.contains("schematic wire") && doc.contains("only") && doc.contains("right-click list") {
+    let schematic_bullet = doc
+        .lines()
+        .find(|line| line.contains("schematic wire"))
+        .ok_or_else(|| format!("header must document schematic wire coverage: {doc}"))?;
+    if schematic_bullet.contains("only") && schematic_bullet.contains("right-click list") {
         Ok(())
     } else {
         Err(format!(
-            "header must say schematic wires are tested only via the right-click list: {doc}"
+            "schematic wire bullet must say covered only via the right-click list: {schematic_bullet}"
         ))
     }
 }
@@ -690,13 +696,13 @@ fn pick_covered_header_board_track_methods_have_matching_stories() -> Result<(),
         if !doc.contains(phrase) {
             return Err(format!("header should name board coverage for {phrase}"));
         }
-        if !src.contains(story) {
+        if !e2e_story_defined(src, story) {
             return Err(format!("missing story {story} for {phrase}"));
         }
     }
     let schematic_story =
         "a_newcomer_picks_the_covered_wire_from_the_right_click_list_on_the_schematic";
-    if !src.contains(schematic_story) {
+    if !e2e_story_defined(src, schematic_story) {
         return Err(format!("missing schematic story {schematic_story}"));
     }
     Ok(())
