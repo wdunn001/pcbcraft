@@ -1346,14 +1346,14 @@ mod tests {
     const WINDOW_GUIDE: &str = include_str!("../../docs/guide/en/start/window.md");
 
     #[test]
-    fn manufacture_bottom_sheet_documents_findings_and_output_only() {
+    fn manufacture_bottom_sheet_documents_findings_and_output_only() -> Result<(), String> {
         let line = WINDOW_GUIDE
             .lines()
             .find(|line| line.contains("{{ui:docks.workbench_tabs.manufacture}}"))
-            .expect("window guide should mention Manufacture on the bottom sheet line");
+            .ok_or("window guide should mention Manufacture on the bottom sheet line")?;
         let (manufacture_part, _) = line
             .split_once(';')
-            .expect("bottom sheet line should separate Manufacture from other workspaces");
+            .ok_or("bottom sheet line should separate Manufacture from other workspaces")?;
         assert!(
             manufacture_part.contains("{{ui:sheet.tab_findings}}")
                 && manufacture_part.contains("{{ui:checks.pin_matrix.type.output}}"),
@@ -1365,6 +1365,7 @@ mod tests {
                 && !manufacture_part.contains("{{ui:sheet.tab_simulation}}"),
             "Manufacture bottom sheet must not list Console, Parts or Simulation: {manufacture_part}"
         );
+        Ok(())
     }
 
     #[test]
