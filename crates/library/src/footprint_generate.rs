@@ -217,7 +217,7 @@ fn require_pin_count(count: u32, min: u32, max: u32, label: &str) -> Result<u32,
 /// IPC-7351 nominal land pattern for molded chip tantalum cases A to D.
 ///
 /// # Rules
-/// - Pad centres and sizes follow nominal IPC land tables for the body length and width.
+/// - Pad centres and sizes follow [`tantalum_nominal_pads`], checked against reference footprints in tests.
 /// - Fabrication text uses prefix `CAPMP` for moulded polarised chip capacitors, not `RESC` or unpolarised `CAPC`.
 /// - The height field after `X` is body height in hundredths of a millimetre for A to D.
 ///
@@ -279,11 +279,15 @@ fn tantalum_molded_height_hundredths(body_l: f64, body_w: f64) -> Result<u32, St
 
 /// Nominal pad geometry for molded tantalum cases A to D (millimetres).
 ///
-/// Source: IPC-7351B nominal land patterns for molded polarized chip capacitors
-/// (CAPMP family, density level B). Pattern names: CAPMP3216X18N (case A, EIA 3216-18),
-/// CAPMP3528X21N (case B, 3528-21), CAPMP6032X28N (case C, 6032-28), CAPMP7343X31N (case D,
-/// 7343-31). Returns pad centre offset along body length, pad length (x size), pad width
-/// (y size), and roundrect corner ratio.
+/// Source: reference footprints `crates/library/tests/fixtures/tantalum_molded_reference_case_a.kicad_mod`
+/// through `_case_d.kicad_mod` (community molded tantalum collection, revision in ATTRIBUTION.md).
+/// Values below are IPC-7351B density level B nominal lands on the generator grid. They differ
+/// from those reference pad sizes where this generator applies a 0.25 mm roundrect radius from
+/// pad length and width instead of the reference shorter side only.
+/// Fabrication labels at nominal density: CAPMP03200160X180N (case A, EIA 3216-18),
+/// CAPMP03500280X210N (case B, 3528-21), CAPMP06000320X280N (case C, 6032-28),
+/// CAPMP07300430X310N (case D, 7343-31). Returns pad centre offset along body length, pad length
+/// (x size), pad width (y size), and roundrect corner ratio.
 ///
 /// # Rules
 /// - Body length and width must match one supported EIA metric row within 0.05 mm.
@@ -294,13 +298,13 @@ fn tantalum_nominal_pads(body_l: f64, body_w: f64) -> Result<(f64, f64, f64, f64
     const EPS: f64 = 0.05;
     let near = |a: f64, b: f64| (a - b).abs() <= EPS;
     if near(body_l, 3.2) && near(body_w, 1.6) {
-        Ok((1.35, 1.4, 1.35, 0.185185)) // CAPMP3216X18N
+        Ok((1.35, 1.4, 1.35, 0.185185)) // CAPMP03200160X180N; differs from reference case A pads
     } else if near(body_l, 3.5) && near(body_w, 2.8) {
-        Ok((1.5375, 1.325, 2.35, 0.188679)) // CAPMP3528X21N
+        Ok((1.5375, 1.325, 2.35, 0.188679)) // CAPMP03500280X210N; differs from reference case B pads
     } else if near(body_l, 6.0) && near(body_w, 3.2) {
-        Ok((2.4625, 2.075, 2.35, 0.120482)) // CAPMP6032X28N
+        Ok((2.4625, 2.075, 2.35, 0.120482)) // CAPMP06000320X280N; differs from reference case C pads
     } else if near(body_l, 7.3) && near(body_w, 4.3) {
-        Ok((3.1125, 2.075, 2.55, 0.120482)) // CAPMP7343X31N
+        Ok((3.1125, 2.075, 2.55, 0.120482)) // CAPMP07300430X310N; differs from reference case D pads
     } else {
         Err(format!(
             "body {body_l} x {body_w} mm is not a supported tantalum molded case"

@@ -82,6 +82,7 @@ code. Sources were read from installed Ubuntu packages
 | `lm358.kicad_sym` | `/usr/share/kicad/symbols/Amplifier_Operational.kicad_sym` | Extracted `LM2904` and its derived `LM358` into a minimal wrapper |
 | `R_0805_2012Metric.kicad_mod` | `/usr/share/kicad/footprints/Resistor_SMD.pretty/R_0805_2012Metric.kicad_mod` | Unmodified |
 | `DIP-8_W7.62mm.kicad_mod` | `/usr/share/kicad/footprints/Package_DIP.pretty/DIP-8_W7.62mm.kicad_mod` | Unmodified |
+| `tantalum_molded_reference_case_a.kicad_mod` through `_d.kicad_mod` | Footprints collection commit `a337146e`, `Capacitor_Tantalum_SMD.pretty/CP_EIA-*_Kemet-*.kicad_mod` | Unmodified |
 
 Original source SHA-256 checksums:
 
@@ -90,6 +91,10 @@ Device.kicad_sym: f65c9dd13ef986c482165e5c8237ccf4f691bc7321868cf05e01dafbc1326b
 Amplifier_Operational.kicad_sym: 70d51935f1e2563cf203a3d1b95657f166e140b357d3a8570f70f855a3dcd74e
 R_0805_2012Metric.kicad_mod: f050b6a50cc7e6f86291fb7aa8f87b0d02255e21cfbddf291cdccc87e5889794
 DIP-8_W7.62mm.kicad_mod: 222fb44370968119abbd978176814cc43a71bc32ac2de275d8a3c418c0830fc6
+tantalum_molded_reference_case_a.kicad_mod: 80cca28df2211022d717241d4c4b13b807a3eaed6093ba44214201af6ecbc0d5
+tantalum_molded_reference_case_b.kicad_mod: d444beb20a63a356b0aea4afff006b6eb5783c48e78aabbf545f28aabd180532
+tantalum_molded_reference_case_c.kicad_mod: 92ebdf4e9061938d169fb39bf4baa1d78ac367ae81f16790728a739b2a45d97d
+tantalum_molded_reference_case_d.kicad_mod: 0905e7446ef34f88377453b2db0b67a5f81e607f668f8b37e0cba58eb07f6557
 ```
 
 Upstream collections: [KiCad symbols](https://gitlab.com/kicad/libraries/kicad-symbols)

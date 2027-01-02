@@ -3,6 +3,6 @@ type: docs
 area: library
 issues: [2680]
 user_visible: false
-docs: [crates/library/src/footprint_generate.rs, crates/library/tests/tantalum_footprint_nominal.rs]
-summary: Tantalum molded pad sizes now cite IPC-7351B CAPMP nominal land pattern names with tests that lock cases A to D.
+docs: [crates/library/src/footprint_generate.rs, crates/library/tests/tantalum_footprint_nominal.rs, docs/kicad-libraries.md, ATTRIBUTION.md]
+summary: Tantalum molded pad docs cite checkable reference footprints; tests compare pads to those fixtures and to documented nominal values.
 ---
