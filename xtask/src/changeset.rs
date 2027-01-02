@@ -993,6 +993,23 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    #[test]
+    fn the_layer_change_note_links_issues_2182_and_2866() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, LAYER_CHANGE_NOTE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(LAYER_CHANGE_NOTE_SLUG, &text)
+            .map_err(|e| format!("parse layer change note: {e}"))?;
+        if c.issues != [2182, 2866] {
+            return Err(format!(
+                "layer change note must link issues 2182 and 2866, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
     const ISSUE_1330_TOOLTIP_DOC_SLUG: &str = "cur-issue-1330";
     const ISSUE_1330_TOOLTIP_DOC_SUMMARY: &str = "Tooltip doc examples must name catalog keys that exist in en.json and appear as t!(...) in the UI.";
 
