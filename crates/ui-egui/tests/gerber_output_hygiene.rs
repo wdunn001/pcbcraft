@@ -3,6 +3,7 @@
 //! # Contract
 //! - `crates/ui-egui/outputs/` is not tracked in git and holds no generated plots.
 //! - Rust sources and test configs never name `ui-egui/outputs` as a write target.
+//! - Every e2e story that runs a fabrication export sets an explicit make folder first.
 //!
 //! # Dependencies
 //! - crates/mcp/src/lib.rs (`call_tool`, `shared`)
@@ -69,6 +70,43 @@ fn rust_and_config_sources(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Str
     Ok(())
 }
 
+fn e2e_stories_that_export_without_make_dir() -> Result<Vec<String>, String> {
+    let e2e = manifest_dir().join("src/e2e");
+    let mut hits = Vec::new();
+    for entry in std::fs::read_dir(&e2e).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_none_or(|x| x != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        for chunk in text.split("#[test]").skip(1) {
+            let triggers_export = chunk.contains("confirm_fabrication_export_if_blocked")
+                || chunk.contains("\"Generate fabrication files\")");
+            if !triggers_export {
+                continue;
+            }
+            let sets_folder = chunk.contains("app.make_dir")
+                || chunk.contains("board(")
+                || chunk.contains("manufacture_app(")
+                || chunk.contains("browser_app(")
+                || chunk.contains("textinput:folder for the files");
+            if sets_folder {
+                continue;
+            }
+            let name = chunk
+                .split("fn ")
+                .nth(1)
+                .and_then(|rest| rest.split('(').next())
+                .unwrap_or("?");
+            hits.push(format!(
+                "{}::{name}",
+                path.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+            ));
+        }
+    }
+    Ok(hits)
+}
+
 fn files_naming_forbidden_write_target(root: &Path) -> Result<Vec<String>, String> {
     let mut paths = Vec::new();
     rust_and_config_sources(root, &mut paths)?;
@@ -121,6 +159,14 @@ fn gerber_export_writes_to_a_temporary_directory_not_ui_egui_outputs() -> Result
         return Err(format!(
             "no Rust source or test config may name {FORBIDDEN} as a path; found in: {}",
             writers.join(", ")
+        ));
+    }
+    let bare_exports = e2e_stories_that_export_without_make_dir()?;
+    if !bare_exports.is_empty() {
+        return Err(format!(
+            "e2e stories that export must set app.make_dir or use board(), manufacture_app(), \
+             browser_app(), or the project-settings folder field; missing in: {}",
+            bare_exports.join(", ")
         ));
     }
 

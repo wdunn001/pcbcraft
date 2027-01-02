@@ -936,9 +936,11 @@ fn a_newcomer_cuts_a_part_with_the_keyboard() -> Result<(), String> {
 
 #[test]
 fn a_newcomer_generates_fabrication_files_from_the_file_menu() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
+    app.make_dir = dir.path().to_string_lossy().into_owned();
     app.tool_call("sample_design", json!({}));
     app.run(
         "artifact.add",
