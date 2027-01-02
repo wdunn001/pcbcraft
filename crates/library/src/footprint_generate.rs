@@ -281,7 +281,7 @@ fn tantalum_molded_height_hundredths(body_l: f64, body_w: f64) -> Result<u32, St
 ///
 /// Source: reference footprints `crates/library/tests/fixtures/tantalum_molded_reference_case_a.kicad_mod`
 /// through `_case_d.kicad_mod` (community molded tantalum collection, revision in ATTRIBUTION.md).
-/// Values below are IPC-7351B density level B nominal lands on the generator grid. They differ
+/// Values below are IPC-7351B density level B nominal lands on the generator grid. Each row differs
 /// from those reference pad sizes where this generator applies a 0.25 mm roundrect radius from
 /// pad length and width instead of the reference shorter side only.
 /// Fabrication labels at nominal density: CAPMP03200160X180N (case A, EIA 3216-18),
