@@ -1342,4 +1342,52 @@ mod tests {
         let bad = problems(&input);
         assert!(bad.iter().any(|m| m.contains("ratchet allows 0")));
     }
+
+    const WINDOW_GUIDE: &str = include_str!("../../docs/guide/en/start/window.md");
+
+    #[test]
+    fn manufacture_bottom_sheet_documents_findings_and_output_only() -> Result<(), String> {
+        let line = WINDOW_GUIDE
+            .lines()
+            .find(|line| {
+                line.contains("bottom sheet")
+                    && line.contains("{{ui:docks.workbench_tabs.manufacture}}")
+            })
+            .ok_or("window guide should mention Manufacture on the bottom sheet line")?;
+        let (manufacture_part, _) = line
+            .split_once(';')
+            .ok_or("bottom sheet line should separate Manufacture from other workspaces")?;
+        assert!(
+            manufacture_part.contains("{{ui:sheet.tab_findings}}")
+                && manufacture_part.contains("{{ui:checks.pin_matrix.type.output}}"),
+            "Manufacture bottom sheet should name Findings and Output only: {manufacture_part}"
+        );
+        assert!(
+            !manufacture_part.contains("{{ui:analyze.fw.console}}")
+                && !manufacture_part.contains("{{ui:machines.parts}}")
+                && !manufacture_part.contains("{{ui:sheet.tab_simulation}}"),
+            "Manufacture bottom sheet must not list Console, Parts or Simulation: {manufacture_part}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn window_guide_still_lists_full_bottom_tabs_for_other_workspaces() {
+        assert!(
+            WINDOW_GUIDE.contains("other workspaces"),
+            "window guide should say which workspaces show the full bottom sheet"
+        );
+        for key in [
+            "{{ui:sheet.tab_findings}}",
+            "{{ui:checks.pin_matrix.type.output}}",
+            "{{ui:analyze.fw.console}}",
+            "{{ui:machines.parts}}",
+            "{{ui:sheet.tab_simulation}}",
+        ] {
+            assert!(
+                WINDOW_GUIDE.contains(key),
+                "window guide missing bottom tab {key}"
+            );
+        }
+    }
 }
