@@ -133,9 +133,11 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    fn temp_repo(adrs: &[&str], index_body: &str) -> Result<PathBuf, String> {
-        let dir =
-            std::env::temp_dir().join(format!("pcbcraft-doc-adr-index-{}", std::process::id()));
+    fn temp_repo(case: &str, adrs: &[&str], index_body: &str) -> Result<PathBuf, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "pcbcraft-doc-adr-index-{case}-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(DOCS_DIR)).map_err(|e| e.to_string())?;
         for adr in adrs {
@@ -148,6 +150,7 @@ mod tests {
     #[test]
     fn discovers_all_adr_files_without_a_hand_kept_list() -> Result<(), String> {
         let root = temp_repo(
+            "discovers_all",
             &["docs/adr-0001-a.md", "docs/adr-0002-b.md"],
             "| [a](adr-0001-a.md) |\n| [b](adr-0002-b.md) |\n",
         )?;
@@ -162,6 +165,7 @@ mod tests {
     #[test]
     fn fails_and_names_adr_missing_from_readme_index() -> Result<(), String> {
         let root = temp_repo(
+            "fails_missing",
             &["docs/adr-0001-a.md", "docs/adr-0002-b.md"],
             "| [a](adr-0001-a.md) |\n",
         )?;
@@ -188,6 +192,7 @@ mod tests {
     #[test]
     fn readme_with_every_adr_linked_passes() -> Result<(), String> {
         let root = temp_repo(
+            "readme_passes",
             &["docs/adr-0001-a.md", "docs/adr-0002-b.md"],
             "| [a](adr-0001-a.md) |\n| [b](adr-0002-b.md) |\n",
         )?;
