@@ -700,3 +700,51 @@ fn footprint_with_body_adds_no_body_left_out_note() -> Result<(), Boxed> {
     assert!(body_left_out_note(&part).is_none());
     Ok(())
 }
+
+fn part_model_with_pad_status(status_xml: &str) -> String {
+    const ARRAY_END: &str = "</StandardArray>";
+    CURRENT.replacen(ARRAY_END, &format!("{status_xml}{ARRAY_END}"), 1)
+}
+
+#[test]
+fn part_model_module_documents_jep30_schema_version() {
+    let src = include_str!("../src/part_model.rs");
+    assert!(src.contains("JEP30-D10 v7-0-0"));
+    assert!(src.contains("JEP30-P101 v10-0-0"));
+}
+
+#[test]
+fn missing_status_omits_pad_from_land_pattern() -> Result<(), Boxed> {
+    let part = read_part_model(&part_model_with_pad_status(
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Missing/></Pad-or-HoleStatus>",
+    ))?;
+    assert_eq!(part.footprints.first().ok_or("no footprint")?.pads.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn deleted_status_omits_pad_from_land_pattern() -> Result<(), Boxed> {
+    let part = read_part_model(&part_model_with_pad_status(
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Deleted/></Pad-or-HoleStatus>",
+    ))?;
+    assert_eq!(part.footprints.first().ok_or("no footprint")?.pads.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn excluded_status_land_pattern_in_or_out_per_schema() -> Result<(), Boxed> {
+    let part = read_part_model(&part_model_with_pad_status(
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Excluded/></Pad-or-HoleStatus>",
+    ))?;
+    assert_eq!(part.footprints.first().ok_or("no footprint")?.pads.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn associated_status_land_pattern_in_or_out_per_schema() -> Result<(), Boxed> {
+    let part = read_part_model(&part_model_with_pad_status(
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Associated/></Pad-or-HoleStatus>",
+    ))?;
+    assert_eq!(part.footprints.first().ok_or("no footprint")?.pads.len(), 5);
+    Ok(())
+}

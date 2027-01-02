@@ -5,8 +5,13 @@
 //! - Only data the file states becomes a symbol or a footprint. What is not stated, or is
 //!   stated in a form not read here, is listed in [`PartModel::missing`].
 //! - Elements are matched by local name, because the namespace prefix differs between files.
-//! - Written from the version 1.0.0 schemas and one version 5.0.0 file. The current schemas
-//!   need an account with the standards body and have not been checked.
+//! - Pad-or-Hole status names were checked against JEP30-D10 v7-0-0 (`PadOrHoleStatusType`,
+//!   `TerminalStatusType`) and JEP30-P101 v10-0-0 package schema, August 2026. Guideline
+//!   JEP30-P100H section 5.19.2.1.3.3 describes the `Pad-or-HoleStatus` row read here.
+//! - In a `Pad-or-HoleStatus` row, `Missing`, `Deleted` and `Excluded` leave the pad out of the
+//!   recommended land pattern; `Associated` keeps it. Legacy files use `<Associated/>` where the
+//!   current schema uses `AssociatedSelectionID`.
+//! - Older compliance 1.0.0 and 5.0.0 fixtures were not re-checked against v10-0-0.
 //!
 //! # Dependencies
 //! - crates/library/src/lib.rs (the symbol and footprint types)
@@ -1057,9 +1062,12 @@ fn pad_places(land: Node<'_, '_>) -> Result<Vec<Point>, String> {
 }
 
 /// Whether a `Pad-or-HoleStatus` row marks its pad as left out of the land pattern.
+///
+/// Names match JEP30-D10 v7-0-0 `PadOrHoleStatusType`. `Missing`, `Deleted` and `Excluded` omit
+/// the pad; `Associated` keeps it for a special land pattern requirement.
 fn pad_marked_absent(status: Node<'_, '_>) -> Result<bool, String> {
-    const ABSENT: &[&str] = &["Missing", "Deleted"];
-    const PRESENT: &[&str] = &["Excluded", "Associated"];
+    const ABSENT: &[&str] = &["Missing", "Deleted", "Excluded"];
+    const PRESENT: &[&str] = &["Associated"];
     const LOCATION: &[&str] = &[
         "Center",
         "Index",
@@ -1161,8 +1169,8 @@ mod pad_places_tests {
     }
 
     #[test]
-    fn non_absent_pad_status_keeps_centre_pad_in_pad_places() -> Result<(), String> {
-        let status = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Excluded/></Pad-or-HoleStatus>";
+    fn associated_pad_status_keeps_centre_pad_in_pad_places() -> Result<(), String> {
+        let status = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Associated/></Pad-or-HoleStatus>";
         let places = pad_places_from_land(&standard_land(status))?;
         assert_eq!(places.len(), 3);
         assert!(
@@ -1170,6 +1178,39 @@ mod pad_places_tests {
                 .iter()
                 .any(|p| p.x.abs() < 1e-6 && (p.y + 1300.0).abs() < 1e-6)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn excluded_pad_status_omits_centre_pad_from_pad_places() -> Result<(), String> {
+        let status = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Excluded/></Pad-or-HoleStatus>";
+        let places = pad_places_from_land(&standard_land(status))?;
+        assert_eq!(places.len(), 2);
+        assert!(places.iter().all(|p| p.x.abs() > 1e-6));
+        Ok(())
+    }
+
+    #[test]
+    fn missing_pad_status_omits_centre_pad_from_pad_places() -> Result<(), String> {
+        let status = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Missing/></Pad-or-HoleStatus>";
+        let places = pad_places_from_land(&standard_land(status))?;
+        assert_eq!(places.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn each_pad_status_name_matches_jep30_schema() -> Result<(), String> {
+        for tag in ["Missing", "Deleted", "Excluded", "Associated"] {
+            let status = format!(
+                "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><{tag}/></Pad-or-HoleStatus>"
+            );
+            pad_places_from_land(&standard_land(&status))?;
+        }
+        let unknown = "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center><Dummy/></Pad-or-HoleStatus>";
+        match pad_places_from_land(&standard_land(unknown)) {
+            Err(err) if err.contains("Dummy") => {}
+            other => return Err(format!("expected unknown status error, got {other:?}")),
+        }
         Ok(())
     }
 
@@ -1189,8 +1230,8 @@ mod pad_places_tests {
     }
 
     #[test]
-    fn two_rows_same_centre_one_deleted_one_excluded_reports_conflict() -> Result<(), String> {
-        let status = centre_status_rows("<Deleted/>", "<Excluded/>");
+    fn two_rows_same_centre_deleted_and_associated_reports_conflict() -> Result<(), String> {
+        let status = centre_status_rows("<Deleted/>", "<Associated/>");
         match pad_places_from_land(&standard_land(&status)) {
             Err(err) if err == "a pad has conflicting status." => {}
             other => {
@@ -1202,13 +1243,21 @@ mod pad_places_tests {
 
     #[test]
     fn conflicting_status_is_same_when_row_order_is_reversed() -> Result<(), String> {
-        let status = centre_status_rows("<Excluded/>", "<Deleted/>");
+        let status = centre_status_rows("<Associated/>", "<Deleted/>");
         match pad_places_from_land(&standard_land(&status)) {
             Err(err) if err == "a pad has conflicting status." => {}
             other => {
                 return Err(format!("expected conflicting status error, got {other:?}"));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn two_rows_same_centre_deleted_and_excluded_still_accepted() -> Result<(), String> {
+        let status = centre_status_rows("<Deleted/>", "<Excluded/>");
+        let places = pad_places_from_land(&standard_land(&status))?;
+        assert_eq!(places.len(), 2);
         Ok(())
     }
 
@@ -1225,12 +1274,7 @@ mod pad_places_tests {
     fn two_rows_same_centre_both_excluded_still_accepted() -> Result<(), String> {
         let status = centre_status_rows("<Excluded/>", "<Excluded/>");
         let places = pad_places_from_land(&standard_land(&status))?;
-        assert_eq!(places.len(), 3);
-        assert!(
-            places
-                .iter()
-                .any(|p| p.x.abs() < 1e-6 && (p.y + 1300.0).abs() < 1e-6)
-        );
+        assert_eq!(places.len(), 2);
         Ok(())
     }
 }
