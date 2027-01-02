@@ -985,6 +985,8 @@ fn docs() -> Result<(), String> {
 
 /// Runs cargo-deny for licenses, advisories, bans and sources.
 fn deny() -> Result<(), String> {
+    let root = root()?;
+    deny_policy::run(&root)?;
     if !has_cargo_subcommand("deny") {
         return Err("cargo-deny is not installed: cargo install --locked cargo-deny".into());
     }

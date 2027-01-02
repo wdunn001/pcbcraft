@@ -1,7 +1,7 @@
 //! Keeps `deny.toml` advisory-ignore comments aligned with `Cargo.lock` for zbus 5.
 //!
 //! # Rules
-//! - Checks are pure over file text; disk reads happen only in tests and any future gate.
+//! - Checks are pure over file text; `run` and tests read `deny.toml` and `Cargo.lock`.
 //!
 //! # Dependencies
 //! - deny.toml
@@ -27,6 +27,14 @@ const ZBUS5_COMMENT_ANCHOR: &str = "RUSTSEC-2026-0740";
 
 fn read(root: &Path, rel: &str) -> Result<String, String> {
     std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))
+}
+
+/// Validates advisory ignores and the zbus 5 comment block against the lockfile.
+pub fn run(root: &Path) -> Result<(), String> {
+    let deny = read(root, DENY_TOML)?;
+    let lock = read(root, CARGO_LOCK)?;
+    rustsec_ignore_list_unchanged(&deny)?;
+    zbus_comment_matches_lock_or_omits_exact_version(&deny, &lock)
 }
 
 /// Resolved `zbus` crate version whose major component is 5.
