@@ -11,13 +11,14 @@
 //! # Dependencies
 //! - crates/engine/src/pin_map.rs `pin_map_detail`
 //! - crates/doc/src/firmware_design.rs `load_firmware_context`
-//! - crates/ui-egui/src/pad_info.rs (`focus_pin_from_properties`)
+//! - crates/ui-egui/src/pad_info.rs (`focus_pin_from_properties`, `pin_rows`)
 //! - crates/ui-egui/src/properties.rs (`part_properties`)
 //!
 //! # Do not
 //! - Edit assignments except through the engine command.
 use super::*;
 use crate::fonts::{self, Role};
+use crate::pad_info::pin_rows;
 use crate::theme;
 use crate::ui_kit::{
     button::{Size, secondary_button},
@@ -36,21 +37,17 @@ pub(crate) fn is_firmware_design_mcu(app: &App, c: &Component) -> bool {
         .is_some_and(|ctx| ctx.mcu_component.id == c.id)
 }
 
-fn pin_name(c: &Component, number: &str) -> String {
-    c.pins
-        .iter()
-        .find(|p| p.number == number)
-        .map(|p| p.name.as_str())
-        .filter(|name| *name != number && *name != "~")
-        .unwrap_or_default()
-        .to_owned()
-}
-
 struct DisplayRow {
-    pin: String,
+    number: String,
+    name: String,
+    assignment_pin: String,
     function: String,
     net: String,
     state: PinRowState,
+}
+
+fn assignment_matches_pin(assignment_pin: &str, number: &str, name: &str) -> bool {
+    assignment_pin == number || (!name.is_empty() && assignment_pin == name)
 }
 
 /// Problems to fix: every bad row, and each doubled function once.
@@ -69,18 +66,63 @@ fn problem_count(rows: &[DisplayRow]) -> usize {
     bad + doubled.len()
 }
 
-fn build_rows(app: &App, ctx: &FirmwareContext) -> Result<Vec<DisplayRow>, String> {
+fn build_rows(app: &App, ctx: &FirmwareContext, c: &Component) -> Result<Vec<DisplayRow>, String> {
     let detail = pin_map_detail(&app.project)?;
-    Ok(detail
-        .rows
-        .into_iter()
-        .map(|row| DisplayRow {
+    let pins = pin_rows(&app.project, c);
+    let mut used = vec![false; detail.rows.len()];
+    let mut rows = Vec::with_capacity(pins.len() + detail.rows.len());
+    for info in pins {
+        let mut matched = None;
+        for (i, row) in detail.rows.iter().enumerate() {
+            if used[i] {
+                continue;
+            }
+            if assignment_matches_pin(&row.pin, &info.number, &info.name) {
+                matched = Some(i);
+                break;
+            }
+        }
+        if let Some(i) = matched {
+            used[i] = true;
+            let row = &detail.rows[i];
+            let net = if row.net.is_empty() {
+                info.net.clone().unwrap_or_default()
+            } else {
+                row.net.clone()
+            };
+            rows.push(DisplayRow {
+                state: pin_row_state(&ctx.mcu, &ctx.design, &row.pin, &row.function),
+                number: info.number,
+                name: info.name,
+                assignment_pin: row.pin.clone(),
+                function: row.function.clone(),
+                net,
+            });
+        } else {
+            rows.push(DisplayRow {
+                state: PinRowState::Ok,
+                number: info.number,
+                name: info.name,
+                assignment_pin: String::new(),
+                function: String::new(),
+                net: info.net.clone().unwrap_or_default(),
+            });
+        }
+    }
+    for (i, row) in detail.rows.iter().enumerate() {
+        if used[i] {
+            continue;
+        }
+        rows.push(DisplayRow {
             state: pin_row_state(&ctx.mcu, &ctx.design, &row.pin, &row.function),
-            pin: row.pin,
-            function: row.function,
-            net: row.net,
-        })
-        .collect())
+            number: row.pin.clone(),
+            name: String::new(),
+            assignment_pin: row.pin.clone(),
+            function: row.function.clone(),
+            net: row.net.clone(),
+        });
+    }
+    Ok(rows)
 }
 
 /// Pin, status, fix, function and net for the firmware MCU, under a conflict count.
@@ -90,7 +132,7 @@ pub(crate) fn mcu_pin_functions_section(app: &mut App, ui: &mut egui::Ui, c: &Co
         _ => return,
     };
     let mut picked = None;
-    let rows = match build_rows(app, &ctx) {
+    let rows = match build_rows(app, &ctx, c) {
         Ok(rows) => rows,
         Err(_) => return,
     };
@@ -128,49 +170,55 @@ pub(crate) fn mcu_pin_functions_section(app: &mut App, ui: &mut egui::Ui, c: &Co
                             }
                             ui.end_row();
                             for row in &rows {
-                                let lit = app.pin_lit(c.id, &row.pin);
-                                let tip = t!("props.pins.row.tip", number = row.pin.as_str());
+                                let lit = app.pin_lit(c.id, &row.number);
+                                let tip = t!("props.pins.row.tip", number = row.number.as_str());
                                 let response = ui
-                                    .selectable_label(lit, fonts::mono(&row.pin))
+                                    .selectable_label(lit, fonts::mono(&row.number))
                                     .on_hover_text(tip);
                                 let control_name =
-                                    t!("props.pins.row.name", number = row.pin.as_str());
+                                    t!("props.pins.row.name", number = row.number.as_str());
                                 crate::a11y::name_control(&response, &control_name, Some(lit));
                                 if response.clicked() {
-                                    picked = Some(row.pin.clone());
+                                    picked = Some(row.number.clone());
                                 }
-                                let (kind, status, tip) = match row.state {
-                                    PinRowState::Ok => (
-                                        BadgeKind::Success,
-                                        t!("props.mcu_pins.status_ok"),
-                                        t!("props.mcu_pins.status_ok.tip"),
-                                    ),
-                                    PinRowState::UnknownPin => (
-                                        BadgeKind::Warning,
-                                        t!("props.mcu_pins.status_unknown_pin"),
-                                        t!("props.mcu_pins.status_unknown_pin.tip"),
-                                    ),
-                                    PinRowState::Invalid => (
-                                        BadgeKind::Warning,
-                                        t!("props.mcu_pins.status_invalid"),
-                                        t!("props.mcu_pins.status_invalid.tip"),
-                                    ),
-                                    PinRowState::Conflict => (
-                                        BadgeKind::Warning,
-                                        t!("props.mcu_pins.status_conflict"),
-                                        t!("props.mcu_pins.status_conflict.tip"),
-                                    ),
-                                    PinRowState::ConflictKeep => (
-                                        BadgeKind::Warning,
-                                        t!("props.mcu_pins.status_conflict"),
-                                        t!("props.mcu_pins.status_keep.tip"),
-                                    ),
-                                };
-                                chip::badge(ui, &status, kind, &tip);
-                                let needs_fix = !matches!(
-                                    row.state,
-                                    PinRowState::Ok | PinRowState::ConflictKeep
-                                );
+                                let assigned = !row.function.is_empty();
+                                if assigned {
+                                    let (kind, status, tip) = match row.state {
+                                        PinRowState::Ok => (
+                                            BadgeKind::Success,
+                                            t!("props.mcu_pins.status_ok"),
+                                            t!("props.mcu_pins.status_ok.tip"),
+                                        ),
+                                        PinRowState::UnknownPin => (
+                                            BadgeKind::Warning,
+                                            t!("props.mcu_pins.status_unknown_pin"),
+                                            t!("props.mcu_pins.status_unknown_pin.tip"),
+                                        ),
+                                        PinRowState::Invalid => (
+                                            BadgeKind::Warning,
+                                            t!("props.mcu_pins.status_invalid"),
+                                            t!("props.mcu_pins.status_invalid.tip"),
+                                        ),
+                                        PinRowState::Conflict => (
+                                            BadgeKind::Warning,
+                                            t!("props.mcu_pins.status_conflict"),
+                                            t!("props.mcu_pins.status_conflict.tip"),
+                                        ),
+                                        PinRowState::ConflictKeep => (
+                                            BadgeKind::Warning,
+                                            t!("props.mcu_pins.status_conflict"),
+                                            t!("props.mcu_pins.status_keep.tip"),
+                                        ),
+                                    };
+                                    chip::badge(ui, &status, kind, &tip);
+                                } else {
+                                    ui.label("");
+                                }
+                                let needs_fix = assigned
+                                    && !matches!(
+                                        row.state,
+                                        PinRowState::Ok | PinRowState::ConflictKeep
+                                    );
                                 if secondary_button(
                                     ui,
                                     None,
@@ -183,11 +231,13 @@ pub(crate) fn mcu_pin_functions_section(app: &mut App, ui: &mut egui::Ui, c: &Co
                                 {
                                     app.run(
                                         "pinmap.assignment.relocate",
-                                        json!({"pin": row.pin, "function": row.function}),
+                                        json!({
+                                            "pin": row.assignment_pin,
+                                            "function": row.function,
+                                        }),
                                     );
                                 }
-                                let name = pin_name(c, &row.pin);
-                                ui.label(fonts::text(Role::Body, &name).color(t.text));
+                                ui.label(fonts::text(Role::Body, &row.name).color(t.text));
                                 ui.label(fonts::text(Role::Body, &row.function).color(t.text));
                                 let net = if row.net.is_empty() {
                                     t!("props.pin_unassigned")
