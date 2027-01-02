@@ -26,6 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
+use crate::coverage::test_module_ranges;
+
 const AGENTS_MAX_LINES: usize = 60;
 const AGENTS_MIN_PRE_EDIT: usize = 3;
 const LONG_BLOCK_LINES: usize = 15;
@@ -1096,15 +1098,29 @@ fn shot_catalog_text_uses_e2e_session(text: &str) -> bool {
     text.contains("use crate::e2e_session") && text.contains("e2e_session::")
 }
 
+/// First path segment of a single `use` item (stops at `,`, `{`, or `;`).
+fn use_import_first_segment(rest: &str) -> &str {
+    let path = rest.split([',', '{', ';']).next().unwrap_or(rest).trim();
+    path.split("::").next().unwrap_or(path).trim()
+}
+
 /// True when a Rust file imports another in-repo crate module (not `std`, `core`, or `alloc`).
 fn module_uses_other_repo_crates(text: &str) -> bool {
-    text.lines().any(|line| {
+    let test_ranges = test_module_ranges(text);
+    let in_cfg_test = |line_no: usize| {
+        let n = line_no as u32;
+        test_ranges.iter().any(|(a, b)| n >= *a && n <= *b)
+    };
+    text.lines().enumerate().any(|(i, line)| {
+        if in_cfg_test(i + 1) {
+            return false;
+        }
         let t = line.trim();
         let Some(rest) = t.strip_prefix("use ") else {
             return false;
         };
-        let head = rest.split([',', '{', ':']).next().unwrap_or(rest).trim();
-        head.starts_with("crate::") || head.starts_with("super::") || head.starts_with("pcbcraft_")
+        let head = use_import_first_segment(rest);
+        head == "crate" || head == "super" || head.starts_with("pcbcraft_")
     })
 }
 
@@ -2284,6 +2300,36 @@ mod tests {
         );
         assert_eq!(bad.len(), 1);
         assert!(bad[0].contains("crates/a/src/missing.rs"));
+    }
+
+    #[test]
+    fn non_test_use_crate_counts_as_in_repo_dependency() {
+        let text = fx("|use std::path::PathBuf;\n|use crate::library::Foo;\n");
+        assert!(module_uses_other_repo_crates(&text));
+    }
+
+    #[test]
+    fn non_test_use_super_counts_as_in_repo_dependency() {
+        let text = fx("|use std::path::PathBuf;\n|use super::ClientHomes;\n");
+        assert!(module_uses_other_repo_crates(&text));
+    }
+
+    #[test]
+    fn cfg_test_module_use_super_star_does_not_count() {
+        let text = fx("|use std::path::{Path, PathBuf};\n\
+             |#[cfg(test)]\n\
+             |mod tests {\n\
+             |    use super::*;\n\
+             |}\n");
+        assert!(!module_uses_other_repo_crates(&text));
+    }
+
+    #[test]
+    fn stdlib_only_imports_still_use_existing_check_behavior() {
+        let text = fx("|use std::path::{Path, PathBuf};\n\
+             |use core::fmt;\n\
+             |use alloc::vec::Vec;\n");
+        assert!(!module_uses_other_repo_crates(&text));
     }
 
     #[test]
