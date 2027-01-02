@@ -1586,7 +1586,7 @@ fn detail(
             Ok(table) => {
                 bom_needs_ui(ui, &table, &o);
                 let rows = if narrow { 3 } else { PREVIEW_ROWS };
-                preview_grid_limited(ui, &table, rows);
+                preview_grid_limited(ui, &table, rows, narrow);
             }
             Err(e) => {
                 ui.colored_label(ui.visuals().error_fg_color, e);
@@ -1734,7 +1734,12 @@ fn bom_needs_ui(ui: &mut egui::Ui, table: &bom_export::Table, o: &bom_export::Op
     }
 }
 
-fn preview_grid_limited(ui: &mut egui::Ui, table: &bom_export::Table, row_cap: usize) {
+fn preview_grid_limited(
+    ui: &mut egui::Ui,
+    table: &bom_export::Table,
+    row_cap: usize,
+    narrow: bool,
+) {
     ui.label(egui::RichText::new(t!("file.dialogs.preview")).strong());
     let shown = bom_export::Table {
         headers: table.headers.clone(),
@@ -1750,29 +1755,34 @@ fn preview_grid_limited(ui: &mut egui::Ui, table: &bom_export::Table, row_cap: u
     let mut last_header = None;
     let scoped = ui.scope(|ui| {
         ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-        egui::ScrollArea::horizontal()
+        let scroll = egui::ScrollArea::horizontal()
             .id_salt("bom-dialog-preview")
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                egui::Grid::new("bom-dialog-grid")
-                    .striped(true)
-                    .spacing([14.0, 4.0])
-                    .show(ui, |ui| {
-                        for (index, h) in shown.headers.iter().enumerate() {
-                            let cell = ui.label(egui::RichText::new(h).strong());
-                            if index + 1 == shown.headers.len() {
-                                last_header = Some(cell.rect);
-                            }
+            .auto_shrink([false, true]);
+        let scroll = if narrow {
+            scroll.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        } else {
+            scroll
+        };
+        scroll.show(ui, |ui| {
+            egui::Grid::new("bom-dialog-grid")
+                .striped(true)
+                .spacing([14.0, 4.0])
+                .show(ui, |ui| {
+                    for (index, h) in shown.headers.iter().enumerate() {
+                        let cell = ui.label(egui::RichText::new(h).strong());
+                        if index + 1 == shown.headers.len() {
+                            last_header = Some(cell.rect);
+                        }
+                    }
+                    ui.end_row();
+                    for row in &shown.rows {
+                        for cell in row {
+                            ui.label(egui::RichText::new(cell).monospace());
                         }
                         ui.end_row();
-                        for row in &shown.rows {
-                            for cell in row {
-                                ui.label(egui::RichText::new(cell).monospace());
-                            }
-                            ui.end_row();
-                        }
-                    })
-            })
+                    }
+                })
+        })
     });
     let out = scoped.inner;
     let overflows = out.content_size.x > out.inner_rect.width() + 0.5;
