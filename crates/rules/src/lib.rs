@@ -1093,16 +1093,7 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
         - errors
 }
 fn inside(point: Point, points: &[Point]) -> bool {
-    let mut result = false;
-    for edge in points.windows(2) {
-        let (a, b) = (edge[0], edge[1]);
-        if (a.y > point.y) != (b.y > point.y)
-            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
-        {
-            result = !result;
-        }
-    }
-    result
+    in_ring(point, points)
 }
 fn polygon_segment(points: &[Point], start: Point, end: Point) -> f64 {
     if inside(start, points) || inside(end, points) {
