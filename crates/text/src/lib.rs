@@ -1644,6 +1644,42 @@ mod tests {
     }
 
     #[test]
+    fn each_locale_defines_plugins_panel_export_named() {
+        const KEY: &str = "plugins.panel.export_named";
+        for (name, blob) in [
+            ("de.txt", GERMAN_DE),
+            ("es.txt", SPANISH_ES),
+            ("fr.txt", FRENCH_FR),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let defined = parse(blob).0.iter().any(|(k, _)| k == KEY);
+            assert!(defined, "{name} should define {KEY}");
+        }
+    }
+
+    #[test]
+    fn each_translation_keeps_name_placeholder() {
+        const KEY: &str = "plugins.panel.export_named";
+        for (name, blob) in [
+            ("de.txt", GERMAN_DE),
+            ("es.txt", SPANISH_ES),
+            ("fr.txt", FRENCH_FR),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let value = parse(blob)
+                .0
+                .into_iter()
+                .find(|(k, _)| k == KEY)
+                .map(|(_, v)| v);
+            assert!(
+                value.as_ref().is_some_and(|v| v.contains("{name}")),
+                "{name} should define {KEY} with {{name}}: {:?}",
+                value
+            );
+        }
+    }
+
+    #[test]
     fn all_four_catalogs_define_switch_the_route_layer_between() {
         const KEY: &str = "shortcut.switch_the_route_layer_between";
         for (name, blob) in [
