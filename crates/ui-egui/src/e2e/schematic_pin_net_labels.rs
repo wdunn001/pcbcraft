@@ -14,6 +14,11 @@ fn schematic_rect() -> Rect {
     Rect::from_min_size(egui::Pos2::ZERO, SCHEMATIC_SIZE)
 }
 
+/// Where a world point sits when the sheet is painted in [`schematic_rect`].
+fn schematic_screen(app: &App, world: Point) -> egui::Pos2 {
+    app.schematic.screen(world, schematic_rect())
+}
+
 fn showcase_compute() -> Result<App, String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
@@ -288,7 +293,7 @@ fn painted_matches_spot(app: &App, label: &Label, texts: &[Painted]) -> Result<(
         .iter()
         .find(|(t, ..)| t == net)
         .ok_or_else(|| format!("the net name {net} should be painted"))?;
-    let anchor = screen_of(app, spot.at);
+    let anchor = schematic_screen(app, spot.at);
     if !rect.expand(4.0).contains(anchor) {
         return Err(format!(
             "the painted name {net} at {rect:?} should cover the label spot at {anchor:?}"
