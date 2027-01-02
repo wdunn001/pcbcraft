@@ -1399,3 +1399,120 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
     out.dedup();
     out
 }
+
+#[cfg(test)]
+mod collect_pin_label_audit {
+    use super::{
+        AUDIT_VIEW, collect, legacy_center_above_label_rect, net_label_audit_rect_for_label,
+    };
+    use pcbcraft_doc::{Label, Net, Project, component_template, schematic_label::label_spot};
+    use pcbcraft_geom::Point;
+
+    type T = Result<(), String>;
+
+    fn net_id(p: &mut Project, name: &str) -> u64 {
+        let id = p.nets.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+        p.nets.push(Net {
+            id,
+            name: name.into(),
+            ..Default::default()
+        });
+        id
+    }
+
+    fn label_on_pin(
+        p: &mut Project,
+        reference: &str,
+        at: Point,
+        rot: f64,
+        net_name: &str,
+    ) -> Result<Label, String> {
+        let net = net_id(p, net_name);
+        let id = p.components.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        let mut c =
+            component_template("resistor", id, reference.into(), at).ok_or("resistor template")?;
+        c.rotation = rot;
+        let pin_at = c.pin_position("1").ok_or("pin 1 position")?;
+        p.components.push(c);
+        let idx = p.components.len() - 1;
+        p.components[idx]
+            .pins
+            .iter_mut()
+            .find(|q| q.number == "1")
+            .ok_or("pin 1")?
+            .net = Some(net);
+        let label_id = p.labels.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let l = Label {
+            id: label_id,
+            kind: "label".into(),
+            net,
+            text: String::new(),
+            position: pin_at,
+            rotation: 0.0,
+            style: String::new(),
+        };
+        p.labels.push(l.clone());
+        Ok(l)
+    }
+
+    fn rects_close(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+        const EPS: f64 = 1e-4;
+        (a.0 - b.0).abs() < EPS
+            && (a.1 - b.1).abs() < EPS
+            && (a.2 - b.2).abs() < EPS
+            && (a.3 - b.3).abs() < EPS
+    }
+
+    /// [`collect`] must size pin net labels with `label_spot`, not centre-above storage.
+    #[test]
+    fn collect_reports_label_spot_boxes_for_pin_labels() -> T {
+        const NAME: &str = "LONGNET";
+        let mut p = Project::default();
+        let l_side = label_on_pin(&mut p, "R1", Point::new(0.0, 0.0), 0.0, NAME)?;
+        let l_vert = label_on_pin(&mut p, "R2", Point::new(40.0, 0.0), 90.0, NAME)?;
+        let page = 0u64;
+        let c = collect(&p, page);
+        let char_count = NAME.chars().count() as f64;
+
+        for l in [&l_side, &l_vert] {
+            let name = p.net_name(l.net);
+            let key = format!("label {name} id {}", l.id);
+            let from_collect = c
+                .texts
+                .iter()
+                .find(|(k, _)| k == &key)
+                .map(|(_, r)| *r)
+                .ok_or_else(|| format!("collect should list {key}"))?;
+            let expected = net_label_audit_rect_for_label(&p, l);
+            assert!(
+                rects_close(from_collect, expected),
+                "{key} should match label_spot audit box: {from_collect:?} vs {expected:?}"
+            );
+            let legacy = legacy_center_above_label_rect(name, l);
+            assert!(
+                !rects_close(from_collect, legacy),
+                "{key} must not use the off-pin centre-above box"
+            );
+        }
+
+        let v_key = format!("label {NAME} id {}", l_vert.id);
+        let v_rect = c
+            .texts
+            .iter()
+            .find(|(k, _)| k == &v_key)
+            .map(|(_, r)| *r)
+            .ok_or("vertical pin label")?;
+        let v_spot = label_spot(&p, &l_vert, AUDIT_VIEW);
+        let v_w = v_rect.2 - v_rect.0;
+        let along_pin = v_spot.at.distance(v_spot.end);
+        assert!(
+            v_w > along_pin * 2.0,
+            "vertical pin label width in collect should use character count, not along-pin span"
+        );
+        assert!(
+            v_w > char_count * 0.5,
+            "multi-character vertical label should be wider than one letter step in collect"
+        );
+        Ok(())
+    }
+}
