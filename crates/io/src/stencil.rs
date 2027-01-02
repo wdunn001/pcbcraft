@@ -20,6 +20,13 @@ pub const DEFAULT_STENCIL_THICKNESS_MM: f64 = 0.12;
 /// Relative cut SVG name inside a [`stencil_files`] package; `{side}` is `top` or `bottom`.
 pub const STENCIL_CUT_FILE_NAME: &str = "stencil-cut-{side}.svg";
 
+/// Top paste Gerber name inside a [`stencil_files`] package.
+const STENCIL_PACKAGE_PASTE_TOP_GBR: &str = "paste-top.gbr";
+/// Bottom paste Gerber name inside a [`stencil_files`] package.
+const STENCIL_PACKAGE_PASTE_BOTTOM_GBR: &str = "paste-bottom.gbr";
+/// Manifest JSON name inside a [`stencil_files`] package.
+const STENCIL_PACKAGE_MANIFEST_JSON: &str = "manifest.json";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StencilOptions {
@@ -42,8 +49,11 @@ fn default_true() -> bool {
 }
 
 /// Names `stencil_files` always writes besides cut SVGs.
-const STENCIL_PACKAGE_OUTPUT_NAMES: &[&str] =
-    &["paste-top.gbr", "paste-bottom.gbr", "manifest.json"];
+const STENCIL_PACKAGE_OUTPUT_NAMES: &[&str] = &[
+    STENCIL_PACKAGE_PASTE_TOP_GBR,
+    STENCIL_PACKAGE_PASTE_BOTTOM_GBR,
+    STENCIL_PACKAGE_MANIFEST_JSON,
+];
 
 impl Default for StencilOptions {
     fn default() -> Self {
@@ -471,14 +481,17 @@ pub fn stencil_files(
     validate_stencil_options(options)?;
     let mut map = BTreeMap::new();
     map.insert(
-        "paste-top.gbr".into(),
+        STENCIL_PACKAGE_PASTE_TOP_GBR.into(),
         gerber_paste_stencil(p, Layer::Front)?,
     );
     map.insert(
-        "paste-bottom.gbr".into(),
+        STENCIL_PACKAGE_PASTE_BOTTOM_GBR.into(),
         gerber_paste_stencil(p, Layer::Back)?,
     );
-    let mut names = vec!["paste-top.gbr".to_string(), "paste-bottom.gbr".to_string()];
+    let mut names = vec![
+        STENCIL_PACKAGE_PASTE_TOP_GBR.to_string(),
+        STENCIL_PACKAGE_PASTE_BOTTOM_GBR.to_string(),
+    ];
     if options.cut_file {
         for cut in stencil_cut_files(p, options)? {
             names.push(cut.name.clone());
@@ -491,7 +504,7 @@ pub fn stencil_files(
         &names.iter().map(String::as_str).collect::<Vec<_>>(),
         &warnings,
     )?;
-    map.insert("manifest.json".into(), manifest);
+    map.insert(STENCIL_PACKAGE_MANIFEST_JSON.into(), manifest);
     Ok(map)
 }
 
@@ -527,11 +540,11 @@ pub fn stencil_cut_files(
 pub fn paste_gerber_files(p: &Project) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     map.insert(
-        "paste-top.gbr".into(),
+        STENCIL_PACKAGE_PASTE_TOP_GBR.into(),
         gerber_paste_stencil(p, Layer::Front)?,
     );
     map.insert(
-        "paste-bottom.gbr".into(),
+        STENCIL_PACKAGE_PASTE_BOTTOM_GBR.into(),
         gerber_paste_stencil(p, Layer::Back)?,
     );
     Ok(map)
@@ -852,9 +865,9 @@ mod stencil_tests {
     #[test]
     fn cut_file_false_allows_colliding_cut_file_name() -> Result<(), String> {
         for colliding in [
-            "paste-top.gbr",
-            "paste-bottom.gbr",
-            "manifest.json",
+            STENCIL_PACKAGE_PASTE_TOP_GBR,
+            STENCIL_PACKAGE_PASTE_BOTTOM_GBR,
+            STENCIL_PACKAGE_MANIFEST_JSON,
             "paste-{side}.gbr",
         ] {
             validate_stencil_cut_name_pattern(colliding, false).map_err(|err| {
@@ -867,9 +880,9 @@ mod stencil_tests {
     #[test]
     fn cut_file_true_refuses_colliding_cut_file_name() -> Result<(), String> {
         for colliding in [
-            "paste-top.gbr",
-            "paste-bottom.gbr",
-            "manifest.json",
+            STENCIL_PACKAGE_PASTE_TOP_GBR,
+            STENCIL_PACKAGE_PASTE_BOTTOM_GBR,
+            STENCIL_PACKAGE_MANIFEST_JSON,
             "paste-{side}.gbr",
         ] {
             let err = match validate_stencil_cut_name_pattern(colliding, true) {
@@ -926,6 +939,60 @@ mod stencil_tests {
     }
 
     #[test]
+    fn each_stencil_package_output_name_has_one_shared_constant() -> Result<(), String> {
+        assert_eq!(
+            STENCIL_PACKAGE_OUTPUT_NAMES,
+            &[
+                STENCIL_PACKAGE_PASTE_TOP_GBR,
+                STENCIL_PACKAGE_PASTE_BOTTOM_GBR,
+                STENCIL_PACKAGE_MANIFEST_JSON,
+            ]
+        );
+        assert_eq!(STENCIL_PACKAGE_PASTE_TOP_GBR, "paste-top.gbr");
+        assert_eq!(STENCIL_PACKAGE_PASTE_BOTTOM_GBR, "paste-bottom.gbr");
+        assert_eq!(STENCIL_PACKAGE_MANIFEST_JSON, "manifest.json");
+        Ok(())
+    }
+
+    #[test]
+    fn stencil_collision_check_uses_shared_output_name_constants() -> Result<(), String> {
+        for name in STENCIL_PACKAGE_OUTPUT_NAMES {
+            assert!(stencil_cut_resolved_name_collides_with_package_file(name));
+            let upper = name.to_ascii_uppercase();
+            assert!(stencil_cut_resolved_name_collides_with_package_file(&upper));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stencil_files_writes_files_named_by_shared_constants() -> Result<(), String> {
+        let p = back_smd_fixture()?;
+        let files = stencil_files(&p, &StencilOptions::default())?;
+        for name in STENCIL_PACKAGE_OUTPUT_NAMES {
+            if files.get(*name).is_none() {
+                return Err(format!("stencil_files must write {name}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn paste_gerber_files_uses_shared_paste_name_constants() -> Result<(), String> {
+        let p = back_smd_fixture()?;
+        let files = paste_gerber_files(&p)?;
+        for name in [
+            STENCIL_PACKAGE_PASTE_TOP_GBR,
+            STENCIL_PACKAGE_PASTE_BOTTOM_GBR,
+        ] {
+            if files.get(name).is_none() {
+                return Err(format!("paste_gerber_files must write {name}"));
+            }
+        }
+        assert_eq!(files.len(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn stencil_package_lists_area_ratio_warnings_in_manifest() -> Result<(), String> {
         let p = back_smd_fixture()?;
         let opts = StencilOptions {
@@ -933,9 +1000,9 @@ mod stencil_tests {
             ..StencilOptions::default()
         };
         let files = stencil_files(&p, &opts)?;
-        let manifest = files.get("manifest.json").ok_or("manifest")?;
+        let manifest = files.get(STENCIL_PACKAGE_MANIFEST_JSON).ok_or("manifest")?;
         assert!(manifest.contains("area_ratio_warnings"));
-        assert!(files.contains_key("paste-top.gbr"));
+        assert!(files.contains_key(STENCIL_PACKAGE_PASTE_TOP_GBR));
         assert!(files.contains_key("stencil-cut-bottom.svg"));
         Ok(())
     }
@@ -955,8 +1022,8 @@ mod stencil_tests {
         crate::test_support::embed_pad_geometry(&mut p);
         p.validate()?;
         let files = stencil_files(&p, &StencilOptions::default())?;
-        assert!(files.contains_key("paste-top.gbr"));
-        assert!(files.contains_key("paste-bottom.gbr"));
+        assert!(files.contains_key(STENCIL_PACKAGE_PASTE_TOP_GBR));
+        assert!(files.contains_key(STENCIL_PACKAGE_PASTE_BOTTOM_GBR));
         assert!(
             files.contains_key("stencil-cut-bottom.svg"),
             "cut files are per side"
@@ -965,7 +1032,7 @@ mod stencil_tests {
             !files.contains_key("stencil-cut-top.svg"),
             "the LED sample has no top paste openings"
         );
-        let manifest = files.get("manifest.json").ok_or("manifest")?;
+        let manifest = files.get(STENCIL_PACKAGE_MANIFEST_JSON).ok_or("manifest")?;
         assert!(manifest.contains("area_ratio_warnings"));
         Ok(())
     }
