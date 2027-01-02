@@ -25,7 +25,7 @@ drawing = "Figure 9.1 SSOP-28 package, page 31"
 [package.land]
 style = "dual"
 pitch_mm = 0.65
-span_mm = 7.8
+span_mm = 7.125
 pad_width_mm = 0.38
 pad_length_mm = 1.0
 basis = "derived"
