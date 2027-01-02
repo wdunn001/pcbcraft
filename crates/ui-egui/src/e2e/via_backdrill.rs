@@ -34,7 +34,7 @@ fn six_layer_stack(app: &mut App) {
 }
 
 fn place_via_and_enable_backdrill_from_bottom(
-    mut app: &mut App,
+    app: &mut App,
     ctx: &egui::Context,
 ) -> Result<(pcbcraft_doc::Id, pcbcraft_doc::BackDrill), String> {
     six_layer_stack(app);
