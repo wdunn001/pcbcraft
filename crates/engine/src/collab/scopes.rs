@@ -35,6 +35,7 @@ pub(crate) fn reads_the_design(id: &str) -> bool {
             | "schematic.cleanup"
             | "component.find"
             | "footprint.find"
+            | "items.find"
             | "library.footprint.check"
             | "library.symbol.check"
             | "rules.preset_list"

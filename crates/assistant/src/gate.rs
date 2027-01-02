@@ -109,6 +109,7 @@ const READ_COMMANDS: &[&str] = &[
     "design.summary",
     "component.find",
     "footprint.find",
+    "items.find",
     "board.bounds",
     "board.statistics",
     "net.members",
@@ -845,6 +846,7 @@ mod tests {
         for name in READ_COMMANDS {
             let params = match *name {
                 "component.find" | "footprint.find" => json!({"reference": "R*"}),
+                "items.find" => json!({"kind": "track"}),
                 "net.members" | "schematic.net_pages" => json!({"net": net}),
                 "net.chain" => json!({"component": component, "pin": pin}),
                 _ => json!({}),

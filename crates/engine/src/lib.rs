@@ -35753,6 +35753,34 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn items_find_leaves_revision_and_undo_unchanged_on_example_design() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        let revision = s.revision;
+        let undo_before = s.inspect()["history"]["undo"].as_u64().unwrap_or(0);
+        let can_undo_before = s.can_undo();
+        let found = s.execute("items.find", json!({"kind":"track"}), None)?;
+        assert!(found["result"]["items"].is_array());
+        assert_eq!(s.revision, revision);
+        assert_eq!(s.inspect()["history"]["undo"].as_u64(), Some(undo_before));
+        assert_eq!(s.can_undo(), can_undo_before);
+
+        s.execute("net.create", json!({"name":"FIND_UNDO_TEST"}), None)?;
+        let after_edit_rev = s.revision;
+        let after_edit_undo = s.inspect()["history"]["undo"].as_u64().unwrap_or(0);
+        s.execute("items.find", json!({"kind":"track"}), None)?;
+        assert_eq!(s.revision, after_edit_rev);
+        assert_eq!(
+            s.inspect()["history"]["undo"].as_u64(),
+            Some(after_edit_undo)
+        );
+        s.undo()?;
+        assert!(
+            !s.project.nets.iter().any(|n| n.name == "FIND_UNDO_TEST"),
+            "undo immediately after items.find should undo the prior edit"
+        );
+        Ok(())
+    }
+    #[test]
     fn routed_copper_lengths_are_reported_per_net() -> Result<(), Error> {
         let mut s = Session::default();
         let r1 = s.execute(
