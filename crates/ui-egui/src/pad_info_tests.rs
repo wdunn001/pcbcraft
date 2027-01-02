@@ -266,7 +266,7 @@ fn hovering_numbered_pad_with_net_and_no_pin_shows_that_net() -> Result<(), Stri
     let (project, component, pad_net) = pad_only_net_fixture()?;
     let c = project.component(component).ok_or("component")?;
     let row = pin_rows(&project, c)
-        .iter()
+        .into_iter()
         .find(|r| r.number == "3")
         .ok_or("pad row")?;
     assert_eq!(row.net.as_deref(), Some("SENSE"));
