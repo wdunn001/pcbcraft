@@ -109,6 +109,75 @@ fn library_card_icon_rect(app: &App, kind: &str, card_key: &str) -> Result<Rect,
         .ok_or_else(|| format!("{id} is not on screen"))
 }
 
+fn library_card_icon_id(kind: &str, card_key: &str) -> String {
+    format!("library-card-{kind}-{card_key}")
+}
+
+/// The open and place affordances on a hovered card must use that card's key and stay on its row.
+fn assert_hovered_card_icon(
+    row: Rect,
+    icon: Rect,
+    id: &str,
+    other_id: &str,
+    kind: &str,
+) -> Result<(), String> {
+    assert!(
+        row.contains(icon.center()),
+        "the {kind} control sits on the hovered card, not a neighbour"
+    );
+    assert_ne!(
+        id, other_id,
+        "two cards must not record the same {kind} id ({id})"
+    );
+    Ok(())
+}
+
+/// Two installed symbols from the Device fixture, with other library sources hidden.
+fn show_two_installed_device_symbols(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> Result<(String, String), String> {
+    let text = std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../library/tests/fixtures/device.kicad_sym"),
+    )
+    .map_err(|e| e.to_string())?;
+    let folder = std::env::temp_dir().join(format!("pcbcraft-card-icons-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("Device.kicad_sym"), &text).map_err(|e| e.to_string())?;
+    app.dock.roots = Some(vec![folder]);
+    app.dock.hide_built_in = true;
+    app.dock.hide_project = true;
+    app.dock.hide_online = true;
+    app.dock.hide_installed = false;
+    app.part_search.clear();
+    app.dock.kinds.insert("passive".to_owned());
+    let listed = waits_until(ctx, app, |app| {
+        app.dock.requests_sent > 0
+            && app.dock.applied == app.dock.requests_sent
+            && app.dock.items.iter().any(|i| i.name == "R")
+            && app.dock.items.iter().any(|i| i.name == "LED")
+    });
+    assert!(listed, "the installed library lists R and LED");
+    settle(ctx, app);
+    let r = app
+        .dock
+        .items
+        .iter()
+        .find(|i| i.name == "R")
+        .ok_or("R is listed from the installed library")?;
+    let led = app
+        .dock
+        .items
+        .iter()
+        .find(|i| i.name == "LED")
+        .ok_or("LED is listed from the installed library")?;
+    Ok((
+        format!("installed/{}/{}", r.path, r.name),
+        format!("installed/{}/{}", led.path, led.name),
+    ))
+}
+
 fn card_row_rect(ctx: &egui::Context, app: &App, label_needle: &str) -> Result<Rect, String> {
     audit::controls(ctx, app)
         .into_iter()
@@ -165,6 +234,125 @@ fn a_newcomer_hovering_two_cards_gets_the_star_of_each_card() -> Result<(), Stri
     assert!(
         (resistor_star.center() - led_star.center()).length() > 10.0,
         "the two stars are not the same control"
+    );
+    Ok(())
+}
+
+#[test]
+fn two_cards_outside_library_tab_have_distinct_open_ids_per_card_key() -> Result<(), String> {
+    let (ctx, mut app) = library_aside_on_schematic();
+    let resistor_key = "built-in/resistor";
+    let led_key = "built-in/led";
+    settle(&ctx, &mut app);
+    let resistor_row = card_row_rect(&ctx, &app, "Resistor,")?;
+    let led_row = card_row_rect(&ctx, &app, "LED,")?;
+    hover_at(&ctx, &mut app, resistor_row.center());
+    let resistor_open = library_card_icon_rect(&app, "open", resistor_key)?;
+    let resistor_open_id = library_card_icon_id("open", resistor_key);
+    hover_at(&ctx, &mut app, led_row.center());
+    let led_open = library_card_icon_rect(&app, "open", led_key)?;
+    let led_open_id = library_card_icon_id("open", led_key);
+    assert_hovered_card_icon(
+        resistor_row,
+        resistor_open,
+        &resistor_open_id,
+        &led_open_id,
+        "open",
+    )?;
+    assert_hovered_card_icon(led_row, led_open, &led_open_id, &resistor_open_id, "open")?;
+    assert!(
+        (resistor_open.center() - led_open.center()).length() > 10.0,
+        "the two open controls are not the same widget"
+    );
+    Ok(())
+}
+
+#[test]
+fn two_cards_outside_library_tab_have_distinct_place_ids_per_card_key() -> Result<(), String> {
+    let (ctx, mut app) = library_aside_on_schematic();
+    let resistor_key = "built-in/resistor";
+    let led_key = "built-in/led";
+    settle(&ctx, &mut app);
+    let resistor_row = card_row_rect(&ctx, &app, "Resistor,")?;
+    let led_row = card_row_rect(&ctx, &app, "LED,")?;
+    hover_at(&ctx, &mut app, resistor_row.center());
+    let resistor_place = library_card_icon_rect(&app, "place", resistor_key)?;
+    let resistor_place_id = library_card_icon_id("place", resistor_key);
+    hover_at(&ctx, &mut app, led_row.center());
+    let led_place = library_card_icon_rect(&app, "place", led_key)?;
+    let led_place_id = library_card_icon_id("place", led_key);
+    assert_hovered_card_icon(
+        resistor_row,
+        resistor_place,
+        &resistor_place_id,
+        &led_place_id,
+        "place",
+    )?;
+    assert_hovered_card_icon(
+        led_row,
+        led_place,
+        &led_place_id,
+        &resistor_place_id,
+        "place",
+    )?;
+    assert!(
+        (resistor_place.center() - led_place.center()).length() > 10.0,
+        "the two place controls are not the same widget"
+    );
+    Ok(())
+}
+
+#[test]
+fn open_and_place_button_ids_belong_to_the_hovered_card() -> Result<(), String> {
+    let (ctx, mut app) = library_aside_on_schematic();
+    let resistor_key = "built-in/resistor";
+    settle(&ctx, &mut app);
+    let resistor_row = card_row_rect(&ctx, &app, "Resistor,")?;
+    hover_at(&ctx, &mut app, resistor_row.center());
+    let open = library_card_icon_rect(&app, "open", resistor_key)?;
+    let place = library_card_icon_rect(&app, "place", resistor_key)?;
+    assert!(
+        resistor_row.contains(open.center()),
+        "the open control stays on the resistor card while it is hovered"
+    );
+    assert!(
+        resistor_row.contains(place.center()),
+        "the place control stays on the resistor card while it is hovered"
+    );
+    Ok(())
+}
+
+#[test]
+fn two_installed_not_in_project_cards_have_distinct_add_ids_per_card_key() -> Result<(), String> {
+    let (ctx, mut app) = library_aside_on_schematic();
+    let (r_key, led_key) = show_two_installed_device_symbols(&ctx, &mut app)?;
+    let r_row = card_row_rect(&ctx, &app, "R, Device")?;
+    let led_row = card_row_rect(&ctx, &app, "LED, Device")?;
+    hover_at(&ctx, &mut app, r_row.center());
+    let r_add = library_card_icon_rect(&app, "add", &r_key)?;
+    let r_add_id = library_card_icon_id("add", &r_key);
+    hover_at(&ctx, &mut app, led_row.center());
+    let led_add = library_card_icon_rect(&app, "add", &led_key)?;
+    let led_add_id = library_card_icon_id("add", &led_key);
+    assert_hovered_card_icon(r_row, r_add, &r_add_id, &led_add_id, "add")?;
+    assert_hovered_card_icon(led_row, led_add, &led_add_id, &r_add_id, "add")?;
+    assert!(
+        (r_add.center() - led_add.center()).length() > 10.0,
+        "the two add controls are not the same widget"
+    );
+    Ok(())
+}
+
+#[test]
+fn add_button_id_belongs_to_the_hovered_installed_card() -> Result<(), String> {
+    let (ctx, mut app) = library_aside_on_schematic();
+    let (r_key, _) = show_two_installed_device_symbols(&ctx, &mut app)?;
+    let r_row = card_row_rect(&ctx, &app, "R, Device")?;
+    hover_at(&ctx, &mut app, r_row.center());
+    let add = library_card_icon_rect(&app, "add", &r_key)?;
+    assert!(
+        r_row.contains(add.center()),
+        "the add control stays on the hovered installed card"
     );
     Ok(())
 }
