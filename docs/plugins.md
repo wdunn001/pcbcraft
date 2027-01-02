@@ -18,7 +18,9 @@ set as one undo step and applies nothing when any command is refused.
 [`check_export_plugin`](../crates/plugin-sdk/src/contract.rs) and
 [`check_import_plugin`](../crates/plugin-sdk/src/contract.rs) run the shared
 contract tests. Part packs implement [`CadSource`](../crates/library/src/cad.rs);
-[`check_cad_source_contract`](../crates/library/src/cad.rs) checks licence,
+[`check_cad_source_contract`](../crates/library/src/cad.rs) and
+[`check_cad_source_contract_with_probe`](../crates/library/src/cad.rs) with
+[`CadSourceContractProbe`](../crates/library/src/cad.rs) check licence,
 attribution and fetch for a listed entry.
 
 ## What a plugin can add
