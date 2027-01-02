@@ -75,23 +75,15 @@ pub fn check_stats() -> (usize, usize) {
 }
 
 /// Count of design-rule findings that are not plain missing connections.
-/// The two decoupling path advisories are left out: the generator routes by
-/// clearance and connectivity, and the shipped sample board is fixed by that
-/// routing, so a placement advisory must not steer it.
+/// The two decoupling path advisories and `testpoint_ground` are left out:
+/// the generator routes by clearance and connectivity, then stitches ground
+/// beside test points in finish, and the shipped sample board is fixed by
+/// that routing, so a placement advisory must not steer it.
 pub fn bad_count(g: &Gen) -> usize {
     let started = pcbcraft_clock::instant_now();
     let n = pcbcraft_rules::drc(&g.s.project)
         .iter()
-        .filter(|f| {
-            !matches!(
-                f.code,
-                "unrouted"
-                    | "via_in_pad_not_capped"
-                    | "decoupling_distance"
-                    | "decoupling_ground_via"
-                    | "testpoint_ground"
-            )
-        })
+        .filter(|f| !attempt_ignores_drc_code(f.code))
         .count();
     CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     CHECK_MICROS.fetch_add(
@@ -131,6 +123,18 @@ fn describe(g: &Gen, id: u64) -> String {
         );
     }
     format!("#{id}")
+}
+
+/// Whether `attempt` treats a DRC code as a placement advisory rather than a hard failure.
+fn attempt_ignores_drc_code(code: &str) -> bool {
+    matches!(
+        code,
+        "unrouted"
+            | "via_in_pad_not_capped"
+            | "decoupling_distance"
+            | "decoupling_ground_via"
+            | "testpoint_ground"
+    )
 }
 
 fn messages(g: &Gen) -> Vec<String> {
@@ -554,7 +558,7 @@ pub fn build(g: &mut Gen) -> Res<()> {
     super::finish::cap_vias_in_pads(g)?;
     super::finish::builds(g)?;
     super::finish::manufacture(g)?;
-    super::finish::battery_testpoint_ground(g)?;
+    super::finish::testpoint_ground_stitches(g)?;
     super::finish::decoupling_ground_vias(g)?;
     report(g);
     for f in pcbcraft_rules::drc(&g.s.project)
@@ -610,4 +614,19 @@ pub fn pad_at(g: &Gen, reference: &str, pad: &str) -> Res<Point> {
         .find(|f| f.component == cid)
         .and_then(|f| f.pad_position(pad))
         .ok_or_else(|| format!("no pad {reference}.{pad}"))
+}
+
+#[cfg(test)]
+mod attempt_ignore_tests {
+    use super::attempt_ignores_drc_code;
+
+    #[test]
+    fn attempt_ignores_testpoint_ground_placement_advisory() {
+        assert!(attempt_ignores_drc_code("testpoint_ground"));
+    }
+
+    #[test]
+    fn attempt_counts_clearance_as_a_hard_failure() {
+        assert!(!attempt_ignores_drc_code("clearance"));
+    }
 }
