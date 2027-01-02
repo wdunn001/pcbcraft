@@ -215,7 +215,7 @@ pub mod keepout;
 pub use fill::{
     KeepoutHit, KeepoutKind, ZoneFill, keepout_hits, layer_obstacles, zone_fill, zone_fills,
 };
-pub use keepout::{KeepoutShape, keepout_shapes, keepout_to_footprint};
+pub use keepout::{KeepoutShape, copper_zone_to_footprint, keepout_shapes, keepout_to_footprint};
 use pcbcraft_geom::{Point, point_segment, polygon_boundary_distance, positive};
 use pcbcraft_library::PadShape;
 use serde::de::{self, Visitor};
