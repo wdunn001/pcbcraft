@@ -773,8 +773,17 @@ pub fn check_pages(g: &Gen, sheets: &[u64], made: &[(u64, usize)]) -> Res<()> {
 /// 1600 x 1000 capture window.
 const PX: f64 = 2.69;
 
+/// Schematic zoom the showcase audit uses: pixels per millimetre on the A4 sheet.
+pub(crate) const AUDIT_VIEW: pcbcraft_doc::schematic_label::View =
+    pcbcraft_doc::schematic_label::View {
+        zoom_px_per_mm: PX,
+        mirror: false,
+        turns: 0,
+        up: false,
+    };
+
 /// A rectangle as x0, y0, x1, y1 in millimetres.
-type Rect = (f64, f64, f64, f64);
+pub(crate) type Rect = (f64, f64, f64, f64);
 
 /// The middle of a rectangle in grid steps, for messages.
 fn spot_text(r: Rect) -> String {
@@ -827,6 +836,53 @@ fn text_box(text: &str, font: f64, x: f64, y: f64, vertical: char) -> Rect {
         't' => (x - w / 2.0, y, x + w / 2.0, y + h),
         _ => (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0),
     }
+}
+
+/// Text box for a net label in the audit, matching canvas anchor rules.
+fn net_label_audit_rect(text: &str, spot: pcbcraft_doc::schematic_label::LabelSpot) -> Rect {
+    const FONT: f64 = 12.0;
+    let h = FONT * 1.2 / PX;
+    let w = if spot.at.distance(spot.end) > 1e-6 {
+        spot.at.distance(spot.end)
+    } else {
+        text.chars().count() as f64 * 0.6 * FONT / PX
+    };
+    let (x, y) = (spot.at.x, spot.at.y);
+    use pcbcraft_doc::schematic_label::Anchor as A;
+    match spot.anchor {
+        A::CenterBottom => (x - w / 2.0, y - h, x + w / 2.0, y),
+        A::LeftBottom => (x, y - h, x + w, y),
+        A::RightBottom => (x - w, y - h, x, y),
+        A::CenterTop => (x - w / 2.0, y, x + w / 2.0, y + h),
+    }
+}
+
+/// Audit rectangle for one net label on a page. Used by showcase tests.
+#[cfg(test)]
+pub(crate) fn audit_net_label_rect(
+    p: &pcbcraft_doc::Project,
+    page: u64,
+    net_name: &str,
+) -> Option<Rect> {
+    let l = p.labels.iter().find(|l| {
+        l.kind == "label" && p.net_name(l.net) == net_name && p.on_schematic_page(page, l.id)
+    })?;
+    Some(net_label_audit_rect_for_label(p, l))
+}
+
+#[cfg(test)]
+pub(crate) fn net_label_audit_rect_for_label(
+    p: &pcbcraft_doc::Project,
+    l: &pcbcraft_doc::Label,
+) -> Rect {
+    let name = p.net_name(l.net);
+    let spot = pcbcraft_doc::schematic_label::label_spot(p, l, AUDIT_VIEW);
+    net_label_audit_rect(name, spot)
+}
+
+#[cfg(test)]
+pub(crate) fn legacy_center_above_label_rect(name: &str, l: &pcbcraft_doc::Label) -> Rect {
+    text_box(name, 12.0, l.position.x, l.position.y, 'b')
 }
 
 struct Page {
@@ -959,9 +1015,11 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
         let name = p.net_name(l.net);
         let (x, y) = (l.position.x, l.position.y);
         match l.kind.as_str() {
-            "label" => out
-                .texts
-                .push((format!("label {name}"), text_box(name, 12.0, x, y, 'b'))),
+            "label" => {
+                let spot = pcbcraft_doc::schematic_label::label_spot(p, l, AUDIT_VIEW);
+                out.texts
+                    .push((format!("label {name}"), net_label_audit_rect(name, spot)));
+            }
             "power" => {
                 if name.starts_with("GND") {
                     out.symbols.push((

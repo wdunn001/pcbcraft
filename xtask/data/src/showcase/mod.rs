@@ -955,6 +955,59 @@ mod tests {
         Ok(())
     }
 
+    fn compute_page(p: &Project) -> Result<u64, String> {
+        p.sheets
+            .iter()
+            .find(|s| s.name == "Compute")
+            .map(|s| s.id)
+            .ok_or_else(|| "the showcase has a Compute page".to_string())
+    }
+
+    fn rects_close(a: schematic::Rect, b: schematic::Rect) -> bool {
+        const EPS: f64 = 1e-4;
+        (a.0 - b.0).abs() < EPS
+            && (a.1 - b.1).abs() < EPS
+            && (a.2 - b.2).abs() < EPS
+            && (a.3 - b.3).abs() < EPS
+    }
+
+    fn showcase_audit_off_pin_label_still_measured_at_stored_position() -> Result<(), String> {
+        let p = shared()?;
+        let page = compute_page(p)?;
+        let rect = schematic::audit_net_label_rect(p, page, "SWDIO")
+            .ok_or("SWDIO label on the Compute page")?;
+        let label = p
+            .labels
+            .iter()
+            .find(|l| l.kind == "label" && p.net_name(l.net) == "SWDIO")
+            .ok_or("SWDIO label")?;
+        let legacy = schematic::legacy_center_above_label_rect("SWDIO", label);
+        assert!(
+            rects_close(rect, legacy),
+            "off-pin SWDIO should keep the stored position box: {rect:?} vs {legacy:?}"
+        );
+        Ok(())
+    }
+
+    fn showcase_audit_every_net_label_uses_label_spot() -> Result<(), String> {
+        let p = shared()?;
+        for l in &p.labels {
+            if l.kind != "label" {
+                continue;
+            }
+            let expected = schematic::net_label_audit_rect_for_label(p, l);
+            let name = p.net_name(l.net);
+            let page = p.schematic_label_page(l);
+            let from_collect = schematic::audit_net_label_rect(p, page, name)
+                .ok_or_else(|| format!("collect should list label {name}"))?;
+            assert!(
+                rects_close(expected, from_collect),
+                "label {name} audit box should match label_spot: {expected:?} vs {from_collect:?}"
+            );
+        }
+        Ok(())
+    }
+
     /// The test runner starts a process per test, so separate tests would each build
     /// the showcase again, about a minute apiece. One test builds it once.
     #[test]
@@ -973,6 +1026,8 @@ mod tests {
         showcase_copper_runs_at_multiples_of_45_degrees()?;
         showcase_labels_do_not_overlap()?;
         showcase_has_no_cuts_inside_the_outline()?;
+        showcase_audit_off_pin_label_still_measured_at_stored_position()?;
+        showcase_audit_every_net_label_uses_label_spot()?;
         Ok(())
     }
 }

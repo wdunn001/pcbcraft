@@ -40,6 +40,7 @@ mod net_merge;
 mod part_record_height;
 mod power_port;
 mod schematic_connections;
+pub mod schematic_label;
 mod schematic_wiring;
 mod wire_follow;
 mod wire_repair;

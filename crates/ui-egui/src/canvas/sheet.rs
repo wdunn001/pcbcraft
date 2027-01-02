@@ -614,21 +614,8 @@ fn paint_title_block(
     );
 }
 
-/// The unit direction a pin leaves its symbol in, snapped to an axis, in
-/// world coordinates (y grows downward).
 fn pin_outward(p: &Project, r: &pcbcraft_doc::PinRef) -> Option<Point> {
-    let pin = p.pin(r)?;
-    let local = match pin.direction {
-        Some(angle) => Point::new(-angle.to_radians().cos(), angle.to_radians().sin()),
-        None => pin.offset,
-    };
-    let (_, rotation) = p.component(r.component)?.unit_placement(pin.unit)?;
-    let d = local.rotate(-rotation);
-    Some(if d.x.abs() >= d.y.abs() {
-        Point::new(d.x.signum(), 0.0)
-    } else {
-        Point::new(0.0, d.y.signum())
-    })
+    pcbcraft_doc::schematic_label::pin_outward(p, r)
 }
 
 /// Paint a ground symbol hanging from `top`: three bars, shortest at the
@@ -926,22 +913,8 @@ pub(super) fn wire_name_box(
 
 /// The words a net label shows on the sheet.
 pub(crate) fn label_text(p: &Project, l: &pcbcraft_doc::Label) -> String {
-    match l.kind.as_str() {
-        "global" => format!("{{{}}}", p.net_name(l.net)),
-        "hierarchical" => format!("/{}", p.net_name(l.net)),
-        "bus" => l.text.clone(),
-        _ => p.net_name(l.net).to_string(),
-    }
+    pcbcraft_doc::schematic_label::label_text(p, l)
 }
-
-/// Label and pin share a spot within this many millimetres.
-const LABEL_ON_PIN_MM: f64 = 0.05;
-/// Room a label on a pin leaves for the pin number, which grows with the zoom.
-const LABEL_OFF_PIN_MM: f64 = 2.54;
-/// Further room in points, for the fixed offset and the smallest size of a pin number.
-const LABEL_OFF_PIN_POINTS: f64 = 16.0;
-/// Width of one fixed-width character as a share of its point size.
-const CHAR_WIDTH: f64 = 0.6;
 
 /// Where a net label is painted: the end of the text nearest its pin, the far end and the alignment.
 #[derive(Clone, Copy, Debug)]
@@ -951,66 +924,33 @@ pub(crate) struct LabelSpot {
     pub anchor: Align2,
 }
 
+fn label_anchor(anchor: pcbcraft_doc::schematic_label::Anchor) -> Align2 {
+    use pcbcraft_doc::schematic_label::Anchor as A;
+    match anchor {
+        A::CenterBottom => Align2::CENTER_BOTTOM,
+        A::LeftBottom => Align2::LEFT_BOTTOM,
+        A::RightBottom => Align2::RIGHT_BOTTOM,
+        A::CenterTop => Align2::CENTER_TOP,
+    }
+}
+
+fn label_view(camera: Camera) -> pcbcraft_doc::schematic_label::View {
+    pcbcraft_doc::schematic_label::View {
+        zoom_px_per_mm: f64::from(camera.zoom.max(f32::EPSILON)),
+        mirror: camera.mirror,
+        turns: camera.turns,
+        up: camera.up,
+    }
+}
+
 /// Where a schematic net label is painted and picked.
-///
-/// # Rules
-/// - A label on a pin starts clear of the pin number and its text grows away from the pin,
-///   so a longer name never reaches back to the number.
-/// - Any other label stands on its own position.
 pub(crate) fn label_spot(p: &Project, l: &pcbcraft_doc::Label, camera: Camera) -> LabelSpot {
-    use pcbcraft_doc::PinRef;
-    let own = LabelSpot {
-        at: l.position,
-        end: l.position,
-        anchor: Align2::CENTER_BOTTOM,
-    };
-    if !matches!(l.kind.as_str(), "label" | "global" | "hierarchical") {
-        return own;
+    let spot = pcbcraft_doc::schematic_label::label_spot(p, l, label_view(camera));
+    LabelSpot {
+        at: spot.at,
+        end: spot.end,
+        anchor: label_anchor(spot.anchor),
     }
-    let zoom = f64::from(camera.zoom.max(f32::EPSILON));
-    for c in &p.components {
-        for pin in &c.pins {
-            if pin.net != Some(l.net) {
-                continue;
-            }
-            let Some(at) = c.pin_position(&pin.number) else {
-                continue;
-            };
-            if at.distance(l.position) >= LABEL_ON_PIN_MM {
-                continue;
-            }
-            let r = PinRef {
-                component: c.id,
-                pin: pin.number.clone(),
-                unit: None,
-            };
-            let Some(out) = pin_outward(p, &r) else {
-                continue;
-            };
-            let (right, down) = camera.turn(out.x, out.y);
-            let level = right.abs() > down.abs();
-            let anchor = match (level, right > 0.0, down > 0.0) {
-                (true, true, _) => Align2::LEFT_BOTTOM,
-                (true, false, _) => Align2::RIGHT_BOTTOM,
-                (false, _, true) => Align2::CENTER_TOP,
-                (false, _, false) => Align2::CENTER_BOTTOM,
-            };
-            let letter = f64::from(role_font(TextRole::NetName, camera.zoom).size) / zoom;
-            let length = if level {
-                label_text(p, l).chars().count() as f64 * CHAR_WIDTH * letter
-            } else {
-                letter
-            };
-            let near = LABEL_OFF_PIN_MM + LABEL_OFF_PIN_POINTS / zoom;
-            let outward = |by: f64| Point::new(at.x + out.x * by, at.y + out.y * by);
-            return LabelSpot {
-                at: outward(near),
-                end: outward(near + length),
-                anchor,
-            };
-        }
-    }
-    own
 }
 
 /// The point `fraction` of the way along a run.
