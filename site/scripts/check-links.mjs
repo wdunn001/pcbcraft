@@ -365,7 +365,7 @@ test('comment_code_mention_does_not_alter_later_text_scan', () => {
       mkdirSync(distDir, { recursive: true });
       writeFileSync(
         join(distDir, 'index.html'),
-        '<!-- <code>href="/in-comment"</code> --><a href="/also-missing/">real</a>',
+        '<!-- <code> --><p> href="/also-missing/"</p><code>y</code>',
       );
     },
     (distDir) => {
