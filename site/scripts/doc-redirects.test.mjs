@@ -13,7 +13,7 @@ import {
 
 const selfPath = join(dirname(fileURLToPath(import.meta.url)), 'doc-redirects.test.mjs');
 
-test('passive_series_redirect_test_name_does_not_mention_passive_topic', () => {
+test('passive_series_redirect_test_names_promise_only_library', () => {
   const text = readFileSync(selfPath, 'utf8');
   const names = [...text.matchAll(/test\('([^']+)'/g)].map((match) => match[1]);
   const bad = names.filter((name) => /passive_topic|or_passive/.test(name));
