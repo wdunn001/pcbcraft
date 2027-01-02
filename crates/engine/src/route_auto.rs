@@ -531,11 +531,46 @@ struct RouteConnectionOpts<'a> {
     protected_vias: &'a BTreeSet<Id>,
 }
 
+/// After shove routing, add ids assigned to a pushed line onto the routed step
+/// that already owns part of that line.
+fn record_shove_pushed_tracks(
+    run_result: &Value,
+    routed: &mut [RoutedConnection],
+    protected_tracks: &BTreeSet<Id>,
+) {
+    let Some(pushed) = run_result.get("pushed").and_then(Value::as_array) else {
+        return;
+    };
+    for entry in pushed {
+        let Some(net) = entry.get("net").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(ids) = entry.get("ids").and_then(Value::as_array) else {
+            continue;
+        };
+        let used: BTreeSet<Id> = ids.iter().filter_map(Value::as_u64).collect();
+        if used.is_empty() {
+            continue;
+        }
+        for step in routed.iter_mut() {
+            if step.conn.net != net || step.tracks.is_disjoint(&used) {
+                continue;
+            }
+            for id in used.iter().copied() {
+                if !protected_tracks.contains(&id) {
+                    step.tracks.insert(id);
+                }
+            }
+        }
+    }
+}
+
 fn route_connection(
     p: &mut Project,
     next: &mut Id,
     conn: &Connection,
     opts: &RouteConnectionOpts<'_>,
+    routed: &mut [RoutedConnection],
 ) -> Result<RoutedConnection, String> {
     let saved_tracks = p.board.tracks.clone();
     let saved_vias = p.board.vias.clone();
@@ -555,7 +590,7 @@ fn route_connection(
         ),
     };
 
-    if let Err(e) = crate::route::run(
+    let run_result = match crate::route::run(
         p,
         next,
         from,
@@ -566,11 +601,15 @@ fn route_connection(
         opts.mode,
         opts.protected_tracks,
     ) {
-        p.board.tracks = saved_tracks;
-        p.board.vias = saved_vias;
-        *next = saved_next;
-        return Err(e.to_string());
-    }
+        Ok(v) => v,
+        Err(e) => {
+            p.board.tracks = saved_tracks;
+            p.board.vias = saved_vias;
+            *next = saved_next;
+            return Err(e.to_string());
+        }
+    };
+    record_shove_pushed_tracks(&run_result, routed, opts.protected_tracks);
 
     if connection_still_open(p, conn) {
         p.board.tracks = saved_tracks;
@@ -726,6 +765,7 @@ fn improve_routed(
                     protected_tracks: opts.protected_tracks,
                     protected_vias: opts.protected_vias,
                 },
+                routed,
             ) {
                 Ok(updated) => routed[pos] = updated,
                 Err(_) => {
@@ -956,7 +996,7 @@ fn auto_route_body(
     };
     for conn in input.connections {
         attempts += 1;
-        match route_connection(p, next, conn, &route_opts) {
+        match route_connection(p, next, conn, &route_opts, &mut routed) {
             Ok(step) => {
                 completed += 1;
                 routed.push(step);
@@ -1932,6 +1972,30 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    /// True when every track on `net` belongs to one touching cluster.
+    fn net_tracks_form_one_touching_component(p: &Project, net: Id) -> bool {
+        let on_net: Vec<&Track> = p.board.tracks.iter().filter(|t| t.net == net).collect();
+        if on_net.is_empty() {
+            return true;
+        }
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![on_net[0].id];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(t) = on_net.iter().find(|t| t.id == id) else {
+                continue;
+            };
+            for u in &on_net {
+                if !seen.contains(&u.id) && super::tracks_touch(t, u) {
+                    stack.push(u.id);
+                }
+            }
+        }
+        seen.len() == on_net.len()
     }
 
     /// Two nets across a blocking pad: the fixed net order can leave a long first route
@@ -3017,6 +3081,110 @@ mod tests {
         assert!(
             b_tracks_after >= b_tracks_before.saturating_sub(1),
             "improve must not delete net B's path wholesale: {b_tracks_before} vs {b_tracks_after}"
+        );
+        Ok(())
+    }
+
+    /// Shove can add extra segments onto a net routed earlier; a kept improvement
+    /// trial must rip all of them, not only the ids recorded on the first pass.
+    #[test]
+    fn improve_in_shove_mode_rips_every_segment_of_a_pushed_route_on_a_kept_trial()
+    -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("board.resize", json!({"width":40,"height":30}), None)?;
+        let mut net_id = |name: &str| -> Result<u64, Error> {
+            let r = s.execute("net.create", json!({"name":name}), None)?;
+            r["result"]["id"]
+                .as_u64()
+                .ok_or_else(|| Error::Invalid("net id".into()))
+        };
+        let n_a = net_id("NA")?;
+        let n_b = net_id("NB")?;
+        let connect_pin =
+            |s: &mut Session, reference: &str, net: u64, pin: &str| -> Result<(), Error> {
+                let r = s.execute(
+                    "component.add",
+                    json!({"kind":"resistor","reference":reference,"position":{"x":10,"y":10}}),
+                    None,
+                )?;
+                let id = r["result"]["id"]
+                    .as_u64()
+                    .ok_or_else(|| Error::Invalid("part".into()))?;
+                s.execute(
+                    "net.connect",
+                    json!({"net":net,"pins":[{"component":id,"pin":pin}]}),
+                    None,
+                )?;
+                Ok(())
+            };
+        connect_pin(&mut s, "RA1", n_a, "1")?;
+        connect_pin(&mut s, "RA2", n_a, "1")?;
+        connect_pin(&mut s, "RB1", n_b, "1")?;
+        connect_pin(&mut s, "RB2", n_b, "1")?;
+        s.execute("board.sync", json!({}), None)?;
+        let place_pad = |s: &mut Session, reference: &str, pin: &str, x: f64, y: f64| {
+            let component = s
+                .project
+                .components
+                .iter()
+                .find(|c| c.reference == reference)
+                .map(|c| c.id);
+            if let Some(component) = component {
+                for f in s.project.board.footprints.iter_mut() {
+                    if f.component == component {
+                        f.position = Point::new(0.0, 0.0);
+                        for p in &mut f.pads {
+                            if p.number == pin {
+                                p.offset = Point::new(x, -y);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        place_pad(&mut s, "RA1", "1", 5.0, 15.0);
+        place_pad(&mut s, "RA2", "1", 35.0, 15.0);
+        place_pad(&mut s, "RB1", "1", 12.0, 17.2);
+        place_pad(&mut s, "RB2", "1", 28.0, 17.2);
+        s.execute(
+            "track.add",
+            json!({"net":n_b,"start":{"x":12,"y":17.2},"end":{"x":14.1,"y":15.1},"width":0.25}),
+            None,
+        )?;
+        s.execute(
+            "track.add",
+            json!({"net":n_b,"start":{"x":14.1,"y":15.1},"end":{"x":25.9,"y":15.1},"width":0.25}),
+            None,
+        )?;
+        s.execute(
+            "track.add",
+            json!({"net":n_b,"start":{"x":25.9,"y":15.1},"end":{"x":28,"y":17.2},"width":0.25}),
+            None,
+        )?;
+        let r = s.execute(
+            "route.auto",
+            json!({
+                "scope":"board",
+                "mode":"octilinear_shove",
+                "seed":3,
+                "max_improvement_attempts":32
+            }),
+            None,
+        )?;
+        let kept = r["result"]["improvements_kept"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("improvements_kept missing".into()))?;
+        assert!(
+            kept > 0,
+            "a kept improvement trial is required to show pushed-route fragments are ripped"
+        );
+        assert!(
+            net_tracks_form_one_touching_component(&s.project, n_b),
+            "every segment on the pushed net must belong to one route after a kept trial"
+        );
+        assert!(
+            net_tracks_form_one_touching_component(&s.project, n_a),
+            "the routing net must not leave stray copper after a kept trial"
         );
         Ok(())
     }
