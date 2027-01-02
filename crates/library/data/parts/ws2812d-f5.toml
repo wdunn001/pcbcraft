@@ -1,0 +1,55 @@
+schema = 1
+
+[datasheet]
+url = "https://datasheet.lcsc.com/datasheet/pdf/2031645990b17d9bb066f728a5cd43ac.pdf?productCode=C190565"
+revision = "V2.0"
+retrieved = "2026-12-29"
+
+[part]
+id = "ws2812d-f5"
+manufacturer = "Worldsemi"
+mpn = "WS2812D-F5"
+description = "Addressable RGB LED, 5 mm through hole"
+keywords = "WS2812 addressable RGB LED"
+dock_category = "led"
+
+[limits]
+vdd_min = "3.7 V"
+vdd_max = "5.3 V"
+vih_min = "2.7 V"
+
+[[package]]
+id = "led5mm"
+label = "SIP-4 (LED, 5 mm THT)"
+pin_count = 4
+body_length_mm = 8.6
+body_width_mm = 5.0
+pinout = "PIN function table, page 2"
+drawing = "mechanical dimensions, page 2"
+
+[package.land]
+style = "single"
+pitch_mm = 2.54
+pad_width_mm = 1.8
+drill_mm = 1.0
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "DOUT"
+kind = "output"
+
+[[package.pin]]
+number = "2"
+name = "VDD"
+kind = "power_in"
+
+[[package.pin]]
+number = "3"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "4"
+name = "DIN"
+kind = "input"

@@ -1,0 +1,57 @@
+schema = 1
+
+[datasheet]
+url = "https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf"
+revision = "WS2812B"
+retrieved = "2026-12-29"
+
+[part]
+id = "ws2812b"
+manufacturer = "Worldsemi"
+mpn = "WS2812B"
+description = "Addressable RGB LED, 5050 integrated control"
+keywords = "WS2812 addressable RGB LED"
+dock_category = "led"
+
+[limits]
+vdd_min = "3.5 V"
+vdd_max = "5.3 V"
+vih_min = "0.7 VDD"
+idd_white_max = "60 mA"
+
+[[package]]
+id = "led5050"
+label = "5050 metric SMD"
+pin_count = 4
+body_length_mm = 5.0
+body_width_mm = 5.0
+pinout = "PIN function table, page 2"
+drawing = "Solder pad layout, page 2"
+
+[package.land]
+style = "corner_quad"
+pitch_mm = 4.9
+span_mm = 3.2
+pad_width_mm = 1.5
+pad_length_mm = 1.0
+basis = "maker"
+
+[[package.pin]]
+number = "1"
+name = "VDD"
+kind = "power_in"
+
+[[package.pin]]
+number = "2"
+name = "DOUT"
+kind = "output"
+
+[[package.pin]]
+number = "3"
+name = "VSS"
+kind = "power_in"
+
+[[package.pin]]
+number = "4"
+name = "DIN"
+kind = "input"

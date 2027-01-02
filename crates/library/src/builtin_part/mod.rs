@@ -18,7 +18,7 @@ pub use generate::{
 };
 pub use parse::{
     CitedHole, CitedPad, LandBasis, LandPattern, LandStyle, PackagePin, PackageVariant, PartFile,
-    parse_part_file, validate_part_file,
+    PartLimitsToml, parse_part_file, validate_part_file,
 };
 
 use crate::listing::{Category, Lifecycle, ListingSource, PartListing, package_key};
@@ -94,6 +94,7 @@ fn part_listing(row: BuiltinPartListing) -> Result<PartListing, String> {
     let (category, source_category) = match row.dock_category.as_str() {
         "ic_regulator" => (Category::IcRegulator, "regulator"),
         "ic_analog" => (Category::IcAnalog, "analog"),
+        "led" => (Category::Led, "led"),
         "ic_logic" => (Category::IcLogic, "logic"),
         "connector" => (Category::Connector, "connector"),
         _ => (Category::IcMcu, "microcontroller"),

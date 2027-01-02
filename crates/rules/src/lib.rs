@@ -46,6 +46,7 @@ mod net_pair_leg;
 mod pad_kinds;
 mod pair_properties;
 mod parallel_crosstalk;
+mod part_ratings;
 mod peripheral;
 mod polarity_mark;
 mod regulator;
@@ -221,6 +222,8 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("companion_far", "warning"),
     ("sense_shared", "error"),
     ("sense_mismatch", "warning"),
+    ("supply_current_total", "info"),
+    ("logic_level_high", "warning"),
     ("part_keepout", "error"),
     ("acute_angle", "warning"),
     ("track_radius", "error"),
@@ -1850,6 +1853,7 @@ pub fn erc(project: &Project) -> Vec<Finding> {
         }
     }
     result.extend(decoupling::missing_decoupling(project));
+    result.extend(part_ratings::part_ratings(project));
     result.extend(regulator::regulator_findings(project));
     result.extend(esd_device_far_findings(project));
     result.extend(circuit::circuit_findings(project));

@@ -159,6 +159,7 @@ fn symbol_keywords(file: &PartFile) -> String {
     let kind = match file.part.dock_category.as_str() {
         "ic_mcu" => "microcontroller",
         "ic_regulator" => "regulator",
+        "led" => "led",
         "ic_logic" => "logic",
         "connector" => "connector",
         _ => "",

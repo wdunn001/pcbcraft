@@ -88,6 +88,9 @@ pub struct PartLimitsToml {
     /// Maximum input low level when cited.
     #[serde(default)]
     pub vil_max: String,
+    /// Supply current per LED at full white when cited.
+    #[serde(default)]
+    pub idd_white_max: String,
 }
 
 /// One package choice with its own pin list.
@@ -171,6 +174,8 @@ pub enum LandStyle {
     Sot223,
     /// Three leads on the left, two on the right; pin 4 sits across from pin 3.
     Sot25,
+    /// Four corner pads; pin 1 top left, then 2 bottom left, 3 bottom right, 4 top right.
+    CornerQuad,
     /// Module perimeter: left column, bottom row, right column, then optional thermal pad.
     ModuleU,
     /// Surface-mount pad centres copied from the maker land pattern figure.

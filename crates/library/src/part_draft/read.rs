@@ -397,7 +397,7 @@ fn json_object_in(text: &str) -> Option<Value> {
     None
 }
 
-/// The JSON object that starts at `start`, whatever text follows it.
+/// Parse the JSON object that starts at `start`, whatever text follows it.
 ///
 /// # Rules
 /// - The parser stops at the first byte that is not JSON, so a stray `{` does not cost a scan of
