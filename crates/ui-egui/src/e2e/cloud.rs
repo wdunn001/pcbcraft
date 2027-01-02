@@ -12,7 +12,7 @@ use crate::cloud::{
 use crate::files_home::Command;
 use craft_cloud::{Capability, Entry, EntryKind, Share, ShareTarget};
 use craft_ui::share::{Answer, Replier, Request, ShareBackend};
-use pcbcraft_io::save_bytes;
+use pcbcraft_io::{OpenKind, open_document, save_bytes};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
@@ -115,6 +115,7 @@ impl CloudBackend for CloudLog {
 struct EtagCloudLog {
     jobs: Arc<Mutex<Vec<Job>>>,
     etags: Arc<Mutex<HashMap<String, String>>>,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 impl EtagCloudLog {
@@ -135,7 +136,12 @@ impl EtagCloudLog {
 
     fn bump_server_after_somebody_else_saved(&self, path: &str) {
         let current = self.etag_on_server(path, Some("v1"));
-        let next = match current.as_str() {
+        let next = Self::next_etag(&current);
+        self.set_etag_on_server(path, &next);
+    }
+
+    fn next_etag(current: &str) -> String {
+        match current {
             "v1" => "v2".to_owned(),
             rest if let Some(n) = rest
                 .strip_prefix('v')
@@ -144,8 +150,41 @@ impl EtagCloudLog {
                 format!("v{}", n + 1)
             }
             other => format!("{other}-next"),
-        };
-        self.set_etag_on_server(path, &next);
+        }
+    }
+
+    fn stored_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.files
+            .lock()
+            .ok()
+            .and_then(|map| map.get(path).cloned())
+    }
+
+    fn set_stored_bytes(&self, path: &str, bytes: Vec<u8>) {
+        if let Ok(mut map) = self.files.lock() {
+            map.insert(path.to_owned(), bytes);
+        }
+    }
+
+    fn read_bytes(&self, path: &str) -> Result<Vec<u8>, Fault> {
+        if let Some(bytes) = self.stored_bytes(path) {
+            return Ok(bytes);
+        }
+        sample_bytes().map_err(Fault::Refused)
+    }
+
+    fn write_bytes(&self, entry: &Entry, bytes: &[u8]) -> Result<Entry, Fault> {
+        let wanted = entry.etag.as_deref();
+        let on_server = self.etag_on_server(&entry.path, Some("v1"));
+        if wanted != Some(on_server.as_str()) {
+            return Err(Fault::Conflict);
+        }
+        let next = Self::next_etag(&on_server);
+        self.set_etag_on_server(&entry.path, &next);
+        self.set_stored_bytes(&entry.path, bytes.to_vec());
+        let mut saved = entry.clone();
+        saved.etag = Some(next);
+        Ok(saved)
     }
 }
 
@@ -168,41 +207,74 @@ impl CloudBackend for EtagCloudLog {
                 Some(Event::Read {
                     entry: at_server,
                     into: *into,
-                    bytes: sample_bytes().map_err(Fault::Refused),
+                    bytes: self.read_bytes(&entry.path),
                 })
             }
-            Job::Write { uid, entry, .. } => {
-                let wanted = entry.etag.as_deref();
-                let on_server = self.etag_on_server(&entry.path, Some("v1"));
-                if wanted != Some(on_server.as_str()) {
-                    Some(Event::Saved {
-                        uid: *uid,
-                        entry: Err(Fault::Conflict),
-                    })
-                } else {
-                    let next = match on_server.as_str() {
-                        "v1" => "v2".to_owned(),
-                        rest if let Some(n) = rest
-                            .strip_prefix('v')
-                            .and_then(|digits| digits.parse::<u32>().ok()) =>
-                        {
-                            format!("v{}", n + 1)
-                        }
-                        other => format!("{other}-next"),
-                    };
-                    self.set_etag_on_server(&entry.path, &next);
-                    let mut saved = entry.clone();
-                    saved.etag = Some(next);
-                    Some(Event::Saved {
-                        uid: *uid,
-                        entry: Ok(saved),
-                    })
-                }
+            Job::Write { uid, entry, bytes } => {
+                let saved = self.write_bytes(entry, bytes);
+                Some(Event::Saved {
+                    uid: *uid,
+                    entry: saved,
+                })
             }
             _ => None,
         };
         etag_log_finish(self, job, post, answer);
     }
+}
+
+fn design_has_resistor_at(bytes: &[u8], x: f64, y: f64) -> Result<bool, String> {
+    let OpenKind::Project(project) = open_document(bytes, "design.pcbcraft")? else {
+        return Err("stored cloud bytes should decode as a design".into());
+    };
+    Ok(project.components.iter().any(|component| {
+        component.kind == "resistor"
+            && (component.position.x - x).abs() < 0.01
+            && (component.position.y - y).abs() < 0.01
+    }))
+}
+
+#[test]
+fn accepted_write_keeps_bytes_per_path() -> Result<(), String> {
+    const PATH: &str = "/mine/stored.pcbcraft";
+    let cloud = EtagCloudLog::default();
+    let payload = sample_bytes()?;
+    cloud
+        .write_bytes(&entry(PATH, true, None), &payload)
+        .map_err(|fault| format!("write should succeed: {fault:?}"))?;
+    let kept = cloud
+        .stored_bytes(PATH)
+        .ok_or("accepted write should keep bytes for the path")?;
+    if kept != payload {
+        return Err("stored bytes should match the written payload".into());
+    }
+    let read_back = cloud
+        .read_bytes(PATH)
+        .map_err(|fault| format!("read should serve stored bytes: {fault:?}"))?;
+    if read_back != payload {
+        return Err("read should return the last accepted bytes for the path".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn refused_write_does_not_change_stored_bytes() -> Result<(), String> {
+    const PATH: &str = "/mine/locked.pcbcraft";
+    let cloud = EtagCloudLog::default();
+    let kept = sample_bytes()?;
+    cloud.set_stored_bytes(PATH, kept.clone());
+    cloud.set_etag_on_server(PATH, "v2");
+    let stale = entry(PATH, true, None);
+    if cloud.write_bytes(&stale, b"replacement").is_ok() {
+        return Err("write with a stale etag should be refused".into());
+    }
+    let still = cloud
+        .stored_bytes(PATH)
+        .ok_or("stored bytes should remain after a refused write")?;
+    if still != kept {
+        return Err("a refused write must not replace stored bytes".into());
+    }
+    Ok(())
 }
 
 fn etag_log_finish(log: &EtagCloudLog, job: Job, post: Post, answer: Option<Event>) {
@@ -728,6 +800,12 @@ fn a_newcomer_reloads_after_a_cloud_save_conflict_and_saves_again() -> Result<()
     }
     if !has_target(&app) {
         return Err("a successful save should keep the cloud target".into());
+    }
+    let stored = cloud
+        .stored_bytes(CLOUD_PATH)
+        .ok_or("the fake cloud should keep the bytes from the successful save after reload")?;
+    if !design_has_resistor_at(&stored, 20.0, 9.0)? {
+        return Err("the stored cloud copy should include the resistor placed after reload".into());
     }
     Ok(())
 }
