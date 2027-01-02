@@ -677,6 +677,7 @@ fn a_newcomer_does_not_send_a_saved_model_the_agent_no_longer_offers() -> Result
     let ctx = egui::Context::default();
     let mut app = with_agent(&ctx, agent);
     app.assistant.active = Some("example".into());
+    authoring::tests::tap(&ctx, &mut app, "Example One")?;
     authoring::tests::tap(&ctx, &mut app, "Example Two")?;
     assert_eq!(heard(&lines)?, ["model two"]);
     authoring::tests::tap(&ctx, &mut app, "New chat")?;
