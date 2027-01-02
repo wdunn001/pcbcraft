@@ -23,14 +23,42 @@ use pcbcraft_engine::user_config::ClientHomes;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+/// Why an AppImage run has no lasting CLI path for setup to name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoLastingCliWhy {
+    /// Desktop integration did not write `~/.local/bin/pcbcraft-cli`.
+    LauncherMissing,
+    /// Something else already occupies `~/.local/bin/pcbcraft-cli`.
+    LauncherBlocked,
+}
+
+/// User-facing text for [`SetupError::NoLastingCli`], shared by the CLI and tests.
+pub(crate) fn no_lasting_cli_message(why: NoLastingCliWhy) -> String {
+    let lead = match why {
+        NoLastingCliWhy::LauncherMissing => {
+            "PCBCraft has not written ~/.local/bin/pcbcraft-cli yet (desktop integration may be off)."
+        }
+        NoLastingCliWhy::LauncherBlocked => {
+            "~/.local/bin/pcbcraft-cli exists but is not the launcher PCBCraft writes."
+        }
+    };
+    format!(
+        "{lead} Setup needs that launcher, not the copy inside the AppImage mount.\n\n\
+        If desktop integration is off: unset PCBCRAFT_NO_DESKTOP_INTEGRATION, remove \
+        ~/.local/share/pcbcraft/no-desktop-integration if it exists, then start PCBCraft from the \
+        AppImage file once.\n\n\
+        If another file is at ~/.local/bin/pcbcraft-cli: rename or remove it, then start \
+        PCBCraft from the AppImage file once.\n\n\
+        Then run pcbcraft-cli mcp setup again."
+    )
+}
+
 /// Why an assistant was not set up. Its file is as it was.
 #[derive(Debug, thiserror::Error)]
 pub enum SetupError {
     /// The app runs from a place that goes away, and nothing lasting starts its CLI.
-    #[error(
-        "this AppImage has not written its launcher in ~/.local/bin (desktop integration is off, or another file is there), so there is no lasting pcbcraft-cli to name"
-    )]
-    NoLastingCli,
+    #[error("{0}")]
+    NoLastingCli(String),
     /// The file is not what the client writes, or could not be read or replaced.
     #[error("{}: {why}; left unchanged", file.display())]
     File {
@@ -333,7 +361,10 @@ fn lasting_cli(cli: &str, env: &ClientHomes) -> Result<String, SetupError> {
     if in_flatpak(cli, env.flatpak) {
         return Ok(FLATPAK.to_owned());
     }
-    lasting_in(cli, env.appdir.as_deref(), env.bin.as_deref()).ok_or(SetupError::NoLastingCli)
+    match lasting_in(cli, env.appdir.as_deref(), env.bin.as_deref()) {
+        Ok(command) => Ok(command),
+        Err(why) => Err(SetupError::NoLastingCli(no_lasting_cli_message(why))),
+    }
 }
 
 /// Whether the CLI at `cli` is the one inside a Flatpak's sandbox.
@@ -341,15 +372,27 @@ fn in_flatpak(cli: &str, sandboxed: bool) -> bool {
     sandboxed && Path::new(cli).starts_with("/app")
 }
 
-fn lasting_in(cli: &str, appdir: Option<&Path>, bin: Option<&Path>) -> Option<String> {
+fn lasting_in(
+    cli: &str,
+    appdir: Option<&Path>,
+    bin: Option<&Path>,
+) -> Result<String, NoLastingCliWhy> {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     if !appdir.is_some_and(|d| real(Path::new(cli)).starts_with(real(d))) {
-        return Some(cli.to_owned());
+        return Ok(cli.to_owned());
     }
-    let wrapper = bin?.join("pcbcraft-cli");
+    let bin = bin.ok_or(NoLastingCliWhy::LauncherMissing)?;
+    let wrapper = bin.join("pcbcraft-cli");
+    if !wrapper.is_file() {
+        return Err(NoLastingCliWhy::LauncherMissing);
+    }
     let ours = std::fs::read_to_string(&wrapper)
         .is_ok_and(|t| t.lines().any(|l| l == APPIMAGE_WRAPPER_MARKER));
-    ours.then(|| plain_path(&wrapper))
+    if ours {
+        Ok(plain_path(&wrapper))
+    } else {
+        Err(NoLastingCliWhy::LauncherBlocked)
+    }
 }
 
 /// A path as text, without the `\\?\` prefix of a canonicalized Windows path.

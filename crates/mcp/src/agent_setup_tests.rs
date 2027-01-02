@@ -511,7 +511,7 @@ fn an_appimage_is_registered_as_the_launcher_that_outlives_its_mount() -> Done {
         ..home.homes()
     };
     let setup = |cli: &Path| AgentSetup::new(homes.clone(), cli);
-    assert!(matches!(setup(&inside), Err(SetupError::NoLastingCli)));
+    assert!(matches!(setup(&inside), Err(SetupError::NoLastingCli(_))));
     home.write("bin/pcbcraft-cli", "#!/bin/sh\necho mine\n")?;
     assert!(
         setup(&inside).is_err(),
@@ -584,5 +584,66 @@ fn a_flatpak_is_registered_with_the_command_that_starts_it_from_outside() -> Don
         home.setup("/app/bin/pcbcraft-cli")?.command,
         "/app/bin/pcbcraft-cli"
     );
+    Ok(())
+}
+
+fn appimage_inside_without_launcher() -> Result<(Home, PathBuf), Box<dyn Error>> {
+    let home = Home::new(&["mount/usr/bin", "bin", "xdg/opencode"])?;
+    home.write("mount/usr/bin/pcbcraft-cli", "")?;
+    let inside = home.path("mount/usr/bin/pcbcraft-cli");
+    Ok((home, inside))
+}
+
+fn no_lasting_cli_text(home: &Home, inside: &Path) -> Result<String, Box<dyn Error>> {
+    let homes = ClientHomes {
+        appdir: Some(home.path("mount")),
+        bin: Some(home.path("bin")),
+        ..home.homes()
+    };
+    match AgentSetup::new(homes, inside) {
+        Err(SetupError::NoLastingCli(message)) => Ok(message),
+        Ok(_) => Err("expected NoLastingCli".into()),
+        Err(other) => Err(format!("unexpected setup error: {other}").into()),
+    }
+}
+
+const MCP_MD: &str = include_str!("../../../docs/mcp.md");
+
+#[test]
+fn no_lasting_cli_message_explains_desktop_integration_off() -> Done {
+    let (home, inside) = appimage_inside_without_launcher()?;
+    let text = no_lasting_cli_text(&home, &inside)?;
+    assert!(text.contains("PCBCRAFT_NO_DESKTOP_INTEGRATION"));
+    assert!(text.contains("no-desktop-integration"));
+    Ok(())
+}
+
+#[test]
+fn no_lasting_cli_message_explains_launcher_path_blocked() -> Done {
+    let (home, inside) = appimage_inside_without_launcher()?;
+    home.write("bin/pcbcraft-cli", "#!/bin/sh\necho mine\n")?;
+    let text = no_lasting_cli_text(&home, &inside)?;
+    assert!(text.contains("rename or remove"));
+    assert!(text.contains("~/.local/bin/pcbcraft-cli"));
+    Ok(())
+}
+
+#[test]
+fn no_lasting_cli_message_never_suggests_appimage_mount_path() -> Done {
+    let (home, inside) = appimage_inside_without_launcher()?;
+    let text = no_lasting_cli_text(&home, &inside)?;
+    let mount_path = inside.to_string_lossy();
+    assert!(
+        !text.contains(mount_path.as_ref()),
+        "message must not name the path inside the mount: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn docs_mcp_md_covers_appimage_without_pcbcraft_cli_launcher() -> Done {
+    assert!(MCP_MD.contains("AppImage without the launcher"));
+    assert!(MCP_MD.contains("PCBCRAFT_NO_DESKTOP_INTEGRATION"));
+    assert!(MCP_MD.contains("~/.local/bin/pcbcraft-cli"));
     Ok(())
 }

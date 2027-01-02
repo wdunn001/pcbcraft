@@ -71,6 +71,20 @@ settings folder exists:
   writes when it starts. From the Flatpak it runs `flatpak run --command=pcbcraft-cli`. The Flatpak
   cannot see the assistants' own folders, so there setup prints the entry to paste.
 
+#### AppImage without the launcher yet
+
+If `pcbcraft-cli mcp setup` runs from inside the AppImage before `~/.local/bin/pcbcraft-cli`
+exists, it stops with an error. Setup needs that launcher, not the copy inside the AppImage
+mount. The message names two common causes and what to change:
+
+- Desktop integration off: unset `PCBCRAFT_NO_DESKTOP_INTEGRATION`, remove
+  `~/.local/share/pcbcraft/no-desktop-integration` if it exists, then start PCBCraft from the
+  AppImage file once so it can write the launcher.
+- Another file at `~/.local/bin/pcbcraft-cli`: rename or remove it, then start PCBCraft from the
+  AppImage file once.
+
+After the launcher exists, run `pcbcraft-cli mcp setup` again.
+
 Restart an assistant that is running for it to see the entry. To write the entry by hand:
 
 ```json
