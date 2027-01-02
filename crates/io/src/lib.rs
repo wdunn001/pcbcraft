@@ -14165,12 +14165,18 @@ mod tests {
     #[test]
     fn rotated_text_svg_and_pdf_match_canvas_direction_and_anchor() -> Result<(), String> {
         for (layer, view, rotation, clockwise, matrix) in [
-            ("board", "pcb", 90.0, -90.0, "0.000 1.000 -1.000 0.000"),
+            (
+                "board",
+                "pcb",
+                90.0_f64,
+                -90.0_f64,
+                "0.000 1.000 -1.000 0.000",
+            ),
             (
                 "schematic",
                 "schematic",
-                90.0,
-                90.0,
+                90.0_f64,
+                90.0_f64,
                 "0.000 -1.000 1.000 0.000",
             ),
         ] {
