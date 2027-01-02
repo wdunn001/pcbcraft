@@ -709,7 +709,7 @@ mod empty_drill_marker_tests {
     const A350T: &str = "snapmaker-2-a350t-200w-cnc";
 
     #[test]
-    fn comment_marks_no_drill_holes_uses_the_shared_marker_constant() {
+    fn comment_marks_no_drill_holes_matches_case_insensitively_after_trim() {
         assert!(comment_marks_no_drill_holes(EMPTY_DRILL_MARKER));
         assert!(comment_marks_no_drill_holes("  NO HOLES  "));
         assert!(!comment_marks_no_drill_holes("no holes to drill"));

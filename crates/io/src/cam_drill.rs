@@ -1288,12 +1288,25 @@ mod tests {
     }
 
     #[test]
-    fn empty_drill_marker_is_a_single_shared_constant() {
-        assert_eq!(EMPTY_DRILL_MARKER, "no holes");
+    fn empty_drill_marker_literal_is_not_duplicated_across_drill_and_snapmaker() {
+        let drill = include_str!("cam_drill.rs");
+        let snap = include_str!("snapmaker.rs");
+        let drill_src = drill.split("\n#[cfg(test)]").next().unwrap_or(drill);
+        let snap_src = snap.split("\n#[cfg(test)]").next().unwrap_or(snap);
+        assert_eq!(
+            drill_src.matches("\"no holes\"").count(),
+            1,
+            "cam_drill.rs defines the marker string once"
+        );
+        assert_eq!(
+            snap_src.matches("\"no holes\"").count(),
+            0,
+            "snapmaker.rs must use EMPTY_DRILL_MARKER, not a duplicate literal"
+        );
     }
 
     #[test]
-    fn empty_drill_output_uses_the_shared_marker_constant() -> Result<(), String> {
+    fn empty_drill_output_contains_the_no_holes_comment() -> Result<(), String> {
         let text = empty_drill(&test_profile())?;
         assert!(text.contains(&format!("({EMPTY_DRILL_MARKER})")), "{text}");
         Ok(())
