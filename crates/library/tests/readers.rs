@@ -604,6 +604,62 @@ fn a_broken_session_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[test]
+fn a_session_path_with_malformed_points_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    // Positional form: trailing unpaired coordinate must be refused, not dropped.
+    let positional_odd =
+        session_routes_fixture("um 1000", "(wire (path TOP 1000 0 0 1000 0 2000))");
+    assert!(
+        read_session_routes(positional_odd.as_bytes()).is_err(),
+        "positional path with trailing unpaired coordinate must be refused"
+    );
+
+    // Positional form: non-numeric coordinate must be refused.
+    let positional_bad = session_routes_fixture("um 1000", "(wire (path TOP 1000 0 0 1000 foo))");
+    assert!(
+        read_session_routes(positional_bad.as_bytes()).is_err(),
+        "positional path with non-numeric coordinate must be refused"
+    );
+
+    // (layer ...) form: valid list is accepted.
+    let layered_ok = session_routes_fixture(
+        "um 1000",
+        "(wire (path (layer TOP) (width 1000) 0 0 1000 0))",
+    );
+    assert_eq!(read_session_routes(layered_ok.as_bytes())?.wires.len(), 1);
+
+    // (layer ...) form: non-numeric atom must be refused, not skipped.
+    let layered_bad_atom = session_routes_fixture(
+        "um 1000",
+        "(wire (path (layer TOP) (width 1000) 0 0 foo 1000 0))",
+    );
+    assert!(
+        read_session_routes(layered_bad_atom.as_bytes()).is_err(),
+        "(layer ...) path with non-numeric atom must be refused"
+    );
+
+    // (layer ...) form: non-finite atom must be refused.
+    let layered_nan = session_routes_fixture(
+        "um 1000",
+        "(wire (path (layer TOP) (width 1000) 0 0 NaN 0 1000 0))",
+    );
+    assert!(
+        read_session_routes(layered_nan.as_bytes()).is_err(),
+        "(layer ...) path with non-finite atom must be refused"
+    );
+
+    // (layer ...) form: odd coordinate count must be refused.
+    let layered_odd = session_routes_fixture(
+        "um 1000",
+        "(wire (path (layer TOP) (width 1000) 0 0 1000 0 2000))",
+    );
+    assert!(
+        read_session_routes(layered_odd.as_bytes()).is_err(),
+        "(layer ...) path with odd coordinate count must be refused"
+    );
+    Ok(())
+}
+
 fn session_routes_fixture(resolution: &str, network_body: &str) -> String {
     format!("(session (routes (resolution {resolution}) (network_out (net GND {network_body}))))")
 }

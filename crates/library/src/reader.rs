@@ -860,11 +860,8 @@ fn parse_session_path(
         let width = session_num(path.field("width"))?;
         let mut numbers = Vec::new();
         for child in path.children.iter().skip(1) {
-            if child.atom.is_some()
-                && let Ok(n) = child.atom.as_deref().unwrap_or("").parse::<f64>()
-                && n.is_finite()
-            {
-                numbers.push(n);
+            if let Some(atom) = child.atom.as_deref() {
+                numbers.push(session_num(atom)?);
             }
         }
         if numbers.len() % 2 != 0 {
@@ -881,10 +878,13 @@ fn parse_session_path(
     let width = session_num(path.value(2))?;
     let mut points = Vec::new();
     let mut idx = 3usize;
-    while idx + 1 < path.children.len() {
+    while idx < path.children.len() {
         if path.children[idx].atom.is_none() {
             idx += 1;
             continue;
+        }
+        if idx + 1 >= path.children.len() {
+            return Err(invalid("path point list has an odd count"));
         }
         let x = session_num(path.value(idx))?;
         let y = session_num(path.value(idx + 1))?;
