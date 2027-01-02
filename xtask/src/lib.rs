@@ -34,6 +34,7 @@ mod ci_select;
 #[cfg(test)]
 mod commands;
 mod coverage;
+mod doc_capabilities;
 mod doc_check;
 mod doc_cosim_interface;
 mod doc_cosim_protocol;
