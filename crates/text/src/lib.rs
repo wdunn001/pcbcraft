@@ -2213,6 +2213,33 @@ mod tests {
     }
 
     #[test]
+    fn length_round_trips_mm_and_inch() {
+        let mm = 25.4;
+        let inch = length_mm_to_project(mm, "inch");
+        assert!((inch - 1.0).abs() < 1e-9);
+        assert!((length_project_to_mm(inch, "inch") - mm).abs() < 1e-9);
+    }
+
+    #[test]
+    fn length_per_px_suffix_for_mm_mil_and_inch() {
+        assert_eq!(length_per_px_suffix("mm"), " mm/px");
+        assert_eq!(length_per_px_suffix("mil"), " mil/px");
+        assert_eq!(length_per_px_suffix("inch"), " in/px");
+    }
+
+    #[test]
+    fn length_mm_range_endpoints_for_mil_and_inch() {
+        let min_mm = 0.254;
+        let max_mm = 25.4;
+        let mil = length_mm_range(min_mm, max_mm, "mil");
+        assert!((*mil.start() - 10.0).abs() < 1e-9);
+        assert!((*mil.end() - 1000.0).abs() < 1e-9);
+        let inch = length_mm_range(min_mm, max_mm, "inch");
+        assert!((*inch.start() - 0.01).abs() < 1e-9);
+        assert!((*inch.end() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn format_length_honours_project_unit() {
         let c = Catalog::english();
         assert_eq!(c.format_length(2.54, "mm"), "2.54 mm");
