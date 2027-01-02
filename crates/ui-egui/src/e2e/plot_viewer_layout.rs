@@ -727,3 +727,189 @@ fn wheel_outside_plot_canvas_scrolls_page() -> Result<(), String> {
     );
     Ok(())
 }
+
+fn wheel_scroll_plot_loaded_at(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: egui::Vec2,
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    write_wheel_scroll_plot(dir.path())?;
+    load_plot_folder(ctx, app, dir.path())?;
+    settled_at(ctx, app, size);
+    Ok(())
+}
+
+fn plot_canvas_middle_drag_at(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: egui::Vec2,
+    from: egui::Pos2,
+    to: egui::Pos2,
+) {
+    frame_at(
+        ctx,
+        app,
+        size,
+        vec![egui::Event::PointerMoved(from)],
+        egui::Modifiers::NONE,
+    );
+    frame_at(
+        ctx,
+        app,
+        size,
+        vec![egui::Event::PointerButton {
+            pos: from,
+            button: egui::PointerButton::Middle,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        egui::Modifiers::NONE,
+    );
+    for step in [
+        from,
+        egui::pos2((from.x + to.x) / 2.0, (from.y + to.y) / 2.0),
+        to,
+    ] {
+        frame_at(
+            ctx,
+            app,
+            size,
+            vec![egui::Event::PointerMoved(step)],
+            egui::Modifiers::NONE,
+        );
+    }
+    frame_at(
+        ctx,
+        app,
+        size,
+        vec![egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Middle,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        egui::Modifiers::NONE,
+    );
+}
+
+/// A newcomer still sees a fitted board when the plot canvas grows with the window.
+#[test]
+fn a_fitted_board_refits_when_canvas_size_changes() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    wheel_scroll_plot_loaded_at(&ctx, &mut app, WIDE)?;
+    let canvas_before = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("the plot canvas should register a rect on a wide window")?;
+    let zoom_before = app.plot_viewer.test_camera_zoom();
+    settled_at(&ctx, &mut app, LARGE);
+    let canvas_after = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("the plot canvas should register a rect on a large window")?;
+    let zoom_after = app.plot_viewer.test_camera_zoom();
+    assert!(
+        canvas_after.width() > canvas_before.width() + 1.0
+            && canvas_after.height() > canvas_before.height() + 1.0,
+        "this story should grow the canvas: before {:?}, after {:?}",
+        canvas_before,
+        canvas_after
+    );
+    assert!(
+        zoom_after > zoom_before + ZOOM_CHANGE_TOL,
+        "a fitted board should gain zoom when the canvas grows: {zoom_before} to {zoom_after}"
+    );
+    let scale = (canvas_after.width() / canvas_before.width())
+        .min(canvas_after.height() / canvas_before.height());
+    let expected = zoom_before * scale;
+    assert!(
+        (zoom_after - expected).abs() < 0.5,
+        "fit zoom should track the smaller canvas dimension: expected about {expected}, got {zoom_after}"
+    );
+    Ok(())
+}
+
+/// A newcomer who panned the plot canvas keeps the same centre when the window resizes.
+#[test]
+fn a_panned_or_zoomed_view_is_not_reset_on_resize() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    wheel_scroll_plot_loaded_at(&ctx, &mut app, WIDE)?;
+    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("the plot canvas should register a rect before panning")?;
+    let from = canvas.center();
+    let to = egui::pos2(from.x + 48.0, from.y + 32.0);
+    plot_canvas_middle_drag_at(&ctx, &mut app, WIDE, from, to);
+    let center_before = app.plot_viewer.test_camera_center();
+    let zoom_before = app.plot_viewer.test_camera_zoom();
+    settled_at(&ctx, &mut app, LARGE);
+    let center_after = app.plot_viewer.test_camera_center();
+    let zoom_after = app.plot_viewer.test_camera_zoom();
+    assert!(
+        (center_after.x - center_before.x).abs() < 0.01
+            && (center_after.y - center_before.y).abs() < 0.01,
+        "resize should not move the board centre after a pan: before {center_before:?}, after {center_after:?}"
+    );
+    assert!(
+        (zoom_after - zoom_before).abs() < ZOOM_CHANGE_TOL,
+        "resize should not change zoom after a pan: {zoom_before} to {zoom_after}"
+    );
+
+    let (ctx, mut app) = fresh_plot_tab();
+    wheel_scroll_plot_loaded_at(&ctx, &mut app, WIDE)?;
+    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("the plot canvas should register a rect before wheel zoom")?;
+    for _ in 0..8 {
+        wheel_at(&ctx, &mut app, WIDE, canvas.center(), 64.0);
+    }
+    let zoom_wheel = app.plot_viewer.test_camera_zoom();
+    let center_wheel = app.plot_viewer.test_camera_center();
+    settled_at(&ctx, &mut app, LARGE);
+    assert!(
+        (app.plot_viewer.test_camera_center().x - center_wheel.x).abs() < 0.01
+            && (app.plot_viewer.test_camera_center().y - center_wheel.y).abs() < 0.01,
+        "resize should not move the board centre after wheel zoom"
+    );
+    assert!(
+        (app.plot_viewer.test_camera_zoom() - zoom_wheel).abs() < ZOOM_CHANGE_TOL,
+        "resize should not change zoom after wheel zoom: {zoom_wheel} to {}",
+        app.plot_viewer.test_camera_zoom()
+    );
+    Ok(())
+}
+
+/// Fit view reframes the board, then resize refits to the new canvas.
+#[test]
+fn fit_view_still_fits_board_to_current_canvas() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    wheel_scroll_plot_loaded_at(&ctx, &mut app, WIDE)?;
+    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("the plot canvas should register a rect before zooming")?;
+    for _ in 0..6 {
+        wheel_at(&ctx, &mut app, WIDE, canvas.center(), 72.0);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Fit view")?;
+    settled_at(&ctx, &mut app, WIDE);
+    let zoom_fitted_wide = app.plot_viewer.test_camera_zoom();
+    settled_at(&ctx, &mut app, LARGE);
+    let zoom_after_resize = app.plot_viewer.test_camera_zoom();
+    assert!(
+        zoom_after_resize > zoom_fitted_wide + ZOOM_CHANGE_TOL,
+        "Fit view should allow a later resize to refit: {zoom_fitted_wide} to {zoom_after_resize}"
+    );
+    Ok(())
+}
+
+/// Loading a package and growing the window updates plot zoom for the new canvas.
+#[test]
+fn loading_a_package_and_resizing_window_updates_zoom_for_new_canvas() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    write_wheel_scroll_plot(dir.path())?;
+    load_plot_folder(&ctx, &mut app, dir.path())?;
+    settled_at(&ctx, &mut app, WIDE);
+    let zoom_at_wide = app.plot_viewer.test_camera_zoom();
+    settled_at(&ctx, &mut app, LARGE);
+    let zoom_at_large = app.plot_viewer.test_camera_zoom();
+    assert!(
+        zoom_at_large > zoom_at_wide + ZOOM_CHANGE_TOL,
+        "zoom after resize should follow the larger canvas: wide {zoom_at_wide}, large {zoom_at_large}"
+    );
+    Ok(())
+}
