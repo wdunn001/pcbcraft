@@ -194,7 +194,8 @@ fn a_newcomer_is_not_asked_twice_about_a_design_tool() -> Result<(), String> {
     Ok(())
 }
 
-/// An agent that plays one list of events per message and per new session.
+/// An agent that plays scripted events per message and new session, and records `set_model` and
+/// `set_mode` on the shared `heard` list as `model <id>` and `mode <id>`.
 struct PlayedAgent {
     events: Vec<Event>,
     prompts: std::collections::VecDeque<Vec<Event>>,
@@ -635,6 +636,58 @@ fn a_newcomer_picks_a_model_and_a_mode_and_a_new_chat_keeps_the_model() -> Resul
         ["model two", "mode plan", "stop", "model two"]
     );
     assert_eq!(app.assistant.model, "two");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_does_not_send_a_saved_model_the_agent_no_longer_offers() -> Result<(), String> {
+    let model = |id: &str, name: &str| pcbcraft_assistant::ModelInfo {
+        id: id.into(),
+        name: name.into(),
+        description: String::new(),
+    };
+    let first = || {
+        vec![
+            Event::Models {
+                current: "one".into(),
+                available: vec![model("one", "Example One"), model("two", "Example Two")],
+            },
+            Event::Modes {
+                current: "build".into(),
+                available: vec![("build".into(), "Build it".into())],
+            },
+            agent_ready(),
+        ]
+    };
+    let later = || {
+        vec![
+            Event::Models {
+                current: "one".into(),
+                available: vec![model("one", "Example One")],
+            },
+            Event::Modes {
+                current: "build".into(),
+                available: vec![("build".into(), "Build it".into())],
+            },
+            agent_ready(),
+        ]
+    };
+    let (mut agent, lines) = PlayedAgent::new(vec![], vec![later()]);
+    agent.events = first();
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    app.assistant.active = Some("example".into());
+    authoring::tests::tap(&ctx, &mut app, "Example One")?;
+    authoring::tests::tap(&ctx, &mut app, "Example Two")?;
+    assert_eq!(heard(&lines)?, ["model two"]);
+    authoring::tests::tap(&ctx, &mut app, "New chat")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        heard(&lines)?,
+        ["model two", "stop"],
+        "a saved model absent from the new list is not sent again"
+    );
+    assert_eq!(app.assistant.model, "one");
     Ok(())
 }
 
