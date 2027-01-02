@@ -186,10 +186,10 @@ zvariant_utils 4.2.1  (MIT)\n";
         let listing = "\
 PCBCraft is built from the 1 crates below, resolved from Cargo.lock.\n\
 zvariant_utils 4.2.0  (MIT)\n";
-        let err = check_texts(listing, SAMPLE_LOCK).expect_err("expected mismatch error");
-        if !err.contains("zvariant_utils 4.2.0 is not in Cargo.lock") {
-            return Err(format!("unexpected error: {err}"));
-        }
+        assert!(
+            check_texts(listing, SAMPLE_LOCK)
+                .is_err_and(|err| { err.contains("zvariant_utils 4.2.0 is not in Cargo.lock") })
+        );
         Ok(())
     }
 
@@ -199,10 +199,10 @@ zvariant_utils 4.2.0  (MIT)\n";
 PCBCraft is built from the 3 crates below, resolved from Cargo.lock.\n\
 zvariant_utils 2.1.0  (MIT)\n\
 zvariant_utils 4.2.1  (MIT)\n";
-        let err = check_texts(listing, SAMPLE_LOCK).expect_err("expected count error");
-        if !err.contains("header lists 3 crates but the file has 2") {
-            return Err(format!("unexpected error: {err}"));
-        }
+        assert!(
+            check_texts(listing, SAMPLE_LOCK)
+                .is_err_and(|err| { err.contains("header lists 3 crates but the file has 2") })
+        );
         Ok(())
     }
 
@@ -212,10 +212,10 @@ zvariant_utils 4.2.1  (MIT)\n";
 PCBCraft is built from the 2 crates below, resolved from Cargo.lock.\n\
 zvariant_utils 4.2.1  (MIT)\n\
 zvariant_utils 4.2.1  (MIT)\n";
-        let err = check_texts(listing, SAMPLE_LOCK).expect_err("expected duplicate error");
-        if !err.contains("duplicate zvariant_utils 4.2.1") {
-            return Err(format!("unexpected error: {err}"));
-        }
+        assert!(
+            check_texts(listing, SAMPLE_LOCK)
+                .is_err_and(|err| { err.contains("duplicate zvariant_utils 4.2.1") })
+        );
         Ok(())
     }
 }
