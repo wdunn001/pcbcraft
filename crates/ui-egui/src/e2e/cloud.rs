@@ -110,6 +110,20 @@ impl CloudBackend for CloudLog {
     }
 }
 
+/// Returns the fake server's etag after one successful write or an external save.
+fn next_etag_after_current(current: &str) -> String {
+    match current {
+        "v1" => "v2".to_owned(),
+        rest if let Some(n) = rest
+            .strip_prefix('v')
+            .and_then(|digits| digits.parse::<u32>().ok()) =>
+        {
+            format!("v{}", n + 1)
+        }
+        other => format!("{other}-next"),
+    }
+}
+
 /// Fake cloud storage keyed by path, with etags that move on when somebody else saves.
 #[derive(Clone, Default)]
 struct EtagCloudLog {
@@ -135,16 +149,7 @@ impl EtagCloudLog {
 
     fn bump_server_after_somebody_else_saved(&self, path: &str) {
         let current = self.etag_on_server(path, Some("v1"));
-        let next = match current.as_str() {
-            "v1" => "v2".to_owned(),
-            rest if let Some(n) = rest
-                .strip_prefix('v')
-                .and_then(|digits| digits.parse::<u32>().ok()) =>
-            {
-                format!("v{}", n + 1)
-            }
-            other => format!("{other}-next"),
-        };
+        let next = next_etag_after_current(current.as_str());
         self.set_etag_on_server(path, &next);
     }
 }
@@ -180,16 +185,7 @@ impl CloudBackend for EtagCloudLog {
                         entry: Err(Fault::Conflict),
                     })
                 } else {
-                    let next = match on_server.as_str() {
-                        "v1" => "v2".to_owned(),
-                        rest if let Some(n) = rest
-                            .strip_prefix('v')
-                            .and_then(|digits| digits.parse::<u32>().ok()) =>
-                        {
-                            format!("v{}", n + 1)
-                        }
-                        other => format!("{other}-next"),
-                    };
+                    let next = next_etag_after_current(on_server.as_str());
                     self.set_etag_on_server(&entry.path, &next);
                     let mut saved = entry.clone();
                     saved.etag = Some(next);
@@ -786,6 +782,37 @@ fn without_a_service_url_no_share_control_appears() -> Result<(), String> {
     crate::authoring::tests::tap(&ctx, &mut app, "File")?;
     if crate::authoring::tests::tap(&ctx, &mut app, "Share…").is_ok() {
         return Err("the File menu should not list Share without a cloud service".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn next_etag_steps_v1_to_v2_and_numeric_versions() -> Result<(), String> {
+    if next_etag_after_current("v1") != "v2" {
+        return Err("v1 should become v2".into());
+    }
+    if next_etag_after_current("v9") != "v10" {
+        return Err("v9 should become v10".into());
+    }
+    if next_etag_after_current("custom") != "custom-next" {
+        return Err("unknown tags should get a -next suffix".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn bump_after_somebody_else_saved_uses_the_same_next_etag_rule() -> Result<(), String> {
+    let cloud = EtagCloudLog::default();
+    const PATH: &str = "/mine/test.pcbcraft";
+    cloud.bump_server_after_somebody_else_saved(PATH);
+    let on_server = cloud.etag_on_server(PATH, Some("v1"));
+    if on_server != "v2" {
+        return Err(format!("bump should advance v1 to v2, got {on_server}"));
+    }
+    cloud.bump_server_after_somebody_else_saved(PATH);
+    let on_server = cloud.etag_on_server(PATH, None);
+    if on_server != "v3" {
+        return Err(format!("second bump should reach v3, got {on_server}"));
     }
     Ok(())
 }
