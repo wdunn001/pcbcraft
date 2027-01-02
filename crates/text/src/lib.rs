@@ -1515,30 +1515,35 @@ mod tests {
     }
 
     #[test]
-    fn starten_sie_is_reported_when_not_on_phrase_list() {
+    fn starten_sie_is_reported_when_not_on_phrase_list() -> Result<(), String> {
         let sample = "Starten Sie das Werkzeug, wenn du bereit bist.";
-        let matched = de_formal_reader_address_match(sample)
-            .expect("Starten Sie should read as formal reader address");
+        let Some(matched) = de_formal_reader_address_match(sample) else {
+            return Err("Starten Sie should read as formal reader address".into());
+        };
         assert!(
             matched.contains("Starten Sie"),
             "matched text should name the imperative: {matched}"
         );
+        Ok(())
     }
 
     #[test]
-    fn reader_directed_ihr_or_ihre_is_reported() {
+    fn reader_directed_ihr_or_ihre_is_reported() -> Result<(), String> {
         for sample in [
             "Öffne zuerst Ihre Platine.",
             "Speichere den Entwurf in Ihrem Profilordner.",
         ] {
-            let matched = de_formal_reader_address_match(sample).unwrap_or_else(|| {
-                panic!("reader-directed possessive should fail the check: {sample}")
-            });
+            let Some(matched) = de_formal_reader_address_match(sample) else {
+                return Err(format!(
+                    "reader-directed possessive should fail the check: {sample}"
+                ));
+            };
             assert!(
                 matched.starts_with("Ihr"),
                 "matched text should start with a formal possessive: {matched}"
             );
         }
+        Ok(())
     }
 
     #[test]
@@ -1566,15 +1571,17 @@ mod tests {
     }
 
     #[test]
-    fn german_catalog_has_no_formal_reader_address() {
-        de_txt_has_no_formal_reader_address();
+    fn german_catalog_has_no_formal_reader_address() -> Result<(), String> {
+        de_txt_has_no_formal_reader_address()
     }
 
     #[test]
-    fn formal_address_failure_names_key_and_matched_text() {
+    fn formal_address_failure_names_key_and_matched_text() -> Result<(), String> {
         let key = "fixture.formal";
         let value = "Bitte Starten Sie jetzt.";
-        let matched = de_formal_reader_address_match(value).expect("sample should match");
+        let Some(matched) = de_formal_reader_address_match(value) else {
+            return Err("sample should match".into());
+        };
         let message = format!("de.txt key {key} still uses formal reader address ({matched})");
         assert!(
             message.contains(key),
@@ -1584,14 +1591,18 @@ mod tests {
             message.contains(matched),
             "failure should name the matched text: {message}"
         );
+        Ok(())
     }
 
-    fn de_txt_has_no_formal_reader_address() {
+    fn de_txt_has_no_formal_reader_address() -> Result<(), String> {
         for (key, value) in parse(GERMAN_DE).0 {
             if let Some(matched) = de_formal_reader_address_match(&value) {
-                panic!("de.txt key {key} still uses formal reader address ({matched})");
+                return Err(format!(
+                    "de.txt key {key} still uses formal reader address ({matched})"
+                ));
             }
         }
+        Ok(())
     }
 
     #[test]
