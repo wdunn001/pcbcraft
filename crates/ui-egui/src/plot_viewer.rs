@@ -146,6 +146,8 @@ pub struct State {
     shown: bool,
     camera: Camera,
     needs_fit: bool,
+    /// Canvas size in pixels after the last auto-fit; cleared when the user pans or zooms.
+    auto_fit_canvas: Option<(i32, i32)>,
     hint_banner: Option<String>,
     /// When false the Manufacture centre hides the plot viewer card.
     pub(crate) show_preview: bool,
@@ -169,6 +171,7 @@ impl Default for State {
                 zoom: 8.0,
             },
             needs_fit: true,
+            auto_fit_canvas: None,
             hint_banner: None,
             show_preview: true,
             #[cfg(test)]
@@ -214,6 +217,7 @@ impl State {
         self.hidden_layers.clear();
         self.measure_pts.clear();
         self.needs_fit = true;
+        self.auto_fit_canvas = None;
         self.hint_banner = pkg.hints.first().map(|h| h.message.clone()).or_else(|| {
             pkg.layers
                 .iter()
@@ -258,6 +262,12 @@ impl State {
     #[cfg(test)]
     pub(crate) fn test_camera_zoom(&self) -> f32 {
         self.camera.zoom
+    }
+
+    /// Plot canvas centre in board millimetres after the last `ui` pass; end-to-end tests only.
+    #[cfg(test)]
+    pub(crate) fn test_camera_center(&self) -> Point {
+        self.camera.center
     }
 }
 
@@ -587,7 +597,9 @@ fn canvas_block(
 ///
 /// # Rules
 /// - Reads `state` camera, hidden layers and measure points; writes pan, zoom and measure.
-/// - Fit uses `layer_bounds` once, then clears `needs_fit`.
+/// - Fit uses `layer_bounds` once, then clears `needs_fit` and records the canvas size.
+/// - While `auto_fit_canvas` matches the last fit, a canvas resize sets `needs_fit` again.
+/// - Middle pan and hover zoom clear `auto_fit_canvas` so resize does not refit.
 /// - Hover zoom clears vertical `smooth_scroll_delta` so an outer scroll area does not move.
 ///
 /// # Dependencies
@@ -608,6 +620,14 @@ fn paint_canvas(
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme.surface);
 
+    let canvas_size = (rect.width().round() as i32, rect.height().round() as i32);
+    if state
+        .auto_fit_canvas
+        .is_some_and(|last| last != canvas_size)
+    {
+        state.needs_fit = true;
+    }
+
     if state.needs_fit {
         if let Some((min_x, min_y, max_x, max_y)) = layer_bounds(package) {
             let w = (max_x - min_x).max(1.0);
@@ -618,10 +638,12 @@ fn paint_canvas(
             state.camera.zoom = zx.min(zy) as f32;
         }
         state.needs_fit = false;
+        state.auto_fit_canvas = Some(canvas_size);
     }
 
     if response.dragged_by(egui::PointerButton::Middle) {
         let delta = response.drag_delta();
+        state.auto_fit_canvas = None;
         state.camera.center = Point::new(
             state.camera.center.x - delta.x as f64 / state.camera.zoom as f64,
             state.camera.center.y - delta.y as f64 / state.camera.zoom as f64,
@@ -630,6 +652,7 @@ fn paint_canvas(
     if response.hovered() {
         let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
         if scroll != 0.0 {
+            state.auto_fit_canvas = None;
             let factor = (1.0 + scroll * 0.002).clamp(0.2, 5.0);
             state.camera.zoom = (state.camera.zoom * factor).clamp(0.5, 120.0);
             ui.ctx().input_mut(|i| {
