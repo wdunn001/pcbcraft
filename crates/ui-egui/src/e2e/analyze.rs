@@ -1251,6 +1251,32 @@ fn a_newcomer_reads_the_ranked_emc_risks() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn emc_risks_page_uses_cached_list_across_panels() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = emc_story_board()?;
+    app.refresh();
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    press(&ctx, &mut app, "EMC risks")?;
+    app.emc_risks_cached();
+    let after_open = app.emc_risks_cached().as_ptr();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let after_frames = app.emc_risks_cached().as_ptr();
+    assert_eq!(
+        after_open, after_frames,
+        "centre column and properties must keep one list across repaints"
+    );
+    Ok(())
+}
+
 fn emc_story_board() -> Result<pcbcraft_doc::Project, String> {
     use pcbcraft_doc::{Footprint, Layer, Net, Pad, Project, Track, component_template};
     use pcbcraft_geom::Point;
