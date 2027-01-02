@@ -318,18 +318,49 @@ fn has_empty_state_raised_disc(out: &egui::FullOutput, t: &Tokens) -> bool {
     })
 }
 
+fn accesskit_bounds(node: &egui::accesskit::Node) -> Option<egui::Rect> {
+    let b = node.bounds()?;
+    Some(egui::Rect::from_min_max(
+        egui::pos2(b.x0 as f32, b.y0 as f32),
+        egui::pos2(b.x1 as f32, b.y1 as f32),
+    ))
+}
+
 fn status_button_bounds(out: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
     let update = out.platform_output.accesskit_update.as_ref()?;
     update.nodes.iter().find_map(|(_, node)| {
         if node.role() != Role::Button || node.label() != Some(label) {
             return None;
         }
-        let b = node.bounds()?;
-        Some(egui::Rect::from_min_max(
-            egui::pos2(b.x0 as f32, b.y0 as f32),
-            egui::pos2(b.x1 as f32, b.y1 as f32),
-        ))
+        accesskit_bounds(node)
     })
+}
+
+/// Full strip bounds for the panel header titled `title` under a gallery caption.
+///
+/// Why: aside tabs can share the title; pick the labelled header below the caption, not a tab.
+fn panel_header_bounds_under_caption(
+    out: &egui::FullOutput,
+    caption: &str,
+    title: &str,
+) -> Option<egui::Rect> {
+    let bottom = caption_bottom(out, caption)?;
+    let min_y = bottom + 0.5;
+    let update = out.platform_output.accesskit_update.as_ref()?;
+    update
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| {
+            if node.label() != Some(title) || node.role() == Role::Tab {
+                return None;
+            }
+            let rect = accesskit_bounds(node)?;
+            if rect.min.y < min_y {
+                return None;
+            }
+            Some(rect)
+        })
+        .min_by(|a, b| a.min.y.total_cmp(&b.min.y))
 }
 
 fn has_status_items_sized_and_muted(out: &egui::FullOutput, t: &Tokens) -> bool {
@@ -424,14 +455,20 @@ fn a_newcomer_sees_panel_header_in_gallery() -> Result<(), String> {
                 t.theme
             ));
         };
-        let strip_top = title_center - 36.0 * 0.5;
-        let strip_bottom = rule_y + 0.5;
+        let Some(header) = panel_header_bounds_under_caption(&out, "Panel header (36)", "Layers")
+        else {
+            return Err(format!(
+                "theme {:?} missing accesskit bounds for the panel header under its caption",
+                t.theme
+            ));
+        };
         assert!(
-            rect_height_near(strip_bottom - strip_top, 36.0),
-            "theme {:?} panel header strip should be {} px tall, measured {:?} px from title center to bottom rule",
+            rect_height_near(header.height(), 36.0),
+            "theme {:?} panel header strip should be {} px tall, measured {:?} px from its widget bounds (bottom rule at {:?})",
             t.theme,
             36.0,
-            strip_bottom - strip_top
+            header.height(),
+            rule_y
         );
     }
     Ok(())
