@@ -293,6 +293,9 @@ fn f64_max_and_neg_max_round_trip_within_relative_tolerance() -> Result<(), Stri
         .first()
         .ok_or("one waveform was written")?
         .values();
+    if got.len() != want.len() {
+        return Err(format!("expected {} values, got {}", want.len(), got.len()));
+    }
     for (k, (original, back)) in want.iter().zip(got).enumerate() {
         if !back.is_finite() || !original.is_finite() {
             return Err(format!("row {k}: sample is not finite"));
