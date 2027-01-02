@@ -1426,16 +1426,10 @@ mod tests {
         let pin_b = Point::new(53.0, 40.0);
         let path = [pin_a, stub_a, bend, stub_b, pin_b];
         let run = net_label_run(&path).ok_or("a bent wire has an interior run")?;
-        let len = |a: Point, b: Point| a.distance(b);
-        assert!(
-            len(run.0, run.1) > 3.5,
-            "the label run is the trunk, not a pin stub: {:?}",
-            run
-        );
-        assert!(
-            (run.0.y - run.1.y).abs() < 1e-6 || (run.0.x - run.1.x).abs() > 10.0,
-            "the chosen run should span the long segment: {:?}",
-            run
+        assert_eq!(
+            run,
+            (bend, stub_b),
+            "the label run is the horizontal trunk between the pin stubs"
         );
         Ok(())
     }
