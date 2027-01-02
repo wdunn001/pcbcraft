@@ -228,8 +228,8 @@ fn long_pad_across_body_with_uneven_copper_warns() -> Result<(), String> {
         description: String::new(),
         keywords: String::new(),
         pads: vec![
-            rectangular_smd_pad("1", -1.0, 1.2, 1.4),
-            rectangular_smd_pad("2", 1.0, 1.2, 1.4),
+            rectangular_smd_pad("1", -1.0, 1.2, 3.0),
+            rectangular_smd_pad("2", 1.0, 1.2, 3.0),
         ],
         graphics: vec![],
         model: None,
