@@ -7,6 +7,9 @@ const MAX_TOOLS: usize = 64;
 const MAX_HITS: usize = 50_000;
 const LINEARIZE_STEP_MM: f64 = 0.01;
 
+/// Comment text emitted in a drill file when the board has no holes to drill.
+pub const EMPTY_DRILL_MARKER: &str = "no holes";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// G-code flavours the drill and outline writers speak. Snapmaker output is produced by running the
 /// result through `snapmaker_finalize`.
@@ -687,7 +690,7 @@ pub fn drill_gcode(
 fn empty_drill(profile: &CamProfile) -> Result<String, String> {
     let mut w = GcodeWriter::new(profile.dialect);
     w.write_header("drill");
-    w.comment("no holes");
+    w.comment(EMPTY_DRILL_MARKER);
     w.write_footer();
     Ok(w.into_string())
 }
@@ -1281,6 +1284,31 @@ mod tests {
         assert!(close(start.1, 12.0 - 0.8 * 2.5, 5e-4), "start {start:?}");
         assert!(close(end.0, 11.5 + 0.6 * 2.5, 5e-4), "end {end:?}");
         assert!(close(end.1, 12.0 + 0.8 * 2.5, 5e-4), "end {end:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn empty_drill_marker_literal_is_not_duplicated_across_drill_and_snapmaker() {
+        let drill = include_str!("cam_drill.rs");
+        let snap = include_str!("snapmaker.rs");
+        let drill_src = drill.split("\n#[cfg(test)]").next().unwrap_or(drill);
+        let snap_src = snap.split("\n#[cfg(test)]").next().unwrap_or(snap);
+        assert_eq!(
+            drill_src.matches("\"no holes\"").count(),
+            1,
+            "cam_drill.rs defines the marker string once"
+        );
+        assert_eq!(
+            snap_src.matches("\"no holes\"").count(),
+            0,
+            "snapmaker.rs must use EMPTY_DRILL_MARKER, not a duplicate literal"
+        );
+    }
+
+    #[test]
+    fn empty_drill_output_contains_the_no_holes_comment() -> Result<(), String> {
+        let text = empty_drill(&test_profile())?;
+        assert!(text.contains(&format!("({EMPTY_DRILL_MARKER})")), "{text}");
         Ok(())
     }
 }
