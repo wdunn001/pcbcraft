@@ -73,6 +73,8 @@ The design checks, as the Checks tab names them.
 | Track length | `check.track_length` |
 | Net longer than its class maximum | `check.net_too_long` |
 | Parallel crosstalk estimate | `check.parallel_crosstalk` |
+| Switching loop area estimate | `check.switching_loop` |
+| Cable connector filter estimate | `check.cable_filter` |
 | Electrically long net estimate | `check.net_electrically_long` |
 | Net with no probe pad | `check.testpoint_coverage` |
 | Test point far from ground | `check.testpoint_ground` |

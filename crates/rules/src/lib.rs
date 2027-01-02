@@ -209,6 +209,8 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("diffpair_impedance", "error"),
     ("return_path", "warning"),
     ("parallel_crosstalk", "warning"),
+    ("switching_loop", "warning"),
+    ("cable_filter", "warning"),
     ("net_electrically_long", "warning"),
     ("testpoint_coverage", "warning"),
     ("testpoint_ground", "warning"),
@@ -9172,6 +9174,38 @@ mod pour_tests {
                 code
             );
         }
+    }
+
+    #[test]
+    fn switching_loop_and_cable_filter_appear_in_check_codes_with_readable_names()
+    -> Result<(), String> {
+        const EN: &str = include_str!("../../text/strings/en.json");
+        let catalog: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(EN).map_err(|e| e.to_string())?;
+        for code in ["switching_loop", "cable_filter"] {
+            let entry = CHECK_CODES.iter().find(|(c, _)| *c == code);
+            assert!(
+                entry.is_some(),
+                "CHECK_CODES must list the EMC estimate code {}",
+                code
+            );
+            assert_eq!(
+                entry.map(|e| e.1).unwrap_or("none"),
+                "warning",
+                "EMC estimate code {} must default to warning",
+                code
+            );
+            let key = format!("check.{code}");
+            let label = catalog
+                .get(&key)
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| format!("catalog must define {key}"))?;
+            assert!(
+                label.len() > 8 && !label.contains('_'),
+                "catalog label for {code} must be readable words",
+            );
+        }
+        Ok(())
     }
 
     #[test]
