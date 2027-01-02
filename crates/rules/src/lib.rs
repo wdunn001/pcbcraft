@@ -640,7 +640,11 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
                 vec![(z.outline.clone(), z.cutouts.clone(), first)]
             }
         };
-        for (outline, cutouts, first) in pieces {
+        for (outline, fill_holes, first) in pieces {
+            // Designer knockouts stay visible to clearance even when the fill
+            // already cleared further around foreign copper inside them.
+            let mut cutouts = z.cutouts.clone();
+            cutouts.extend(fill_holes);
             result.push(Copper {
                 id: z.id,
                 net: z.net,
