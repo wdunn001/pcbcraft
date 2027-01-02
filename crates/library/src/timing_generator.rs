@@ -197,7 +197,7 @@ pub struct GeneratedTimingPart {
 /// Generate a crystal or oscillator from frequency, package, ratings and pinout.
 ///
 /// # Rules
-/// - Frequency must be from 32 kHz to 200 MHz.
+/// - `frequency_hz` must be between [`TIMING_FREQUENCY_MIN_HZ`] and [`TIMING_FREQUENCY_MAX_HZ`].
 /// - Oscillators use four pad chip packages only.
 /// - Returns Err when a field is out of range or a rating is empty.
 ///
@@ -287,9 +287,18 @@ fn generate_hc49_crystal(frequency_hz: f64, load: &str) -> Result<GeneratedTimin
     })
 }
 
+fn timing_frequency_band_label() -> String {
+    let min_khz = (TIMING_FREQUENCY_MIN_HZ / 1_000.0).round() as u64;
+    let max_mhz = (TIMING_FREQUENCY_MAX_HZ / 1_000_000.0).round() as u64;
+    format!("{min_khz} kHz to {max_mhz} MHz")
+}
+
 fn validate_frequency(hz: f64) -> Result<(), String> {
     if !hz.is_finite() || !(TIMING_FREQUENCY_MIN_HZ..=TIMING_FREQUENCY_MAX_HZ).contains(&hz) {
-        return Err("frequency must be from 32 kHz to 200 MHz".into());
+        return Err(format!(
+            "frequency must be from {}",
+            timing_frequency_band_label()
+        ));
     }
     Ok(())
 }
