@@ -501,6 +501,7 @@ mod tests {
         swap_pin_pad_on_strip(&mut map, "2", physical[0].as_str());
         state.pin_pad_map = Some(map);
         state.set_positions(16);
+        assert!(state.pin_pad_map.is_none());
         let after = state.make(HeaderConnectorKind::PinHeader)?;
         assert_eq!(after.positions_per_row, 16);
         assert!(after.name.contains("1x16"));
