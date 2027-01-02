@@ -28,7 +28,7 @@ const SIDE_LIST_MAX: f32 = 180.0;
 /// Aperture list column width cap in the loaded-package layout.
 const APERTURE_LIST_MAX: f32 = 200.0;
 /// Minimum aperture column width in the side-by-side layout so rows stay readable.
-const APERTURE_LIST_MIN: f32 = 130.0;
+pub(crate) const APERTURE_LIST_MIN: f32 = 130.0;
 /// Minimum plot canvas height when a package is loaded.
 const CANVAS_MIN_HEIGHT: f32 = 180.0;
 /// Load row, optional metadata hint, measure row and spacing above the canvas in the scroll viewport.
