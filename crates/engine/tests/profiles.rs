@@ -1030,7 +1030,7 @@ fn profile_read_refuses_an_oversized_profile_by_filesystem_path() -> Result<(), 
     std::fs::create_dir_all(&base).map_err(|e| Error::Invalid(e.to_string()))?;
     let path = base.join("huge.toml");
     write_oversized_profile_toml(&path)?;
-    let session = Session::default();
+    let mut session = Session::default();
     let err = match session.execute(
         "rules.profile_read",
         json!({"path": path.to_string_lossy()}),
