@@ -452,12 +452,29 @@ struct Resolver {
     migrated: HashMap<u64, u64>,
     /// Fork numbers present in the snapshot.
     known: BTreeSet<u64>,
+    /// References whose digit is both a live issue and another issue's migration key.
+    ambiguous_refs: usize,
+    ambiguous_examples: BTreeSet<u64>,
 }
 
 impl Resolver {
+    /// True when `n` names a live issue and another issue's old tracker number.
+    fn is_ambiguous(&self, n: u64) -> bool {
+        self.known.contains(&n) && self.migrated.get(&n).is_some_and(|fork| *fork != n)
+    }
+
+    /// Counts one ambiguous reference for [`generate`] warning text.
+    fn note_ambiguity(&mut self, n: u64) {
+        if self.is_ambiguous(n) {
+            self.ambiguous_refs += 1;
+            self.ambiguous_examples.insert(n);
+        }
+    }
+
     /// Old numbers win for bodies, feature evidence and dependencies when the digit is both a
     /// live issue and another issue's migration key.
     fn resolve(&mut self, n: u64) -> Option<u64> {
+        self.note_ambiguity(n);
         match (self.migrated.get(&n).copied(), self.known.contains(&n)) {
             (Some(fork), true) if fork != n => Some(fork),
             (Some(fork), _) => Some(fork),
@@ -467,13 +484,14 @@ impl Resolver {
     }
     /// Home-repository numbers win on `Issues:` lines when [`merge_issues_use_current_numbers`]
     /// is true; otherwise resolution matches [`resolve`].
-    fn resolve_merge(&self, n: u64, current_numbers: bool) -> Option<u64> {
+    fn resolve_merge(&mut self, n: u64, current_numbers: bool) -> Option<u64> {
         if current_numbers {
             if self.known.contains(&n) {
                 return Some(n);
             }
             return self.migrated.get(&n).copied();
         }
+        self.note_ambiguity(n);
         match (self.migrated.get(&n).copied(), self.known.contains(&n)) {
             (Some(fork), true) if fork != n => Some(fork),
             (Some(fork), _) => Some(fork),
@@ -516,7 +534,7 @@ impl Resolver {
     }
 
     /// Like [`resolve_all`] but uses [`resolve_merge`] for pull request `Issues:` lines.
-    fn resolve_merge_all(&self, list: &[u64], current_numbers: bool) -> (Vec<u64>, usize) {
+    fn resolve_merge_all(&mut self, list: &[u64], current_numbers: bool) -> (Vec<u64>, usize) {
         let mut out = Vec::new();
         let mut missed = 0;
         for n in list {
@@ -964,7 +982,7 @@ fn scrub(value: &mut Value) -> usize {
 /// - Issues and warnings are sorted.
 /// - Warning text is one line per kind, never one line per merge.
 /// - A `test:` feature name must match a `#[test]` function; misses are listed under `missing_tests`.
-/// - Unknown tags, a missing Tags line and bad issue refs add warnings.
+/// - Unknown tags, a missing Tags line, bad issue refs and ambiguous issue numbers add warnings.
 /// - Internal hosts, addresses and paths are scrubbed from string values before write.
 /// - If scrubbed tokens still appear in the rendered JSON, the run refuses to publish it.
 ///
@@ -1009,6 +1027,8 @@ pub fn generate(
     let mut resolver = Resolver {
         migrated: HashMap::new(),
         known: BTreeSet::new(),
+        ambiguous_refs: 0,
+        ambiguous_examples: BTreeSet::new(),
     };
     for issue in &raw_issues {
         let n = issue["number"].as_u64().unwrap_or(0);
@@ -1317,6 +1337,19 @@ pub fn generate(
     if removed > 0 {
         warnings.push(format!(
             "{removed} text values had internal hosts, addresses or paths removed"
+        ));
+    }
+    if resolver.ambiguous_refs > 0 {
+        let shown: Vec<String> = resolver
+            .ambiguous_examples
+            .iter()
+            .take(10)
+            .map(|n| format!("#{n}"))
+            .collect();
+        warnings.push(format!(
+            "{} issue references match both a current issue and another issue's old number ({})",
+            resolver.ambiguous_refs,
+            shown.join(", ")
         ));
     }
     warnings.sort();
@@ -1821,6 +1854,8 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
     let mut resolver = Resolver {
         migrated: HashMap::new(),
         known: BTreeSet::new(),
+        ambiguous_refs: 0,
+        ambiguous_examples: BTreeSet::new(),
     };
     for issue in doc["issues"].as_array().into_iter().flatten() {
         let n = issue["number"].as_u64().unwrap_or(0);

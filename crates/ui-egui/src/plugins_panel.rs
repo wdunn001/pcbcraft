@@ -319,9 +319,10 @@ mod tests {
             tip, label,
             "the tooltip must not repeat the button label for multi-template exports"
         );
-        assert!(
-            tip.contains("pin-map.csv"),
-            "the tooltip must name the output file; got {tip}"
+        assert_eq!(
+            tip,
+            t!("plugins.panel.export_named.tip", file = "pin-map.csv"),
+            "multi-template tips must come from the string catalog with the output file name"
         );
     }
 
@@ -358,21 +359,6 @@ mod tests {
         assert_eq!(
             tip, "Tab-separated pin map for tooling",
             "one template puts the description in the tooltip"
-        );
-    }
-
-    #[test]
-    fn plugin_export_strings_come_from_catalog() {
-        let template = PluginExportTemplate {
-            id: "pin-map-csv".into(),
-            description: "Comma-separated pin map for spreadsheets".into(),
-            output_name: Some("pin-map.csv".into()),
-        };
-        let tip = plugin_export_button_tooltip(false, &template);
-        assert_eq!(
-            tip,
-            t!("plugins.panel.export_named.tip", file = "pin-map.csv"),
-            "multi-template tips must come from the string catalog"
         );
     }
 }
