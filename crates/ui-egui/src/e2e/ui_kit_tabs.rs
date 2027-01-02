@@ -24,7 +24,6 @@ use crate::ui_kit::gallery::{GalleryState, Page, tabs};
 use crate::ui_kit::segmented::{Segment, TRACK_HEIGHT, group_id, segmented};
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
 use crate::ui_kit::testing::{context, frame, key};
-use egui::accesskit::Role;
 use egui::epaint::{ClippedShape, TextShape};
 use egui::{Color32, Key, Pos2};
 
@@ -406,7 +405,7 @@ fn has_empty_state_raised_disc(out: &egui::FullOutput, t: &Tokens) -> bool {
 fn status_button_bounds(out: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
     let update = out.platform_output.accesskit_update.as_ref()?;
     update.nodes.iter().find_map(|(_, node)| {
-        if node.role() != Role::Button || node.label() != Some(label) {
+        if node.role() != egui::accesskit::Role::Button || node.label() != Some(label) {
             return None;
         }
         let b = node.bounds()?;
