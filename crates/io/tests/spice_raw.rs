@@ -272,12 +272,24 @@ fn a_variable_index_out_of_order_or_repeated_is_refused() -> Result<(), String> 
     let bytes = load("op_point_values.raw")?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "fixture is not utf8")?;
     let out_of_order = text.replace("\t0\tv(1)\tvoltage", "\t1\tv(1)\tvoltage");
-    if read_spice_raw(out_of_order.as_bytes()).is_ok() {
-        return Err("an out of order variable index was accepted".to_string());
+    let err = match read_spice_raw(out_of_order.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => return Err("an out of order variable index was accepted".to_string()),
+    };
+    if err != "variable index 0 expected but read 1" {
+        return Err(format!(
+            "expected the out of order variable index message, got: {err}"
+        ));
     }
     let repeated = text.replace("\t1\tv(2)\tvoltage", "\t0\tv(2)\tvoltage");
-    if read_spice_raw(repeated.as_bytes()).is_ok() {
-        return Err("a repeated variable index was accepted".to_string());
+    let err = match read_spice_raw(repeated.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => return Err("a repeated variable index was accepted".to_string()),
+    };
+    if err != "variable index 1 expected but read 0" {
+        return Err(format!(
+            "expected the repeated variable index message, got: {err}"
+        ));
     }
     Ok(())
 }
