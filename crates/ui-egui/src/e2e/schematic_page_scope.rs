@@ -512,19 +512,21 @@ fn a_newcomer_works_on_main_and_a_frame_does_not_stall() -> Result<(), String> {
     for _ in 0..10 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    let frame_ms = start.elapsed().as_secs_f64() * 100.0;
-    assert!(
-        frame_ms < 1000.0,
-        "a frame on Main takes {frame_ms:.0} ms; it should take a few tens"
+    // A frame should take a few tens of milliseconds.
+    pcbcraft_clock::time_limit(
+        "a frame on Main",
+        start.elapsed() / 10,
+        std::time::Duration::from_secs(1),
     );
     let start = pcbcraft_clock::instant_now();
     for _ in 0..10 {
         std::hint::black_box(app.hit_at(Point::new(100.0, 100.0), 1.0));
     }
-    let hit_ms = start.elapsed().as_secs_f64() * 100.0;
-    assert!(
-        hit_ms < 250.0,
-        "a hit test on Main takes {hit_ms:.0} ms; it should take well under one"
+    // A hit test should take well under a millisecond.
+    pcbcraft_clock::time_limit(
+        "a hit test on Main",
+        start.elapsed() / 10,
+        std::time::Duration::from_millis(250),
     );
     Ok(())
 }

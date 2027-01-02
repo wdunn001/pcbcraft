@@ -257,7 +257,11 @@ fn a_program_that_never_answers_does_not_hold_anything_up() -> Result<(), String
     std::fs::write(dir.path().join("old.json"), text).map_err(|e| e.to_string())?;
     let started = pcbcraft_clock::instant_now();
     assert!(find_window(dir.path()).is_none());
-    assert!(started.elapsed() < Duration::from_secs(60));
+    pcbcraft_clock::time_limit(
+        "passing over a silent program",
+        started.elapsed(),
+        Duration::from_secs(60),
+    );
     Ok(())
 }
 

@@ -254,17 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn current_decision_record_still_passes_check() -> Result<(), String> {
-        let text = read(&crate::root()?, ADR)?;
-        let errs = check_text(&text);
-        if errs.is_empty() {
-            Ok(())
-        } else {
-            Err(errs.join("\n"))
-        }
-    }
-
-    #[test]
     fn check_reads_adr_from_disk() -> Result<(), String> {
         check(&crate::root()?)
     }
@@ -778,24 +767,6 @@ mod tests {
                 "expected retired browser-when-APIs error, got {errs:?}"
             ))
         }
-    }
-
-    #[test]
-    fn the_current_decision_record_still_passes_retired_wording_check() -> Result<(), String> {
-        let root = crate::root()?;
-        let text = read(&root, ADR)?;
-        let folded = fold_for_retired_phrase(&text);
-        if folded.contains("first release ships native only") {
-            return Err(format!(
-                "decision record must not contain retired first-release wording, folded={folded:?}"
-            ));
-        }
-        if folded.contains("browser when apis land") {
-            return Err(format!(
-                "decision record must not contain retired browser-when-APIs wording, folded={folded:?}"
-            ));
-        }
-        Ok(())
     }
 
     #[test]
