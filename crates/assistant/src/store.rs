@@ -236,6 +236,7 @@ mod tests {
                 title: "Add resistor R1".into(),
                 detail: "adds R1".into(),
                 summary: None,
+                offer_always_allow: true,
                 answer: Some(true),
             },
             Item::UndoStep {

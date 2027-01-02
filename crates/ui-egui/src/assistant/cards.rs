@@ -127,8 +127,20 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
             title,
             detail,
             summary,
+            offer_always_allow,
             answer,
-        } => approval(ui, *id, title, detail, summary.as_ref(), *answer, view),
+        } => approval(
+            ui,
+            &ApprovalCard {
+                id: *id,
+                title,
+                detail,
+                summary: summary.as_ref(),
+                offer_always_allow: *offer_always_allow,
+                answer: *answer,
+            },
+            view,
+        ),
         // Steps are drawn together by `run`, suggestions by `suggestions`.
         Item::Step { .. } | Item::Suggestions(_) => None,
         Item::Sources(links) => {
@@ -396,16 +408,26 @@ fn permission(
     pressed
 }
 
-/// The review card for a waiting change, or its collapsed line once answered.
-fn approval(
-    ui: &mut egui::Ui,
+/// One approval item's copy and state for the review card.
+struct ApprovalCard<'a> {
     id: u64,
-    title: &str,
-    detail: &str,
-    summary: Option<&pcbcraft_engine::ChangeSummary>,
+    title: &'a str,
+    detail: &'a str,
+    summary: Option<&'a pcbcraft_engine::ChangeSummary>,
+    offer_always_allow: bool,
     answer: Option<bool>,
-    view: &View,
-) -> Option<Pressed> {
+}
+
+/// The review card for a waiting change, or its collapsed line once answered.
+fn approval(ui: &mut egui::Ui, card: &ApprovalCard<'_>, view: &View) -> Option<Pressed> {
+    let &ApprovalCard {
+        id,
+        title,
+        detail,
+        summary,
+        offer_always_allow,
+        answer,
+    } = card;
     let t = theme::tokens(ui.ctx());
     if let Some(allowed) = answer {
         // An answered question shrinks to a caption, a badge and one line.
@@ -490,21 +512,23 @@ fn approval(
                 pressed = Some(Pressed::Deny(id));
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(fonts::caption(text::review_step_hint()).color(t.muted));
-            if button::ghost_button(
-                ui,
-                None,
-                &text::always_allow(),
-                &text::always_allow_tip(),
-                Size::Small,
-                true,
-            )
-            .clicked()
-            {
-                pressed = Some(Pressed::AlwaysAllow(id));
-            }
-        });
+        if offer_always_allow {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(fonts::caption(text::review_step_hint()).color(t.muted));
+                if button::ghost_button(
+                    ui,
+                    None,
+                    &text::always_allow(),
+                    &text::always_allow_tip(),
+                    Size::Small,
+                    true,
+                )
+                .clicked()
+                {
+                    pressed = Some(Pressed::AlwaysAllow(id));
+                }
+            });
+        }
     });
     pressed
 }

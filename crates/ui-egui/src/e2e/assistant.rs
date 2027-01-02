@@ -852,6 +852,71 @@ fn a_newcomer_reviews_the_change_summary_and_applies_it() -> Result<(), String> 
     Ok(())
 }
 
+fn rule_clearance_call(clearance: f64) -> (String, Value) {
+    (
+        "execute".into(),
+        json!({"command": "board.clearance.set", "params": {"clearance": clearance}}),
+    )
+}
+
+#[test]
+fn a_rule_edit_review_card_has_no_always_allow_button() -> Result<(), String> {
+    let clearance = with_calls(vec![]).project.board.clearance + 0.05;
+    let mut app = with_calls(vec![rule_clearance_call(clearance)]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "tighten clearance".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "Review the changes")?,
+        "the rule edit waits on a review card"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "Always allow")?,
+        "rules edits do not offer Always allow"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_batch_containing_a_rule_edit_has_no_always_allow_button() -> Result<(), String> {
+    let clearance = with_calls(vec![]).project.board.clearance + 0.05;
+    let mut app = with_calls(vec![batch_of(vec![
+        add_command("R1", 20.0),
+        json!({"command": "board.clearance.set", "params": {"clearance": clearance}}),
+    ])]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "add a resistor and change clearance".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "Parts added")?,
+        "the batch card shows design summary rows"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "Always allow")?,
+        "a batch with a rule edit hides Always allow"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_non_rule_design_edit_review_card_still_offers_always_allow() -> Result<(), String> {
+    let mut app = with_fake_model();
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "add a 10k resistor".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "Always allow")?,
+        "other design edits still offer Always allow"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_applies_a_batch_step_by_step_and_can_stop() -> Result<(), String> {
     let mut app = with_calls(vec![batch_of(vec![

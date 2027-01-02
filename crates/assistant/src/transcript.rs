@@ -41,6 +41,8 @@ pub enum Item {
         detail: String,
         /// What it would change, for the review card (absent for a call that edits nothing).
         summary: Option<ChangeSummary>,
+        /// False for rules, net class and check severity edits (the gate never remembers them).
+        offer_always_allow: bool,
         answer: Option<bool>,
     },
     /// One tool call of the model, in plain words.

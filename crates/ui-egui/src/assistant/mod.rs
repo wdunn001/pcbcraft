@@ -1253,7 +1253,10 @@ impl App {
             self.stepwise_answer(held, allow);
             return;
         }
-        if allow && always {
+        if allow
+            && always
+            && !pcbcraft_assistant::tool_touches_rules_edit(&held.request.name, &held.request.args)
+        {
             let id = self.assistant.active.clone().unwrap_or_default();
             let keys = self
                 .preferences
@@ -1379,6 +1382,10 @@ impl App {
                     title,
                     detail,
                     summary,
+                    offer_always_allow: !pcbcraft_assistant::tool_touches_rules_edit(
+                        &request.name,
+                        &request.args,
+                    ),
                     answer: None,
                 });
                 self.step_push(id, &request.name, &request.args, StepState::Waiting);
