@@ -941,14 +941,88 @@ summary: The library layout change file now ends with a newline.
 
     const LAYER_CHANGE_NOTE_SLUG: &str = "cur-issue-2182";
 
+    fn layer_change_summary_clauses(summary: &str) -> Vec<&str> {
+        summary
+            .split(|c| c == '.' || c == ';')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect()
+    }
+
+    fn layer_change_still_misleading(lower: &str) -> bool {
+        ["still translate", "still translated", "still translating"]
+            .iter()
+            .any(|phrase| lower.contains(phrase))
+    }
+
+    fn layer_change_clause_contradicts_unchanged(lower: &str) -> bool {
+        [
+            "no longer",
+            "not unchanged",
+            "being renamed",
+            "renamed",
+            "renaming",
+        ]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+    }
+
+    fn layer_change_cue_tied_between_english_and_layer_change(lower: &str) -> bool {
+        let Some(english) = lower.find("english") else {
+            return false;
+        };
+        let Some(layer) = lower.find("layer change") else {
+            return false;
+        };
+        let layer_end = layer + "layer change".len();
+        let (start, end) = if english <= layer {
+            (english, layer_end)
+        } else {
+            (layer, english + "english".len())
+        };
+        let between = &lower[start..end.min(lower.len())];
+        if ["remains", "stays", "unchanged"]
+            .iter()
+            .any(|cue| between.contains(cue))
+        {
+            return true;
+        }
+        between.contains("still") && !layer_change_still_misleading(between)
+    }
+
+    fn layer_change_clause_says_english_title_unchanged(clause: &str) -> bool {
+        let lower = clause.to_ascii_lowercase();
+        if !lower.contains("english") || !lower.contains("layer change") {
+            return false;
+        }
+        if layer_change_clause_contradicts_unchanged(&lower) {
+            return false;
+        }
+        if layer_change_still_misleading(&lower) {
+            return false;
+        }
+        if !["still", "remains", "stays", "unchanged"]
+            .iter()
+            .any(|cue| lower.contains(cue))
+        {
+            return false;
+        }
+        layer_change_cue_tied_between_english_and_layer_change(&lower)
+    }
+
     fn layer_change_summary_must_say_english_title_unchanged(summary: &str) -> Result<(), String> {
-        let lower = summary.to_ascii_lowercase();
-        for needle in ["english", "still", "layer change"] {
-            if !lower.contains(needle) {
-                return Err(format!(
-                    "layer change note summary must mention English unchanged ({needle:?}, issue #2866)"
-                ));
-            }
+        let clauses = layer_change_summary_clauses(summary);
+        let ok = if clauses.is_empty() {
+            layer_change_clause_says_english_title_unchanged(summary)
+        } else {
+            clauses
+                .iter()
+                .any(|clause| layer_change_clause_says_english_title_unchanged(clause))
+        };
+        if !ok {
+            return Err(
+                "layer change note summary must state in one clause that the English layer change title is unchanged (issue #2866)".into(),
+            );
         }
         if summary.contains("fallback") {
             return Err(
@@ -972,7 +1046,13 @@ summary: The library layout change file now ends with a newline.
 
     #[test]
     fn a_reworded_summary_still_passes_when_english_title_unchanged() -> Result<(), String> {
-        let reworded = "English still shows Layer change as the title; other wording in this sentence is fine.";
+        let reworded = "The English title remains Layer change.";
+        layer_change_summary_must_say_english_title_unchanged(reworded)
+    }
+
+    #[test]
+    fn a_reworded_summary_passes_without_the_word_still() -> Result<(), String> {
+        let reworded = "The English title is unchanged: Layer change.";
         layer_change_summary_must_say_english_title_unchanged(reworded)
     }
 
@@ -982,6 +1062,24 @@ summary: The library layout change file now ends with a newline.
             "Locales can show a translated title from the check.layer_change catalog entry.";
         if layer_change_summary_must_say_english_title_unchanged(missing).is_ok() {
             return Err("summary without English unchanged cues should fail (issue #3521)".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_summary_with_all_words_but_not_unchanged_meaning_still_fails() -> Result<(), String> {
+        let misleading = "Other languages still translate the English layer change title from check.layer_change.";
+        if layer_change_summary_must_say_english_title_unchanged(misleading).is_ok() {
+            return Err(
+                "summary with translate still must not pass as English unchanged (issue #3521)"
+                    .into(),
+            );
+        }
+        let renamed = "The English layer change title is still being renamed.";
+        if layer_change_summary_must_say_english_title_unchanged(renamed).is_ok() {
+            return Err(
+                "summary that says the title is renamed must not pass (issue #3521)".into(),
+            );
         }
         Ok(())
     }
