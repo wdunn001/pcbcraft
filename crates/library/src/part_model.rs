@@ -812,19 +812,20 @@ fn land_pattern(
         unsupported: Vec::new(),
         retained: Vec::new(),
     };
-    let body_note = if let Some(body) = box_body(package, mm) {
-        let corner = Point::new(body.width / 2.0, body.depth / 2.0);
-        footprint.graphics.push(Graphic::Rectangle {
-            start: Point::new(-corner.x, -corner.y),
-            end: corner,
-            width: 0.1,
-            fill: "none".into(),
-            layer: "F.Fab".into(),
-        });
-        footprint.box_body = Some(body);
-        None
-    } else {
-        box_body_omission(package, mm).map(|reason| box_body_left_out_note(code, reason))
+    let body_note = match footprint_box_body_or_omission(package, mm) {
+        Ok(body) => {
+            let corner = Point::new(body.width / 2.0, body.depth / 2.0);
+            footprint.graphics.push(Graphic::Rectangle {
+                start: Point::new(-corner.x, -corner.y),
+                end: corner,
+                width: 0.1,
+                fill: "none".into(),
+                layer: "F.Fab".into(),
+            });
+            footprint.box_body = Some(body);
+            None
+        }
+        Err(reason) => Some(box_body_left_out_note(code, reason)),
     };
     footprint.validate().map_err(|e| format!("{e}."))?;
     Ok((footprint, body_note))
@@ -866,57 +867,53 @@ fn box_body_left_out_note(code: &str, reason: BoxBodyOmission) -> String {
     format!("Package {code}: the 3D body was left out because {detail}.")
 }
 
-/// Says why no box body is produced, when the land pattern is still complete.
-fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> {
-    if box_body(package, mm).is_some() {
-        return None;
-    }
+/// Reads box body size from the package or the reason it is omitted.
+fn footprint_box_body_or_omission(
+    package: Node<'_, '_>,
+    mm: f64,
+) -> Result<FootprintBoxBody, BoxBodyOmission> {
     let Some(shape) = child(package, "PackageShape") else {
-        return Some(BoxBodyOmission::MissingPackageShape);
+        return Err(BoxBodyOmission::MissingPackageShape);
     };
     let Some(outline) = child(shape, "Rectangle") else {
-        return Some(BoxBodyOmission::NonRectangularOutline);
+        return Err(BoxBodyOmission::NonRectangularOutline);
     };
     if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
-        return Some(BoxBodyOmission::TurnedOutline);
+        return Err(BoxBodyOmission::TurnedOutline);
     }
     if let Some(center) = child(shape, "ShapeCenter")
         && point(center).is_some_and(|c| c != Point::new(0.0, 0.0))
     {
-        return Some(BoxBodyOmission::OffCentreOutline);
+        return Err(BoxBodyOmission::OffCentreOutline);
     }
-    if largest_dimension(outline, "Dimension1").is_none()
-        || largest_dimension(outline, "Dimension2").is_none()
-    {
-        return Some(BoxBodyOmission::UnusableOutlineSize);
-    }
-    if largest_dimension(package, "PartHeight").is_none() {
-        return Some(if child(package, "PartHeight").is_some() {
+    let (Some(dim1), Some(dim2)) = (
+        largest_dimension(outline, "Dimension1"),
+        largest_dimension(outline, "Dimension2"),
+    ) else {
+        return Err(BoxBodyOmission::UnusableOutlineSize);
+    };
+    let Some(height_um) = largest_dimension(package, "PartHeight") else {
+        return Err(if child(package, "PartHeight").is_some() {
             BoxBodyOmission::UnusableHeight
         } else {
             BoxBodyOmission::MissingHeight
         });
-    }
-    None
+    };
+    Ok(FootprintBoxBody {
+        width: tidy(dim1 * mm),
+        depth: tidy(dim2 * mm),
+        height: tidy(height_um * mm),
+    })
+}
+
+/// Says why no box body is produced, when the land pattern is still complete.
+fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> {
+    footprint_box_body_or_omission(package, mm).err()
 }
 
 /// The largest body the file allows, when it is a rectangle about the origin and has a height.
 fn box_body(package: Node<'_, '_>, mm: f64) -> Option<FootprintBoxBody> {
-    let shape = child(package, "PackageShape")?;
-    let outline = child(shape, "Rectangle")?;
-    if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
-        return None;
-    }
-    if let Some(center) = child(shape, "ShapeCenter")
-        && point(center).is_some_and(|c| c != Point::new(0.0, 0.0))
-    {
-        return None;
-    }
-    Some(FootprintBoxBody {
-        width: tidy(largest_dimension(outline, "Dimension1")? * mm),
-        depth: tidy(largest_dimension(outline, "Dimension2")? * mm),
-        height: tidy(largest_dimension(package, "PartHeight")? * mm),
-    })
+    footprint_box_body_or_omission(package, mm).ok()
 }
 
 /// Shape name, size, turn and corner share of one pad or hole outline.
@@ -1130,6 +1127,99 @@ fn number_pads(package: Node<'_, '_>, pads: &mut [FootprintPad], mm: f64) -> Res
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod box_body_or_omission_tests {
+    use super::*;
+    use roxmltree::Document;
+
+    const GOOD_SHAPE: &str = r#"
+        <PackageShape>
+          <Rectangle>
+            <Dimension1><Maximum>3100</Maximum></Dimension1>
+            <Dimension2><Maximum>1700</Maximum></Dimension2>
+            <Angle>0</Angle>
+          </Rectangle>
+          <ShapeCenter><x>0</x><y>0</y></ShapeCenter>
+        </PackageShape>
+        <PartHeight><Maximum>1450</Maximum></PartHeight>"#;
+
+    fn package_node(inner: &str) -> Result<Node<'_, '_>, String> {
+        let doc =
+            Document::parse(&format!("<Package>{inner}</Package>")).map_err(|e| e.to_string())?;
+        Ok(doc.root_element())
+    }
+
+    fn omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> {
+        footprint_box_body_or_omission(package, mm).err()
+    }
+
+    #[test]
+    fn box_body_or_omission_returns_body_when_checks_pass() -> Result<(), String> {
+        let package = package_node(GOOD_SHAPE)?;
+        let body = footprint_box_body_or_omission(package, 0.001).map_err(|e| format!("{e:?}"))?;
+        assert!((body.width - 3.1).abs() < 1e-9);
+        assert!((body.depth - 1.7).abs() < 1e-9);
+        assert!((body.height - 1.45).abs() < 1e-9);
+        assert!(box_body(package, 0.001).is_some());
+        assert!(omission(package, 0.001).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn box_body_or_omission_returns_omission_when_checks_fail() -> Result<(), String> {
+        let package = package_node("<PartHeight><Maximum>1450</Maximum></PartHeight>")?;
+        assert!(footprint_box_body_or_omission(package, 0.001).is_err());
+        assert!(box_body(package, 0.001).is_none());
+        assert_eq!(
+            omission(package, 0.001),
+            Some(BoxBodyOmission::MissingPackageShape)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn omission_matches_prior_reason_for_each_failure_kind() -> Result<(), String> {
+        let missing_height =
+            GOOD_SHAPE.replacen("<PartHeight><Maximum>1450</Maximum></PartHeight>", "", 1);
+        let unusable_height = GOOD_SHAPE.replacen(
+            "<PartHeight><Maximum>1450</Maximum></PartHeight>",
+            "<PartHeight><Minimum>1450</Minimum></PartHeight>",
+            1,
+        );
+        let cases: Vec<(&str, BoxBodyOmission)> = vec![
+            ("", BoxBodyOmission::MissingPackageShape),
+            (
+                r#"<PackageShape><Circle><Diameter><Maximum>3000</Maximum></Diameter></Circle></PackageShape><PartHeight><Maximum>1</Maximum></PartHeight>"#,
+                BoxBodyOmission::NonRectangularOutline,
+            ),
+            (
+                r#"<PackageShape><Rectangle><Dimension1><Maximum>1</Maximum></Dimension1><Dimension2><Maximum>1</Maximum></Dimension2><Angle>90</Angle></Rectangle></PackageShape><PartHeight><Maximum>1</Maximum></PartHeight>"#,
+                BoxBodyOmission::TurnedOutline,
+            ),
+            (
+                r#"<PackageShape><Rectangle><Dimension1><Maximum>1</Maximum></Dimension1><Dimension2><Maximum>1</Maximum></Dimension2><Angle>0</Angle></Rectangle><ShapeCenter><x>1</x><y>0</y></ShapeCenter></PackageShape><PartHeight><Maximum>1</Maximum></PartHeight>"#,
+                BoxBodyOmission::OffCentreOutline,
+            ),
+            (
+                r#"<PackageShape><Rectangle><Dimension1><Maximum>0</Maximum></Dimension1><Dimension2><Maximum>1</Maximum></Dimension2><Angle>0</Angle></Rectangle></PackageShape><PartHeight><Maximum>1</Maximum></PartHeight>"#,
+                BoxBodyOmission::UnusableOutlineSize,
+            ),
+            (missing_height.as_str(), BoxBodyOmission::MissingHeight),
+            (unusable_height.as_str(), BoxBodyOmission::UnusableHeight),
+        ];
+        for (inner, want) in cases {
+            let package = package_node(inner)?;
+            assert_eq!(omission(package, 0.001), Some(want), "inner: {inner}");
+            assert_eq!(
+                box_body_omission(package, 0.001),
+                Some(want),
+                "inner: {inner}"
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
