@@ -170,7 +170,7 @@ Centered column: 40 px circle on `raised` with a muted icon, strong one-line sta
 ### 5.14 Tool bar button (secondary toolbar)
 28 high, 10 px padding, icon 16 plus label 13, radius 4. Rest: `text`. Hover: `raised`. Active tool: copper tint fill, 1 px `copper` border, `copper` text, 600. Toggles that are not tools (Preview on Manufacture) use the same look with an eye icon. The icon and the label are centred vertically in the button with equal side padding; a layout test checks this on every tab. Groups separated by a 1 px divider with 8 px margin. Context options (grid, width, corners) are placed after the group divider with a `muted` label.
 
-A tool bar is contextual when its tab has tools for unlike work: the tools every kind of work uses keep their places at the start, the tools after them follow the work, and the rest wait in More under their group. A hidden tool keeps its key and its command search row, and using it moves to a layer it works on.
+A tool bar is contextual when its tab has tools for unlike work: the tools every kind of work uses keep their places at the start, the tools after them follow the work, and the rest wait in More under Copper, Drawing, Board, or Placement headings. A hidden tool keeps its key and its command search row, and using it moves to a layer it works on.
 
 ### 5.15 Chip
 20 high, Mono 12, `raised` fill, 1 px `line`, radius 4. For nets, pins, file kinds.
@@ -237,7 +237,7 @@ Menu panel: `panel` fill, 1 px `edge` border, radius 4, items 28 high with 12 px
 
 **Edit menu:** Undo, Redo, Cut, Copy, Paste, Delete, Renumber parts, Rules and checks (Ctrl+Shift+R), Update layout from schematic, Preferences.
 
-**Layout tool bar More menu:** Clean up tracks, Array, Round corners, Clear wiring on the lit connection (when one is lit), Clear all wiring.
+**Layout tool bar More menu:** Holds tools that do not fit on the Layout tool bar row. Items the row drops appear first without a heading. Tools for another work context appear under Copper, Drawing, Board, and Placement headings. Examples include Clean up tracks, Array, Round corners, Clear wiring on the lit connection (when one is lit), and Clear all wiring. The list is not exhaustive.
 
 ## 9. Companion app alignment
 
