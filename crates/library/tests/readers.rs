@@ -565,6 +565,28 @@ fn a_session_gives_its_wires_and_vias() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[test]
+fn malformed_session_path_point_lists_are_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let session_with_path = |path: &str| {
+        format!(
+            "(session (routes (resolution um 1000) (network_out (net GND (wire (path {path}))))))"
+        )
+    };
+    assert!(
+        read_session_routes(session_with_path("TOP 250000 0 0 1000000 0 5000000").as_bytes())
+            .is_err(),
+        "positional form with a trailing coordinate is refused"
+    );
+    assert!(
+        read_session_routes(
+            session_with_path("(layer TOP) (width 250000) 0 0 1000000 0 oops").as_bytes()
+        )
+        .is_err(),
+        "layer form with a non-numeric atom is refused"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_session_polyline_path_wire_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     let session = r#"(session
         (routes
