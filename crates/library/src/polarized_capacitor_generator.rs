@@ -879,6 +879,71 @@ mod tests {
     }
 
     #[test]
+    fn every_tantalum_case_and_offered_pinout_gets_plus_mark_placement_checked()
+    -> Result<(), String> {
+        for case in TANTALUM_CASES {
+            for pinout in offered_pinouts() {
+                let part = generate_tantalum(2.2e-6, "10 V", case, pinout.id)?;
+                assert!(
+                    !plus_mark_hidden_under_body(&part.footprint),
+                    "{}",
+                    part.generic_name
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tantalum_footprint_without_plus_mark_fails() -> Result<(), String> {
+        let part = generate_tantalum(2.2e-6, "10 V", "B", POLAR_CAP_PINOUTS[0].id)?;
+        let mut footprint = part.footprint;
+        footprint.graphics.retain(|graphic| match graphic {
+            Graphic::Line { layer, .. } => layer != SILK,
+            _ => true,
+        });
+        if !plus_mark_hidden_under_body(&footprint) {
+            return Err(
+                "a tantalum footprint without a plus mark should fail placement check".into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tantalum_plus_mark_under_fabrication_body_fails() -> Result<(), String> {
+        let part = generate_tantalum(2.2e-6, "10 V", "B", POLAR_CAP_PINOUTS[0].id)?;
+        let mut footprint = part.footprint;
+        let (inner_min, inner_max) = fab_inner(&footprint)
+            .ok_or_else(|| "tantalum footprint needs a fabrication body rectangle".to_string())?;
+        let center_x = (inner_min.x + inner_max.x) / 2.0;
+        let center_y = (inner_min.y + inner_max.y) / 2.0;
+        footprint.graphics.retain(|graphic| match graphic {
+            Graphic::Line { layer, .. } => layer != SILK,
+            _ => true,
+        });
+        footprint.graphics.push(Graphic::Line {
+            start: Point::new(center_x, center_y - PLUS_MARK_ARM_MM),
+            end: Point::new(center_x, center_y + PLUS_MARK_ARM_MM),
+            width: PLUS_MARK_STROKE_MM,
+            layer: SILK.into(),
+        });
+        footprint.graphics.push(Graphic::Line {
+            start: Point::new(center_x - PLUS_MARK_ARM_MM, center_y),
+            end: Point::new(center_x + PLUS_MARK_ARM_MM, center_y),
+            width: PLUS_MARK_STROKE_MM,
+            layer: SILK.into(),
+        });
+        if !plus_mark_hidden_under_body(&footprint) {
+            return Err(
+                "a tantalum plus mark under the fabrication body should fail placement check"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn multi_millifarad_on_p2_0_body_not_pitch_only_small() -> Result<(), String> {
         let err = generate_electrolytic(2.2e-3, "16 V", "P2.0", POLAR_CAP_PINOUTS[0].id);
         assert!(
