@@ -591,6 +591,12 @@ mod tests {
     }
 
     #[test]
+    fn trailing_comment_clippy_does_not_count() {
+        let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [] # clippy\n";
+        assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
     fn single_quoted_clippy_component_is_accepted() {
         assert!(components_array_lists_clippy("['clippy']"));
     }
