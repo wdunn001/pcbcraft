@@ -45,7 +45,7 @@ The proof is a resistor divider: 10 V, 1k over 1k, middle node 5 V within 1e-9. 
 
 Superseded by section 10. Level 2 in choice 3 covers operating point, DC sweep, transient and AC in the app. The bullets below named work deferred before #1121 only.
 
-- Transient. The original plan deferred this to a netlist hand-off until an in-app story existed. Section 10 adopts the vendored engine instead of a new in-house transient solver.
+- Transient. The original plan deferred this to a netlist hand-off until an in-app story existed. Section 10 chooses the vendored engine over an in-house transient solver. The app does not run that engine yet; `sim.dc` and netlist export still use sections 2 to 4, matching section 10.
 - AC analysis. Same as transient: out of the passive-first milestone, in scope for Level 2 after #1121.
 - Nonlinear parts beyond diodes (section 5 and section 10).
 
