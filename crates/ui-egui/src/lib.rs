@@ -11022,13 +11022,15 @@ mod tests {
             );
         }
         let painted = started.elapsed();
-        assert!(
-            checks < Duration::from_secs(20),
-            "the copper checks on ten thousand pads took {checks:?}"
+        pcbcraft_clock::time_limit(
+            "the copper checks on ten thousand pads",
+            checks,
+            Duration::from_secs(20),
         );
-        assert!(
-            painted < Duration::from_secs(20),
-            "five selection frames on ten thousand pads took {painted:?}"
+        pcbcraft_clock::time_limit(
+            "five selection frames on ten thousand pads",
+            painted,
+            Duration::from_secs(20),
         );
         eprintln!("bench: five frames {painted:?}");
         Ok(())
