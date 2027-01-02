@@ -26763,6 +26763,14 @@ mod tests {
             .map_err(|e| Error::Invalid(e.to_string()))
     }
 
+    /// Text bytes one linked artifact record would write at its path.
+    fn linked_record_text_at_path(s: &Session, id: u64) -> Result<String, Error> {
+        s.query("artifact.generate", json!({"id": id}), None)?["result"]["payload"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| Error::Invalid("expected text artifact payload".into()))
+    }
+
     fn move_footprint_to_component(s: &mut Session, component: Id) -> Result<(), Error> {
         let position = s.project.component(component).ok_or_else(missing)?.position;
         let footprint = s
@@ -45233,7 +45241,7 @@ mod tests {
             json!({"name":"fab","kinds":["gerbers"]}),
             None,
         )?;
-        s.execute(
+        let assy_id = s.execute(
             "artifact.add",
             json!({
                 "name":"assy at gerber dir",
@@ -45242,7 +45250,19 @@ mod tests {
                 "job":"fab",
             }),
             None,
-        )?;
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let assy = s
+            .project
+            .artifacts
+            .iter()
+            .find(|art| art.id == assy_id)
+            .ok_or_else(missing)?;
+        let assy_output = pcbcraft_io::generate(&s.project, assy).map_err(Error::Invalid)?;
+        let pcbcraft_io::GeneratedOutput::BinaryFiles(assy_files) = assy_output else {
+            return Err(Error::Invalid("expected assembly drawing files".into()));
+        };
         let tmp = output_job_temp("gerbers-with-assy-path")?;
         let directory = tmp.path().to_path_buf();
         s.execute(
@@ -45268,6 +45288,15 @@ mod tests {
             has_layer,
             "the gerber folder should contain at least one layer file"
         );
+        for (name, expected) in &assy_files {
+            let rel = format!("gerber/{name}");
+            let on_disk =
+                std::fs::read(directory.join(&rel)).map_err(|e| Error::Invalid(e.to_string()))?;
+            assert_eq!(
+                on_disk, *expected,
+                "assembly drawing file {rel} should match a direct render of the linked record"
+            );
+        }
         Ok(())
     }
 
@@ -45280,7 +45309,7 @@ mod tests {
             json!({"name":"mech","kinds":["idf"]}),
             None,
         )?;
-        s.execute(
+        let linked_id = s.execute(
             "artifact.add",
             json!({
                 "name":"wrong path owner",
@@ -45289,7 +45318,10 @@ mod tests {
                 "job":"mech",
             }),
             None,
-        )?;
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let linked_bom = linked_record_text_at_path(&s, linked_id)?;
         let tmp = output_job_temp("idf-partial-block")?;
         let directory = tmp.path().to_path_buf();
         s.execute(
@@ -45300,6 +45332,17 @@ mod tests {
         assert!(
             directory.join("library.idf").exists(),
             "library.idf should still be written when another kind owns board.idf"
+        );
+        let on_disk = std::fs::read_to_string(directory.join("board.idf"))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        assert_eq!(
+            on_disk, linked_bom,
+            "board.idf should hold the linked bom record, not idf board data"
+        );
+        assert_ne!(
+            on_disk,
+            pcbcraft_io::idf_board(&s.project).map_err(Error::Invalid)?,
+            "board.idf must not be replaced with idf board export data"
         );
         Ok(())
     }
@@ -45313,7 +45356,7 @@ mod tests {
             json!({"name":"test","kinds":["ipc356"]}),
             None,
         )?;
-        s.execute(
+        let linked_id = s.execute(
             "artifact.add",
             json!({
                 "name":"wrong path owner",
@@ -45322,7 +45365,10 @@ mod tests {
                 "job":"test",
             }),
             None,
-        )?;
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let linked_bom = linked_record_text_at_path(&s, linked_id)?;
         let tmp = output_job_temp("ipc356-partial-block")?;
         let directory = tmp.path().to_path_buf();
         s.execute(
@@ -45333,6 +45379,17 @@ mod tests {
         assert!(
             directory.join("testpoints.csv").exists(),
             "testpoints.csv should still be written when another kind owns test.brd"
+        );
+        let on_disk = std::fs::read_to_string(directory.join("test.brd"))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        assert_eq!(
+            on_disk, linked_bom,
+            "test.brd should hold the linked bom record, not the ipc356 netlist"
+        );
+        assert_ne!(
+            on_disk,
+            pcbcraft_io::ipc356_netlist(&s.project).map_err(Error::Invalid)?,
+            "test.brd must not be replaced with ipc356 netlist output"
         );
         Ok(())
     }
