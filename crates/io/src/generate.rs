@@ -2512,12 +2512,22 @@ mod generate_tests {
     #[test]
     fn isolation_drill_and_outline_refusals_still_have_their_own_tests() -> Result<(), String> {
         let src = include_str!("generate.rs");
-        for needle in [
-            "fn snapmaker_isolation_artifact_refuses_path_outside_work_area",
-            "fn snapmaker_drill_artifact_refuses_hole_outside_work_area",
-            "fn snapmaker_outline_artifact_refuses_board_larger_than_work_area",
-        ] {
-            if !src.contains(needle) {
+        let needles = [
+            format!(
+                "fn snapmaker_{}_artifact_refuses_path_outside_work_area",
+                "isolation"
+            ),
+            format!(
+                "fn snapmaker_{}_artifact_refuses_hole_outside_work_area",
+                "drill"
+            ),
+            format!(
+                "fn snapmaker_{}_artifact_refuses_board_larger_than_work_area",
+                "outline"
+            ),
+        ];
+        for needle in needles {
+            if !src.contains(&needle) {
                 return Err(format!("missing dedicated test: {needle}"));
             }
         }
