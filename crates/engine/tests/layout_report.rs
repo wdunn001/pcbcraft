@@ -1,5 +1,8 @@
 //! Engine tests for `layout.report`, the shared scope, and `missing_decoupling`.
+use std::collections::BTreeMap;
+
 use pcbcraft_engine::{Error, Session};
+use pcbcraft_rules::Finding;
 use serde_json::{Value, json};
 
 fn id(v: &Value) -> Result<u64, Error> {
@@ -122,6 +125,62 @@ fn far_capacitor(s: &Session) -> Vec<String> {
         .filter(|f| f.code == "decoupling_distance")
         .map(|f| f.message)
         .collect()
+}
+
+/// Net pair from a copper clearance finding message (`NetA / NetB: …`), sorted by name.
+fn copper_clearance_net_pair(message: &str) -> Option<(String, String)> {
+    let head = message.split(':').next()?;
+    let (mut a, mut b) = head.split_once(" / ")?;
+    a = a.trim();
+    b = b.trim();
+    if a > b {
+        std::mem::swap(&mut a, &mut b);
+    }
+    Some((a.into(), b.into()))
+}
+
+/// Stable identity for a DRC error: rule code, object ids and copper net pair when present.
+fn drc_error_key(f: &Finding) -> String {
+    let mut ids = f.objects.clone();
+    ids.sort_unstable();
+    let ids = ids
+        .iter()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut key = format!("{}:{}", f.code, ids);
+    if matches!(f.code, "clearance" | "copper_short" | "pad_clearance_bound")
+        && let Some((a, b)) = copper_clearance_net_pair(&f.message)
+    {
+        key.push(':');
+        key.push_str(&a);
+        key.push('/');
+        key.push_str(&b);
+    }
+    key
+}
+
+/// Per-key severity-error counts for comparing before and after placement apply.
+fn drc_error_counts(findings: impl IntoIterator<Item = Finding>) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for f in findings.into_iter().filter(|f| f.severity == "error") {
+        *counts.entry(drc_error_key(&f)).or_default() += 1;
+    }
+    counts
+}
+
+fn drc_error_counts_session(s: &Session) -> BTreeMap<String, usize> {
+    drc_error_counts(pcbcraft_rules::drc(&s.project))
+}
+
+/// True when apply did not raise the count of any error identity.
+fn placement_apply_drc_ok(
+    before: &BTreeMap<String, usize>,
+    after: &BTreeMap<String, usize>,
+) -> bool {
+    after
+        .iter()
+        .all(|(key, &after_n)| after_n <= before.get(key).copied().unwrap_or(0))
 }
 
 #[test]
@@ -745,13 +804,7 @@ fn decoupling_capacitor_lands_within_rule_distance() -> Result<(), Error> {
         assert!(dist <= 5.0001, "candidate too far: {dist}");
     }
     let best = candidates[0]["position"].clone();
-    let errors = |s: &Session| {
-        pcbcraft_rules::drc(&s.project)
-            .iter()
-            .filter(|f| f.severity == "error")
-            .count()
-    };
-    let before = errors(&s);
+    let before = drc_error_counts_session(&s);
     s.execute(
         "layout.place_apply",
         json!({"component": c1, "position": best}),
@@ -759,9 +812,10 @@ fn decoupling_capacitor_lands_within_rule_distance() -> Result<(), Error> {
     )?;
     let pad = pad_distance(&s, u1, c1)?;
     assert!(pad <= 5.0001, "the applied pads are {pad} mm apart");
+    let after = drc_error_counts_session(&s);
     assert!(
-        errors(&s) <= before,
-        "applying the candidate added an error"
+        placement_apply_drc_ok(&before, &after),
+        "applying the candidate added an error: before {before:?} after {after:?}"
     );
     Ok(())
 }
@@ -1676,13 +1730,7 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
         assert!(dist <= limit + 1e-6, "crystal candidate too far");
     }
     let best = candidates[0]["position"].clone();
-    let errors = |s: &Session| {
-        pcbcraft_rules::drc(&s.project)
-            .iter()
-            .filter(|f| f.severity == "error")
-            .count()
-    };
-    let before = errors(&s);
+    let before = drc_error_counts_session(&s);
     s.execute(
         "layout.place_apply",
         json!({"component": y1, "position": best}),
@@ -1693,9 +1741,88 @@ fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
         pad <= limit + 1e-3,
         "the crystal pads are {pad} mm apart after apply"
     );
+    let after = drc_error_counts_session(&s);
     assert!(
-        errors(&s) <= before,
-        "applying the candidate added an error"
+        placement_apply_drc_ok(&before, &after),
+        "applying the candidate added an error: before {before:?} after {after:?}"
     );
+    Ok(())
+}
+
+fn copper_clearance_finding(code: &'static str, objects: Vec<u64>, nets: &str) -> Finding {
+    Finding {
+        code,
+        severity: "error".into(),
+        message: format!("{nets}: 0.100 mm clearance bound, 0.200 mm required"),
+        objects,
+        hint: None,
+        markers: Default::default(),
+    }
+}
+
+#[test]
+fn apply_does_not_pass_when_one_drc_error_replaces_another() -> Result<(), Error> {
+    let before = drc_error_counts([
+        copper_clearance_finding("clearance", vec![10, 11], "VCC / GND"),
+        Finding {
+            code: "board_edge",
+            severity: "error".into(),
+            message: "Copper is 0.100 mm from the board edge; 0.200 mm is required".into(),
+            objects: vec![12],
+            hint: None,
+            markers: Default::default(),
+        },
+    ]);
+    let after = drc_error_counts([
+        copper_clearance_finding("clearance", vec![10, 11], "VCC / GND"),
+        copper_clearance_finding("copper_short", vec![10, 11], "VCC / VCC"),
+    ]);
+    assert_eq!(
+        before.values().sum::<usize>(),
+        after.values().sum::<usize>()
+    );
+    assert!(
+        !placement_apply_drc_ok(&before, &after),
+        "a swapped error must not pass as unchanged"
+    );
+    Ok(())
+}
+
+#[test]
+fn apply_does_not_pass_when_a_second_matching_drc_error_appears() -> Result<(), Error> {
+    let one = copper_clearance_finding("clearance", vec![10, 11], "VCC / GND");
+    let before = drc_error_counts([one.clone()]);
+    let after = drc_error_counts([one.clone(), one]);
+    assert!(
+        !placement_apply_drc_ok(&before, &after),
+        "a duplicate violation must not pass as unchanged"
+    );
+    Ok(())
+}
+
+#[test]
+fn drc_keys_distinguish_copper_violations_on_the_same_objects() -> Result<(), Error> {
+    let a = copper_clearance_finding("clearance", vec![10, 11], "VCC / GND");
+    let b = copper_clearance_finding("clearance", vec![10, 11], "VCC / VCC");
+    assert_ne!(drc_error_key(&a), drc_error_key(&b));
+    Ok(())
+}
+
+#[test]
+fn drc_comparison_ignores_position_only_change_when_part_moves() -> Result<(), Error> {
+    use pcbcraft_rules::FindingMarkers;
+    let far = Finding {
+        code: "decoupling_distance",
+        severity: "error".into(),
+        message: "nearest capacitor C1 is 8.0 mm of copper away, at most 5.0 mm".into(),
+        objects: vec![1, 2],
+        hint: None,
+        markers: FindingMarkers::default(),
+    };
+    let near = Finding {
+        message: "nearest capacitor C1 is 2.1 mm of copper away, at most 5.0 mm".into(),
+        ..far.clone()
+    };
+    assert_eq!(drc_error_key(&far), drc_error_key(&near));
     Ok(())
 }
