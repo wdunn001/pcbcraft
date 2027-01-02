@@ -11,7 +11,10 @@ use pcbcraft_doc::{
     ZonePour, component_template,
 };
 use pcbcraft_geom::Point;
-use pcbcraft_library::{FootprintDefinition, FootprintPad};
+use pcbcraft_library::{
+    FootprintDefinition, FootprintPad, LandPatternDensity, LandPatternParams, generate_footprint,
+    read_footprint,
+};
 use pcbcraft_rules::{Finding, drc};
 
 const CODE: &str = "thermal_imbalance";
@@ -123,6 +126,131 @@ fn imbalance_hits(findings: &[Finding]) -> Vec<&Finding> {
     findings.iter().filter(|f| f.code == CODE).collect()
 }
 
+fn generated_1206_footprint() -> Result<FootprintDefinition, String> {
+    let p = LandPatternParams {
+        body_length: 3.2,
+        body_width: 1.6,
+        name: "R_1206_3216Metric_gen".into(),
+        ..Default::default()
+    };
+    generate_footprint("chip_2terminal", LandPatternDensity::Nominal, &p)
+}
+
+fn rectangular_smd_pad(number: &str, x: f64, w: f64, h: f64) -> FootprintPad {
+    FootprintPad {
+        number: number.into(),
+        shape: "rect".into(),
+        pad_type: "smd".into(),
+        position: Point::new(x, 0.0),
+        rotation: 0.0,
+        size: Point::new(w, h),
+        layers: vec!["F.Cu".into(), "F.Mask".into()],
+        drill: None,
+        roundrect_ratio: None,
+        chamfer: None,
+        polygon: vec![],
+        raw_source: String::new(),
+    }
+}
+
+fn board_with_uneven_copper(def: FootprintDefinition) -> Result<Project, String> {
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(def, "R1", at)?;
+    let pad_gap = p
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.id == FP)
+        .map(|f| {
+            let a = f.pad_world_position(&f.pads[0]);
+            let b = f.pad_world_position(&f.pads[1]);
+            (a, b)
+        })
+        .ok_or("footprint missing")?;
+    p.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(ZonePour {
+            pad_connect: ZoneConnect::Solid,
+            ..ZonePour::default()
+        }),
+        preserved: Default::default(),
+    });
+    let pad2 = pad_gap.1;
+    p.board
+        .tracks
+        .push(thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    Ok(p)
+}
+
+#[test]
+fn realistic_0805_lands_with_uneven_copper_warn() -> Result<(), String> {
+    let def = read_footprint(include_str!(
+        "../../library/tests/fixtures/R_0805_2012Metric.kicad_mod"
+    ))
+    .map_err(|e| e.to_string())?;
+    let p = board_with_uneven_copper(def)?;
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
+    assert_eq!(
+        hits.len(),
+        1,
+        "IPC 0805 lands inside the small envelope should warn on uneven copper: {hits:?}"
+    );
+    assert_eq!(hits[0].objects, vec![FP]);
+    Ok(())
+}
+
+#[test]
+fn realistic_1206_lands_with_uneven_copper_warn() -> Result<(), String> {
+    let def = generated_1206_footprint()?;
+    let p = board_with_uneven_copper(def)?;
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
+    assert_eq!(
+        hits.len(),
+        1,
+        "generated 1206 lands should warn when one pad sits in a pour: {hits:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn long_pad_across_body_with_uneven_copper_warns() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_chip_long_across".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![
+            rectangular_smd_pad("1", -1.0, 1.2, 3.0),
+            rectangular_smd_pad("2", 1.0, 1.2, 3.0),
+        ],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let p = board_with_uneven_copper(def)?;
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
+    assert_eq!(
+        hits.len(),
+        1,
+        "pads long across the body still warn on uneven copper when the projected span fits: {hits:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_is_warned_when_one_pad_sits_in_a_solid_pour() -> Result<(), String> {
     let def = FootprintDefinition {
@@ -214,7 +342,7 @@ fn a_newcomer_gets_no_warning_for_two_equal_tracks() -> Result<(), String> {
 }
 
 #[test]
-fn a_newcomer_gets_no_warning_on_a_large_part() -> Result<(), String> {
+fn clearly_larger_2512_part_gets_no_thermal_imbalance_warning() -> Result<(), String> {
     let def = FootprintDefinition {
         name: "R_2512".into(),
         description: String::new(),
