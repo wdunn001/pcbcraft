@@ -940,7 +940,24 @@ summary: The library layout change file now ends with a newline.
     }
 
     const LAYER_CHANGE_NOTE_SLUG: &str = "cur-issue-2182";
-    const LAYER_CHANGE_NOTE_SUMMARY: &str = "The English layer change title is still Layer change; other languages can show a translated title from the check.layer_change catalog entry.";
+
+    fn layer_change_summary_must_say_english_title_unchanged(summary: &str) -> Result<(), String> {
+        let lower = summary.to_ascii_lowercase();
+        for needle in ["english", "still", "layer change"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "layer change note summary must mention English unchanged ({needle:?}, issue #2866)"
+                ));
+            }
+        }
+        if summary.contains("fallback") {
+            return Err(
+                "layer change note must not imply fallback vs catalog changed English (issue #2866)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_summary_says_the_english_title_is_unchanged() -> Result<(), String> {
@@ -950,25 +967,21 @@ summary: The library layout change file now ends with a newline.
             std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         let c = parse(LAYER_CHANGE_NOTE_SLUG, &text)
             .map_err(|e| format!("parse layer change note: {e}"))?;
-        if c.summary != LAYER_CHANGE_NOTE_SUMMARY {
-            return Err(format!(
-                "expected summary {LAYER_CHANGE_NOTE_SUMMARY:?}, got {:?} (issue #2866)",
-                c.summary
-            ));
-        }
-        let lower = c.summary.to_ascii_lowercase();
-        for needle in ["english", "still", "layer change"] {
-            if !lower.contains(needle) {
-                return Err(format!(
-                    "layer change note summary must mention English unchanged ({needle:?}, issue #2866)"
-                ));
-            }
-        }
-        if c.summary.contains("fallback") {
-            return Err(
-                "layer change note must not imply fallback vs catalog changed English (issue #2866)"
-                    .into(),
-            );
+        layer_change_summary_must_say_english_title_unchanged(&c.summary)
+    }
+
+    #[test]
+    fn a_reworded_summary_still_passes_when_english_title_unchanged() -> Result<(), String> {
+        let reworded = "English still shows Layer change as the title; other wording in this sentence is fine.";
+        layer_change_summary_must_say_english_title_unchanged(reworded)
+    }
+
+    #[test]
+    fn a_summary_that_drops_english_title_unchanged_still_fails() -> Result<(), String> {
+        let missing =
+            "Locales can show a translated title from the check.layer_change catalog entry.";
+        if layer_change_summary_must_say_english_title_unchanged(missing).is_ok() {
+            return Err("summary without English unchanged cues should fail (issue #3521)".into());
         }
         Ok(())
     }
