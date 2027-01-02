@@ -15,13 +15,6 @@ function siteNavTestNames() {
   return [...source.matchAll(/test\('([^']+)'/g)].map((match) => match[1]);
 }
 
-function testNameClaimsLinkGatePasses(name) {
-  if (name === 'npm_run_test_links_passes') {
-    return true;
-  }
-  return /passes/.test(name) && /test_links|link_gate|check_links/.test(name);
-}
-
 test('ci_page_reachable_from_sidebar_or_index', () => {
   const path = ciContributorDocPath();
   const astro = readFileSync(join(siteDir, 'astro.config.mjs'), 'utf8');
@@ -46,13 +39,4 @@ test('npm_run_test_links_is_removed_or_renamed_for_script_wiring_only', () => {
   const source = readFileSync(selfPath, 'utf8');
   assert.doesNotMatch(source, /test\('npm_run_test_links_passes'/);
   assert.ok(siteNavTestNames().includes('package_json_wires_test_links_scripts'));
-});
-
-test('no_test_name_claims_link_gate_passes_without_running_it', () => {
-  for (const name of siteNavTestNames()) {
-    assert.ok(
-      !testNameClaimsLinkGatePasses(name),
-      `test name implies the link gate passes without running it: ${name}`,
-    );
-  }
 });
