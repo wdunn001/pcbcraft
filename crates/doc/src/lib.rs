@@ -4703,7 +4703,7 @@ pub(crate) static PRUNE_VARIANT_LIVE_LOOKUP_BUILDS: std::sync::atomic::AtomicUsi
     std::sync::atomic::AtomicUsize::new(0);
 
 /// Map each live component id to its record for variant reference pruning.
-fn live_component_lookup<'a>(components: &'a [Component]) -> BTreeMap<Id, &'a Component> {
+fn live_component_lookup(components: &[Component]) -> BTreeMap<Id, &Component> {
     #[cfg(test)]
     PRUNE_VARIANT_LIVE_LOOKUP_BUILDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     components.iter().map(|c| (c.id, c)).collect()
