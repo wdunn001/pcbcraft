@@ -8,10 +8,11 @@
 //!
 //! Local rules: every refusal is a plain sentence naming the value and its limit.
 use super::*;
+use pcbcraft_doc::MachineProfile;
 use pcbcraft_io::{
-    CamProfile, DrillOptions, DrillOrder, MachineProfile, OutlineCompensation, OutlineOptions,
-    ResolvedMillTool, Side, SnapmakerSettings, Spindle, Tabs, ToolChange, drill_mill_tool,
-    resolve_mill_tool, snapmaker_drill_cam_profile,
+    CamProfile, DrillOptions, DrillOrder, OutlineCompensation, OutlineOptions, ResolvedMillTool,
+    Side, SnapmakerSettings, Spindle, Tabs, ToolChange, drill_mill_tool, resolve_mill_tool,
+    snapmaker_drill_cam_profile,
 };
 
 const COMMANDS: [&str; 3] = [
