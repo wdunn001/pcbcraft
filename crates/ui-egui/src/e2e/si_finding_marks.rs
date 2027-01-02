@@ -48,6 +48,13 @@ fn near(a: egui::Pos2, b: egui::Pos2) -> bool {
     a.distance(b) < 2.0
 }
 
+/// Labels sit a few pixels from the mark; this is wider than geometry `near`.
+const LABEL_NEAR_MARK_PX: f32 = 16.0;
+
+fn label_near_mark(text_pos: egui::Pos2, text_size: egui::Vec2, mark: egui::Pos2) -> bool {
+    egui::Rect::from_min_size(text_pos, text_size).distance_to_pos(mark) <= LABEL_NEAR_MARK_PX
+}
+
 fn segment_matches(segments: &[[egui::Pos2; 2]], from: egui::Pos2, to: egui::Pos2) -> bool {
     segments
         .iter()
@@ -103,14 +110,21 @@ fn parallel_bracket_painted(app: &App, output: &egui::FullOutput) -> bool {
         && segment_matches(&segs, sb - perp, sb + perp)
 }
 
-fn canvas_contains_text(output: &egui::FullOutput, app: &App, needle: &str) -> bool {
+fn canvas_contains_text_near_mark(
+    output: &egui::FullOutput,
+    app: &App,
+    needle: &str,
+    mark_mm: [f64; 2],
+) -> bool {
     let board = board_rect(app);
+    let mark = screen(app, mark_mm);
     let mut hit = false;
     for clipped in &output.shapes {
         walk_shapes(&clipped.shape, &mut |shape| {
             if let egui::Shape::Text(text) = shape
                 && text.galley.text().contains(needle)
                 && board.contains(text.pos)
+                && label_near_mark(text.pos, text.galley.size(), mark)
             {
                 hit = true;
             }
@@ -118,6 +132,25 @@ fn canvas_contains_text(output: &egui::FullOutput, app: &App, needle: &str) -> b
     }
     hit
 }
+
+fn output_with_text_at(ctx: &egui::Context, label: &str, pos: egui::Pos2) -> egui::FullOutput {
+    use egui::epaint::TextShape;
+    let galley = ctx.fonts_mut(|fonts| {
+        fonts.layout_no_wrap(
+            label.to_owned(),
+            egui::FontId::default(),
+            egui::Color32::WHITE,
+        )
+    });
+    let mut output = egui::FullOutput::default();
+    output.shapes.push(egui::epaint::ClippedShape {
+        clip_rect: egui::Rect::EVERYTHING,
+        shape: egui::Shape::Text(TextShape::new(pos, galley, egui::Color32::WHITE)),
+    });
+    output
+}
+
+const FAR_ON_BOARD_MM: [f64; 2] = [55.0, 36.0];
 
 fn mini_board() -> Result<(egui::Context, App, Id, Id), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -264,7 +297,7 @@ fn a_newcomer_sees_gap_stitch_and_parallel_run_marks_on_the_layout_canvas() -> R
         GAP_MM
     );
     assert!(
-        canvas_contains_text(&output, &app, "Gap"),
+        canvas_contains_text_near_mark(&output, &app, "Gap", GAP_MM),
         "the gap mark should label itself on the layout canvas"
     );
     assert!(
@@ -273,7 +306,7 @@ fn a_newcomer_sees_gap_stitch_and_parallel_run_marks_on_the_layout_canvas() -> R
         STITCH_MM
     );
     assert!(
-        canvas_contains_text(&output, &app, "Stitch via"),
+        canvas_contains_text_near_mark(&output, &app, "Stitch via", STITCH_MM),
         "the stitch mark should label itself on the layout canvas"
     );
 
@@ -283,6 +316,59 @@ fn a_newcomer_sees_gap_stitch_and_parallel_run_marks_on_the_layout_canvas() -> R
         parallel_bracket_painted(&app, &output),
         "the layout canvas should paint the parallel-run bracket along {:?}",
         PARALLEL_MM
+    );
+    Ok(())
+}
+
+#[test]
+fn gap_label_passes_only_when_text_is_near_the_gap_cross() -> Result<(), String> {
+    let (ctx, mut app, via, _) = mini_board()?;
+    focus_return_path(&mut app, via)?;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        canvas_contains_text_near_mark(&output, &app, "Gap", GAP_MM),
+        "the painted gap label should sit beside the gap cross"
+    );
+    let far = screen(&app, FAR_ON_BOARD_MM);
+    let misplaced = output_with_text_at(&ctx, "Gap", far);
+    assert!(
+        !canvas_contains_text_near_mark(&misplaced, &app, "Gap", GAP_MM),
+        "gap text on the board but far from the cross should not count"
+    );
+    Ok(())
+}
+
+#[test]
+fn stitch_via_label_passes_only_when_text_is_near_the_stitch_ring() -> Result<(), String> {
+    let (ctx, mut app, via, _) = mini_board()?;
+    focus_return_path(&mut app, via)?;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        canvas_contains_text_near_mark(&output, &app, "Stitch via", STITCH_MM),
+        "the painted stitch label should sit beside the stitch ring"
+    );
+    let far = screen(&app, FAR_ON_BOARD_MM);
+    let misplaced = output_with_text_at(&ctx, "Stitch via", far);
+    assert!(
+        !canvas_contains_text_near_mark(&misplaced, &app, "Stitch via", STITCH_MM),
+        "stitch text on the board but far from the ring should not count"
+    );
+    Ok(())
+}
+
+#[test]
+fn story_fails_when_either_label_is_on_the_board_but_far_from_its_mark() -> Result<(), String> {
+    let (ctx, app, _, _) = mini_board()?;
+    let far = screen(&app, FAR_ON_BOARD_MM);
+    let gap_far = output_with_text_at(&ctx, "Gap", far);
+    assert!(
+        !canvas_contains_text_near_mark(&gap_far, &app, "Gap", GAP_MM),
+        "the gap check should fail when the label is far from the cross"
+    );
+    let stitch_far = output_with_text_at(&ctx, "Stitch via", far);
+    assert!(
+        !canvas_contains_text_near_mark(&stitch_far, &app, "Stitch via", STITCH_MM),
+        "the stitch check should fail when the label is far from the ring"
     );
     Ok(())
 }
