@@ -348,6 +348,57 @@ fn a_pad_with_blocked_spokes_gets_less_credit() -> Result<(), String> {
 }
 
 #[test]
+fn blocked_relief_credit_at_drc_uses_reachable_spokes_not_configured_count() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(20.0, 20.0);
+    let mut p = relief_zone(chip_board(def, "R1", at)?)?;
+    let pad1 = pad1_centre(at);
+    {
+        let zone = p.board.zones.first_mut().ok_or("no zone")?;
+        zone.cutouts.push(square(pad1.x + 0.3, 5.0, 35.0, 35.0));
+        zone.cutouts
+            .push(square(5.0, pad1.y + 0.3, pad1.x + 0.3, 35.0));
+    }
+    p.validate().map_err(|e| e.to_string())?;
+    let reachable = {
+        let zone = p.board.zones.first().ok_or("no zone")?;
+        zone_fill(&p, zone)?.relief_spokes_at(pad1)
+    };
+    assert!(
+        reachable >= 1,
+        "pad1 should still have at least one spoke into the pour ({reachable})"
+    );
+    assert!(
+        reachable <= 2,
+        "cutouts should leave at most two spokes for this scenario ({reachable})"
+    );
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board.tracks.push(Track {
+        width: 0.15,
+        ..thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y))
+    });
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "reachable spoke credit keeps imbalance quiet opposite a 0.15 mm track"
+    );
+    Ok(())
+}
+
+#[test]
 fn default_relief_opposite_0_2_mm_track_warning_matches_expectation() -> Result<(), String> {
     let def = FootprintDefinition {
         name: "R_1206".into(),
