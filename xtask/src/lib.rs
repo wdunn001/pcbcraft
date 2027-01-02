@@ -34,8 +34,8 @@ mod ci_select;
 #[cfg(test)]
 mod commands;
 mod coverage;
+mod doc_adr_index;
 mod doc_check;
-mod doc_cosim_interface;
 mod doc_cosim_protocol;
 mod doc_hitl_serial_usb;
 mod doc_issue_refs;
