@@ -1343,6 +1343,8 @@ fn toolbar_more_reserve_width_label_estimate(ui: &egui::Ui) -> f32 {
 
 #[cfg(test)]
 mod more_overflow {
+    use super::toolbar_more_reserve_width;
+
     fn run_ui<T>(f: impl FnOnce(&mut egui::Ui) -> T) -> Result<T, String> {
         let ctx = egui::Context::default();
         let mut out = None;
