@@ -43,7 +43,7 @@ const NO_FAB_PRESET: usize = FAB_PRESET_NAMES.len();
 
 /// Starter stack choices on the Layers step of the setup wizard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LayerStackChoice {
+pub(crate) enum LayerStackChoice {
     One,
     Two,
     Four,
