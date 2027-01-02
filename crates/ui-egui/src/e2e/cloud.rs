@@ -672,6 +672,7 @@ fn a_newcomer_reloads_after_a_cloud_save_conflict_and_saves_again() -> Result<()
     if app.cloud.conflict.is_none() {
         return Err("the service should refuse the write with a version conflict".into());
     }
+    let uid_before_reload = app.design_uid;
     tap_named_holding(
         &ctx,
         &mut app,
@@ -684,6 +685,12 @@ fn a_newcomer_reloads_after_a_cloud_save_conflict_and_saves_again() -> Result<()
     if !reloaded {
         return Err(
             "reloading after a conflict should reopen the stored copy on the same cloud entry"
+                .into(),
+        );
+    }
+    if app.design_uid == uid_before_reload {
+        return Err(
+            "reload after a conflict should replace the open document with the stored cloud copy"
                 .into(),
         );
     }
