@@ -1,7 +1,11 @@
 use super::*;
 use egui::{Color32, Pos2, Rect, vec2};
 
-fn silk_label_rects(shapes: &[egui::ClippedShape], silk: Color32, words: &[String]) -> Vec<Rect> {
+fn silk_label_rects(
+    shapes: &[egui::epaint::ClippedShape],
+    silk: Color32,
+    words: &[String],
+) -> Vec<Rect> {
     shapes
         .iter()
         .filter_map(|s| match &s.shape {
