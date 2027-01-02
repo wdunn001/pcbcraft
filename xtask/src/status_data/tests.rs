@@ -32,6 +32,10 @@ fn schema() -> Value {
 }
 
 fn make(snap: &Value) -> Value {
+    make_result(snap).expect("status generate in test")
+}
+
+fn make_result(snap: &Value) -> Result<Value, String> {
     let tests = scan_tests(&dir().join("repo"));
     generate(
         snap,
@@ -40,19 +44,43 @@ fn make(snap: &Value) -> Value {
         &tests,
         false,
     )
-    .unwrap_or(Value::Null)
 }
 
 fn minimal_generate(snap: Value) -> Value {
+    minimal_generate_result(&snap).expect("status generate in test")
+}
+
+fn minimal_generate_result(snap: &Value) -> Result<Value, String> {
     let features = "features:\n  - name: Placeholder\n    area: core\n    status: planned\n    issues: [625]\n";
     generate(
-        &snap,
+        snap,
         features,
         "# Roadmap\n",
         &scan_tests(&dir().join("repo")),
         false,
     )
-    .unwrap_or(Value::Null)
+}
+
+/// Returns `Ok` when `doc` looks like output from [`generate`], not a null placeholder on error.
+fn status_document_exists(doc: &Value) -> Result<(), String> {
+    if doc.is_null() {
+        return Err("expected status document, got null".into());
+    }
+    let version = doc
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "status document missing schema_version".to_string())?;
+    if version != 1 {
+        return Err(format!("unexpected schema_version {version}"));
+    }
+    doc.get("issues")
+        .and_then(Value::as_array)
+        .filter(|issues| !issues.is_empty())
+        .ok_or_else(|| "status document missing issues".to_string())?;
+    doc.get("warnings")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "status document missing warnings".to_string())?;
+    Ok(())
 }
 
 fn ambiguity_overlap_snapshot() -> Value {
@@ -413,7 +441,21 @@ fn overlapping_issue_number_emits_one_ambiguity_warning() {
 
 #[test]
 fn plain_issue_number_does_not_emit_ambiguity_warning() {
-    assert!(ambiguity_warnings(&make(&snapshot())).is_empty());
+    let doc = make(&snapshot());
+    status_document_exists(&doc).expect("status document");
+    assert!(ambiguity_warnings(&doc).is_empty());
+}
+
+#[test]
+fn plain_issue_number_status_document_exists_before_no_ambiguity_warning() {
+    status_document_exists(&make(&snapshot())).expect("status document");
+}
+
+#[test]
+fn plain_issue_number_fails_when_generate_returns_error() {
+    assert!(status_document_exists(&Value::Null).is_err());
+    assert!(ambiguity_warnings(&Value::Null).is_empty());
+    assert!(make_result(&snapshot()).is_ok());
 }
 
 #[test]
@@ -427,7 +469,39 @@ fn merge_issues_line_with_current_numbers_does_not_emit_ambiguity_warning() {
         "merge_sha": "abc",
         "issues_line": "Issues: #782"
     }]);
-    assert!(ambiguity_warnings(&minimal_generate(snap)).is_empty());
+    let doc = minimal_generate(snap);
+    status_document_exists(&doc).expect("status document");
+    assert!(ambiguity_warnings(&doc).is_empty());
+}
+
+#[test]
+fn merge_issues_line_status_document_exists_before_no_ambiguity_warning() {
+    let mut snap = ambiguity_overlap_snapshot();
+    snap["pulls"] = json!([{
+        "number": 1,
+        "title": "PR",
+        "url": "p",
+        "merged_at": "2026-12-30T12:00:00Z",
+        "merge_sha": "abc",
+        "issues_line": "Issues: #782"
+    }]);
+    status_document_exists(&minimal_generate(snap)).expect("status document");
+}
+
+#[test]
+fn merge_issues_line_fails_when_generate_returns_error() {
+    assert!(status_document_exists(&Value::Null).is_err());
+    assert!(ambiguity_warnings(&Value::Null).is_empty());
+    let mut snap = ambiguity_overlap_snapshot();
+    snap["pulls"] = json!([{
+        "number": 1,
+        "title": "PR",
+        "url": "p",
+        "merged_at": "2026-12-30T12:00:00Z",
+        "merge_sha": "abc",
+        "issues_line": "Issues: #782"
+    }]);
+    assert!(minimal_generate_result(&snap).is_ok());
 }
 
 #[test]
