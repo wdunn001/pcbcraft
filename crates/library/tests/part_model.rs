@@ -1,6 +1,6 @@
 //! Reads the hand written PartModel files in tests/fixtures/part_model/.
 use pcbcraft_library::Error;
-use pcbcraft_library::part_model::{is_part_model, read_part_model};
+use pcbcraft_library::part_model::{MAX_ELEMENT_DEPTH, is_part_model, read_part_model};
 
 type Boxed = Box<dyn std::error::Error>;
 const CURRENT: &str = include_str!("fixtures/part_model/current.xml");
@@ -191,8 +191,8 @@ fn partmodel_fixtures_are_hand_authored_or_licence_allowed_in_repo() {
 }
 
 const MINIMAL_BODY: &str = "<OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>";
-/// Must match `MAX_ELEMENT_DEPTH` in `crates/library/src/part_model.rs`.
-const PART_MODEL_MAX_ELEMENT_DEPTH: usize = 64;
+/// Opening tags in [`MINIMAL_BODY`] below the innermost wrapper `<w>`.
+const MINIMAL_BODY_ELEMENT_DEPTH: usize = 2;
 
 fn wrap_depth(depth: usize, inner: &str) -> String {
     let open = "<w>".repeat(depth);
@@ -214,9 +214,17 @@ fn read_part_model_returns_result_or_error_for_very_deep_nesting() {
 }
 
 #[test]
-fn depth_limit_rejects_over_deep_file_before_parse_when_overflow_observed() -> Result<(), Boxed> {
-    let xml = wrap_depth(PART_MODEL_MAX_ELEMENT_DEPTH + 1, MINIMAL_BODY);
-    match read_part_model(&xml) {
+fn depth_limit_comes_from_library_max_element_depth() -> Result<(), Boxed> {
+    // `wrap_depth` adds `<PartModel>` and `inner` adds further open tags on the way down.
+    let max_wrapper_depth = MAX_ELEMENT_DEPTH.saturating_sub(1 + MINIMAL_BODY_ELEMENT_DEPTH);
+    assert!(
+        max_wrapper_depth > 0,
+        "MINIMAL_BODY nests deeper than MAX_ELEMENT_DEPTH allows"
+    );
+    let at_limit = wrap_depth(max_wrapper_depth, MINIMAL_BODY);
+    read_part_model(&at_limit)?;
+    let over = wrap_depth(max_wrapper_depth + 1, MINIMAL_BODY);
+    match read_part_model(&over) {
         Err(Error::Limit("element nesting depth")) => Ok(()),
         other => Err(format!("expected element depth limit, got {other:?}").into()),
     }
@@ -241,11 +249,11 @@ fn depth_limit_is_not_bypassed_by_a_quote_inside_a_processing_instruction() -> R
 fn depth_limit_is_not_bypassed_by_greater_than_inside_a_processing_instruction() -> Result<(), Boxed>
 {
     let mut xml = String::from("<PartModel>");
-    for _ in 0..PART_MODEL_MAX_ELEMENT_DEPTH + 1 {
+    for _ in 0..MAX_ELEMENT_DEPTH + 1 {
         xml.push_str("<w><?b > </w> ?>");
     }
     xml.push_str(MINIMAL_BODY);
-    xml.push_str(&"</w>".repeat(PART_MODEL_MAX_ELEMENT_DEPTH + 1));
+    xml.push_str(&"</w>".repeat(MAX_ELEMENT_DEPTH + 1));
     xml.push_str("</PartModel>");
     match read_part_model(&xml) {
         Err(Error::Limit("element nesting depth")) => Ok(()),
