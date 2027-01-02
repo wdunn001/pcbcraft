@@ -313,6 +313,10 @@ lines. The tracker is `wdunn001/pcbcraft`.
   built issues no feature lists. Output built from the recorded fixture sets
   `source.recorded_fixture`, so a missing snapshot issue warns there and still errors on a
   live refresh.
+  A number in a feature's `issues:` list names that issue in this tracker, and so
+  does a number on the `Issues:` line of a merge from 2026-11-09 (UTC) on. Numbers on earlier
+  `Issues:` lines, in merge subjects, ROADMAP.md and `issue:` evidence are read as
+  old-tracker numbers first.
 - Each refresh writes a job summary: counted requests, `x-ratelimit-remaining`, warning
   count, and the stale flag.
 - Merge evidence comes from `git log --first-parent` of the checkout. Issue numbers

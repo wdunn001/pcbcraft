@@ -325,6 +325,61 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), S
 }
 
 #[test]
+fn library_drag_angle_snap_anchor_follows_the_press_not_the_drag_threshold() -> Result<(), String> {
+    let (ctx, mut app) = library_open()?;
+    type_in_library_search(&ctx, &mut app, "resistor")?;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let from = painted_at(&output, "Resistor").ok_or("no Resistor card")?;
+    let to = egui::pos2(920.0, 480.0);
+    let primary = egui::PointerButton::Primary;
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(from)],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(from, primary, true)],
+        egui::Modifiers::NONE,
+    );
+    for step in 1..=6 {
+        let at = from + (to - from) * (step as f32 / 6.0);
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(at)],
+            egui::Modifiers::NONE,
+        );
+    }
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(to)],
+        egui::Modifiers::NONE,
+    );
+    let anchor = app
+        .dock
+        .dragged_from()
+        .ok_or("a library card drag should record a press anchor")?;
+    let press = app.schematic.world(from, app.canvas_rect);
+    let pointer = app.schematic.world(to, app.canvas_rect);
+    assert!(
+        (anchor.x - press.x).abs() < 1e-6 && (anchor.y - press.y).abs() < 1e-6,
+        "Shift angle snap measures from the press in world mm, not from {:?} (press {:?}, pointer {:?})",
+        anchor,
+        press,
+        pointer
+    );
+    assert!(
+        (anchor.x - pointer.x).abs() > 1.0 || (anchor.y - pointer.y).abs() > 1.0,
+        "press and pointer should differ enough to catch a drag-threshold anchor"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_library_drag_lands_the_same_with_move_tool_active() -> Result<(), String> {
     let drop = egui::pos2(650.0, 550.0);
     let shift = egui::Modifiers {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  DESIGN_CHANGE_CLAIM,
   browserStoryProvesDesignChange,
   featureId,
   parseFeatures,
@@ -69,6 +70,18 @@ test('guided_tours_summary_rejects_every_control_in_turn', () => {
       'one spotlight story does not prove every step highlights a control',
     );
   }, /one spotlight story/);
+});
+
+test('design_change_claim_regex_covers_browser_summary_wordings', () => {
+  for (const phrase of [
+    'change the design',
+    'change your design',
+    'edit the board',
+    'edit your board',
+  ]) {
+    assert.match(`Ask it to ${phrase}.`, DESIGN_CHANGE_CLAIM);
+  }
+  assert.doesNotMatch('Opens the board read-only in the browser.', DESIGN_CHANGE_CLAIM);
 });
 
 const guidedTourFeature = (summary) => `- area: access
@@ -209,6 +222,9 @@ test('a_default_value_gets_no_badge', () => {
   const none = { state: null, maturity: null, proof: null };
   assert.deepEqual(badgeLabelsForFeature({ state: 'unlinked', maturity: 'alpha', proof: 'no-test' }), none);
   assert.deepEqual(badgeLabelsForFeature(undefined), none);
+  for (const state of ['planned', 'ready', 'in-progress']) {
+    assert.equal(badgeLabelsForFeature({ state }).state, null, `a listed feature shows ${state}`);
+  }
   assert.deepEqual(badgeLabelsForFeature({ state: 'built', maturity: 'beta', proof: 'tested' }), {
     state: 'Built',
     maturity: 'Beta',

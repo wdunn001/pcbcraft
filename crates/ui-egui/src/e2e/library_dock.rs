@@ -390,6 +390,92 @@ fn a_newcomer_narrows_the_library_with_the_chips_and_clears_them() -> Result<(),
 }
 
 #[test]
+fn a_newcomer_places_from_the_library_at_the_view_centre_while_holding_shift() -> Result<(), String>
+{
+    use super::modifiers::{click, screen_of};
+    const SHIFT: egui::Modifiers = egui::Modifiers {
+        shift: true,
+        ..egui::Modifiers::NONE
+    };
+    let (ctx, mut app) = library_aside_on_schematic();
+    let pin = app
+        .project
+        .components
+        .first()
+        .and_then(|c| c.pin_position("1"))
+        .ok_or("the sample has a part with pin 1")?;
+    tap_strip(&ctx, &mut app, "icon:tool-wire")?;
+    let pin_screen = screen_of(&app, pin);
+    click(&ctx, &mut app, pin_screen, egui::Modifiers::NONE);
+    let expected = canvas::snap(app.schematic.center);
+    assert!(
+        scrolled_to_left(&ctx, &mut app, "Resistor")?,
+        "the Resistor card is visible"
+    );
+    let row = card_row_rect(&ctx, &app, "Resistor,")?;
+
+    let before = app.project.components.len();
+    let secondary = egui::PointerButton::Secondary;
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(row.center())],
+        SHIFT,
+    );
+    assert!(
+        matches!(&app.tool, Tool::Wire(Some(_))),
+        "the wire tool stays armed before Place on schematic: {:?}",
+        app.tool
+    );
+    assert!(
+        !app.wire_route.is_empty(),
+        "the wire route must still have an anchor for the angle constraint"
+    );
+    let constrained = app.constrained(expected);
+    assert!(
+        (constrained.x - expected.x).abs() > 1e-6 || (constrained.y - expected.y).abs() > 1e-6,
+        "Shift with the wire anchor must move the point off the view centre alone: {:?} vs {:?}",
+        constrained,
+        expected
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerButton {
+                pos: row.center(),
+                button: secondary,
+                pressed: true,
+                modifiers: SHIFT,
+            },
+            egui::Event::PointerButton {
+                pos: row.center(),
+                button: secondary,
+                pressed: false,
+                modifiers: SHIFT,
+            },
+        ],
+        SHIFT,
+    );
+    tap_named_holding(&ctx, &mut app, "Button Place on schematic", SHIFT)?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "Place on schematic adds one part: {}",
+        app.message
+    );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert!(
+        (placed.position.x - expected.x).abs() < 1e-6
+            && (placed.position.y - expected.y).abs() < 1e-6,
+        "Place leaves the part at the view centre with Shift held: {:?} vs {:?}",
+        placed.position,
+        expected
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_places_a_built_in_part_from_its_card() -> Result<(), String> {
     let (ctx, mut app) = library_aside_on_schematic();
     assert!(

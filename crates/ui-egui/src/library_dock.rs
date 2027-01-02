@@ -191,7 +191,7 @@ pub(crate) struct Dock {
     thumb_theme: [Color32; 3],
     /// The card being dragged toward the drawing.
     dragged: Option<Card>,
-    /// Pointer position in world millimetres when the drag started, for angle snap.
+    /// Pointer position in world millimetres where the press started, for angle snap.
     dragged_from: Option<Point>,
     /// The online card clicked last and when, so a double click places one part.
     online_clicked: Option<(egui::Id, f64)>,
@@ -332,7 +332,7 @@ impl Dock {
         self.dragged.as_ref()
     }
 
-    /// World position where the current library drag began, for angle snap.
+    /// World position where the press on the current library drag began, for angle snap.
     pub(crate) fn dragged_from(&self) -> Option<Point> {
         self.dragged_from
     }
@@ -1139,7 +1139,7 @@ impl App {
             } else {
                 ("schematic", self.schematic.center)
             };
-            self.dock_place(ui.ctx(), &card, target, at);
+            self.dock_place(ui.ctx(), &card, target, at, false);
             self.dock.capture_place = Some(Some(self.frames));
         }
         self.dock_sets(ui, &sets);
@@ -3182,7 +3182,7 @@ impl App {
         }
         if response.drag_started() {
             self.dock.dragged = Some(card.clone());
-            self.dock.dragged_from = ui.ctx().input(|i| i.pointer.interact_pos()).map(|p| {
+            self.dock.dragged_from = ui.ctx().input(|i| i.pointer.press_origin()).map(|p| {
                 if self.tab == Tab::Pcb {
                     self.pcb.world(p, self.canvas_rect)
                 } else {
@@ -3477,7 +3477,7 @@ impl App {
                 } else {
                     ("schematic", self.schematic.center)
                 };
-                self.dock_place(ui.ctx(), card, target, at);
+                self.dock_place(ui.ctx(), card, target, at, false);
             }
         }
     }
@@ -3494,7 +3494,7 @@ impl App {
                 } else {
                     self.schematic.center
                 };
-                self.dock_place(ctx, card, target, at);
+                self.dock_place(ctx, card, target, at, false);
             }
             CardAction::Import => match card {
                 Card::Installed(i) => self.dock_fetch(ctx, i, Intent::Import),
@@ -3642,7 +3642,7 @@ impl App {
         } else {
             "schematic"
         };
-        self.dock_place(ctx, &card, target, world);
+        self.dock_place(ctx, &card, target, world, true);
         self.dock.dragged_from = None;
         true
     }
@@ -3650,11 +3650,21 @@ impl App {
     /// Grid-snapped drop position for a card placement.
     ///
     /// # Rules
-    /// - Angle snap with Shift applies only when the schematic paints the
-    ///   library drag ghost for this card, the same gate as the pill fallback.
-    pub(crate) fn dock_place_position(&self, card: &Card, target: &str, at: Point) -> Point {
+    /// - Angle snap with Shift applies only for a schematic drag-and-drop when
+    ///   the library drag ghost would paint, matching where the ghost is drawn.
+    /// - Place, double click and other direct placements use grid snap only.
+    pub(crate) fn dock_place_position(
+        &self,
+        card: &Card,
+        target: &str,
+        at: Point,
+        from_library_drag: bool,
+    ) -> Point {
         let at = canvas::snap(at);
-        if target == "schematic" && self.library_dock_schematic_ghost_will_paint(card) {
+        if from_library_drag
+            && target == "schematic"
+            && self.library_dock_schematic_ghost_will_paint(card)
+        {
             self.constrained(at)
         } else {
             at
@@ -3714,8 +3724,15 @@ impl App {
     /// # Rules
     /// - One undo step per part (`part.place`, or place plus attach for a record).
     /// - An installed part is read on a worker first, then placed.
-    fn dock_place(&mut self, ctx: &egui::Context, card: &Card, target: &str, at: Point) {
-        let at = self.dock_place_position(card, target, at);
+    fn dock_place(
+        &mut self,
+        ctx: &egui::Context,
+        card: &Card,
+        target: &str,
+        at: Point,
+        from_library_drag: bool,
+    ) {
+        let at = self.dock_place_position(card, target, at, from_library_drag);
         let sheet = self.dock_sheet(target);
         match card {
             Card::Project(d) => {
@@ -4351,6 +4368,83 @@ pub(crate) fn footprint_image(
         fill(&mut pixels, &pad.drill_outline_points(), hole);
     }
     egui::ColorImage::new([n, n], pixels)
+}
+
+#[cfg(test)]
+mod place_position_tests {
+    use super::{App, Card, Preferences};
+    use crate::Tool;
+    use crate::canvas;
+    use crate::tool_modifiers::{self, Phase, ToolKind};
+    use pcbcraft_doc::PinRef;
+    use pcbcraft_geom::Point;
+    use serde_json::json;
+
+    fn app_with_shifted_wire_anchor() -> App {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.tool_call("sample_design", json!({}));
+        let center = app.schematic.center;
+        // Off every 45 degree line through the view centre, so the angle
+        // constraint has to move the centre point.
+        let anchor = Point::new(center.x - 50.0, center.y - 10.0);
+        app.tool = Tool::Wire(Some(PinRef {
+            component: 0,
+            pin: "1".into(),
+            unit: None,
+        }));
+        app.wire_route = vec![anchor];
+        let held = tool_modifiers::Held {
+            shift: true,
+            primary: false,
+            alt: false,
+            other: false,
+        };
+        app.edit.live = tool_modifiers::active(
+            &app.preferences.modifiers,
+            ToolKind::Wire,
+            held,
+            Phase::Live,
+        );
+        app
+    }
+
+    #[test]
+    fn place_and_double_click_positions_ignore_the_library_drag_angle_constraint() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_shifted_wire_anchor();
+        let center = app.schematic.center;
+        let card = Card::BuiltIn("resistor", "Resistor");
+        let expected = canvas::snap(center);
+        assert!(matches!(app.tool, Tool::Wire(Some(_))));
+        assert!(!app.wire_route.is_empty());
+        let constrained = app.constrained(expected);
+        assert!(
+            (constrained.x - expected.x).abs() > 1e-6 || (constrained.y - expected.y).abs() > 1e-6,
+            "Shift with the wire anchor must move the point off the view centre alone"
+        );
+        let before = app.project.components.len();
+        app.dock_place(&ctx, &card, "schematic", center, false);
+        assert_eq!(
+            app.project.components.len(),
+            before + 1,
+            "direct placement adds one part: {}",
+            app.message
+        );
+        let placed = &app.project.components[before];
+        assert!(
+            (placed.position.x - expected.x).abs() < 1e-9
+                && (placed.position.y - expected.y).abs() < 1e-9,
+            "Place on schematic stays at the view centre with Shift held: {:?} vs {:?}",
+            placed.position,
+            expected
+        );
+        let dragged = app.dock_place_position(&card, "schematic", center, true);
+        assert!(
+            (dragged.x - expected.x).abs() > 1e-6 || (dragged.y - expected.y).abs() > 1e-6,
+            "a drag drop still follows the angle constraint when Shift is held"
+        );
+    }
 }
 
 #[cfg(test)]
