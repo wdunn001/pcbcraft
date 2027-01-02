@@ -127,10 +127,12 @@ fn imbalance_hits(findings: &[Finding]) -> Vec<&Finding> {
 }
 
 fn generated_1206_footprint() -> Result<FootprintDefinition, String> {
-    let mut p = LandPatternParams::default();
-    p.body_length = 3.2;
-    p.body_width = 1.6;
-    p.name = "R_1206_3216Metric_gen".into();
+    let p = LandPatternParams {
+        body_length: 3.2,
+        body_width: 1.6,
+        name: "R_1206_3216Metric_gen".into(),
+        ..Default::default()
+    };
     generate_footprint("chip_2terminal", LandPatternDensity::Nominal, &p)
 }
 
