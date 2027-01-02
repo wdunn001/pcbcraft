@@ -534,7 +534,9 @@ fn a_newcomer_adds_and_removes_a_net_class() -> Result<(), String> {
         .id;
     press(&ctx, &mut app, "Class 1")?;
     tap_id(&ctx, &mut app, "combobox:Net to add")?;
-    press(&ctx, &mut app, "Add net")?;
+    // `tap_id` leaves the usual 940 point window behind, where this button can sit below the
+    // fold of Properties, so it is pressed on the tall screen too.
+    tap_id(&ctx, &mut app, "button:Add net")?;
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }

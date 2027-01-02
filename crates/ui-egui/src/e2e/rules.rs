@@ -736,6 +736,43 @@ fn a_newcomer_backs_out_of_a_profile_and_looks_for_a_file() -> Result<(), String
     Ok(())
 }
 
+/// A newcomer opens a net class with no decoupling limit of its own and reads
+/// that checks still follow the project default by capacitor value.
+#[test]
+fn a_newcomer_sees_decoupling_default_depends_on_capacitor_value() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    assert!(
+        app.project.decoupling.class_max_mm.is_empty(),
+        "the sample starts without per-class decoupling limits"
+    );
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    open_net_classes(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:New class")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let class_name = app
+        .project
+        .net_classes
+        .first()
+        .map(|c| c.name.clone())
+        .ok_or("New class should leave one net class in the project")?;
+    authoring::tests::tap(&ctx, &mut app, &class_name)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "capacitor value")?,
+        "the decoupling limit names capacitor value for the default project limit"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "2, 5 or 20 mm")?,
+        "the decoupling limit names the three distance tiers"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_sees_an_oversized_profile_named_in_the_picker() -> Result<(), String> {
     let (config, _folder) = private_config("oversized-rule-profile")?;

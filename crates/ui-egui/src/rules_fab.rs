@@ -374,6 +374,11 @@ fn commit_decoupling_limit(
     None
 }
 
+/// True when decoupling checks still use 2, 5 or 20 mm tiers from capacitor value.
+fn decoupling_uses_value_tiers(rule: &pcbcraft_doc::DecouplingRule) -> bool {
+    rule.max_distance_mm == pcbcraft_doc::DecouplingRule::default().max_distance_mm
+}
+
 impl App {
     /// Preset picker, source line and one field per fabrication limit.
     ///
@@ -484,6 +489,8 @@ impl App {
     ///
     /// # Rules
     /// - Shows the project default when the class has no limit of its own.
+    /// - When that default is still the built-in 2.0 mm project limit, the caption
+    ///   names the 2, 5 and 20 mm value tiers instead of a single count.
     /// - Each edit runs `rules.decoupling_set` once, so one undo takes it back.
     /// - A value outside 0.1 to 50 mm is refused; a plain sentence appears under the field until
     ///   it no longer applies (Use default, Escape, Undo, or retyping the stored limit).
@@ -497,9 +504,14 @@ impl App {
     ) {
         let project_mm = self.project.decoupling.max_distance_mm;
         let class_mm = self.project.decoupling.class_max_mm.get(&class.id).copied();
+        let uses_value_tiers = decoupling_uses_value_tiers(&self.project.decoupling);
         let shown_mm = class_mm.unwrap_or(project_mm);
         let label = pcbcraft_text::lookup("rules.fab.decoupling_limit", &[]);
-        let tip = pcbcraft_text::lookup("rules.fab.decoupling_limit.tip", &[]);
+        let tip = if class_mm.is_none() && uses_value_tiers {
+            pcbcraft_text::lookup("rules.fab.decoupling_limit.tip_by_value", &[])
+        } else {
+            pcbcraft_text::lookup("rules.fab.decoupling_limit.tip", &[])
+        };
         let muted = self.muted();
         let error_slot = decoupling_limit_error_slot(&self.path, self.revision, class.id);
         let error_rev_slot = decoupling_limit_error_revision_slot(class.id);
@@ -527,6 +539,8 @@ impl App {
             }
             let origin = if class_mm.is_some() {
                 t!("rules.fab.origin.class")
+            } else if uses_value_tiers {
+                t!("rules.fab.decoupling_limit.origin_project_by_value")
             } else {
                 t!(
                     "rules.fab.decoupling_limit.origin_project",

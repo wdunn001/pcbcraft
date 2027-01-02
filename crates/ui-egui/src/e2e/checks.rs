@@ -810,7 +810,11 @@ fn a_newcomer_clears_a_class_decoupling_limit_with_use_default() -> Result<(), S
         app.message
     );
     assert!(
-        paints_text(&ctx, &mut app, "project 2.000 mm")?,
+        paints_text(
+            &ctx,
+            &mut app,
+            "project default by capacitor value: 2, 5 or 20 mm"
+        )?,
         "the field should follow the project default after clear: {}",
         app.message
     );
