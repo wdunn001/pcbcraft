@@ -455,6 +455,11 @@ impl MemProvider {
     pub fn requests(&self) -> usize {
         self.seen.lock().map_or(0, |s| s.len())
     }
+
+    /// The last request received, for tests.
+    pub fn last_request(&self) -> Option<ChatRequest> {
+        self.seen.lock().ok().and_then(|s| s.last().cloned())
+    }
 }
 
 /// Contract: crates/assistant/src/provider.rs

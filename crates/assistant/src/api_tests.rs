@@ -9,6 +9,7 @@ use crate::tool_names::{ToolNames, to_wire};
 use crate::turn::ToolRequest;
 use crate::wait_tests::wait_until;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -909,5 +910,108 @@ fn chat_requests_ask_for_streaming_on_both_protocols() -> Result<(), String> {
             );
         }
     }
+    Ok(())
+}
+
+fn last_post(log: &Log) -> Option<HttpRequest> {
+    lock(log).iter().rev().find(|r| r.method == "POST").cloned()
+}
+
+/// The first chat POST holds until `release` is dropped or used.
+fn holding_openai_post() -> (HttpFn, Log, Sender<()>) {
+    let log: Log = Arc::default();
+    let seen = log.clone();
+    let (release, held) = gate();
+    let http: HttpFn = Arc::new(move |r: &HttpRequest| {
+        lock(&seen).push(r.clone());
+        if r.method == "GET" {
+            return Ok(HttpResponse::ok(b"{\"data\":[]}".to_vec()));
+        }
+        wait_at(&held);
+        Ok(HttpResponse::with_status(
+            200,
+            openai_text("late").to_string().into_bytes(),
+        ))
+    });
+    (http, log, release)
+}
+
+#[test]
+fn api_path_passes_cancel_with_model_request() -> Result<(), String> {
+    let (http, log, release) = holding_openai_post();
+    let (ctx, _) = host("ok");
+    let mut b = ApiBackend::start(cfg(Protocol::OpenAi), ctx, http)?;
+    say(&mut b, "hi");
+    wait_until("the model request", || last_post(&log).is_some())?;
+    let req = last_post(&log).ok_or("no post")?;
+    assert!(req.cancel.is_some());
+    drop(release);
+    run_until(&mut b, ended)?;
+    Ok(())
+}
+
+#[test]
+fn api_path_stop_sets_cancel_flag_after_stop() -> Result<(), String> {
+    let (http, log, _release) = holding_openai_post();
+    let (ctx, _) = host("ok");
+    let mut b = ApiBackend::start(cfg(Protocol::OpenAi), ctx, http)?;
+    say(&mut b, "hi");
+    wait_until("the model request", || last_post(&log).is_some())?;
+    let req = last_post(&log).ok_or("no post")?;
+    assert!(!req.user_cancelled());
+    b.cancel();
+    assert!(req.user_cancelled());
+    Ok(())
+}
+
+#[test]
+fn stop_sets_cancel_flag_for_in_flight_request() -> Result<(), String> {
+    api_path_stop_sets_cancel_flag_after_stop()
+}
+
+#[test]
+fn new_message_does_not_clear_earlier_stopped_request_cancel_flag() -> Result<(), String> {
+    let (release, held) = gate();
+    let log: Log = Arc::default();
+    let seen = log.clone();
+    let http: HttpFn = Arc::new(move |r: &HttpRequest| {
+        lock(&seen).push(r.clone());
+        if r.method == "GET" {
+            return Ok(HttpResponse::ok(b"{\"data\":[]}".to_vec()));
+        }
+        let n = lock(&seen).iter().filter(|r| r.method == "POST").count();
+        if n == 1 {
+            wait_at(&held);
+        }
+        Ok(HttpResponse::with_status(
+            200,
+            openai_text("ok").to_string().into_bytes(),
+        ))
+    });
+    let (ctx, _) = host("ok");
+    let mut b = ApiBackend::start(cfg(Protocol::OpenAi), ctx, http)?;
+    say(&mut b, "first");
+    wait_until("the first model request", || last_post(&log).is_some())?;
+    let stopped = last_post(&log)
+        .and_then(|r| r.cancel)
+        .ok_or("no cancel flag on the first request")?;
+    b.cancel();
+    assert!(stopped.load(Ordering::Relaxed));
+    drop(release);
+    run_until(&mut b, ended)?;
+    say(&mut b, "second");
+    run_until(&mut b, ended)?;
+    let posts: Vec<HttpRequest> = lock(&log)
+        .iter()
+        .filter(|r| r.method == "POST")
+        .cloned()
+        .collect();
+    let second = posts.get(1).ok_or("no second post")?;
+    let current = second
+        .cancel
+        .as_ref()
+        .ok_or("no cancel flag on the second request")?;
+    assert!(!current.load(Ordering::Relaxed));
+    assert!(stopped.load(Ordering::Relaxed));
     Ok(())
 }
