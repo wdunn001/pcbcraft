@@ -89,6 +89,8 @@ export function tryDecodePathname(pathname) {
 
 /** Collapses `.` and `..` in a decoded pathname; flags `..` past the site root. */
 export function normalizePathname(pathname) {
+  const preserveTrailingSlash =
+    pathname.endsWith('/') || pathname.endsWith('/.') || pathname.endsWith('/..');
   const stack = [];
   for (const seg of pathname.split('/')) {
     if (seg === '' || seg === '.') continue;
@@ -99,7 +101,10 @@ export function normalizePathname(pathname) {
       stack.push(seg);
     }
   }
-  return { escaped: false, pathname: stack.length === 0 ? '/' : `/${stack.join('/')}` };
+  if (stack.length === 0) return { escaped: false, pathname: '/' };
+  let normalized = `/${stack.join('/')}`;
+  if (preserveTrailingSlash) normalized += '/';
+  return { escaped: false, pathname: normalized };
 }
 
 /** Maps a normalised site pathname under basePath to a dist-relative path. */
@@ -513,12 +518,37 @@ test('resolves_dot_segments_before_base_check_and_file_lookup', () => {
   );
   withLinkFixture(
     (distDir) => {
-      mkdirSync(join(distDir, 'pcbcraft', 'docs', 'child'), { recursive: true });
+      mkdirSync(join(distDir, 'docs', 'child'), { recursive: true });
       writeFileSync(
-        join(distDir, 'pcbcraft', 'docs', 'index.html'),
+        join(distDir, 'docs', 'index.html'),
         '<a href="/pcbcraft/docs/../docs/child/">child</a>',
       );
-      writeFileSync(join(distDir, 'pcbcraft', 'docs', 'child', 'index.html'), '<p>ok</p>');
+      writeFileSync(join(distDir, 'docs', 'child', 'index.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      assert.deepEqual(collectLinkProblems(distDir, '/pcbcraft/').problems, []);
+    },
+  );
+});
+
+test('demo_directory_link_passes_without_a_dist_copy', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), '<a href="/demo/">demo</a>');
+    },
+    (distDir) => {
+      assert.deepEqual(collectLinkProblems(distDir, '/').problems, []);
+    },
+  );
+});
+
+test('site_home_link_passes_with_non_root_base', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), '<p>home</p>');
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/pcbcraft/">home</a>');
     },
     (distDir) => {
       assert.deepEqual(collectLinkProblems(distDir, '/pcbcraft/').problems, []);
