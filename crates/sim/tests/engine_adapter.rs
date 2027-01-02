@@ -16,6 +16,26 @@ fn near(what: &str, got: f64, want: f64, tolerance: f64) -> Result<(), String> {
     }
 }
 
+fn near_points(what: &str, got: &[Point], want: &[Point], tolerance: f64) -> Result<(), String> {
+    if got.len() != want.len() {
+        return Err(format!(
+            "{what}: {} points, wanted {}",
+            got.len(),
+            want.len()
+        ));
+    }
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        near(&format!("{what} at {i}"), g.seconds, w.seconds, 1e-9)?;
+        if g.node_volts.len() != w.node_volts.len() {
+            return Err(format!("{what} at {i}: node count"));
+        }
+        for (node, (gv, wv)) in g.node_volts.iter().zip(&w.node_volts).enumerate() {
+            near(&format!("{what} at {i} node {node}"), *gv, *wv, tolerance)?;
+        }
+    }
+    Ok(())
+}
+
 fn text(error: SimError) -> String {
     error.to_string()
 }
@@ -459,14 +479,16 @@ fn a_cancelled_run_is_readable_to_where_it_stopped() -> Result<(), String> {
         1e-6,
     )?;
     let points = run.take_points();
-    let last = points.last().ok_or("a cancelled run kept no points")?;
-    near("last point", last.seconds, stopped as f64 * 1e-12, 1e-9)?;
+    if points.is_empty() {
+        return Err("a cancelled run kept no points".to_string());
+    }
     near(
-        "a point before the stop",
-        at(&points, 2, 0.2e-3)?,
-        at(&whole.take_points(), 2, 0.2e-3)?,
-        1e-6,
-    )
+        "last point",
+        points.last().ok_or("no last point")?.seconds,
+        stopped as f64 * 1e-12,
+        1e-9,
+    )?;
+    near_points("cancelled run", &points, &whole.take_points(), 1e-6)
 }
 
 #[test]
