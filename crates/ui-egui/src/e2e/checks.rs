@@ -760,6 +760,33 @@ fn a_newcomer_does_not_see_a_decoupling_refusal_after_switching_projects_with_th
     Ok(())
 }
 
+/// Millimetres shown in the spinbutton called `id`, read from text painted inside its rect.
+fn spinbutton_mm_value(ctx: &egui::Context, app: &mut App, id: &str) -> Result<f64, String> {
+    let rect = super::audit::controls(ctx, app)
+        .into_iter()
+        .find(|c| c.id.as_deref() == Some(id))
+        .map(|c| c.rect)
+        .ok_or_else(|| format!("{id} is not on screen"))?;
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        for shape in &output.shapes {
+            let egui::Shape::Text(text) = &shape.shape else {
+                continue;
+            };
+            let center = text.pos + text.galley.size() / 2.0;
+            if !rect.contains(center) {
+                continue;
+            }
+            let words = text.galley.text().trim();
+            let number = words.strip_suffix("mm").unwrap_or(words).trim();
+            if let Ok(v) = number.parse::<f64>() {
+                return Ok(v);
+            }
+        }
+    }
+    Err(format!("{id} shows no millimetre number"))
+}
+
 /// A newcomer presses Use default on a net class decoupling limit and the
 /// class no longer overrides the project distance.
 #[test]
@@ -812,6 +839,12 @@ fn a_newcomer_clears_a_class_decoupling_limit_with_use_default() -> Result<(), S
     assert!(
         paints_text(&ctx, &mut app, "project 2.000 mm")?,
         "the field should follow the project default after clear: {}",
+        app.message
+    );
+    let shown = spinbutton_mm_value(&ctx, &mut app, "spinbutton:Decoupling distance limit")?;
+    assert!(
+        (shown - 2.0).abs() < 1e-9,
+        "the decoupling limit spinbutton should read 2.0 mm, not the old class 5.0 mm (saw {shown}): {}",
         app.message
     );
     Ok(())
