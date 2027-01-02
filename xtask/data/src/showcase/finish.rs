@@ -392,8 +392,8 @@ fn place_ground_via(g: &mut Gen, gnd: u64, beside: Point, max_center_mm: f64) ->
     Ok(false)
 }
 
-/// Ground stitches beside test points that still fail `testpoint_ground` after pours and stitching.
-pub fn battery_testpoint_ground(g: &mut Gen) -> Res<()> {
+/// Ground vias beside test points that still fail `testpoint_ground` after pours and stitching.
+pub fn testpoint_ground_vias(g: &mut Gen) -> Res<()> {
     let gnd = g.nets["GND"];
     let limit = g.s.project.testpoint_ground_distance_mm;
     for _ in 0..8 {
