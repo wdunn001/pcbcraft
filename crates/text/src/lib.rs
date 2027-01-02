@@ -4183,11 +4183,78 @@ fn inspector(ui: &mut egui::Ui) {
         Ok(&rest[..end])
     }
 
+    fn contributing_md() -> Result<String, String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CONTRIBUTING.md");
+        std::fs::read_to_string(&path).map_err(|e| format!("read CONTRIBUTING.md: {e}"))
+    }
+
+    const LAST_LINE_PARAGRAPH: &str = "The last line names the issues the pull request moves, and says which ROADMAP.md lines it advances. Nothing else is required of the worker; the integrator picks the pull request up once CI is green.";
+
+    const LOCALE_NOTE_PARAGRAPH: &str = "English UI strings live in `crates/text/strings/en.json`; locale overrides are `de.txt`, `es.txt`, `fr.txt`, `ja.txt` and `pt-BR.txt` beside it, not `en.txt`. A new English string needs no translation: a language that lacks a key shows the English text ([docs/localization.md](docs/localization.md)).";
+
+    fn build_report_template_closes_at(text: &str) -> Result<usize, String> {
+        const OPEN: &str = "Do not repeat it in an issue comment. Format:\n\n```markdown\n";
+        let start = text
+            .find(OPEN)
+            .ok_or_else(|| "CONTRIBUTING.md missing build report template opener".to_string())?
+            + OPEN.len();
+        let rest = &text[start..];
+        let end_in_rest = rest
+            .find("\n```\n")
+            .ok_or_else(|| "CONTRIBUTING.md missing build report template closer".to_string())?;
+        Ok(start + end_in_rest + "\n```\n".len())
+    }
+
+    #[test]
+    fn last_line_paragraph_follows_template_fence() -> Result<(), String> {
+        let text = contributing_md()?;
+        let after_fence = build_report_template_closes_at(&text)?;
+        let tail = text[after_fence..].trim_start();
+        if !tail.starts_with(LAST_LINE_PARAGRAPH) {
+            return Err(
+                "last-line paragraph should follow the build report template closing fence"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn en_json_note_follows_last_line_paragraph_and_stays_outside_fence() -> Result<(), String> {
+        let text = contributing_md()?;
+        let last = text
+            .find(LAST_LINE_PARAGRAPH)
+            .ok_or_else(|| "CONTRIBUTING.md missing last-line paragraph".to_string())?;
+        let locale = text
+            .find(LOCALE_NOTE_PARAGRAPH)
+            .ok_or_else(|| "CONTRIBUTING.md missing locale note paragraph".to_string())?;
+        if locale <= last {
+            return Err("locale note should follow the last-line paragraph".to_string());
+        }
+        let template = contributing_build_report_template(&text)?;
+        if template.contains("crates/text/strings/en.json") || template.contains("not `en.txt`") {
+            return Err(
+                "en.json guidance must sit outside the build report template fence".to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn locale_note_wording_keeps_same_meaning() -> Result<(), String> {
+        let text = contributing_md()?;
+        if !text.contains(LOCALE_NOTE_PARAGRAPH) {
+            return Err("locale note paragraph wording changed".to_string());
+        }
+        if !text.contains(LAST_LINE_PARAGRAPH) {
+            return Err("last-line paragraph wording changed".to_string());
+        }
+        Ok(())
+    }
+
     #[test]
     fn build_report_docs_name_en_json_not_en_txt() -> Result<(), String> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CONTRIBUTING.md");
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("read CONTRIBUTING.md: {e}"))?;
+        let text = contributing_md()?;
         if !text.contains("crates/text/strings/en.json") || !text.contains("not `en.txt`") {
             return Err("CONTRIBUTING should name en.json and warn against en.txt".to_string());
         }
