@@ -969,7 +969,7 @@ mod stencil_tests {
         let p = back_smd_fixture()?;
         let files = stencil_files(&p, &StencilOptions::default())?;
         for name in STENCIL_PACKAGE_OUTPUT_NAMES {
-            if files.get(*name).is_none() {
+            if !files.contains_key(*name) {
                 return Err(format!("stencil_files must write {name}"));
             }
         }
@@ -984,7 +984,7 @@ mod stencil_tests {
             STENCIL_PACKAGE_PASTE_TOP_GBR,
             STENCIL_PACKAGE_PASTE_BOTTOM_GBR,
         ] {
-            if files.get(name).is_none() {
+            if !files.contains_key(name) {
                 return Err(format!("paste_gerber_files must write {name}"));
             }
         }
