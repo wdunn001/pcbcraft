@@ -1214,6 +1214,7 @@ check.diffpair_skew = Déséquilibre de paire différentielle
 check.impedance_target = Cible d'impédance
 check.missing_companion = Composants associés présents
 check.peripheral_instance_conflict = Conflit de périphérique
+check.peripheral_loading_unreachable = Réseaux de chargement inaccessibles
 check.stub_length = Longueur de dérivation
 check.keepout = Zone interdite
 check.length_group_skew = Déséquilibre du groupe de longueur
