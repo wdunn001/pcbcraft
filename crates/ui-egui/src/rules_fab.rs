@@ -195,6 +195,19 @@ fn name_field(response: &egui::Response, name: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, enabled, name));
 }
 
+/// Read a millimetre value from a fabrication or class limit field.
+///
+/// # Rules
+/// Strips a trailing unit suffix then uses the same entry rule as other
+/// numeric boxes ([`crate::number_entry::parse_box`]).
+///
+/// # Do not
+/// Call `f64::parse` here; it rejects a decimal comma.
+fn parse_mm_field(text: &str) -> Option<f64> {
+    let body = text.trim().trim_end_matches("mm").trim();
+    crate::number_entry::parse_box(body).ok()
+}
+
 /// A millimetre field that commits once, when the drag ends or the typed
 /// number is accepted, so one edit is one undo step. An unset value reads
 /// "not set". Returns the new number when it should be written.
@@ -226,7 +239,7 @@ fn commit_field(
                         format!("{n:.3}{unit}")
                     }
                 })
-                .custom_parser(|s| s.trim().trim_end_matches("mm").trim().parse::<f64>().ok()),
+                .custom_parser(parse_mm_field),
         )
         .on_hover_text(tip);
     name_field(&response, name);
@@ -333,7 +346,7 @@ fn commit_decoupling_limit(
             egui::DragValue::new(&mut v)
                 .speed(0.01)
                 .custom_formatter(move |n, _| format!("{n:.3}{unit}"))
-                .custom_parser(|s| s.trim().trim_end_matches("mm").trim().parse::<f64>().ok()),
+                .custom_parser(parse_mm_field),
         )
         .on_hover_text(tip);
     name_field(&response, name);
@@ -689,7 +702,8 @@ impl App {
                     egui::DragValue::new(&mut gap)
                         .speed(0.01)
                         .range(0.001..=100.0)
-                        .suffix(format!(" {}", t!("unit.mm"))),
+                        .suffix(format!(" {}", t!("unit.mm")))
+                        .custom_parser(parse_mm_field),
                 )
                 .on_hover_text(t!("rules.fab.pair_gap_new.tip"));
             name_field(&response, &t!("rules.fab.pair_gap_new"));
@@ -808,6 +822,40 @@ mod tests {
         assert!(
             why.contains("0.100") && why.contains("50.000"),
             "the refusal names the allowed span: {why}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_comma_decimal_in_a_fabrication_limit_field_parses_like_other_boxes() {
+        assert_eq!(parse_mm_field("3,5"), Some(3.5));
+        assert_eq!(parse_mm_field("3,5 mm"), Some(3.5));
+        assert_eq!(parse_mm_field("  0,125mm  "), Some(0.125));
+        assert_eq!(parse_mm_field("2.5"), Some(2.5));
+    }
+
+    #[test]
+    fn garbage_in_a_fabrication_limit_field_is_refused() {
+        assert_eq!(parse_mm_field(""), None);
+        assert_eq!(parse_mm_field("abc"), None);
+    }
+
+    #[test]
+    fn the_new_class_pair_gap_box_uses_parse_mm_field_not_the_default_parser() -> Result<(), String>
+    {
+        assert_eq!(parse_mm_field("3,5 mm"), Some(3.5));
+        assert!(
+            "3,5".parse::<f64>().is_err(),
+            "egui default parsing rejects a comma decimal"
+        );
+        let source = include_str!("rules_fab.rs");
+        let production = source.split("\n#[cfg(test)]").next().unwrap_or(source);
+        let marker = "egui::DragValue::new(&mut gap)";
+        let at = production.find(marker).ok_or("new pair gap DragValue")?;
+        let slice = &production[at..at + marker.len() + 400];
+        assert!(
+            slice.contains(".custom_parser(parse_mm_field)"),
+            "new pair gap must parse through parse_mm_field"
         );
         Ok(())
     }
