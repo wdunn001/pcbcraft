@@ -164,13 +164,16 @@ fn a_newcomer_approves_a_plugin_before_exporting_its_template() -> Result<(), St
     Ok(())
 }
 
-fn export_template_button_center(ctx: &egui::Context, app: &mut App) -> Result<egui::Pos2, String> {
-    const LABEL: &str = "Export template";
+fn plugin_export_button_center(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+) -> Result<egui::Pos2, String> {
     for _ in 0..3 {
         let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
         for shape in &output.shapes {
             if let egui::Shape::Text(text) = &shape.shape
-                && text.galley.text() == LABEL
+                && text.galley.text() == label
             {
                 let center = text.pos + text.galley.size() / 2.0;
                 if shape.clip_rect.contains(center) {
@@ -179,7 +182,7 @@ fn export_template_button_center(ctx: &egui::Context, app: &mut App) -> Result<e
             }
         }
     }
-    Err("the export template button is not visible".to_string())
+    Err(format!("the export button {label} is not visible"))
 }
 
 #[test]
@@ -202,7 +205,7 @@ fn a_newcomer_reads_why_plugin_export_is_disabled() -> Result<(), String> {
     for _ in 0..4 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    let at = export_template_button_center(&ctx, &mut app)?;
+    let at = plugin_export_button_center(&ctx, &mut app, "Export template")?;
     assert!(
         paints_while_hovering(&ctx, &mut app, at, "export stays off")?,
         "hovering the disabled export button explains that approval is required first"
@@ -237,7 +240,7 @@ fn a_newcomer_reads_the_enabled_single_template_export_tooltip() -> Result<(), S
     for _ in 0..4 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    let at = export_template_button_center(&ctx, &mut app)?;
+    let at = plugin_export_button_center(&ctx, &mut app, "Export template")?;
     assert!(
         paints_while_hovering(&ctx, &mut app, at, EXAMPLE_PIN_MAP_TEMPLATE_DESCRIPTION,)?,
         "hovering the enabled export button shows the template description from the manifest"
@@ -287,7 +290,7 @@ fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
         )?,
         "each multi-template export button says export and names the template"
     );
-    let tsv_at = multi_template_export_button_center(
+    let tsv_at = plugin_export_button_center(
         &ctx,
         &mut app,
         "Export Tab-separated pin map for tooling",
@@ -296,7 +299,7 @@ fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
         paints_while_hovering(&ctx, &mut app, tsv_at, "pin-map.tsv")?,
         "hovering the first export button names the template output file in its tooltip"
     );
-    let csv_at = multi_template_export_button_center(
+    let csv_at = plugin_export_button_center(
         &ctx,
         &mut app,
         "Export Comma-separated pin map for spreadsheets",
@@ -325,27 +328,6 @@ fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
     Ok(())
 }
 
-fn multi_template_export_button_center(
-    ctx: &egui::Context,
-    app: &mut App,
-    label: &str,
-) -> Result<egui::Pos2, String> {
-    for _ in 0..3 {
-        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
-        for shape in &output.shapes {
-            if let egui::Shape::Text(text) = &shape.shape
-                && text.galley.text() == label
-            {
-                let center = text.pos + text.galley.size() / 2.0;
-                if shape.clip_rect.contains(center) {
-                    return Ok(center);
-                }
-            }
-        }
-    }
-    Err(format!("the export button {label} is not visible"))
-}
-
 #[test]
 fn a_newcomer_reads_what_a_named_export_button_writes() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -370,7 +352,7 @@ fn a_newcomer_reads_what_a_named_export_button_writes() -> Result<(), String> {
     for _ in 0..4 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    let at = multi_template_export_button_center(
+    let at = plugin_export_button_center(
         &ctx,
         &mut app,
         "Export Comma-separated pin map for spreadsheets",
@@ -379,5 +361,101 @@ fn a_newcomer_reads_what_a_named_export_button_writes() -> Result<(), String> {
         paints_while_hovering(&ctx, &mut app, at, "pin-map.csv")?,
         "hovering a multi-template export button must name the output file, not repeat the label"
     );
+    Ok(())
+}
+
+fn manufacture_plugins_panel_with_registry(
+    registry: PathBuf,
+) -> Result<(egui::Context, App), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = wired_project();
+    app.refresh();
+    app.preferences.plugin_root = registry.to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Refresh list")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    Ok((ctx, app))
+}
+
+#[test]
+fn export_helper_accepts_button_label_argument() -> Result<(), String> {
+    let (_registry_dir, registry) = isolated_registry()?;
+    let (ctx, mut app) = manufacture_plugins_panel_with_registry(registry)?;
+    let missing = plugin_export_button_center(&ctx, &mut app, "Export missing label");
+    assert_eq!(
+        missing,
+        Err("the export button Export missing label is not visible".to_string()),
+        "a wrong label must name that label in the error"
+    );
+    plugin_export_button_center(&ctx, &mut app, "Export template")?;
+    Ok(())
+}
+
+#[test]
+fn single_template_story_uses_shared_export_helper() -> Result<(), String> {
+    let (_registry_dir, registry) = isolated_registry()?;
+    let (ctx, mut app) = manufacture_plugins_panel_with_registry(registry)?;
+    let at = plugin_export_button_center(&ctx, &mut app, "Export template")?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, at, "export stays off")?,
+        "the shared helper must find the single template export control"
+    );
+    Ok(())
+}
+
+#[test]
+fn named_export_button_story_uses_shared_export_helper() -> Result<(), String> {
+    let (_registry_dir, registry) = isolated_registry_two_templates()?;
+    let (ctx, mut app) = manufacture_plugins_panel_with_registry(registry)?;
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let label = "Export Comma-separated pin map for spreadsheets";
+    let at = plugin_export_button_center(&ctx, &mut app, label)?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, at, "pin-map.csv")?,
+        "the shared helper must find a named template export control"
+    );
+    Ok(())
+}
+
+#[test]
+fn existing_plugins_panel_stories_still_pass() -> Result<(), String> {
+    let (_one_dir, one_registry) = isolated_registry()?;
+    let (ctx, mut app) = manufacture_plugins_panel_with_registry(one_registry)?;
+    plugin_export_button_center(&ctx, &mut app, "Export template")?;
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    plugin_export_button_center(&ctx, &mut app, "Export template")?;
+
+    let (_two_dir, two_registry) = isolated_registry_two_templates()?;
+    let (ctx, mut app) = manufacture_plugins_panel_with_registry(two_registry)?;
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    plugin_export_button_center(
+        &ctx,
+        &mut app,
+        "Export Tab-separated pin map for tooling",
+    )?;
+    plugin_export_button_center(
+        &ctx,
+        &mut app,
+        "Export Comma-separated pin map for spreadsheets",
+    )?;
     Ok(())
 }
