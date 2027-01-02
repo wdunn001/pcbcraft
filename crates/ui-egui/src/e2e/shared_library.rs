@@ -5,7 +5,7 @@ use super::part_draft::{found, ina180, pick};
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
 use pcbcraft_library::open_library::{FetchError, Fetcher, LISTING_TTL_SECS};
-use pcbcraft_library::shared_parts::{INDEX_FILE, Repository};
+use pcbcraft_library::shared_parts::{INDEX_FILE, Repository, ReviewState};
 use pcbcraft_mcp::MemHost;
 use std::collections::BTreeMap;
 
@@ -223,6 +223,40 @@ fn a_newcomer_places_a_part_from_the_shared_library_after_comparing_it() -> Resu
         nets,
         "one undo removes the nets too"
     );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_checked_shared_part_without_comparing_pins() -> Result<(), String> {
+    let (ctx, mut app) = asked_with_state("INA180A1IDBVR", "checked", |_| {})?;
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert_eq!(draft.symbol, SymbolPick::Drafted);
+    assert_eq!(draft.footprint, FootPick::Drafted);
+    let answer = draft.shared.answer.as_ref().ok_or("no answer")?;
+    let shared = answer.part.as_ref().ok_or("no shared part is offered")?;
+    assert_eq!(
+        shared.state,
+        ReviewState::Checked,
+        "the served part.json carries state checked"
+    );
+    assert!(
+        !paints_text_tall(&ctx, &mut app, "I compared the pins with the datasheet")?,
+        "a checked shared part does not ask for a pin compare tick"
+    );
+    assert!(
+        !paints_text_tall(&ctx, &mut app, "Compare the pin numbers with the datasheet")?,
+        "the unknown pinout warning stays hidden for a checked shared part"
+    );
+    let parts = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(
+        app.project.components.len(),
+        parts + 2,
+        "one Place click places the part and what its record needs: {}",
+        app.message
+    );
+    let placed = &app.project.components[parts];
+    assert!(placed.library_footprint.is_some());
     Ok(())
 }
 
