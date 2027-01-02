@@ -910,6 +910,12 @@ fn a_rule_edit_card_still_shows_old_and_new_value_lines() -> Result<(), String> 
         detail.contains("clearance") && detail.contains("->"),
         "old and new values stay in detail: {detail}"
     );
+    for line in detail.lines().filter(|line| line.contains("->")) {
+        assert!(
+            paints_text(&ctx, &mut app, line)?,
+            "the card paints each old and new value line; missing {line:?}"
+        );
+    }
     assert!(
         paints_text(&ctx, &mut app, "Size changed")?,
         "summary rows still show for a board rules change"
@@ -944,10 +950,67 @@ fn a_review_card_ui_test_fails_if_rule_lines_are_not_passed_to_the_card() -> Res
         .ok_or("the batch should include rules detail lines")?;
     for rule_line in rules.lines() {
         assert!(
-            detail.contains(rule_line),
-            "each rule line should appear in detail; missing {rule_line:?} in {detail:?}"
+            paints_text(&ctx, &mut app, rule_line)?,
+            "the card paints each rule line; missing {rule_line:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_delete_review_card_names_the_removed_part_without_a_duplicate_summary_line()
+-> Result<(), String> {
+    let config = pcbcraft_engine::user_config::UserConfig::detached();
+    let shared = super::support::session_with(&config);
+    let part_id = {
+        let mut session = shared
+            .lock()
+            .map_err(|_| "the design is busy".to_string())?;
+        let out = session
+            .execute(
+                "component.add",
+                add_command("R1", 20.0)["params"].clone(),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        out["result"]["id"]
+            .as_u64()
+            .ok_or("the part should have an id")?
+    };
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.preferences.aside_lower_tab = 1;
+    let model = FakeModel::new(
+        app.assistant
+            .start_context(std::path::PathBuf::new())
+            .tools
+            .unwrap_or_else(|| channel().0),
+        vec![(
+            "execute".into(),
+            json!({"command": "object.delete", "params": {"id": part_id}}),
+        )],
+    );
+    app.assistant_use(Box::new(model));
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "remove R1".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    let (detail, summary) = open_approval(&app).ok_or("a delete review card should be waiting")?;
+    let line = summary_text(&summary, app.revision);
+    assert!(
+        !detail.contains(&line),
+        "detail must not repeat the dry-run summary line: {detail:?}"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Objects removed")?,
+        "the card names removals in a summary row"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "R1")?,
+        "the removed reference is visible on the card"
+    );
+    assert!(has_r1(&app), "nothing is deleted before Apply");
     Ok(())
 }
 

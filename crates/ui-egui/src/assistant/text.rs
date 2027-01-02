@@ -949,6 +949,22 @@ pub(super) fn review_row_size() -> String {
     t!("assistant.review.row_size")
 }
 
+pub(super) fn review_row_removed() -> String {
+    t!("assistant.review.row_removed")
+}
+
+pub(super) fn review_row_moved() -> String {
+    t!("assistant.review.row_moved")
+}
+
+pub(super) fn review_row_changed() -> String {
+    t!("assistant.review.row_changed")
+}
+
+pub(super) fn review_row_nets_changed() -> String {
+    t!("assistant.review.row_nets_changed")
+}
+
 pub(super) fn review_row_parts_tip() -> String {
     t!("assistant.review.row_parts.tip")
 }
@@ -971,6 +987,22 @@ pub(super) fn review_row_untouched_tip() -> String {
 
 pub(super) fn review_row_size_tip() -> String {
     t!("assistant.review.row_size.tip")
+}
+
+pub(super) fn review_row_removed_tip() -> String {
+    t!("assistant.review.row_removed.tip")
+}
+
+pub(super) fn review_row_moved_tip() -> String {
+    t!("assistant.review.row_moved.tip")
+}
+
+pub(super) fn review_row_changed_tip() -> String {
+    t!("assistant.review.row_changed.tip")
+}
+
+pub(super) fn review_row_nets_changed_tip() -> String {
+    t!("assistant.review.row_nets_changed.tip")
 }
 
 pub(super) fn review_list() -> String {
