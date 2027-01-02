@@ -3112,7 +3112,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "variant.set_omitted_part",
-            "Record why a build leaves one unpopulated part off, the first value to try and any risk; omitted fields stay as they are; clears the record when every field is blank",
+            "Record why a build leaves one unpopulated part off, the first value to try and any risk; an omitted field is left unchanged; null or a blank string clears that field; removes the record when no field has a value",
             schema(
                 json!({"name":{"type":"string","minLength":1,"maxLength":64},"component":id_schema(),"reason":{"type":["string","null"],"maxLength":256},"first_value":{"type":["string","null"],"maxLength":128},"risk":{"type":["string","null"],"maxLength":256}}),
                 &["name", "component"],
