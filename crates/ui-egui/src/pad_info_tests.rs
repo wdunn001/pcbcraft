@@ -1,5 +1,51 @@
 use super::*;
 use egui::{Color32, Pos2, Rect, vec2};
+use pcbcraft_geom::Point;
+
+/// Screen-space slack when a label corner may sit on the drill edge.
+const LABEL_DRILL_TOLERANCE_PX: f32 = 2.0;
+
+/// How drilled holes are hit-tested for silk label corners.
+#[derive(Clone, Debug)]
+enum DrillHit {
+    Round { center: Pos2, radius_px: f32 },
+    Outline(Vec<Pos2>),
+}
+
+fn pos_to_point(p: Pos2) -> Point {
+    Point::new(p.x as f64, p.y as f64)
+}
+
+fn label_corners(rect: Rect) -> [Pos2; 4] {
+    [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ]
+}
+
+fn label_fits_drill(label: Rect, drill: &DrillHit) -> bool {
+    label_corners(label)
+        .iter()
+        .all(|corner| corner_inside_drill(*corner, drill))
+}
+
+fn corner_inside_drill(corner: Pos2, drill: &DrillHit) -> bool {
+    match drill {
+        DrillHit::Round { center, radius_px } => {
+            (corner - *center).length() <= radius_px + LABEL_DRILL_TOLERANCE_PX
+        }
+        DrillHit::Outline(points) if points.len() >= 3 => {
+            let ring: Vec<Point> = points.iter().map(|p| pos_to_point(*p)).collect();
+            let at = pos_to_point(corner);
+            pcbcraft_geom::point_in_polygon(at, &ring)
+                || pcbcraft_geom::polygon_boundary_distance(at, &ring)
+                    <= f64::from(LABEL_DRILL_TOLERANCE_PX)
+        }
+        DrillHit::Outline(_) => false,
+    }
+}
 
 fn silk_label_rects(
     shapes: &[egui::epaint::ClippedShape],
@@ -25,17 +71,14 @@ fn silk_label_rects(
 fn assert_drilled_pad_silk_labels_fit(
     labels: &[Rect],
     pads: &[Rect],
-    drills: &[Rect],
+    drills: &[DrillHit],
     at: &str,
 ) -> Result<(), String> {
     for label in labels {
         if !pads.iter().any(|pad| pad.expand(2.0).contains_rect(*label)) {
             return Err(format!("a label leaves its pad at {at}: {label:?}"));
         }
-        if !drills
-            .iter()
-            .any(|drill| drill.expand(2.0).contains_rect(*label))
-        {
+        if !drills.iter().any(|drill| label_fits_drill(*label, drill)) {
             return Err(format!(
                 "a label leaves its drill outline at {at}: {label:?}"
             ));
@@ -54,7 +97,7 @@ fn assert_drilled_pad_silk_labels_fit(
 fn assert_drilled_pad_silk_labels_nonempty(
     labels: &[Rect],
     pads: &[Rect],
-    drills: &[Rect],
+    drills: &[DrillHit],
     at: &str,
 ) -> Result<(), String> {
     if labels.is_empty() {
@@ -86,6 +129,43 @@ fn footprint_pad_screen_rects(
         })
         .filter(|r| r.is_positive())
         .collect()
+}
+
+fn footprint_pad_screen_drills(
+    footprint: &pcbcraft_doc::Footprint,
+    camera: Camera,
+    screen: Rect,
+) -> Vec<DrillHit> {
+    footprint
+        .pads
+        .iter()
+        .filter_map(|pad| {
+            let capsule = pad.drill_capsule()?;
+            let world_start = footprint.place(capsule.start);
+            let world_end = footprint.place(capsule.end);
+            if world_start.distance(world_end) < 0.01 {
+                let center = camera.screen(world_start, screen);
+                let rim = footprint.place(capsule.start.offset(Point::new(capsule.radius, 0.0)));
+                let radius_px = (camera.screen(rim, screen) - center).length();
+                if radius_px > 0.0 {
+                    Some(DrillHit::Round { center, radius_px })
+                } else {
+                    None
+                }
+            } else {
+                let outline: Vec<Pos2> = pad
+                    .drill_outline_points()
+                    .into_iter()
+                    .map(|p| camera.screen(footprint.place(p), screen))
+                    .collect();
+                (outline.len() >= 3).then_some(DrillHit::Outline(outline))
+            }
+        })
+        .collect()
+}
+
+fn rect_drill_outline(rect: Rect) -> DrillHit {
+    DrillHit::Outline(label_corners(rect).to_vec())
 }
 
 fn bar(width: f32, height: f32, degrees: f32) -> Vec<Pos2> {
@@ -341,7 +421,7 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
                 });
                 output.textures_delta.clear();
                 let pads = footprint_pad_screen_rects(&footprint, camera, screen, false);
-                let drills = footprint_pad_screen_rects(&footprint, camera, screen, true);
+                let drills = footprint_pad_screen_drills(&footprint, camera, screen);
                 let labels = silk_label_rects(&output.shapes, silk, &strings);
                 let at = format!("zoom {zoom}, {turns} turns, mirrored {mirror}");
                 assert_drilled_pad_silk_labels_fit(&labels, &pads, &drills, &at)?;
@@ -359,16 +439,20 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
 #[test]
 fn drilled_pad_silk_label_fails_when_outside_pad_or_drill_outline() -> Result<(), String> {
     let pad = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(30.0, 20.0));
-    let drill = Rect::from_min_max(Pos2::new(14.0, 12.0), Pos2::new(26.0, 18.0));
+    let drill = rect_drill_outline(Rect::from_min_max(
+        Pos2::new(14.0, 12.0),
+        Pos2::new(26.0, 18.0),
+    ));
     let inside = Rect::from_min_max(Pos2::new(16.0, 13.0), Pos2::new(20.0, 17.0));
     let outside_pad = Rect::from_min_max(Pos2::new(31.0, 13.0), Pos2::new(35.0, 17.0));
     let outside_drill = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(13.0, 17.0));
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], &[drill], "ok").is_ok(),
+        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], &[drill.clone()], "ok").is_ok(),
         "a label inside pad and drill should pass"
     );
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[outside_pad], &[pad], &[drill], "bad pad").is_err(),
+        assert_drilled_pad_silk_labels_fit(&[outside_pad], &[pad], &[drill.clone()], "bad pad")
+            .is_err(),
         "a label outside the pad must fail"
     );
     assert!(
@@ -382,7 +466,10 @@ fn drilled_pad_silk_label_fails_when_outside_pad_or_drill_outline() -> Result<()
 #[test]
 fn drilled_pad_silk_labels_fail_when_they_cover_each_other() -> Result<(), String> {
     let pad = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
-    let drill = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(90.0, 90.0));
+    let drill = rect_drill_outline(Rect::from_min_max(
+        Pos2::new(10.0, 10.0),
+        Pos2::new(90.0, 90.0),
+    ));
     let a = Rect::from_min_max(Pos2::new(20.0, 20.0), Pos2::new(50.0, 50.0));
     let b = Rect::from_min_max(Pos2::new(40.0, 40.0), Pos2::new(70.0, 70.0));
     assert!(
@@ -395,10 +482,81 @@ fn drilled_pad_silk_labels_fail_when_they_cover_each_other() -> Result<(), Strin
 #[test]
 fn drilled_pad_silk_label_collection_fails_when_none_collected() -> Result<(), String> {
     let pad = Rect::from_min_max(Pos2::ZERO, Pos2::new(10.0, 10.0));
-    let drill = Rect::from_min_max(Pos2::new(2.0, 2.0), Pos2::new(8.0, 8.0));
+    let drill = rect_drill_outline(Rect::from_min_max(Pos2::new(2.0, 2.0), Pos2::new(8.0, 8.0)));
     assert!(
         assert_drilled_pad_silk_labels_nonempty(&[], &[pad], &[drill], "empty").is_err(),
         "an empty collection must fail"
+    );
+    Ok(())
+}
+
+#[test]
+fn round_drill_label_corners_use_circle_or_outline_with_stated_tolerance() -> Result<(), String> {
+    let pad = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
+    let drill = DrillHit::Round {
+        center: Pos2::new(50.0, 50.0),
+        radius_px: 20.0,
+    };
+    let inside = Rect::from_center_size(Pos2::new(50.0, 50.0), egui::Vec2::splat(20.0));
+    assert!(
+        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], &[drill.clone()], "inside").is_ok(),
+        "corners on the circle still pass within {LABEL_DRILL_TOLERANCE_PX} px"
+    );
+    let on_edge = Rect::from_min_max(Pos2::new(68.0, 48.0), Pos2::new(71.0, 52.0));
+    assert!(
+        corner_inside_drill(on_edge.right_top(), &drill),
+        "a corner {LABEL_DRILL_TOLERANCE_PX} px outside the radius may pass"
+    );
+    Ok(())
+}
+
+#[test]
+fn label_corner_inside_bbox_but_outside_round_drill_beyond_tolerance_fails() -> Result<(), String> {
+    let pad = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
+    let drill = DrillHit::Round {
+        center: Pos2::new(50.0, 50.0),
+        radius_px: 10.0,
+    };
+    let bbox_corner = Rect::from_min_max(Pos2::new(59.0, 48.0), Pos2::new(63.0, 52.0));
+    assert!(
+        Rect::from_center_size(Pos2::new(50.0, 50.0), egui::Vec2::splat(20.0))
+            .contains_rect(bbox_corner),
+        "the label sits inside the drill bounding box"
+    );
+    assert!(
+        assert_drilled_pad_silk_labels_fit(&[bbox_corner], &[pad], &[drill], "outside").is_err(),
+        "a corner outside the circle beyond {LABEL_DRILL_TOLERANCE_PX} px must fail"
+    );
+    Ok(())
+}
+
+#[test]
+fn non_round_drill_label_corners_use_real_outline() -> Result<(), String> {
+    let pad = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
+    let slot = DrillHit::Outline(vec![
+        Pos2::new(40.0, 45.0),
+        Pos2::new(60.0, 45.0),
+        Pos2::new(60.0, 55.0),
+        Pos2::new(40.0, 55.0),
+    ]);
+    let inside = Rect::from_center_size(Pos2::new(50.0, 50.0), egui::Vec2::new(8.0, 4.0));
+    let in_bbox_only = Rect::from_min_max(Pos2::new(38.0, 43.0), Pos2::new(42.0, 47.0));
+    assert!(
+        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], &[slot.clone()], "inside").is_ok(),
+        "a label inside the slot outline passes"
+    );
+    assert!(
+        assert_drilled_pad_silk_labels_fit(&[in_bbox_only], &[pad], &[slot], "corner").is_err(),
+        "a corner inside the bounding box but outside the slot must fail"
+    );
+    Ok(())
+}
+
+#[test]
+fn stricter_drill_check_does_not_widen_tolerance_when_labels_cross_edge() -> Result<(), String> {
+    assert!(
+        (LABEL_DRILL_TOLERANCE_PX - 2.0).abs() < f32::EPSILON,
+        "drill tolerance stays 2 screen px; widen placement instead"
     );
     Ok(())
 }

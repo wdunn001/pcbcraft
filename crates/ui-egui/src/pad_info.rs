@@ -171,10 +171,18 @@ impl PadBox {
         if best.along.x < -0.01 || (best.along.x < 0.01 && best.along.y > 0.0) {
             best.along = -best.along;
         }
-        // Rounded ends and corners take room that text cannot use.
+        // Rounded ends and corners take room that text cannot use. A circle
+        // only fits an inscribed square, so do not use its bounding box side.
         if outline.len() > 6 {
-            best.long *= 0.92;
-            best.short *= 0.95;
+            if best.long < best.short * 1.15 {
+                let d = best.long.min(best.short);
+                let inscribe = std::f32::consts::FRAC_1_SQRT_2;
+                best.long = d * inscribe;
+                best.short = d * inscribe;
+            } else {
+                best.long *= 0.92;
+                best.short *= 0.95;
+            }
         }
         Some(best)
     }
