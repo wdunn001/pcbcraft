@@ -5,9 +5,26 @@ mod builtin_land_match;
 use builtin_land_match::assert_land_matches_drawing;
 use pcbcraft_library::listing::{Category, category_from};
 use pcbcraft_library::{
-    FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, catalog_listings,
+    BuiltinPartListing, FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, catalog_listings,
     generate_builtin_part, load_builtin, parse_part_file, validate_pin_pad_map,
 };
+
+/// Built-in PIC family ids for land tests. Embedded PIC parts use a `pic` id prefix.
+fn pic_ids_for_land_tests(listings: &[BuiltinPartListing]) -> Result<Vec<String>, String> {
+    let ids: Vec<_> = listings
+        .iter()
+        .filter(|row| row.id.starts_with("pic"))
+        .map(|row| row.id.clone())
+        .collect();
+    if ids.is_empty() {
+        return Err("PIC land tests need at least one built-in PIC part in the catalog".into());
+    }
+    Ok(ids)
+}
+
+fn pic_ids_from_catalog() -> Result<Vec<String>, String> {
+    pic_ids_for_land_tests(catalog_listings()?)
+}
 
 fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
     generate_builtin_part(&load_builtin(id)?, package)
@@ -85,12 +102,11 @@ const PIC18F2550: &str = "~MCLR/VPP/RE3 RA0/AN0 RA1/AN1 RA2/AN2/VREF-/CVREF RA3/
     RB0/AN12/INT0/FLT0/SDI/SDA RB1/AN10/INT1/SCK/SCL RB2/AN8/INT2/VMO RB3/AN9/CCP2/VPO \
     RB4/AN11/KBI0 RB5/KBI1/PGM RB6/KBI2/PGC RB7/KBI3/PGD";
 
-const PIC_PARTS: &[&str] = &["pic12f675", "pic16f628a", "pic18f2550"];
-
 #[test]
 fn the_catalog_lists_each_pic_family_in_dip_and_soic() -> Result<(), String> {
     let list = catalog_listings()?;
-    for id in ["pic12f675", "pic16f628a", "pic18f2550"] {
+    let pic_ids = pic_ids_for_land_tests(list)?;
+    for id in pic_ids {
         let row = list
             .iter()
             .find(|r| r.id == id)
@@ -221,12 +237,61 @@ fn pic18f2550_soic28_matches_the_c04_052b_land_pattern() -> Result<(), String> {
 }
 
 #[test]
+fn pic_land_test_uses_builtin_catalog_not_hand_list() -> Result<(), String> {
+    let listings = catalog_listings()?;
+    let ids = pic_ids_for_land_tests(listings)?;
+    for row in listings.iter().filter(|row| row.id.starts_with("pic")) {
+        assert!(
+            ids.iter().any(|id| id == &row.id),
+            "PIC catalog includes {}",
+            row.id
+        );
+    }
+    for want in ["pic12f675", "pic16f628a", "pic18f2550"] {
+        assert!(
+            ids.iter().any(|id| id == want),
+            "catalog lists PIC family {want}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn pic_land_test_fails_when_catalog_selection_empty() -> Result<(), String> {
+    let Err(said) = pic_ids_for_land_tests(&[]) else {
+        return Err("empty PIC catalog must fail".into());
+    };
+    assert!(said.contains("PIC"), "message names PIC parts: {said}");
+    Ok(())
+}
+
+#[test]
+fn pic_land_test_fails_when_part_has_no_land_rule() -> Result<(), String> {
+    let file = load_builtin("pic12f675")?;
+    let mut pkg = file
+        .package
+        .first()
+        .ok_or("pic12f675 needs a package")?
+        .clone();
+    pkg.drawing = "UNKNOWN-DRAWING".into();
+    let part = make("pic12f675", &pkg.id)?;
+    let Err(said) = assert_land_matches_drawing("pic12f675", &pkg, &part) else {
+        return Err("a drawing with no land rule must fail".into());
+    };
+    assert!(
+        said.contains("pic12f675") || said.contains("land"),
+        "message names the failure: {said}"
+    );
+    Ok(())
+}
+
+#[test]
 fn each_pic_land_matches_its_cited_drawing() -> Result<(), String> {
-    for id in PIC_PARTS {
-        let file = load_builtin(id)?;
+    for id in pic_ids_from_catalog()? {
+        let file = load_builtin(&id)?;
         for pkg in &file.package {
-            let part = make(id, &pkg.id)?;
-            assert_land_matches_drawing(id, pkg, &part).map_err(|e| {
+            let part = make(&id, &pkg.id)?;
+            assert_land_matches_drawing(&id, pkg, &part).map_err(|e| {
                 format!(
                     "{id} {} ({}, basis {:?}): {e}",
                     pkg.id, pkg.drawing, pkg.land.basis

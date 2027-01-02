@@ -4,15 +4,32 @@ mod builtin_land_match;
 
 use builtin_land_match::{assert_at, assert_land_matches_drawing, assert_size};
 use pcbcraft_library::{
-    FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, generate_builtin_part, load_builtin,
-    parse_part_file, validate_pin_pad_map,
+    BuiltinPartListing, FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, catalog_listings,
+    generate_builtin_part, load_builtin, parse_part_file, validate_pin_pad_map,
 };
+
+const REGULATOR_DOCK: &str = "ic_regulator";
+
+/// Built-in regulator ids for land tests, from the catalog dock category.
+fn regulator_ids_for_land_tests(listings: &[BuiltinPartListing]) -> Result<Vec<String>, String> {
+    let ids: Vec<_> = listings
+        .iter()
+        .filter(|row| row.dock_category == REGULATOR_DOCK)
+        .map(|row| row.id.clone())
+        .collect();
+    if ids.is_empty() {
+        return Err("regulator land tests need at least one built-in part in ic_regulator".into());
+    }
+    Ok(ids)
+}
+
+fn regulator_ids_from_catalog() -> Result<Vec<String>, String> {
+    regulator_ids_for_land_tests(catalog_listings()?)
+}
 
 fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
     generate_builtin_part(&load_builtin(id)?, package)
 }
-
-const REGULATOR_PARTS: &[&str] = &["lm7805", "lm317", "lm1117-33", "ap2112k-33"];
 
 /// `names` lists pin 1 first.
 fn assert_pinout(id: &str, package: &str, names: &str) -> Result<(), String> {
@@ -69,12 +86,67 @@ fn ap2112k_33_pins_put_output_above_input() -> Result<(), String> {
 }
 
 #[test]
+fn regulator_land_test_uses_ic_regulator_catalog() -> Result<(), String> {
+    let listings = catalog_listings()?;
+    let ids = regulator_ids_for_land_tests(listings)?;
+    for row in listings
+        .iter()
+        .filter(|row| row.dock_category == REGULATOR_DOCK)
+    {
+        assert!(
+            ids.iter().any(|id| id == &row.id),
+            "ic_regulator catalog includes {}",
+            row.id
+        );
+    }
+    for want in ["lm7805", "lm1117-33", "lm317", "ap2112k-33"] {
+        assert!(
+            ids.iter().any(|id| id == want),
+            "catalog lists regulator {want}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn regulator_land_test_fails_when_catalog_selection_empty() -> Result<(), String> {
+    let Err(said) = regulator_ids_for_land_tests(&[]) else {
+        return Err("empty regulator catalog must fail".into());
+    };
+    assert!(
+        said.contains("ic_regulator"),
+        "message names the dock category: {said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn regulator_land_test_fails_when_part_has_no_land_rule() -> Result<(), String> {
+    let file = load_builtin("lm7805")?;
+    let mut pkg = file
+        .package
+        .first()
+        .ok_or("lm7805 needs a package")?
+        .clone();
+    pkg.drawing = "UNKNOWN-DRAWING".into();
+    let part = make("lm7805", &pkg.id)?;
+    let Err(said) = assert_land_matches_drawing("lm7805", &pkg, &part) else {
+        return Err("a drawing with no land rule must fail".into());
+    };
+    assert!(
+        said.contains("lm7805") || said.contains("land"),
+        "message names the failure: {said}"
+    );
+    Ok(())
+}
+
+#[test]
 fn each_regulator_land_matches_its_cited_drawing() -> Result<(), String> {
-    for id in REGULATOR_PARTS {
-        let file = load_builtin(id)?;
+    for id in regulator_ids_from_catalog()? {
+        let file = load_builtin(&id)?;
         for pkg in &file.package {
-            let part = make(id, &pkg.id)?;
-            assert_land_matches_drawing(id, pkg, &part).map_err(|e| {
+            let part = make(&id, &pkg.id)?;
+            assert_land_matches_drawing(&id, pkg, &part).map_err(|e| {
                 format!(
                     "{id} {} ({}, basis {:?}): {e}",
                     pkg.id, pkg.drawing, pkg.land.basis
@@ -153,16 +225,15 @@ fn a_regulator_part_file_without_a_datasheet_url_is_refused() -> Result<(), Stri
 }
 
 #[test]
-fn embedded_regulator_parts_follow_pic_families_in_the_catalog() -> Result<(), String> {
+fn embedded_regulator_parts_use_the_regulator_dock_category() -> Result<(), String> {
     use pcbcraft_library::builtin_ids;
+    let catalog = regulator_ids_from_catalog()?;
     let ids: Vec<_> = builtin_ids().to_vec();
-    for part in ["lm7805", "lm1117-33", "lm317", "ap2112k-33"] {
-        assert!(ids.contains(&part), "catalog lists {part}");
-    }
-    for id in ["lm7805", "lm1117-33", "lm317", "ap2112k-33"] {
+    for id in &catalog {
+        assert!(ids.contains(&id.as_str()), "builtin catalog lists {id}");
         let file = load_builtin(id)?;
         assert_eq!(
-            file.part.dock_category, "ic_regulator",
+            file.part.dock_category, REGULATOR_DOCK,
             "{id} dock category"
         );
     }
