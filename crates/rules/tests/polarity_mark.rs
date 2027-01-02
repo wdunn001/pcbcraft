@@ -252,6 +252,54 @@ fn a_non_polar_electrolytic_capacitor_footprint_text_is_not_reported() -> T {
 }
 
 #[test]
+fn bipolar_and_polarised_electrolytic_polarity_mark_behaviour() -> T {
+    let bipolar_def = FootprintDefinition {
+        name: "C".into(),
+        description: "Bipolar electrolytic capacitor".into(),
+        keywords: "capacitor".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![fab_outline()],
+        ..Default::default()
+    };
+    let polarised_def = FootprintDefinition {
+        name: "C".into(),
+        description: "Electrolytic capacitor".into(),
+        keywords: "capacitor".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![fab_outline()],
+        ..Default::default()
+    };
+    let bi_polar_def = FootprintDefinition {
+        name: "C".into(),
+        description: "Capacitor".into(),
+        keywords: "bi-polar electrolytic".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![fab_outline()],
+        ..Default::default()
+    };
+    let bipolar = fixture_board("capacitor", "C1", bipolar_def)?;
+    assert!(
+        polarity_codes(&bipolar).is_empty(),
+        "bipolar electrolytic: {:?}",
+        polarity_codes(&bipolar)
+    );
+    let bi_polar = fixture_board("capacitor", "C2", bi_polar_def)?;
+    assert!(
+        polarity_codes(&bi_polar).is_empty(),
+        "bi-polar electrolytic: {:?}",
+        polarity_codes(&bi_polar)
+    );
+    let polarised = fixture_board("capacitor", "C3", polarised_def)?;
+    assert_eq!(
+        polarity_codes(&polarised),
+        vec!["polarity_mark_missing"],
+        "{:?}",
+        polarity_codes(&polarised)
+    );
+    Ok(())
+}
+
+#[test]
 fn an_unmarked_electrolytic_capacitor_footprint_text_is_reported() -> T {
     let def = FootprintDefinition {
         name: "C".into(),
