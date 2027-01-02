@@ -566,7 +566,7 @@ mod tests {
 
     #[test]
     fn cam_snapmaker_isolation_execute_matches_io_reference() -> Result<(), Error> {
-        let s = session_with_track()?;
+        let mut s = session_with_track()?;
         let mut params = mill_execute_params();
         params["side"] = json!("top");
         params["depth_mm"] = json!(0.08);
@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn cam_snapmaker_outline_execute_matches_io_reference() -> Result<(), Error> {
-        let s = session_with_track()?;
+        let mut s = session_with_track()?;
         let params = mill_execute_params();
         let out = s.execute("cam.snapmaker_outline", params.clone(), None)?;
         let engine = files_from_execute(&out)?;
@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn cam_snapmaker_drill_execute_matches_io_reference() -> Result<(), Error> {
-        let s = session_with_drill_hole()?;
+        let mut s = session_with_drill_hole()?;
         let mut params = mill_execute_params();
         params.as_object_mut().map(|o| {
             o.remove("tool_id");
