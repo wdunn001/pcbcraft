@@ -433,4 +433,205 @@ mod cancel_tests {
         );
         expect_closed(server)
     }
+
+    /// Fresh self-signed PEM for `127.0.0.1` (the private key never leaves a temp dir).
+    fn localhost_tls_pem() -> Result<(Vec<u8>, Vec<u8>), String> {
+        use std::process::Command;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let cert = dir.path().join("cert.pem");
+        let key = dir.path().join("key.pem");
+        let ok = Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                key.to_str().ok_or("key path")?,
+                "-out",
+                cert.to_str().ok_or("cert path")?,
+                "-days",
+                "1",
+                "-nodes",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            ])
+            .status()
+            .map_err(|e| format!("openssl is required for the TLS Stop test: {e}"))?;
+        if !ok.success() {
+            return Err("openssl could not create the TLS Stop test certificate.".into());
+        }
+        let cert_pem = std::fs::read(&cert).map_err(|e| e.to_string())?;
+        let key_pem = std::fs::read(&key).map_err(|e| e.to_string())?;
+        Ok((cert_pem, key_pem))
+    }
+
+    /// HTTPS server that accepts one TLS connection, reads the request, and sends nothing.
+    fn silent_tls_url() -> Result<
+        (
+            String,
+            std::sync::mpsc::Receiver<rustls::StreamOwned<rustls::ServerConnection, TcpStream>>,
+        ),
+        String,
+    > {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use rustls::server::ServerConnection;
+        use std::sync::Once;
+
+        static CRYPTO: Once = Once::new();
+        CRYPTO.call_once(|| {
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        });
+
+        let (cert_pem, key_pem) = localhost_tls_pem()?;
+        let chain = vec![CertificateDer::from_pem_slice(&cert_pem).map_err(|e| e.to_string())?];
+        let key_der = PrivateKeyDer::from_pem_slice(&key_pem).map_err(|e| e.to_string())?;
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_no_client_auth()
+            .with_single_cert(chain, key_der)
+            .map_err(|e| e.to_string())?;
+        let config = Arc::new(config);
+
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let url = format!(
+            "https://{}/",
+            listener.local_addr().map_err(|e| e.to_string())?
+        );
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                let Ok(conn) = ServerConnection::new(config.clone()) else {
+                    return;
+                };
+                let mut tls = rustls::StreamOwned::new(conn, stream);
+                let mut buf = [0u8; 256];
+                if tls.read(&mut buf).is_ok() {
+                    let _ = tx.send(tls);
+                }
+            }
+        });
+        Ok((url, rx))
+    }
+
+    fn tls_test_config() -> ureq::config::Config {
+        let tls = ureq::tls::TlsConfig::builder()
+            .disable_verification(true)
+            .build();
+        ureq::Agent::config_builder()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .tls_config(tls)
+            .build()
+    }
+
+    /// Like [`http`] but skips certificate checks for the local test server only.
+    fn http_tls_test() -> HttpFn {
+        Arc::new(move |request: &HttpRequest| {
+            let cfg = tls_test_config();
+            let Some(stop) = &request.cancel else {
+                let agent: ureq::Agent = cfg.into();
+                return send(&agent, request);
+            };
+            let connector = DefaultConnector::default().chain(StopConnector(stop.clone()));
+            let agent = ureq::Agent::with_parts(cfg, connector, DefaultResolver::default());
+            let result = send(&agent, request);
+            if request.user_cancelled() {
+                return Err(USER_CANCELLED.into());
+            }
+            result
+        })
+    }
+
+    struct WaitingTls {
+        server: rustls::StreamOwned<rustls::ServerConnection, TcpStream>,
+        stop: Arc<AtomicBool>,
+        reply: std::sync::mpsc::Receiver<Result<HttpResponse, String>>,
+    }
+
+    fn waiting_tls() -> Result<WaitingTls, String> {
+        let (url, server_conn) = silent_tls_url()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let request = HttpRequest {
+            method: "GET",
+            url,
+            headers: Vec::new(),
+            body: None,
+            timeout_s: 120,
+            stream_out: None,
+            cancel: Some(stop.clone()),
+        };
+        let http = http_tls_test();
+        let (tx, reply) = channel();
+        thread::spawn(move || {
+            let _ = tx.send(http(&request));
+        });
+        let server = server_conn
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "the TLS client never sent a request".to_string())?;
+        Ok(WaitingTls {
+            server,
+            stop,
+            reply,
+        })
+    }
+
+    fn expect_tls_closed(
+        mut server: rustls::StreamOwned<rustls::ServerConnection, TcpStream>,
+    ) -> Result<(), String> {
+        use std::io::ErrorKind;
+        server
+            .sock
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .map_err(|e| e.to_string())?;
+        let mut buf = [0u8; 256];
+        loop {
+            match server.read(&mut buf) {
+                Ok(0) => return Ok(()),
+                Ok(_) => {}
+                Err(e) => {
+                    return match e.kind() {
+                        ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof => Ok(()),
+                        ErrorKind::TimedOut | ErrorKind::WouldBlock => {
+                            Err("the TLS connection stayed open after Stop".into())
+                        }
+                        _ => Err(e.to_string()),
+                    };
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stop_on_tls_request_sets_cancel_and_returns_user_cancelled() -> Result<(), String> {
+        let WaitingTls {
+            server,
+            stop,
+            reply: rx,
+        } = waiting_tls()?;
+        match rx.try_recv() {
+            Ok(early) => {
+                return Err(format!("the host returned before Stop: {early:?}"));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return Err("the host dropped the result channel".into());
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        let got = rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "the host did not return".to_string())?;
+        assert_eq!(
+            got.as_ref().err().map(|s| s.as_str()),
+            Some(USER_CANCELLED),
+            "got {got:?}"
+        );
+        expect_tls_closed(server)
+    }
 }
