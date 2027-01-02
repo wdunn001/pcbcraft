@@ -1776,4 +1776,80 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("issue 3562 changeset should pass check: {e}"))?;
         Ok(())
     }
+
+    const CUR_ISSUE_3214_SLUG: &str = "cur-issue-3214";
+    const CUR_ISSUE_3214_CHANGESET: &str = ".changes/cur-issue-3214.md";
+    const CUR_ISSUE_3214_SUMMARY: &str =
+        "Importing a part model file whose elements nest too deeply is now refused.";
+    const CUR_ISSUE_3696_SLUG: &str = "cur-issue-3696";
+    const CUR_ISSUE_3696_CHANGESET: &str = ".changes/cur-issue-3696.md";
+
+    #[test]
+    fn change_cur_issue_3214_has_user_visible_true() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3214_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3214_SLUG, &text)
+            .map_err(|e| format!("parse issue 3214 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err(
+                "issue 3214 changeset must be user_visible for release notes (issue #3696)".into(),
+            );
+        }
+        if c.issues != [3214] {
+            return Err(format!(
+                "issue 3214 changeset must list issue 3214, not {:?} (issue #3696)",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn summary_says_deeply_nested_part_model_import_is_refused() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3214_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_3214_SLUG, &text)
+            .map_err(|e| format!("parse issue 3214 changeset: {e}"))?;
+        if c.summary != CUR_ISSUE_3214_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_3214_SUMMARY:?}, got {:?} (issue #3696)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["nest too deeply", "refused", "part model"] {
+            if !lower.contains(needle) {
+                return Err(format!("summary must mention {needle:?} (issue #3696)"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_file_checks_pass() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path_3214 = find_changeset_file(&root, CUR_ISSUE_3214_SLUG)?;
+        let text_3214 = std::fs::read_to_string(&path_3214)
+            .map_err(|e| format!("read {}: {e}", path_3214.display()))?;
+        parse(CUR_ISSUE_3214_SLUG, &text_3214)
+            .map_err(|e| format!("parse issue 3214 changeset: {e}"))?;
+        let pr_3214 = files(&[CUR_ISSUE_3214_CHANGESET]);
+        let read_3214 = |p: &str| (p == CUR_ISSUE_3214_CHANGESET).then(|| text_3214.clone());
+        check(&pr_3214, &[], &read_3214)
+            .map_err(|e| format!("issue 3214 changeset should pass check: {e}"))?;
+        let path_3696 = find_changeset_file(&root, CUR_ISSUE_3696_SLUG)?;
+        let text_3696 = std::fs::read_to_string(&path_3696)
+            .map_err(|e| format!("read {}: {e}", path_3696.display()))?;
+        parse(CUR_ISSUE_3696_SLUG, &text_3696)
+            .map_err(|e| format!("parse issue 3696 changeset: {e}"))?;
+        let pr_3696 = files(&[CUR_ISSUE_3696_CHANGESET, "xtask/src/changeset.rs"]);
+        let read_3696 = |p: &str| (p == CUR_ISSUE_3696_CHANGESET).then(|| text_3696.clone());
+        check(&pr_3696, &[], &read_3696)
+            .map_err(|e| format!("issue 3696 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 }
