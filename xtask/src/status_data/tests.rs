@@ -31,11 +31,7 @@ fn schema() -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_default()).unwrap_or(Value::Null)
 }
 
-fn make(snap: &Value) -> Value {
-    make_result(snap).expect("status generate in test")
-}
-
-fn make_result(snap: &Value) -> Result<Value, String> {
+fn make(snap: &Value) -> Result<Value, String> {
     let tests = scan_tests(&dir().join("repo"));
     generate(
         snap,
@@ -46,11 +42,7 @@ fn make_result(snap: &Value) -> Result<Value, String> {
     )
 }
 
-fn minimal_generate(snap: Value) -> Value {
-    minimal_generate_result(&snap).expect("status generate in test")
-}
-
-fn minimal_generate_result(snap: &Value) -> Result<Value, String> {
+fn minimal_generate(snap: &Value) -> Result<Value, String> {
     let features = "features:\n  - name: Placeholder\n    area: core\n    status: planned\n    issues: [625]\n";
     generate(
         snap,
@@ -187,7 +179,7 @@ fn blocked_is_a_flag_not_a_state() {
 }
 
 #[test]
-fn unknown_tag_warns_and_continues() {
+fn unknown_tag_warns_and_continues() -> Result<(), String> {
     let mut snap = snapshot();
     if let Some(list) = snap["issues"].as_array_mut() {
         list.push(json!({"number": 9001, "title": "odd", "url": "u", "state": "open",
@@ -197,7 +189,7 @@ fn unknown_tag_warns_and_continues() {
             "tags_line": "Just prose", "migrated_from": null, "depends_line": ""}),
         );
     }
-    let doc = make(&snap);
+    let doc = make(&snap)?;
     let warnings = doc["warnings"].to_string();
     assert!(
         warnings.contains("unknown tag `flavour:spicy`"),
@@ -212,10 +204,11 @@ fn unknown_tag_warns_and_continues() {
         "{warnings}"
     );
     assert_eq!(issue(&doc, 9001)["state"], "planned");
+    Ok(())
 }
 
 #[test]
-fn pull_requests_are_dropped() {
+fn pull_requests_are_dropped() -> Result<(), String> {
     let raw = json!({"number": 5, "title": "t", "pull_request": {"url": "x"}, "body": "**Tags:** `status:open`"});
     assert!(trim_issue(&raw).is_none());
     let mut snap = snapshot();
@@ -223,7 +216,11 @@ fn pull_requests_are_dropped() {
     if let Some(list) = snap["issues"].as_array_mut() {
         list.push(json!({"number": 9003, "title": "a pr", "pull_request": {}, "tags_line": "", "url": "u"}));
     }
-    assert_eq!(make(&snap)["issues"].as_array().map(Vec::len), Some(before));
+    assert_eq!(
+        make(&snap)?["issues"].as_array().map(Vec::len),
+        Some(before)
+    );
+    Ok(())
 }
 
 #[test]
@@ -238,27 +235,29 @@ fn trimming_keeps_tags_origin_and_dependencies() {
 }
 
 #[test]
-fn output_is_byte_identical_across_runs() {
-    let a = render(&make(&snapshot())).unwrap_or_default();
-    let b = render(&make(&snapshot())).unwrap_or_default();
+fn output_is_byte_identical_across_runs() -> Result<(), String> {
+    let a = render(&make(&snapshot())?).unwrap_or_default();
+    let b = render(&make(&snapshot())?).unwrap_or_default();
     assert!(!a.is_empty());
     assert_eq!(a, b);
     assert!(a.ends_with("}\n"));
+    Ok(())
 }
 
 #[test]
-fn output_validates_against_schema() {
-    let problems = status_schema::validate(&schema(), &make(&snapshot()));
+fn output_validates_against_schema() -> Result<(), String> {
+    let problems = status_schema::validate(&schema(), &make(&snapshot())?);
     assert!(problems.is_empty(), "{problems:?}");
-    let mut broken = make(&snapshot());
+    let mut broken = make(&snapshot())?;
     broken["features"][0]["state"] = json!("shipped");
     broken["extra"] = json!(1);
     assert_eq!(status_schema::validate(&schema(), &broken).len(), 2);
+    Ok(())
 }
 
 #[test]
-fn blocked_by_follows_the_depends_lines() {
-    let doc = make(&snapshot());
+fn blocked_by_follows_the_depends_lines() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     // Fork issue 607 (old 766) depends on old 762 and 765, which are not in the fixture.
     assert_eq!(issue(&doc, 607)["blocked_by"], json!([]));
     let mut snap = snapshot();
@@ -267,7 +266,8 @@ fn blocked_by_follows_the_depends_lines() {
             i["depends_line"] = json!("Depends on {{PCBREF:781}} and {{PCBREF:782}}");
         }
     }
-    assert_eq!(issue(&make(&snap), 607)["blocked_by"], json!([624, 625]));
+    assert_eq!(issue(&make(&snap)?, 607)["blocked_by"], json!([624, 625]));
+    Ok(())
 }
 
 #[test]
@@ -288,8 +288,8 @@ fn named_platforms_override_defaults_only() -> Result<(), String> {
 }
 
 #[test]
-fn golden_for_the_recorded_snapshot() {
-    let got = render(&make(&snapshot())).unwrap_or_default();
+fn golden_for_the_recorded_snapshot() -> Result<(), String> {
+    let got = render(&make(&snapshot())?).unwrap_or_default();
     let path = dir().join("golden.json");
     if std::env::var("STATUS_BLESS").is_ok() {
         assert!(std::fs::write(&path, &got).is_ok());
@@ -299,11 +299,12 @@ fn golden_for_the_recorded_snapshot() {
         load("golden.json"),
         "rerun with STATUS_BLESS=1 and review the diff"
     );
+    Ok(())
 }
 
 #[test]
-fn available_status_defaults_differ_from_desktop_only() {
-    let doc = make(&snapshot());
+fn available_status_defaults_differ_from_desktop_only() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     for f in doc["features"].as_array().into_iter().flatten() {
         let status = f["listed_status"].as_str().unwrap_or("");
         let platforms = &f["platforms"];
@@ -315,11 +316,12 @@ fn available_status_defaults_differ_from_desktop_only() {
             assert_eq!(platforms["browser"], "tier-3");
         }
     }
+    Ok(())
 }
 
 #[test]
-fn counts_equal_the_lists_beside_them() {
-    let doc = make(&snapshot());
+fn counts_equal_the_lists_beside_them() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let total: u64 = doc["counts"]["issues_by_state"]
         .as_object()
         .map(|m| m.values().filter_map(Value::as_u64).sum())
@@ -340,11 +342,12 @@ fn counts_equal_the_lists_beside_them() {
         proof["tested"].as_u64().unwrap_or(0) + proof["no-test"].as_u64().unwrap_or(0),
         doc["features"].as_array().map(Vec::len).unwrap_or(0) as u64
     );
+    Ok(())
 }
 
 #[test]
-fn a_feature_with_no_proving_test_is_reported_as_such() {
-    let doc = make(&snapshot());
+fn a_feature_with_no_proving_test_is_reported_as_such() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let none = feature(&doc, "Keyboard map");
     assert_eq!(none["proof"], "no-test");
     assert_eq!(none["tests"], json!([]));
@@ -368,20 +371,23 @@ fn a_feature_with_no_proving_test_is_reported_as_such() {
         feature(&doc, "Part search without a test")["proof"],
         "no-test"
     );
+    Ok(())
 }
 
 #[test]
-fn issues_line_beats_subject_number() {
+fn issues_line_beats_subject_number() -> Result<(), String> {
     let mut snap = snapshot();
     snap["pulls"] = json!([{"number": 1, "title": "Fix (#781)", "url": "p", "merged_at": "2026-10-29T16:00:00Z",
         "merge_sha": "189779d", "issues_line": "Issues: #782"}]);
-    let doc = make(&snap);
+    let doc = make(&snap)?;
     assert_eq!(issue(&doc, 625)["merges"].as_array().map(Vec::len), Some(1));
     assert_eq!(issue(&doc, 624)["merges"], json!([]));
+    Ok(())
 }
 
 #[test]
-fn a_current_number_that_is_also_an_old_number_resolves_to_the_current_issue() {
+fn a_current_number_that_is_also_an_old_number_resolves_to_the_current_issue() -> Result<(), String>
+{
     let mut snap = snapshot();
     if let Some(list) = snap["issues"].as_array_mut() {
         list.push(json!({
@@ -415,7 +421,7 @@ fn a_current_number_that_is_also_an_old_number_resolves_to_the_current_issue() {
             }),
         );
     }
-    let doc = make(&snap);
+    let doc = make(&snap)?;
     assert!(
         issue(&doc, 625)["merges"]
             .as_array()
@@ -424,42 +430,46 @@ fn a_current_number_that_is_also_an_old_number_resolves_to_the_current_issue() {
     );
     assert_eq!(issue(&doc, 782)["merges"].as_array().map(Vec::len), Some(1));
     assert_eq!(issue(&doc, 782)["state"], "built");
+    Ok(())
 }
 
 #[test]
-fn overlapping_issue_number_emits_one_ambiguity_warning() {
+fn overlapping_issue_number_emits_one_ambiguity_warning() -> Result<(), String> {
     let mut snap = ambiguity_overlap_snapshot();
     if let Some(list) = snap["issues"].as_array_mut()
         && let Some(row) = list.iter_mut().find(|i| i["number"] == 625)
     {
         row["depends_line"] = json!("Depends on: #782");
     }
-    let ambig = ambiguity_warnings(&minimal_generate(snap));
+    let ambig = ambiguity_warnings(&minimal_generate(&snap)?);
     assert_eq!(ambig.len(), 1);
     assert!(ambig[0].contains("#782"));
+    Ok(())
 }
 
 #[test]
-fn plain_issue_number_does_not_emit_ambiguity_warning() {
-    let doc = make(&snapshot());
-    status_document_exists(&doc).expect("status document");
+fn plain_issue_number_does_not_emit_ambiguity_warning() -> Result<(), String> {
+    let doc = make(&snapshot())?;
+    status_document_exists(&doc)?;
     assert!(ambiguity_warnings(&doc).is_empty());
+    Ok(())
 }
 
 #[test]
-fn plain_issue_number_status_document_exists_before_no_ambiguity_warning() {
-    status_document_exists(&make(&snapshot())).expect("status document");
+fn plain_issue_number_status_document_exists_before_no_ambiguity_warning() -> Result<(), String> {
+    status_document_exists(&make(&snapshot())?)?;
+    Ok(())
 }
 
 #[test]
 fn plain_issue_number_fails_when_generate_returns_error() {
     assert!(status_document_exists(&Value::Null).is_err());
     assert!(ambiguity_warnings(&Value::Null).is_empty());
-    assert!(make_result(&snapshot()).is_ok());
+    assert!(make(&snapshot()).is_ok());
 }
 
 #[test]
-fn merge_issues_line_with_current_numbers_does_not_emit_ambiguity_warning() {
+fn merge_issues_line_with_current_numbers_does_not_emit_ambiguity_warning() -> Result<(), String> {
     let mut snap = ambiguity_overlap_snapshot();
     snap["pulls"] = json!([{
         "number": 1,
@@ -469,13 +479,14 @@ fn merge_issues_line_with_current_numbers_does_not_emit_ambiguity_warning() {
         "merge_sha": "abc",
         "issues_line": "Issues: #782"
     }]);
-    let doc = minimal_generate(snap);
-    status_document_exists(&doc).expect("status document");
+    let doc = minimal_generate(&snap)?;
+    status_document_exists(&doc)?;
     assert!(ambiguity_warnings(&doc).is_empty());
+    Ok(())
 }
 
 #[test]
-fn merge_issues_line_status_document_exists_before_no_ambiguity_warning() {
+fn merge_issues_line_status_document_exists_before_no_ambiguity_warning() -> Result<(), String> {
     let mut snap = ambiguity_overlap_snapshot();
     snap["pulls"] = json!([{
         "number": 1,
@@ -485,7 +496,8 @@ fn merge_issues_line_status_document_exists_before_no_ambiguity_warning() {
         "merge_sha": "abc",
         "issues_line": "Issues: #782"
     }]);
-    status_document_exists(&minimal_generate(snap)).expect("status document");
+    status_document_exists(&minimal_generate(&snap)?)?;
+    Ok(())
 }
 
 #[test]
@@ -501,11 +513,11 @@ fn merge_issues_line_fails_when_generate_returns_error() {
         "merge_sha": "abc",
         "issues_line": "Issues: #782"
     }]);
-    assert!(minimal_generate_result(&snap).is_ok());
+    assert!(minimal_generate(&snap).is_ok());
 }
 
 #[test]
-fn ambiguous_reference_still_resolves_to_migrated_issue() {
+fn ambiguous_reference_still_resolves_to_migrated_issue() -> Result<(), String> {
     let mut snap = ambiguity_overlap_snapshot();
     snap["pulls"] = json!([{
         "number": 58,
@@ -515,27 +527,29 @@ fn ambiguous_reference_still_resolves_to_migrated_issue() {
         "merge_sha": "189779d",
         "issues_line": "Issues: #782"
     }]);
-    let doc = minimal_generate(snap);
+    let doc = minimal_generate(&snap)?;
     assert_eq!(issue(&doc, 625)["merges"].as_array().map(Vec::len), Some(1));
     assert_eq!(issue(&doc, 782)["merges"], json!([]));
     let ambig = ambiguity_warnings(&doc);
     assert_eq!(ambig.len(), 1);
+    Ok(())
 }
 
 #[test]
-fn subject_number_is_the_fallback() {
+fn subject_number_is_the_fallback() -> Result<(), String> {
     let mut snap = snapshot();
     snap["pulls"] = json!([{"number": 1, "title": "Fix (#781)", "url": "p", "merged_at": "2026-10-29T16:00:00Z",
         "merge_sha": "189779d", "issues_line": ""}]);
     assert_eq!(
-        issue(&make(&snap), 624)["merges"].as_array().map(Vec::len),
+        issue(&make(&snap)?, 624)["merges"].as_array().map(Vec::len),
         Some(1)
     );
+    Ok(())
 }
 
 #[test]
-fn two_issues_in_one_merge_share_the_same_sha_and_run() {
-    let doc = make(&snapshot());
+fn two_issues_in_one_merge_share_the_same_sha_and_run() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let a = &issue(&doc, 644)["merges"];
     let b = &issue(&doc, 648)["merges"];
     let shared = |m: &Value, pr: u64| {
@@ -545,6 +559,7 @@ fn two_issues_in_one_merge_share_the_same_sha_and_run() {
     };
     assert!(shared(a, 70).is_some());
     assert_eq!(shared(a, 70), shared(b, 70));
+    Ok(())
 }
 
 #[test]
@@ -567,31 +582,33 @@ fn first_green_run_after_a_red_merge_counts() {
 }
 
 #[test]
-fn a_red_merge_is_built_at_the_later_run_in_the_fixture() {
-    let doc = make(&snapshot());
+fn a_red_merge_is_built_at_the_later_run_in_the_fixture() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     // Pull request 64 merged as e67723c, a cancelled run; the next green run proves it.
     let merge = &issue(&doc, 640)["merges"][0];
     assert_eq!(merge["pr"], 64);
     assert_ne!(merge["ci"]["head_sha"], merge["merge_sha"]);
     assert_eq!(issue(&doc, 640)["state"], "built");
+    Ok(())
 }
 
 #[test]
-fn merged_needs_owner_test_is_built_not_owner_tested() {
+fn merged_needs_owner_test_is_built_not_owner_tested() -> Result<(), String> {
     let mut snap = snapshot();
     if let Some(list) = snap["issues"].as_array_mut() {
         for i in list.iter_mut().filter(|i| i["number"] == 642) {
             i["tags_line"] = json!("**Tags:** `kind:feature` `status:needs-owner-test` `ready`");
         }
     }
-    let doc = make(&snap);
+    let doc = make(&snap)?;
     assert_eq!(issue(&doc, 642)["state"], "built");
     assert_eq!(issue(&doc, 642)["owner_tested"], false);
+    Ok(())
 }
 
 #[test]
-fn no_tag_means_no_release() {
-    let doc = make(&snapshot());
+fn no_tag_means_no_release() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     assert_eq!(doc["source"]["latest_release"], Value::Null);
     assert!(
         doc["issues"]
@@ -599,22 +616,24 @@ fn no_tag_means_no_release() {
             .map(|l| l.iter().all(|i| i["state"] != "released"))
             .unwrap_or(false)
     );
+    Ok(())
 }
 
 #[test]
-fn a_release_published_after_the_merge_releases_it() {
+fn a_release_published_after_the_merge_releases_it() -> Result<(), String> {
     let mut snap = snapshot();
     snap["releases"] = json!([{"tag": "v0.1.0", "published_at": "2026-10-29T16:00:00Z"}]);
-    let doc = make(&snap);
+    let doc = make(&snap)?;
     assert_eq!(doc["source"]["latest_release"], "v0.1.0");
     assert_eq!(issue(&doc, 642)["state"], "released");
     // Merged after the release: still only built.
     assert_eq!(issue(&doc, 640)["state"], "built");
+    Ok(())
 }
 
 #[test]
-fn roadmap_subset_sets_scope() {
-    let doc = make(&snapshot());
+fn roadmap_subset_sets_scope() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let lines = doc["roadmap"].as_array().cloned().unwrap_or_default();
     let subset = lines
         .iter()
@@ -631,6 +650,7 @@ fn roadmap_subset_sets_scope() {
     assert_eq!(lines.iter().filter(|l| l["scope"] == "subset").count(), 1);
     // The generator reports the line but never changes the checkbox.
     assert!(!doc["warnings"].to_string().contains("partial interface"));
+    Ok(())
 }
 
 #[test]
@@ -738,8 +758,8 @@ fn no_git_tag_means_no_release_from_git() -> Result<(), String> {
 }
 
 #[test]
-fn roadmap_drift_is_a_warning() {
-    let doc = make(&snapshot());
+fn roadmap_drift_is_a_warning() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let warnings = doc["warnings"].to_string();
     assert!(
         warnings.contains(
@@ -751,34 +771,37 @@ fn roadmap_drift_is_a_warning() {
         warnings.contains("roadmap drift: every issue built but unchecked: Online library sources"),
         "{warnings}"
     );
+    Ok(())
 }
 
 #[test]
-fn old_tracker_numbers_resolve_to_fork_issues() {
-    let doc = make(&snapshot());
+fn old_tracker_numbers_resolve_to_fork_issues() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     assert_eq!(feature(&doc, "Layer record")["issues"], json!([642]));
     assert_eq!(
         feature(&doc, "Online part sources")["issues"],
         json!([624, 625, 627, 629])
     );
     assert_eq!(doc["source"]["repo"], DEFAULT_REPO);
+    Ok(())
 }
 
 #[test]
-fn feature_state_is_least_advanced_issue() {
-    let doc = make(&snapshot());
+fn feature_state_is_least_advanced_issue() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     assert_eq!(feature(&doc, "Span-aware pours")["state"], "built");
     assert_eq!(feature(&doc, "Planned dialog")["state"], "in-progress");
+    Ok(())
 }
 
 #[test]
-fn internal_hosts_and_paths_never_reach_the_output() {
+fn internal_hosts_and_paths_never_reach_the_output() -> Result<(), String> {
     let mut snap = snapshot();
     if let Some(list) = snap["issues"].as_array_mut() {
         list.push(json!({"number": 9004, "title": "Build on 192.168.1.57 in /srv/data/build and /home/me/x", "url": "https://git.quasarke.net/x",
             "state": "open", "tags_line": "**Tags:** `status:open`", "migrated_from": null, "depends_line": ""}));
     }
-    let doc = make(&snap);
+    let doc = make(&snap)?;
     let text = render(&doc).unwrap_or_default();
     for bad in ["192.168.", "/srv/", "/home/", "quasarke", "@local"] {
         assert!(!text.contains(bad), "{bad}");
@@ -792,6 +815,7 @@ fn internal_hosts_and_paths_never_reach_the_output() {
             .to_string()
             .contains("had internal hosts, addresses or paths removed")
     );
+    Ok(())
 }
 
 #[test]
@@ -1006,15 +1030,16 @@ fn old_stale_snapshot_fails_the_run() -> Result<(), String> {
 }
 
 #[test]
-fn numbered_v_releases_ignore_rolling_and_prerelease_tags() {
+fn numbered_v_releases_ignore_rolling_and_prerelease_tags() -> Result<(), String> {
     let mut snap = snapshot();
     snap["releases"] = json!([
         {"tag": "main-latest", "published_at": "2026-10-30T16:00:00Z"},
         {"tag": "v0.1.0", "published_at": "2026-10-29T16:00:00Z"}
     ]);
-    let doc = make(&snap);
+    let doc = make(&snap)?;
     assert_eq!(doc["source"]["latest_release"], "v0.1.0");
     assert_eq!(issue(&doc, 642)["state"], "released");
+    Ok(())
 }
 
 #[test]
@@ -1281,8 +1306,8 @@ fn check_doc(yaml: &str, doc: &Value) -> Result<Vec<String>, String> {
 }
 
 #[test]
-fn missing_issue_fails_with_feature_id() {
-    let doc = make(&snapshot());
+fn missing_issue_fails_with_feature_id() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let yaml = format!(
         "{}\n- area: test\n  id: missing-link\n  name: Missing link\n  summary: x\n  status: browser\n  issues: [99999]\n  evidence: [command:layer.record]\n",
         load("features.yaml")
@@ -1290,11 +1315,12 @@ fn missing_issue_fails_with_feature_id() {
     assert!(check_doc(&yaml, &doc).is_err_and(|err| {
         err.contains("feature `missing-link` lists issue #99999 missing from snapshot")
     }));
+    Ok(())
 }
 
 #[test]
-fn features_list_their_issues() {
-    let doc = make(&snapshot());
+fn features_list_their_issues() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let yaml = format!(
         "{}\n- area: test\n  id: no-issues\n  name: No issues\n  summary: x\n  status: browser\n  issues: []\n  evidence: [command:layer.record]\n",
         load("features.yaml")
@@ -1303,6 +1329,7 @@ fn features_list_their_issues() {
         check_doc(&yaml, &doc)
             .is_err_and(|err| { err.contains("feature `no-issues` lists no issues") })
     );
+    Ok(())
 }
 
 #[test]
@@ -1352,12 +1379,13 @@ fn beta_with_only_linked_epics_fails_no_non_epic_links() {
 }
 
 #[test]
-fn beta_needs_owner_tested() {
-    let doc = make(&snapshot());
+fn beta_needs_owner_tested() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let yaml = "- area: test\n  id: beta-item\n  name: Beta item\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [642]\n  evidence: [command:layer.record]\n";
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `beta-item` is beta but issue #642 is not owner-tested")
     }));
+    Ok(())
 }
 
 #[test]
@@ -1377,20 +1405,21 @@ fn listed_issue_numbers_combines_explicit_issues_and_issue_evidence() {
 }
 
 #[test]
-fn beta_issue_evidence_must_resolve() {
-    let doc = make(&snapshot());
+fn beta_issue_evidence_must_resolve() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let yaml = "- area: test\n  id: beta-evidence\n  name: Beta evidence\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [99999]\n  evidence: [command:layer.record]\n";
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `beta-evidence` lists issue #99999 missing from snapshot")
     }));
+    Ok(())
 }
 
 #[test]
-fn beta_follows_an_old_number_to_the_issue_generate_links() {
+fn beta_follows_an_old_number_to_the_issue_generate_links() -> Result<(), String> {
     let yaml = "- area: test\n  id: beta-old\n  name: Beta old\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [798]\n  evidence: [command:layer.record]\n";
     let want = "feature `beta-old` is beta but issue #642 is not owner-tested";
     // 798 is only the old number of 642.
-    let doc = make(&snapshot());
+    let doc = make(&snapshot())?;
     let found = check_doc(yaml, &doc);
     assert!(
         found.as_ref().is_err_and(|err| err == want),
@@ -1403,7 +1432,7 @@ fn beta_follows_an_old_number_to_the_issue_generate_links() {
         list.push(json!({"number": 798, "title": "Another", "url": "https://example.com/798",
             "state": "open", "tags_line": "**Tags:** `status:open`", "migrated_from": null, "depends_line": ""}));
     }
-    let doc = make(&snap);
+    let doc = make(&snap)?;
     assert_eq!(issue(&doc, 798)["number"], 798);
     let evidence = yaml
         .replace("issues: [798]", "issues: [607]")
@@ -1421,15 +1450,17 @@ fn beta_follows_an_old_number_to_the_issue_generate_links() {
         ),
         "listed number: {found:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn stable_needs_a_release() {
-    let doc = make(&snapshot());
+fn stable_needs_a_release() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let yaml = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  maturity: stable\n  issues: [642]\n  evidence: [command:layer.record]\n";
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `layout-layer-record` is stable but state is built")
     }));
+    Ok(())
 }
 
 #[test]
@@ -1461,8 +1492,8 @@ fn inline_evidence_issues_platforms_still_parse() {
 }
 
 #[test]
-fn available_claim_needs_built_or_released() {
-    let doc = make(&snapshot());
+fn available_claim_needs_built_or_released() -> Result<(), String> {
+    let doc = make(&snapshot())?;
     let yaml = "- area: access\n  id: access-planned-dialog\n  name: Planned dialog\n  summary: x\n  status: desktop\n  claim: available\n  issues: [607]\n  evidence: [test:a_newcomer_opens_the_planned_dialog]\n";
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `access-planned-dialog` claims available but state is in-progress")
@@ -1488,13 +1519,14 @@ fn available_claim_needs_built_or_released() {
     assert!(check_doc(available, &doc).is_ok());
     let mut released_snap = snapshot();
     released_snap["releases"] = json!([{"tag": "v0.1.0", "published_at": "2026-10-29T16:00:00Z"}]);
-    let released_doc = make(&released_snap);
+    let released_doc = make(&released_snap)?;
     assert_eq!(issue(&released_doc, 642)["state"], "released");
     assert_eq!(feature(&released_doc, "Layer record")["state"], "released");
     assert!(
         check_doc(available, &released_doc).is_ok(),
         "available claim must succeed when delivery state is released, not only built"
     );
+    Ok(())
 }
 
 #[test]
@@ -1630,7 +1662,7 @@ fn block_platforms_reads_like_inline() {
 }
 
 #[test]
-fn unlisted_built_issue_warns() {
+fn unlisted_built_issue_warns() -> Result<(), String> {
     let doc = json!({
         "issues": [
             {"number": 42, "state": "built", "owner_tested": true, "tags": []}
@@ -1645,6 +1677,7 @@ fn unlisted_built_issue_warns() {
             .any(|w| w.contains("built issue #42 is not listed by any feature")),
         "{warnings:?}"
     );
+    Ok(())
 }
 
 #[test]
