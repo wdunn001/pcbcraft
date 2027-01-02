@@ -2048,7 +2048,7 @@ impl App {
             self.record_icon(&library_card_icon_id("star", &key), star.rect);
             over_star = ui.rect_contains_pointer(star.rect);
             if star.clicked() {
-                self.dock_toggle_favourite(key);
+                self.dock_toggle_favourite_key(key);
             }
         }
         if response.clicked() && !(over_star && response.clicked_by(egui::PointerButton::Primary)) {
@@ -3403,7 +3403,8 @@ impl App {
         record_badge_pill
     }
 
-    fn dock_toggle_favourite(&mut self, key: String) {
+    /// Star or unstar one built-in generator or series row by its saved key.
+    fn dock_toggle_favourite_key(&mut self, key: String) {
         let all = &mut self.preferences.library_favourites;
         if let Some(at) = all.iter().position(|k| *k == key) {
             all.remove(at);
@@ -3412,6 +3413,7 @@ impl App {
         }
     }
 
+    /// Star or unstar one card; unstarring also drops a key saved before rows used the seller number.
     fn dock_toggle_favourite_card(&mut self, card: &Card) {
         let all = &mut self.preferences.library_favourites;
         if card.is_favourited(all) {
@@ -3578,6 +3580,23 @@ impl App {
     #[cfg(test)]
     pub(crate) fn dock_worker_busy(&self) -> bool {
         self.dock.pending.is_some()
+    }
+
+    /// Test hook: wait for the running card read and act on its answer without drawing a frame,
+    /// so no story time passes between two clicks.
+    #[cfg(test)]
+    pub(crate) fn dock_finish_read_for_test(&mut self) -> Result<(), String> {
+        let pending = self
+            .dock
+            .pending
+            .take()
+            .ok_or("no library card read is running")?;
+        let result = pending
+            .rx
+            .recv_timeout(crate::e2e::support::WORKER_ANSWER_LIMIT)
+            .map_err(|e| e.to_string())?;
+        self.dock_finish(pending.intent, &pending.name, pending.sku, result);
+        Ok(())
     }
 
     /// True while the import name clash window is waiting for a choice.
@@ -4368,6 +4387,55 @@ pub(crate) fn footprint_image(
         fill(&mut pixels, &pad.drill_outline_points(), hole);
     }
     egui::ColorImage::new([n, n], pixels)
+}
+
+#[cfg(test)]
+mod online_card_key_tests {
+    use super::*;
+
+    /// The key a star was saved under before rows used the seller number.
+    const LEGACY: &str = "online/Digi-Key/NE555P";
+
+    fn card(sku: &str) -> Card {
+        let part = PartResult {
+            source: "Digi-Key".into(),
+            mpn: "NE555P".into(),
+            manufacturer: "TI".into(),
+            description: String::new(),
+            kind: String::new(),
+            distributor: "Digi-Key".into(),
+            sku: sku.into(),
+            stock: 1,
+            price_breaks: Vec::new(),
+            lifecycle: String::new(),
+            datasheet_url: String::new(),
+            product_url: String::new(),
+            retrieved_at: 0,
+            package: String::new(),
+        };
+        Card::Online(Box::new(part), String::new())
+    }
+
+    #[test]
+    fn variation_rows_do_not_share_one_card_key() {
+        assert_ne!(card("296-NE555P-ND").key(), card("296-NE555PE3-ND").key());
+    }
+
+    #[test]
+    fn a_legacy_favourite_still_matches_any_variation_of_that_mpn() {
+        let favourites = vec![LEGACY.to_owned()];
+        assert!(card("296-NE555P-ND").is_favourited(&favourites));
+        assert!(card("296-NE555PE3-ND").is_favourited(&favourites));
+    }
+
+    #[test]
+    fn unstarring_clears_a_legacy_favourite_key_for_that_mpn() {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.preferences.library_favourites = vec![LEGACY.to_owned()];
+        app.dock_toggle_favourite_card(&card("296-NE555P-ND"));
+        assert!(app.preferences.library_favourites.is_empty());
+    }
 }
 
 #[cfg(test)]

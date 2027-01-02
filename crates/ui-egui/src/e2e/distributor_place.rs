@@ -2,8 +2,10 @@
 //! distributor search result. Mouser and Digi-Key answers are recordings kept with the
 //! library crate's tests and keys are fake values held in memory; no story reaches a host.
 use super::super::*;
+use super::board::right_click;
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
+use crate::library_workspace::Active;
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
 use pcbcraft_library::distributor_place::PartShape;
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
@@ -12,6 +14,46 @@ use std::sync::Arc;
 
 /// Answers the Mouser search with the recorded parts.
 struct MouserRecorded;
+
+/// Answers Digi-Key token and search calls from the library fixtures.
+struct DigiKeyRecorded;
+
+/// Contract: crates/platform/src/http.rs
+impl HttpClient for DigiKeyRecorded {
+    fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        let (status, body) = if request.url.ends_with("/oauth2/token") {
+            (
+                200,
+                include_bytes!("../../../library/tests/fixtures/sources/digikey_token.json")
+                    .to_vec(),
+            )
+        } else if request.url.contains("/search/keyword") {
+            let asks_for = |words: &str| {
+                request
+                    .body
+                    .windows(words.len())
+                    .any(|w| w == words.as_bytes())
+            };
+            let body: &[u8] = if asks_for("NE555P") {
+                include_bytes!(
+                    "../../../library/tests/fixtures/sources/digikey_search_variations.json"
+                )
+            } else if asks_for("RC0603FR-0710KL") {
+                include_bytes!("../../../library/tests/fixtures/sources/digikey_search.json")
+            } else {
+                include_bytes!("../../../library/tests/fixtures/sources/digikey_search_place.json")
+            };
+            (200, body.to_vec())
+        } else {
+            return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
+        };
+        Ok(HttpResponse {
+            status,
+            headers: BTreeMap::new(),
+            body,
+        })
+    }
+}
 
 /// Contract: crates/platform/src/http.rs
 impl HttpClient for MouserRecorded {
@@ -32,35 +74,6 @@ impl HttpClient for MouserRecorded {
 
 const FAKE_DIGIKEY_ID: &str = "fake-client-id-0001";
 const FAKE_DIGIKEY_SECRET: &str = "fake-client-secret-0001";
-
-/// Answers Digi-Key token and keyword search from the place-story recording.
-struct DigikeyRecorded;
-
-/// Contract: crates/platform/src/http.rs
-impl HttpClient for DigikeyRecorded {
-    fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
-        let (status, body) = if request.url.ends_with("/oauth2/token") {
-            (
-                200,
-                include_bytes!("../../../library/tests/fixtures/sources/digikey_token.json")
-                    .to_vec(),
-            )
-        } else if request.url.ends_with("/search/keyword") {
-            (
-                200,
-                include_bytes!("../../../library/tests/fixtures/sources/digikey_search_place.json")
-                    .to_vec(),
-            )
-        } else {
-            return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
-        };
-        Ok(HttpResponse {
-            status,
-            headers: BTreeMap::new(),
-            body,
-        })
-    }
-}
 
 fn app_with_distributors(
     http: Arc<dyn HttpClient>,
@@ -101,7 +114,7 @@ fn parts_list_digikey() -> Result<(egui::Context, App), String> {
     store
         .set(keys::DIGIKEY_CLIENT_SECRET, FAKE_DIGIKEY_SECRET)
         .map_err(|e| e.to_string())?;
-    let mut app = app_with_distributors(Arc::new(DigikeyRecorded), store)?;
+    let mut app = app_with_distributors(Arc::new(DigiKeyRecorded), store)?;
     app.tool_call("sample_design", json!({}));
     app.dock.roots = Some(Vec::new());
     app.region().left_tab = "library".to_owned();
@@ -115,9 +128,13 @@ fn parts_list_digikey() -> Result<(egui::Context, App), String> {
 }
 
 fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    pointer_button(pos, egui::PointerButton::Primary, pressed)
+}
+
+fn pointer_button(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,
-        button: egui::PointerButton::Primary,
+        button,
         pressed,
         modifiers: egui::Modifiers::NONE,
     }
@@ -134,6 +151,31 @@ fn row(ctx: &egui::Context, app: &mut App, label: &str) -> Result<egui::Pos2, St
             _ => None,
         })
         .ok_or_else(|| format!("no row called {label} is on screen"))
+}
+
+/// Where the name of the row that also shows `number` is painted.
+///
+/// A row clips its words to itself, so a search field that holds the same name never counts.
+fn row_with_number(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+    number: &str,
+) -> Result<egui::Pos2, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let texts = || {
+        output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some((shape.clip_rect, text)),
+            _ => None,
+        })
+    };
+    texts()
+        .filter(|(_, text)| text.galley.text() == label)
+        .find(|(clip, _)| {
+            texts().any(|(other, text)| other == *clip && text.galley.text().contains(number))
+        })
+        .map(|(_, text)| text.pos + text.galley.size() / 2.0)
+        .ok_or_else(|| format!("no row called {label} with the number {number} is on screen"))
 }
 
 /// Press on a row, move to `to` and let go.
@@ -189,6 +231,12 @@ fn placed_at(app: &App, at: Point) -> Result<(), String> {
         "the part lands under the pointer: {:?} and {at:?}",
         part.position
     );
+    Ok(())
+}
+
+/// Finish placing a matched resistor from the distributor dialog.
+fn confirm_distributor_resistor(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    tap_id(ctx, app, "button:Place")?;
     Ok(())
 }
 
@@ -380,6 +428,156 @@ fn a_newcomer_places_a_distributor_part_with_its_numbers() -> Result<(), String>
         app.project.components.len(),
         before,
         "one undo takes it back"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_distributor_part_at_the_view_center() -> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
+    let before = app.project.components.len();
+    let center = at_view_center(&app);
+    let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
+    right_click(&ctx, &mut app, card);
+    assert!(
+        paints_text(&ctx, &mut app, "Place on schematic")?,
+        "the row menu can place at the view center: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Place on schematic")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.distributor_place.draft.is_some(),
+        "the menu opens the place dialog: {}",
+        app.message
+    );
+    confirm_distributor_resistor(&ctx, &mut app)?;
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    placed_at(&app, center)
+}
+
+#[test]
+fn a_newcomer_places_a_distributor_part_from_its_row_menu() -> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-LDO-33")?;
+    let before = app.project.components.len();
+    let card = row(&ctx, &mut app, "SAMPLE-LDO-33")?;
+    right_click(&ctx, &mut app, card);
+    assert!(
+        paints_text(&ctx, &mut app, "Place on schematic")?,
+        "the distributor row exposes place in its menu: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Place on schematic")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "Place SAMPLE-LDO-33")?,
+        "the menu opens the place dialog: {}",
+        app.message
+    );
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the pins with the datasheet",
+    )?;
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let part = app.project.components.last().ok_or("no part")?;
+    assert_eq!(part.sourcing.mpn, "SAMPLE-LDO-33");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_double_clicks_a_distributor_row_on_the_library_tab_and_places_it_from_its_page()
+-> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
+    app.change_tab(Tab::Library);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let before = app.project.components.len();
+    let center = at_view_center(&app);
+    let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
+    let none = egui::Modifiers::NONE;
+    frame(&ctx, &mut app, vec![egui::Event::PointerMoved(card)], none);
+    frame(&ctx, &mut app, vec![button(card, true)], none);
+    frame(&ctx, &mut app, vec![button(card, false)], none);
+    frame(&ctx, &mut app, vec![], none);
+    assert!(
+        app.distributor_place.draft.is_none(),
+        "one click on the Library tab opens the part, not the place dialog: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.components.len(),
+        before,
+        "one click on the Library tab does not place a part: {}",
+        app.message
+    );
+    double_click_at(&ctx, &mut app, card)?;
+    assert!(
+        app.tab == Tab::Library && app.distributor_place.draft.is_none(),
+        "a double click stays on the Library tab and opens no place dialog: {}",
+        app.message
+    );
+    assert!(
+        matches!(app.libws.active, Active::Part(i)
+            if app.libws.parts.get(i).is_some_and(|p| p.card.name() == "SAMPLE-R10K")),
+        "a double click shows the page of the part: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Place in schematic")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "Place SAMPLE-R10K")?,
+        "the button on the page opens the place dialog: {}",
+        app.message
+    );
+    confirm_distributor_resistor(&ctx, &mut app)?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "the page places one part: {}",
+        app.message
+    );
+    placed_at(&app, center)
+}
+
+#[test]
+fn a_newcomer_tells_digikey_variation_rows_apart_by_sku() -> Result<(), String> {
+    let (ctx, mut app) = parts_list_digikey()?;
+    search(&ctx, &mut app, "NE555P", "NE555P")?;
+    assert!(
+        paints_text(&ctx, &mut app, "296-NE555P-ND")?,
+        "the first variation lists its SKU on the row: {}",
+        app.message
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "296-NE555PE3-ND")?,
+        "the second variation lists its SKU on the row: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_parses_a_digikey_search_in_the_parts_list() -> Result<(), String> {
+    let (ctx, mut app) = parts_list_digikey()?;
+    search(&ctx, &mut app, "RC0603FR-0710KL", "RC0603FR-0710KL")?;
+    let before = app.project.components.len();
+    // The search field holds the same words, so the row is told apart by its order number.
+    let card = row_with_number(&ctx, &mut app, "RC0603FR-0710KL", "311-10KLCT-ND")?;
+    tap_at(&ctx, &mut app, card)?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "Place RC0603FR-0710KL")?,
+        "a Digi-Key row opens the place dialog: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let part = app.project.components.last().ok_or("no part")?;
+    assert_eq!(part.sourcing.mpn, "RC0603FR-0710KL");
+    assert_eq!(
+        part.sourcing.supplier_number("Digi-Key"),
+        Some("311-10KLCT-ND")
     );
     Ok(())
 }
