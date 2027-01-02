@@ -2641,20 +2641,20 @@ pub fn commands() -> Vec<CommandSpec> {
                     "id":{"type":"string","minLength":1,"maxLength":64,"description":"built-in or library profile id"},
                     "path":{"type":"string","minLength":1,"maxLength":4096,"description":"path to profile TOML"},
                     "text":{"type":"string","minLength":1,"description":"profile TOML as text"},
-                    "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"limit matched classes and pairs to these net names"}
+                    "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"limit matching and assignment to only the nets named in this list"}
                 }),
                 &[],
             ),
         ),
         (
             "rules.profile_apply",
-            "Apply a built-in profile by id or a profile TOML file from disk; optional dry run returns the plan without changing the design",
+            "Apply a built-in profile by id or a profile TOML file from disk; optional dry run returns the plan without changing the design. Without a net list, each profile class net name matches every board net whose name ends with _ plus that name",
             schema(
                 json!({
                     "id":{"type":"string","minLength":1,"maxLength":64,"description":"built-in profile id"},
                     "path":{"type":"string","minLength":1,"maxLength":4096,"description":"path to profile TOML"},
                     "text":{"type":"string","minLength":1,"description":"profile TOML as text"},
-                    "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"only assign nets in this list"},
+                    "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"limit matching and assignment to only the nets named in this list"},
                     "dry_run":{"type":"boolean","default":false},
                     "limits":{"type":"object","description":"optional bus limit edits applied with the profile",
                         "properties":{
@@ -3688,18 +3688,24 @@ impl Session {
     /// The design as `commands` would leave it, with wiring and copper
     /// settled, without committing anything: no revision bump, no undo entry.
     /// A drag draws this while the pointer is held.
+    ///
+    /// More than 128 commands are applied in the same 128 command chunks
+    /// `batch` uses, so a drag preview matches a committed group move.
     pub fn preview(&self, commands: &[Command]) -> Result<Project, Error> {
         let mut candidate = self.project.clone();
         let mut next = self.next_id;
-        follow::apply(
-            &self.config,
-            &self.project,
-            &mut candidate,
-            &mut next,
-            commands,
-            self.revision,
-            SessionActor::Default,
-        )?;
+        for chunk in commands.chunks(128) {
+            let original = candidate.clone();
+            follow::apply(
+                &self.config,
+                &original,
+                &mut candidate,
+                &mut next,
+                chunk,
+                self.revision,
+                SessionActor::Default,
+            )?;
+        }
         Ok(candidate)
     }
     /// Run one command on a scratch copy and return its result without
@@ -23170,6 +23176,7 @@ fn run_command_part_17(
         "rules.profile_list" => Ok(profiles::profile_list(p, config)),
         "rules.profile_read" => profiles::profile_read(p, config, params).map_err(Error::Invalid),
         // rules.profile_apply: applies one interface rule profile by id or path.
+        // Without nets_override, each class net name matches board nets ending in _ plus that name.
         "rules.profile_apply" => {
             profiles::profile_apply(p, next, config, params).map_err(Error::Invalid)
         }

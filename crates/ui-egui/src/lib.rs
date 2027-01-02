@@ -2175,10 +2175,10 @@ impl App {
                         .show(ui, |ui| {
                             ui.label(crate::fonts::strong(what));
                             ui.label(
-                                crate::fonts::caption(format!(
-                                    "saved {} · revision {}",
-                                    Self::ago(entry.saved_at),
-                                    entry.revision
+                                crate::fonts::caption(t!(
+                                    "shell.recovery.saved_revision",
+                                    when = Self::ago(entry.saved_at),
+                                    revision = entry.revision
                                 ))
                                 .color(muted),
                             );
@@ -6271,7 +6271,10 @@ impl App {
                         if let Some(diff) = &self.compare_diff {
                             ui.monospace(diff.to_text());
                         } else {
-                            ui.label(t!("menu.file.compare.report_empty"));
+                            ui.label(t!(
+                                "menu.file.compare.report_empty",
+                                action = t!("menu.file.compare.run")
+                            ));
                         }
                     });
                 });
@@ -11019,13 +11022,15 @@ mod tests {
             );
         }
         let painted = started.elapsed();
-        assert!(
-            checks < Duration::from_secs(20),
-            "the copper checks on ten thousand pads took {checks:?}"
+        pcbcraft_clock::time_limit(
+            "the copper checks on ten thousand pads",
+            checks,
+            Duration::from_secs(20),
         );
-        assert!(
-            painted < Duration::from_secs(20),
-            "five selection frames on ten thousand pads took {painted:?}"
+        pcbcraft_clock::time_limit(
+            "five selection frames on ten thousand pads",
+            painted,
+            Duration::from_secs(20),
         );
         eprintln!("bench: five frames {painted:?}");
         Ok(())

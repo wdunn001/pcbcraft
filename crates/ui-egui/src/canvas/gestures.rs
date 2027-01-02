@@ -769,6 +769,8 @@ impl App {
                 let Some((id, at)) = self.drag.take() else {
                     return;
                 };
+                // The final move is worked out afresh, not from the drag's plan.
+                self.clear_selection_move_plan();
                 if live.contains(ModAction::DuplicateDrag) {
                     let offset = Point::new(at.x - press.origin.x, at.y - press.origin.y);
                     self.run("object.duplicate", json!({"ids": [id], "offset": offset}));
@@ -854,6 +856,7 @@ impl App {
             return;
         };
         self.drag = None;
+        self.clear_selection_move_plan();
         match press.action {
             ClickAction::BoxSelect => {
                 self.edit.box_from = None;

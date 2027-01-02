@@ -455,8 +455,8 @@ struct Resolver {
 }
 
 impl Resolver {
-    /// Old numbers win for bodies, features and dependencies when the digit is both a live
-    /// issue and another issue's migration key.
+    /// Old numbers win for bodies, feature evidence and dependencies when the digit is both a
+    /// live issue and another issue's migration key.
     fn resolve(&mut self, n: u64) -> Option<u64> {
         match (self.migrated.get(&n).copied(), self.known.contains(&n)) {
             (Some(fork), true) if fork != n => Some(fork),
@@ -498,6 +498,23 @@ impl Resolver {
         out.sort_unstable();
         (out, missed)
     }
+
+    /// Resolves a feature entry's references. An explicit `issues:` list is written against this
+    /// tracker, so a number that names an issue here is that issue. `issue:` evidence may predate
+    /// the move and goes through [`Resolver::resolve_all`].
+    fn resolve_feature(&mut self, entry: &FeatureEntry) -> (Vec<u64>, usize) {
+        let ids = listed_issue_numbers(entry);
+        let (listed, evidence) = ids.split_at(entry.issues.len());
+        let (current, mut other): (Vec<u64>, Vec<u64>) =
+            listed.iter().copied().partition(|n| self.known.contains(n));
+        other.extend_from_slice(evidence);
+        let (mut out, missed) = self.resolve_all(&other);
+        out.extend(current);
+        out.sort_unstable();
+        out.dedup();
+        (out, missed)
+    }
+
     /// Like [`resolve_all`] but uses [`resolve_merge`] for pull request `Issues:` lines.
     fn resolve_merge_all(&self, list: &[u64], current_numbers: bool) -> (Vec<u64>, usize) {
         let mut out = Vec::new();
@@ -1154,7 +1171,6 @@ pub fn generate(
     let mut seen_ids: BTreeSet<String> = BTreeSet::new();
     let (mut tested, mut untested) = (0u64, 0u64);
     for entry in parse_features(features_yaml) {
-        let ids = listed_issue_numbers(&entry);
         let (mut commands, mut mcp, mut wanted) = (Vec::new(), Vec::new(), Vec::new());
         for e in &entry.evidence {
             match e.split_once(':') {
@@ -1164,7 +1180,7 @@ pub fn generate(
                 _ => {}
             }
         }
-        let (issue_numbers, missed) = resolver.resolve_all(&ids);
+        let (issue_numbers, missed) = resolver.resolve_feature(&entry);
         if missed > 0 {
             warnings.push(format!(
                 "feature `{}` lists {missed} issues that match no issue",
@@ -1857,8 +1873,7 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
             ));
         }
         if entry.maturity == "beta" {
-            let ids = listed_issue_numbers(&entry);
-            let (resolved, missed) = resolver.resolve_all(&ids);
+            let (resolved, missed) = resolver.resolve_feature(&entry);
             if missed > 0 {
                 errors.push(format!(
                     "feature `{id}` lists {missed} issues that match no issue"

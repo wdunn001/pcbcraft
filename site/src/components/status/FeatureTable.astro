@@ -31,7 +31,7 @@ const showMaturity = features.some((feature) => badgeLabelsForFeature(feature).m
         <tr data-feature-id={feature.id}>
           <th scope="row">{feature.title}</th>
           <td>{feature.area}</td>
-          <td><StateBadge state={feature.state} /></td>
+          <td>{badgeLabelsForFeature(feature).state && <StateBadge state={feature.state} />}</td>
           {showMaturity && (
             <td>{badgeLabelsForFeature(feature).maturity && <MaturityBadge value={feature.maturity} />}</td>
           )}

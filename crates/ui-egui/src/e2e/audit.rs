@@ -258,7 +258,55 @@ fn shows_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool 
     shown
 }
 
+/// Most controls answer when the pointer comes straight from the control before, which
+/// takes half the frames. Only one that does not answer is hovered again from a clean page,
+/// so a control is reported without a tooltip on the same evidence as ever.
 fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    shows_tooltip_straight_away(ctx, app, control)
+        || shows_tooltip_from_a_clean_page(ctx, app, control)
+}
+
+/// The control in the last frame with both the widget id and the name of `control`.
+/// Widget ids can shift while the pointer is on a canvas, so the id alone is not enough.
+fn same_control(ctx: &egui::Context, app: &App, control: &Control) -> Option<Control> {
+    controls(ctx, app)
+        .into_iter()
+        .find(|c| c.widget == control.widget && c.id == control.id)
+}
+
+/// Whether the last frame painted a tooltip that belongs to `widget`.
+fn tooltip_is_open(ctx: &egui::Context, widget: egui::Id) -> bool {
+    ctx.viewport(|v| v.this_pass.tooltips.widget_tooltips.contains_key(&widget))
+}
+
+/// Hover `control` without taking the pointer off the page first. `true` is proof of its
+/// tooltip; `false` only means the control must be hovered again from a clean page.
+///
+/// # Rules
+/// - Stops at the first frame that shows the tooltip. The second frame is for a control whose
+///   tooltip waits until the one of the control before has closed.
+fn shows_tooltip_straight_away(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    let Some(before) = same_control(ctx, app, control) else {
+        return false;
+    };
+    let pos = before.rect.center();
+    for _ in 0..2 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos)],
+            egui::Modifiers::NONE,
+        );
+        if tooltip_is_open(ctx, control.widget)
+            && same_control(ctx, app, control).is_some_and(|after| after.rect.contains(pos))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn shows_tooltip_from_a_clean_page(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     // Clear the previous control's tooltip first: it can sit over this control.
     for _ in 0..2 {
         frame(
@@ -283,12 +331,7 @@ fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Co
             egui::Modifiers::NONE,
         );
     }
-    ctx.viewport(|v| {
-        v.this_pass
-            .tooltips
-            .widget_tooltips
-            .contains_key(&control.widget)
-    })
+    tooltip_is_open(ctx, control.widget)
 }
 
 /// The Analyze entry a walk page name stands for, so each of the ten pages is listed.
@@ -315,20 +358,30 @@ pub(crate) fn analyze_entry(name: &str) -> Option<analyze::Entry> {
 /// with the Findings sheet open are in different shards, so neither hovers both.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WalkShard {
-    Tabs,
+    Files,
+    Schematic,
+    SchematicRest,
+    Pcb,
     Board,
+    Checks,
     AnalyzeScope,
     AnalyzeRest,
     Library,
+    Preferences,
 }
 
 impl WalkShard {
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Tabs,
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Files,
+        Self::Schematic,
+        Self::SchematicRest,
+        Self::Pcb,
         Self::Board,
+        Self::Checks,
         Self::AnalyzeScope,
         Self::AnalyzeRest,
         Self::Library,
+        Self::Preferences,
     ];
 
     /// Pages in this shard; the budget test uses the counts.
@@ -338,16 +391,14 @@ impl WalkShard {
 
     fn pages(self) -> &'static [(&'static str, Option<&'static str>, Option<Tab>)] {
         match self {
-            Self::Tabs => &[
-                ("files", None, Some(Tab::Files)),
-                ("schematic", None, Some(Tab::Schematic)),
-                ("pcb", None, Some(Tab::Pcb)),
-            ],
+            Self::Files => &[("files", None, Some(Tab::Files))],
+            Self::Schematic | Self::SchematicRest => &[("schematic", None, Some(Tab::Schematic))],
+            Self::Pcb => &[("pcb", None, Some(Tab::Pcb))],
             Self::Board => &[
                 ("3d", None, Some(Tab::Board3d)),
-                ("checks", None, Some(Tab::Pcb)),
                 ("settings", None, Some(Tab::Settings)),
             ],
+            Self::Checks => &[("checks", None, Some(Tab::Pcb))],
             Self::AnalyzeScope => &[
                 ("analyze-scope", None, Some(Tab::Analyze)),
                 ("analyze-checks", None, Some(Tab::Analyze)),
@@ -368,6 +419,8 @@ impl WalkShard {
                 ("library-sources", Some("libraries"), None),
                 ("library-collections", Some("project-library"), None),
                 ("library-editor", Some("symbol-editor"), None),
+            ],
+            Self::Preferences => &[
                 ("preferences-appearance", None, Some(Tab::Pcb)),
                 ("preferences-language", None, Some(Tab::Pcb)),
                 ("preferences-libraries", None, Some(Tab::Pcb)),
@@ -376,6 +429,39 @@ impl WalkShard {
             ],
         }
     }
+
+    /// Which share of enabled named controls on a page this shard hovers for tooltips.
+    pub(crate) fn hover_part(self) -> (u32, u32) {
+        match self {
+            Self::Schematic => (0, 2),
+            Self::SchematicRest => (1, 2),
+            _ => (0, 1),
+        }
+    }
+}
+
+/// Enabled named control ids, sorted and de-duplicated.
+fn distinct_enabled_named_control_ids(controls: &[Control]) -> Vec<String> {
+    let mut ids = BTreeSet::new();
+    for control in controls {
+        if !control.enabled {
+            continue;
+        }
+        let Some(id) = control.id.as_ref() else {
+            continue;
+        };
+        ids.insert(id.clone());
+    }
+    ids.into_iter().collect()
+}
+
+/// Ids this shard hovers: `index % count == part` after de-duplication and sorting.
+fn control_ids_to_hover(ids: &[String], part: u32, count: u32) -> BTreeSet<String> {
+    ids.iter()
+        .enumerate()
+        .filter(|(index, _)| (*index as u32) % count == part)
+        .map(|(_, id)| id.clone())
+        .collect()
 }
 
 pub(crate) fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
@@ -509,6 +595,12 @@ fn walk_shard(path: &Path, shard: WalkShard) -> Result<(), String> {
             }
         }
         let listed = listed_walk_controls(&ctx, &mut app, name)?;
+        let (hover_part, hover_count) = shard.hover_part();
+        let hover_ids = control_ids_to_hover(
+            &distinct_enabled_named_control_ids(&listed),
+            hover_part,
+            hover_count,
+        );
         let mut checked = BTreeSet::new();
         for control in listed {
             if !control.enabled {
@@ -523,6 +615,9 @@ fn walk_shard(path: &Path, shard: WalkShard) -> Result<(), String> {
                 continue;
             };
             painted.entry(id.clone()).or_insert(*name);
+            if !hover_ids.contains(&id) {
+                continue;
+            }
             if !checked.insert(id.clone()) || no_tip.contains_key(&id) {
                 continue;
             }
@@ -598,7 +693,11 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
     let mut seen = BTreeSet::new();
     let mut button_ids = Vec::new();
     let mut problems = Vec::new();
+    let mut painted_pages = BTreeSet::new();
     for (name, arg, tab) in walk_page_specs() {
+        if !painted_pages.insert(name) {
+            continue;
+        }
         let mut app = sample_app(arg);
         if let Some(tab) = tab {
             app.tab = tab;
@@ -669,16 +768,40 @@ fn e2e_audit_walk_shard(shard: WalkShard) -> Result<(), String> {
     Ok(())
 }
 
-/// Part of `cargo xtask e2e`: Files, Schematic and Layout. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Files. Target under 90 s on hosted runners.
 #[test]
-fn e2e_audit_walk_tabs() -> Result<(), String> {
-    e2e_audit_walk_shard(WalkShard::Tabs)
+fn e2e_audit_walk_files() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Files)
 }
 
-/// Part of `cargo xtask e2e`: 3D, Findings and Settings. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Schematic. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_schematic() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Schematic)
+}
+
+/// Part of `cargo xtask e2e`: Schematic (second hover half). Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_schematic_rest() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::SchematicRest)
+}
+
+/// Part of `cargo xtask e2e`: Layout canvas. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_pcb() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Pcb)
+}
+
+/// Part of `cargo xtask e2e`: 3D and Settings. Target under 90 s on hosted runners.
 #[test]
 fn e2e_audit_walk_board() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Board)
+}
+
+/// Part of `cargo xtask e2e`: Manufacture findings. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_checks() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Checks)
 }
 
 /// Part of `cargo xtask e2e`: first Analyze entry pages. Target under 90 s on hosted runners.
@@ -693,10 +816,16 @@ fn e2e_audit_walk_analyze_rest() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::AnalyzeRest)
 }
 
-/// Part of `cargo xtask e2e`: Library and Preferences. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Library dock pages. Target under 90 s on hosted runners.
 #[test]
 fn e2e_audit_walk_library() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Library)
+}
+
+/// Part of `cargo xtask e2e`: Preferences sheets. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_preferences() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Preferences)
 }
 
 fn expect_audit_library_page_load_failure(
@@ -753,6 +882,124 @@ fn audit_walk_stops_when_library_read_wait_times_out_on_library_collections() ->
             listed_walk_controls(&ctx, &mut app, "library-collections"),
         )
     })
+}
+
+#[test]
+fn the_quick_tooltip_check_never_passes_a_control_the_full_check_fails() -> Result<(), String> {
+    let ctx = walk_ctx();
+    let mut app = sample_app(None);
+    app.tab = Tab::Files;
+    let listed = listed_walk_controls(&ctx, &mut app, "files")?;
+    TALL_SCREEN.with(|tall| tall.set(true));
+    let mut quick_hits = 0;
+    let mut problems = Vec::new();
+    for control in listed
+        .iter()
+        .filter(|c| c.enabled && c.id.is_some())
+        .take(8)
+    {
+        let frames_before = ctx.cumulative_frame_nr();
+        let quick = shows_tooltip_straight_away(&ctx, &mut app, control);
+        let frames_between = ctx.cumulative_frame_nr();
+        let full = shows_tooltip_from_a_clean_page(&ctx, &mut app, control);
+        let quick_frames = frames_between - frames_before;
+        let full_frames = ctx.cumulative_frame_nr() - frames_between;
+        if quick {
+            quick_hits += 1;
+            if quick_frames >= full_frames {
+                problems.push(format!(
+                    "the quick tooltip check of {:?} took {quick_frames} frames and the full check {full_frames}, so it saves the page walks no time",
+                    control.id
+                ));
+            }
+            if !full {
+                problems.push(format!(
+                    "{:?} passed only the quick tooltip check",
+                    control.id
+                ));
+            }
+        }
+        let other = Control {
+            id: Some("button:Not on this page".to_owned()),
+            ..control.clone()
+        };
+        if shows_tooltip_straight_away(&ctx, &mut app, &other) {
+            problems.push(format!(
+                "the tooltip of {:?} was credited to a control with another name",
+                control.id
+            ));
+        }
+    }
+    TALL_SCREEN.with(|tall| tall.set(false));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(
+        quick_hits > 0,
+        "the quick check should find at least one tooltip on the Files page"
+    );
+    Ok(())
+}
+
+#[test]
+fn walk_hover_halves_partition_distinct_control_ids_without_overlap() -> Result<(), String> {
+    let controls_paint_order = [
+        sample_walk_control("button:One", true),
+        sample_walk_control("button:Two", true),
+        sample_walk_control("button:One", true),
+        sample_walk_control("button:Three", false),
+        sample_walk_control("button:Four", true),
+    ];
+    let controls_reversed = [
+        sample_walk_control("button:Four", true),
+        sample_walk_control("button:Two", true),
+        sample_walk_control("button:One", true),
+        sample_walk_control("button:Three", false),
+        sample_walk_control("button:One", true),
+    ];
+    let ids_paint = distinct_enabled_named_control_ids(&controls_paint_order);
+    let ids_reversed = distinct_enabled_named_control_ids(&controls_reversed);
+    if ids_paint != ids_reversed {
+        return Err("distinct ids should not depend on paint order".into());
+    }
+    let first = control_ids_to_hover(&ids_paint, 0, 2);
+    let second = control_ids_to_hover(&ids_paint, 1, 2);
+    for (part, label) in [(0, "first"), (1, "second")] {
+        let from_reversed = control_ids_to_hover(&ids_reversed, part, 2);
+        let from_paint = control_ids_to_hover(&ids_paint, part, 2);
+        if from_paint != from_reversed {
+            return Err(format!(
+                "{label} hover half changed with control list order"
+            ));
+        }
+    }
+    let ids = ids_paint;
+    for id in &first {
+        if second.contains(id) {
+            return Err(format!("hover half overlap on {id}"));
+        }
+    }
+    let covered: BTreeSet<_> = first.iter().chain(second.iter()).cloned().collect();
+    let distinct: BTreeSet<_> = ids.iter().cloned().collect();
+    if covered != distinct {
+        return Err("hover halves should cover every distinct enabled named id".into());
+    }
+    let gap = first.len().abs_diff(second.len());
+    if gap > 1 {
+        return Err(format!(
+            "hover half sizes should differ by at most one ({gap})"
+        ));
+    }
+    Ok(())
+}
+
+fn sample_walk_control(id: &str, enabled: bool) -> Control {
+    Control {
+        id: Some(id.to_owned()),
+        kind: "button".to_owned(),
+        widget: egui::Id::NULL,
+        layer: egui::LayerId::background(),
+        rect: Rect::NOTHING,
+        enabled,
+    }
 }
 
 #[test]

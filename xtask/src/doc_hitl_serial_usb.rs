@@ -281,6 +281,23 @@ mod tests {
     }
 
     #[test]
+    fn status_pins_only_in_body_fails() -> Result<(), String> {
+        let sample = sample_adr_pins().replacen(
+            "Status: Proposed. Part of #469 SIM-7-01 Depends on: #562\n",
+            "Status: Proposed.\nPart of #469 SIM-7-01 Depends on: #562\n",
+            1,
+        );
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("epic #469")) {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected status line epic error when pins are only in the body, got {errs:?}"
+            ))
+        }
+    }
+
+    #[test]
     fn missing_sim_7_01_fails() -> Result<(), String> {
         let sample = sample_adr_pins().replace("SIM-7-01", "");
         let errs = check_text(&sample);

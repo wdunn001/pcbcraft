@@ -339,7 +339,16 @@ impl App {
                     .drawing(&key)
                     .is_some_and(|paths| !paths.is_empty())
             }
-            Card::Record(_) => false,
+            Card::Record(id) => self
+                .project_part_record(*id)
+                .and_then(|part| {
+                    self.project
+                        .library
+                        .symbols
+                        .iter()
+                        .find(|s| s.name == part.symbol)
+                })
+                .is_some_and(|d| !library_geometry_paths(Some(d), None, 1).is_empty()),
             Card::Online(p, _) => {
                 let key = format!("online/{}", p.sku);
                 self.dock
@@ -392,7 +401,31 @@ impl App {
                     paint_library_paths(painter, rect, camera, &moved, tint);
                 }
             }
-            Card::Record(_) => {}
+            Card::Record(id) => {
+                if let Some(part) = self.project_part_record(*id) {
+                    let key = format!("part-record/{}/{}", part.id, part.symbol);
+                    let paths: Vec<Vec<Point>> = if let Some(cached) = self.dock.drawing(&key) {
+                        cached.to_vec()
+                    } else if let Some(sym) = self
+                        .project
+                        .library
+                        .symbols
+                        .iter()
+                        .find(|s| s.name == part.symbol)
+                    {
+                        library_geometry_paths(Some(sym), None, 1)
+                    } else {
+                        Vec::new()
+                    };
+                    if !paths.is_empty() {
+                        let moved: Vec<Vec<Point>> = paths
+                            .iter()
+                            .map(|path| path.iter().map(|p| p.offset(at)).collect())
+                            .collect();
+                        paint_library_paths(painter, rect, camera, &moved, tint);
+                    }
+                }
+            }
             Card::Online(p, _) => {
                 let key = format!("online/{}", p.sku);
                 if let Some(paths) = self.dock.drawing(&key) {

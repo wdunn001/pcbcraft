@@ -1235,7 +1235,8 @@ fn beta_follows_an_old_number_to_the_issue_generate_links() {
         found.as_ref().is_err_and(|err| err == want),
         "old number: {found:?}"
     );
-    // 798 is also another current issue; the old number still wins.
+    // 798 is also another current issue. Evidence may be old, so the old number still wins there;
+    // an explicit `issues:` list is written against this tracker and means issue 798.
     let mut snap = snapshot();
     if let Some(list) = snap["issues"].as_array_mut() {
         list.push(json!({"number": 798, "title": "Another", "url": "https://example.com/798",
@@ -1243,10 +1244,21 @@ fn beta_follows_an_old_number_to_the_issue_generate_links() {
     }
     let doc = make(&snap);
     assert_eq!(issue(&doc, 798)["number"], 798);
+    let evidence = yaml
+        .replace("issues: [798]", "issues: [607]")
+        .replace("command:layer.record", "issue:#798");
+    let both = format!("feature `beta-old` is beta but issue #607 is not owner-tested\n{want}");
+    let found = check_doc(&evidence, &doc);
+    assert!(
+        found.as_ref().is_err_and(|err| *err == both),
+        "shared number: {found:?}"
+    );
     let found = check_doc(yaml, &doc);
     assert!(
-        found.as_ref().is_err_and(|err| err == want),
-        "shared number: {found:?}"
+        found.as_ref().is_err_and(
+            |err| err == "feature `beta-old` is beta but issue #798 is not owner-tested"
+        ),
+        "listed number: {found:?}"
     );
 }
 
@@ -1472,4 +1484,18 @@ fn unlisted_built_issue_warns() {
             .any(|w| w.contains("built issue #42 is not listed by any feature")),
         "{warnings:?}"
     );
+}
+
+#[test]
+fn an_explicit_issue_number_is_not_read_as_an_old_tracker_number() {
+    let mut snap = snapshot();
+    // 798 is the old number of 642; here it is also an issue of this tracker.
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({"number": 798, "title": "A newer issue", "url": "https://example.com/798",
+            "state": "open", "tags_line": "**Tags:** `status:open`", "migrated_from": null, "depends_line": ""}));
+    }
+    let tests = scan_tests(&dir().join("repo"));
+    let yaml = "- area: test\n  name: Newer\n  summary: x\n  status: browser\n  issues: [798]\n  evidence: [command:layer.record]\n";
+    let doc = generate(&snap, yaml, &load("ROADMAP.md"), &tests, false).unwrap_or(Value::Null);
+    assert_eq!(feature(&doc, "Newer")["issues"], json!([798]));
 }

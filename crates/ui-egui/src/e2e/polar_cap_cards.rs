@@ -83,6 +83,19 @@ fn place_and_check_footprint_and_value(
     assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
     assert_eq!(app.dock.polar_cap.open_for_test(), Some(kind));
     let placed = app.project.components.last().ok_or("a part was placed")?;
+    let expected = app.dock.polar_cap.make(kind)?;
+    assert_eq!(
+        placed.field("voltage_rating"),
+        Some(made.voltage_rating.as_str())
+    );
+    assert_eq!(
+        placed.field("package"),
+        made.parameters.get("package").map(String::as_str)
+    );
+    assert_eq!(
+        placed.field("value_f"),
+        expected.parameters.get("value_f").map(String::as_str)
+    );
     let expected_value = format!("{value_label} {}", made.voltage_rating);
     assert_eq!(
         placed.value, expected_value,

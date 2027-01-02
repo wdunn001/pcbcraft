@@ -237,7 +237,11 @@ pub(crate) fn run_add(config: &UserConfig, p: &mut Project, a: AddParams) -> Res
 /// # Rules
 /// - Exactly one of `preset`, `profile`, `kind` or `based_on` says where the machine comes from.
 /// - `preset` and `profile` keep their id; `based_on` and `kind` get a free id made from the name.
-/// - A laser added to the project moves rivets onto the board before they are cleared from the profile.
+/// - When the board's `layer_connection` is empty, a laser's rivet settings move onto the board and
+///   are cleared from the project copy. The result includes `board_rivets_applied: true` when that
+///   happened.
+/// - When the board already has connection data, rivets stay on the project laser and the result
+///   includes `board_rivets_applied: false`; the board is not changed.
 /// - The person's folder is written before rivets are stripped so library files stay complete.
 /// - Returns the id and whether an existing project machine was replaced.
 ///
@@ -299,10 +303,16 @@ pub(crate) fn add(
     } else {
         return Err(Error::Invalid("machine.add needs a source".into()));
     };
-    if profile.kind == "laser_galvo" && a.add_to_project && p.board.layer_connection.is_empty() {
+    let mut board_rivets_applied = false;
+    if profile.kind == "laser_galvo"
+        && a.add_to_project
+        && laser_stores_rivets(&profile.laser)
+        && p.board.layer_connection.is_empty()
+    {
         p.board
             .layer_connection
             .absorb_laser_section(&profile.laser);
+        board_rivets_applied = true;
     }
     profile.validate().map_err(Error::Invalid)?;
     let id = profile.id.clone();
@@ -314,18 +324,28 @@ pub(crate) fn add(
     if a.keep_in_my_machines {
         save_user_machine(config, &profile)?;
     }
-    if profile.kind == "laser_galvo" && a.add_to_project {
+    if profile.kind == "laser_galvo" && a.add_to_project && board_rivets_applied {
         LayerConnection::strip_laser_section(&mut profile.laser);
     }
     profile.origin = MachineOrigin::Project;
+    let laser_galvo_rivets_in_output = profile.kind == "laser_galvo"
+        && a.add_to_project
+        && (board_rivets_applied || laser_stores_rivets(&profile.laser));
     let replaced = if a.add_to_project {
         upsert_machine_profile(&mut p.machine_profiles, profile)?
     } else {
         false
     };
-    Ok(
-        json!({"id": id, "replaced": replaced, "in_project": a.add_to_project, "in_my_machines": a.keep_in_my_machines}),
-    )
+    let mut out = json!({
+        "id": id,
+        "replaced": replaced,
+        "in_project": a.add_to_project,
+        "in_my_machines": a.keep_in_my_machines,
+    });
+    if laser_galvo_rivets_in_output {
+        out["board_rivets_applied"] = json!(board_rivets_applied);
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]

@@ -365,7 +365,7 @@ fn object_opens_like_json(text: &str, open_brace: usize) -> bool {
     matches!(rest.chars().find(|ch| !ch.is_whitespace()), Some('"'))
 }
 
-/// Parse the first JSON object in `text`, trying each `{` as its start.
+/// Parse the first JSON object in `text`, trying each `{` as its start, up to a bounded number.
 ///
 /// A balanced span that does not parse and opens like JSON is one broken form and is skipped whole.
 /// Otherwise only that `{` is skipped. An unclosed `{` that opens like JSON, or that starts the
@@ -399,8 +399,9 @@ fn json_object_in(text: &str) -> Option<Value> {
 
 /// The JSON object that starts at `start`, whatever text follows it.
 ///
-/// The parser stops at the first byte that is not JSON, so a stray `{` does not cost a scan of
-/// the whole reply.
+/// # Rules
+/// - The parser stops at the first byte that is not JSON, so a stray `{` does not cost a scan of
+///   the whole reply.
 fn parse_object_at(text: &str, start: usize) -> Option<Value> {
     let value = serde_json::Deserializer::from_str(text.get(start..)?)
         .into_iter::<Value>()

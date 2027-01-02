@@ -1306,6 +1306,26 @@ mod tests {
     }
 
     #[test]
+    fn the_compare_report_empty_hint_embeds_the_run_compare_label() {
+        let run = lookup("menu.file.compare.run", &[]);
+        let hint = lookup("menu.file.compare.report_empty", &[("action", &run)]);
+        assert!(
+            hint.contains(&run),
+            "the empty compare report hint should name the Run compare control: {hint}"
+        );
+        for (tag, catalog) in [("de", GERMAN_DE), ("es", SPANISH_ES), ("fr", FRENCH_FR)] {
+            let localized = Catalog::english().with_language(tag, catalog);
+            let run_label = localized.get("menu.file.compare.run");
+            let hint_label =
+                localized.format("menu.file.compare.report_empty", &[("action", &run_label)]);
+            assert!(
+                hint_label.contains(&run_label),
+                "{tag} empty compare report hint should name the run control: {hint_label}"
+            );
+        }
+    }
+
+    #[test]
     fn german_distributor_strings_use_informal_address() {
         let german = Catalog::english().with_language("de", GERMAN_DE);
         let tip = german.get("libws.sources.row.distributor.tip");
@@ -1619,6 +1639,117 @@ mod tests {
                     .is_some_and(|v| v.contains("{low}") && v.contains("{high}")),
                 "{name} should define {KEY} with {{low}} and {{high}}: {:?}",
                 value
+            );
+        }
+    }
+
+    #[test]
+    fn all_four_catalogs_define_switch_the_route_layer_between() {
+        const KEY: &str = "shortcut.switch_the_route_layer_between";
+        for (name, blob) in [
+            ("de.txt", GERMAN_DE),
+            ("es.txt", SPANISH_ES),
+            ("fr.txt", FRENCH_FR),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let defined = parse(blob).0.iter().any(|(k, _)| k == KEY);
+            assert!(defined, "{name} should define {KEY}");
+        }
+    }
+
+    #[test]
+    fn all_four_catalogs_define_shift_arrows_and_move_ten_grid_steps_shortcuts() {
+        for key in [
+            "shortcut.keys.shift_arrows",
+            "shortcut.move_the_keyboard_cursor_ten",
+        ] {
+            for (name, blob) in [
+                ("de.txt", GERMAN_DE),
+                ("es.txt", SPANISH_ES),
+                ("fr.txt", FRENCH_FR),
+                ("pt-BR.txt", PORTUGUESE_PT_BR),
+            ] {
+                let defined = parse(blob).0.iter().any(|(k, _)| k == key);
+                assert!(defined, "{name} should define {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn footer_tip_in_four_locales_mentions_shift_arrows_and_ten_grid_steps() {
+        for (locale, blob) in [
+            ("de", GERMAN_DE),
+            ("es", SPANISH_ES),
+            ("fr", FRENCH_FR),
+            ("pt-BR", PORTUGUESE_PT_BR),
+        ] {
+            let catalog = Catalog::english().with_language(locale, blob);
+            let shift = catalog.get("shortcut.keys.shift_arrows");
+            let tip = catalog.get("board.footer.key_cursor_xy_mm.tip");
+            assert!(
+                tip.contains(&shift),
+                "{locale} footer tip should name shift+arrows like {shift}: {tip}"
+            );
+            let lower = tip.to_lowercase();
+            let mentions_ten = ["zehn", "diez", "dix", "dez"]
+                .iter()
+                .any(|word| lower.contains(word));
+            assert!(
+                mentions_ten,
+                "{locale} footer tip should mention ten grid steps: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn de_es_and_fr_start_layer_tip_matches_english_micro_meaning() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        let english = lookup(KEY, &[]);
+        assert!(
+            english.contains("no deeper than its hole is wide"),
+            "en.json {KEY} should name the micro depth rule: {english}"
+        );
+        for (tag, blob, needle) in [
+            ("de", GERMAN_DE, "nicht tiefer als sein Loch breit"),
+            ("es", SPANISH_ES, "no más honda que ancha"),
+            ("fr", FRENCH_FR, "pas plus profond que large"),
+        ] {
+            let tip = Catalog::english().with_language(tag, blob).get(KEY);
+            assert!(
+                tip.contains(needle),
+                "{tag}.txt {KEY} should match the English micro depth rule: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_translated_start_layer_tip_equates_micro_with_blind_only() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        for (tag, blob, forbidden) in [
+            ("de", GERMAN_DE, "Mikro ist ein"),
+            ("de", GERMAN_DE, "Blind-Via"),
+            ("es", SPANISH_ES, "micro es una ciega"),
+            ("fr", FRENCH_FR, "micro est un borgne"),
+        ] {
+            let tip = Catalog::english().with_language(tag, blob).get(KEY);
+            assert!(
+                !tip.contains(forbidden),
+                "{tag}.txt {KEY} should not equate micro with blind only: {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_translated_start_layer_tip_mentions_laser_drilling_for_micro() {
+        const KEY: &str = "board.via_span.start_layer.tip";
+        for (tag, blob) in [("de", GERMAN_DE), ("es", SPANISH_ES), ("fr", FRENCH_FR)] {
+            let lower = Catalog::english()
+                .with_language(tag, blob)
+                .get(KEY)
+                .to_lowercase();
+            assert!(
+                !lower.contains("laser") && !lower.contains("láser"),
+                "{tag}.txt {KEY} should not say micro vias are laser drilled: {lower}"
             );
         }
     }
@@ -2157,6 +2288,48 @@ mod tests {
     }
 
     #[test]
+    fn literal_violations_catch_menu_button_caption_and_suffix() -> Result<(), String> {
+        let menu = r#"fn demo(ui: &mut egui::Ui) { ui.menu_button("Open files", |_| {}); }"#;
+        let Some(body) = scan::fn_body(menu, "demo") else {
+            return Err("demo body missing for menu_button sample".into());
+        };
+        assert!(
+            scan::literal_violations(body)
+                .iter()
+                .any(|v| v.contains("menu_button")),
+            "menu_button literal: {:?}",
+            scan::literal_violations(body)
+        );
+
+        let caption =
+            r#"fn demo(ui: &mut egui::Ui) { ui.label(crate::fonts::caption("Status note")); }"#;
+        let Some(body) = scan::fn_body(caption, "demo") else {
+            return Err("demo body missing for caption sample".into());
+        };
+        assert!(
+            scan::literal_violations(body)
+                .iter()
+                .any(|v| v.contains("fonts::caption")),
+            "fonts::caption literal: {:?}",
+            scan::literal_violations(body)
+        );
+
+        let suffix =
+            r#"fn demo(ui: &mut egui::Ui) { ui.add(egui::DragValue::new(&mut v).suffix(" mm")); }"#;
+        let Some(body) = scan::fn_body(suffix, "demo") else {
+            return Err("demo body missing for suffix sample".into());
+        };
+        assert!(
+            scan::literal_violations(body)
+                .iter()
+                .any(|v| v.contains("suffix")),
+            "suffix literal: {:?}",
+            scan::literal_violations(body)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_bad_tag_or_the_system_tag_gives_a_working_catalog() {
         assert_eq!(Catalog::for_language("zz").tag(), "en");
         assert_eq!(match_locale("xx_XX.UTF-8"), "en");
@@ -2222,6 +2395,17 @@ mod tests {
     }
 
     #[test]
+    fn the_catalog_drops_unused_laser_rivets_heading_keys() {
+        let catalog = Catalog::english();
+        for key in ["laser.rivets", "laser.rivets.tip"] {
+            assert!(
+                !catalog.defines(key),
+                "en.json must not define unused key {key}"
+            );
+        }
+    }
+
+    #[test]
     fn json_catalog_rejects_a_non_string_value() -> Result<(), String> {
         for bad in [
             r#"{"app.name": 42}"#,
@@ -2281,8 +2465,9 @@ mod tests {
 pub mod scan {
     /// Calls whose first argument is text a person reads (compact match for
     /// converted function bodies).
-    const TEXT_CALLS: [&str; 12] = [
+    const TEXT_CALLS: [&str; 15] = [
         "button(",
+        "menu_button(",
         "on_hover_text(",
         "on_disabled_hover_text(",
         "RichText::new(",
@@ -2294,13 +2479,16 @@ pub mod scan {
         "checkbox(",
         "tap_button(",
         "ComboBox::from_label(",
+        "fonts::caption(",
+        "suffix(",
     ];
 
     /// Same set as the localization gate in `xtask/src/i18n.rs`, plus method
     /// names that carry readable text.
-    const UI_TEXT_CALLS: [&str; 16] = [
+    const UI_TEXT_CALLS: [&str; 19] = [
         ".button(",
         ".small_button(",
+        ".menu_button(",
         ".label(",
         ".heading(",
         ".on_hover_text(",
@@ -2315,6 +2503,8 @@ pub mod scan {
         ".checkbox(",
         ".tap_button(",
         "ComboBox::from_label(",
+        "fonts::caption(",
+        ".suffix(",
     ];
 
     enum OpenString {
@@ -2829,33 +3019,6 @@ pub mod scan {
         None
     }
 
-    /// Every quoted string in `source`, without escapes expanded.
-    fn quoted_string_literals(source: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let bytes = source.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'"' {
-                i += 1;
-                let mut lit = String::new();
-                while i < bytes.len() && bytes[i] != b'"' {
-                    if bytes[i] == b'\\' {
-                        i += 1;
-                        if i < bytes.len() {
-                            lit.push(bytes[i] as char);
-                        }
-                    } else {
-                        lit.push(bytes[i] as char);
-                    }
-                    i += 1;
-                }
-                out.push(lit);
-            }
-            i += 1;
-        }
-        out
-    }
-
     fn first_string_literal(after_call: &str) -> Option<String> {
         let after = after_call.trim_start();
         if !after.starts_with('"') {
@@ -2878,6 +3041,52 @@ pub mod scan {
         None
     }
 
+    /// True when the opening `"` belongs to a `t!("key")` catalog lookup, not `format!` or similar.
+    fn opens_catalog_macro_key_literal(before_open_quote: &str) -> bool {
+        let trimmed = before_open_quote.trim_end();
+        let Some(t_at) = trimmed.rfind("t!(") else {
+            return false;
+        };
+        if t_at + 3 != trimmed.len() {
+            return false;
+        }
+        let preceded_by_ident = trimmed[..t_at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        !preceded_by_ident
+    }
+
+    /// Quoted strings inside `format!(...)` args, except `t!("key")` catalog keys.
+    fn format_macro_user_visible_literals(inner: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let bytes = inner.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'"' {
+                let before = &inner[..i];
+                i += 1;
+                let mut lit = String::new();
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            lit.push(bytes[i] as char);
+                        }
+                    } else {
+                        lit.push(bytes[i] as char);
+                    }
+                    i += 1;
+                }
+                if !opens_catalog_macro_key_literal(before) {
+                    out.push(lit);
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
     fn user_visible_literals_after_call(after_call: &str) -> Vec<String> {
         let after = after_call.trim_start();
         if after.starts_with('"') {
@@ -2886,7 +3095,7 @@ pub mod scan {
         if let Some(rest) = after.strip_prefix("format!") {
             let rest = rest.trim_start();
             if let Some(inner) = balanced_parens_inside(rest) {
-                return quoted_string_literals(inner);
+                return format_macro_user_visible_literals(inner);
             }
         }
         Vec::new()
@@ -3371,6 +3580,33 @@ mod area_tests {
     }
 
     #[test]
+    fn file_ui_literal_excerpts_catch_menu_button_caption_and_suffix() {
+        let menu_hits =
+            scan::file_ui_literal_excerpts(r#"ui.menu_button("Recent projects", |ui| {});"#);
+        assert!(
+            menu_hits.iter().any(|h| h.contains("Recent")),
+            "menu_button: {menu_hits:?}"
+        );
+
+        let caption_hits =
+            scan::file_ui_literal_excerpts(r#"ui.label(fonts::caption("Section caption text"));"#);
+        assert!(
+            caption_hits.iter().any(|h| h.contains("Section")),
+            "fonts::caption: {caption_hits:?}"
+        );
+
+        let suffix_hits = scan::file_ui_literal_excerpts(
+            r#"ui.add(egui::DragValue::new(&mut v).suffix(" mm"));"#,
+        );
+        assert!(
+            suffix_hits
+                .iter()
+                .any(|h| h.contains(" mm") || h.contains("suffix")),
+            "suffix: {suffix_hits:?}"
+        );
+    }
+
+    #[test]
     fn plural_message_helper_calls_skips_the_definition_and_test_only_code() {
         let sample = r#"
 pub fn loaded_layers_message(catalog: &Catalog) -> String { String::new() }
@@ -3802,6 +4038,56 @@ fn page(ui: &u8) {
         assert!(
             hits.iter().any(|h| h.contains("Min track")),
             "format! templates should be scanned: {hits:?}"
+        );
+    }
+
+    #[test]
+    fn file_ui_literal_excerpts_skips_t_keys_after_a_format_template() {
+        let hits = scan::file_ui_literal_excerpts(
+            r#"ui.add(egui::DragValue::new(&mut v).suffix(format!(" {}", t!("unit.mm"))));"#,
+        );
+        assert!(
+            hits.is_empty(),
+            "catalog keys inside format! should not count as literals: {hits:?}"
+        );
+    }
+
+    #[test]
+    fn file_ui_literal_excerpts_finds_literals_in_format_arguments() {
+        let suffix = scan::file_ui_literal_excerpts(
+            r#"ui.add(egui::DragValue::new(&mut v).suffix(format!(" {}", "items")));"#,
+        );
+        assert!(
+            suffix.iter().any(|h| h.contains("items")),
+            "suffix format! word argument should be scanned: {suffix:?}"
+        );
+        let label = scan::file_ui_literal_excerpts(r#"ui.label(format!("{}", "Enabled"));"#);
+        assert!(
+            label.iter().any(|h| h.contains("Enabled")),
+            "label format! word argument should be scanned: {label:?}"
+        );
+        let button =
+            scan::file_ui_literal_excerpts(r#"ui.button(format!("{} {}", "Open", name));"#);
+        assert!(
+            button.iter().any(|h| h.contains("Open")),
+            "button format! word argument should be scanned: {button:?}"
+        );
+    }
+
+    #[test]
+    fn file_ui_literal_excerpts_finds_literals_in_nested_format() {
+        let nested =
+            scan::file_ui_literal_excerpts(r#"ui.label(format!("{}", format!("Enabled {n}")));"#);
+        assert!(
+            nested.iter().any(|h| h.contains("Enabled")),
+            "nested format! templates should be scanned: {nested:?}"
+        );
+        let branch = scan::file_ui_literal_excerpts(
+            r#"ui.button(format!("{}{}", name, if many { format!(" and {n} others") } else { String::new() }));"#,
+        );
+        assert!(
+            branch.iter().any(|h| h.contains(" and ")),
+            "format! inside format! args should be scanned: {branch:?}"
         );
     }
 

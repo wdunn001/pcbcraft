@@ -189,6 +189,91 @@ pub(crate) fn compare_all(ctx: &egui::Context, app: &mut App) -> Result<(), Stri
     Ok(())
 }
 
+const BODY_SIZE_NEAR_MM: f64 = 0.06;
+
+/// Both numbers of a placed component `body.size_mm` match the reviewed datasheet body width and length.
+fn assert_placed_body_size_mm_matches_datasheet(
+    body: &Value,
+    draft: &PartDraft,
+) -> Result<(), String> {
+    let width = draft
+        .size(PackageField::BodyX)
+        .ok_or("the draft has no body width")?;
+    let length = draft
+        .size(PackageField::BodyY)
+        .ok_or("the draft has no body length")?;
+    let size = body
+        .get("size_mm")
+        .ok_or_else(|| "the placed body has no size_mm".to_owned())?;
+    let list = size
+        .as_array()
+        .ok_or_else(|| "size_mm is not an array of two numbers".to_owned())?;
+    if list.len() != 2 {
+        return Err(format!(
+            "size_mm has {} values, want 2 from the datasheet",
+            list.len()
+        ));
+    }
+    let near = |have: f64, want: f64| (have - want).abs() < BODY_SIZE_NEAR_MM;
+    let first = list[0]
+        .as_f64()
+        .ok_or_else(|| "size_mm[0] is not a number".to_owned())?;
+    let second = list[1]
+        .as_f64()
+        .ok_or_else(|| "size_mm[1] is not a number".to_owned())?;
+    if !near(first, width) || !near(second, length) {
+        return Err(format!(
+            "size_mm is [{first}, {second}], want [{width}, {length}] from the datasheet"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn part_from_datasheet_placed_body_size_mm_matches_datasheet_length_and_width() -> Result<(), String>
+{
+    let (ctx, mut app) = opened()?;
+    fill(&mut app)?;
+    compare_all(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert_eq!(app.part_draft.saved.len(), 1, "{}", app.message);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Place")?;
+    let placed = app.project.components.last().ok_or("no part")?;
+    let body: Value =
+        serde_json::from_str(placed.field("body").ok_or("no body")?).map_err(|e| e.to_string())?;
+    assert_placed_body_size_mm_matches_datasheet(&body, &ina180()?)?;
+    Ok(())
+}
+
+#[test]
+fn part_from_datasheet_placed_body_fails_when_size_mm_missing() -> Result<(), String> {
+    let draft = ina180()?;
+    let body = json!({"family": "sot", "height_mm": 1.45});
+    let err = assert_placed_body_size_mm_matches_datasheet(&body, &draft)
+        .err()
+        .ok_or("a body with no size_mm should fail the check")?;
+    assert!(
+        err.contains("size_mm"),
+        "the refusal names the missing field: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn part_from_datasheet_placed_body_fails_when_size_mm_length_and_width_are_swapped()
+-> Result<(), String> {
+    let draft = ina180()?;
+    let width = draft.size(PackageField::BodyX).ok_or("no body width")?;
+    let length = draft.size(PackageField::BodyY).ok_or("no body length")?;
+    let body = json!({"family": "sot", "height_mm": 1.45, "size_mm": [length, width]});
+    assert!(
+        assert_placed_body_size_mm_matches_datasheet(&body, &draft).is_err(),
+        "swapped length and width should fail the check"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_makes_a_part_from_its_datasheet_and_finds_it_again() -> Result<(), String> {
     let (ctx, mut app) = opened()?;
@@ -224,6 +309,8 @@ fn a_newcomer_makes_a_part_from_its_datasheet_and_finds_it_again() -> Result<(),
         body["height_mm"], 1.45,
         "the 3D body has the datasheet's height"
     );
+    let draft = ina180()?;
+    assert_placed_body_size_mm_matches_datasheet(&body, &draft)?;
     let record = app
         .project
         .library

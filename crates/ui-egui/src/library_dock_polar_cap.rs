@@ -1,8 +1,8 @@
 //! Electrolytic and tantalum capacitor generators in the Library dock (issue #975).
 //!
 //! Context: `generate_electrolytic` and `generate_tantalum` build a generic symbol and footprint
-//! from capacitance, voltage rating and a named pinout. The dock lists one card each. Place uses
-//! `part.place` in one undo step.
+//! from capacitance, voltage rating and a named pinout. The dock lists one card each. Place passes
+//! symbol, footprint, value and rating parameters through `part.place` in one undo step.
 //!
 //! # Rules
 //! - Ratings are only what the person enters; invalid input is refused in plain text.
@@ -441,6 +441,7 @@ impl App {
                 "footprint": part.footprint,
                 "notice": t!("library.dock.polar_cap.notice", name = part.generic_name),
                 "value": value,
+                "parameters": part.parameters,
             }),
             sheet,
         );
@@ -475,6 +476,25 @@ mod tests {
         let part = state.make(PolarCapKind::Tantalum)?;
         assert_eq!(part.voltage_rating, "16 V");
         assert!(part.generic_name.contains("GEN-TANT"));
+        Ok(())
+    }
+
+    #[test]
+    fn card_choices_fill_parameters_for_part_place() -> Result<(), String> {
+        let mut state = PolarCapState::default();
+        state.start(PolarCapKind::Electrolytic);
+        state.voltage = "50 V";
+        state.pitch = "P5.0";
+        let part = state.make(PolarCapKind::Electrolytic)?;
+        assert_eq!(
+            part.parameters.get("voltage_rating").map(String::as_str),
+            Some("50 V")
+        );
+        assert_eq!(
+            part.parameters.get("package").map(String::as_str),
+            Some("P5.0")
+        );
+        assert!(part.parameters.contains_key("value_f"));
         Ok(())
     }
 

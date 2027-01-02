@@ -7,7 +7,8 @@
 #   browser behaviour not checked), desktop (needs files or sockets, desktop only).
 #   maturity: beta or stable, set only by the project owner; ties to status-data build checks.
 #   Leave it out otherwise: an entry without it shows no level badge.
-#   issues: [N, ...] is required; it links tracker issues for delivery state on the status page.
+#   issues: [N, ...] is required; it links the issues that built the feature, by their number in
+#   this tracker, for delivery state on the status page. Look the number up rather than guess.
 #   key: true puts the entry in the short list on the home page (at most 4 per area).
 # Do not: add an entry without proof, name another EDA tool, or claim more than the evidence shows.
 # #718 owns the wording and adds the rest; these entries are the seed.
@@ -39,7 +40,7 @@
   summary: Draw a table of every component and its properties as ordinary graphics.
   status: browser
   key: true
-  issues: [45]
+  issues: [45, 87]
   evidence: [command:schematic.table]
 - area: schematic
   name: Net chain walk
@@ -165,7 +166,7 @@
   name: Panel planning
   summary: Plan a panel of board copies with gaps and rails and read the finished size.
   status: browser
-  issues: [39]
+  issues: [39, 77]
   evidence: [command:board.panel, test:a_newcomer_plans_a_panel_of_board_copies]
 - area: layout
   name: Assembly variants
@@ -195,13 +196,13 @@
   name: Auto-route
   summary: Route nets by net, layer or whole board with rip-up and retry, a seed for repeatable results and one undo for the run. It is a command with no panel yet.
   status: browser
-  issues: [1116]
+  issues: [1116, 1154]
   evidence: [command:route.auto, command:route.improve, test:improvement_removes_the_detour_left_by_the_fixed_order, test:a_newcomer_shortens_selected_tracks]
 - area: layout
   name: Arrange unlocked parts
   summary: An Arrange button moves the unlocked parts into a better placement in one undo step, and locked parts stay put.
   status: available
-  issues: [1120]
+  issues: [760, 1120]
   evidence: [test:a_newcomer_lets_the_app_arrange_the_unlocked_parts]
 - area: layout
   name: Slots and notched pads
@@ -216,14 +217,14 @@
   summary: Search installed symbol and footprint libraries and place a part that is ready to use.
   status: desktop
   key: true
-  issues: [104]
+  issues: [8]
   evidence: [mcp:library.search, test:a_newcomer_searches_for_a_part_and_it_is_ready_to_place]
 - area: libraries
   name: Footprint generator
   summary: Build a land pattern from a package family and its parameters.
   status: browser
   key: true
-  issues: [168]
+  issues: [74, 75, 370]
   evidence: [command:library.footprint.generate]
 - area: libraries
   name: Symbol and footprint editors
@@ -255,7 +256,7 @@
   name: Library tab
   summary: Read a part's details, cached prices, 3D model and sources in one tab with Sources, Parts and Machines pages, compare parts side by side and edit their symbols, footprints and model alignment; also import symbols and footprints from files on disk into the project library.
   status: available
-  issues: [695, 699]
+  issues: [364, 695, 699]
   evidence: [test:a_newcomer_opens_the_library_tab_and_reads_a_parts_details, test:a_newcomer_compares_two_parts_and_sees_their_differences, command:library.import_symbol_file, command:library.import_footprint_file]
 - area: libraries
   name: Import library files
@@ -279,7 +280,7 @@
   name: Compare two parts
   summary: Compare two symbols or two footprints and list the pin or pad differences.
   status: desktop
-  issues: [710]
+  issues: [362, 710]
   evidence: [mcp:library.compare]
 - area: libraries
   name: Drop-in replacement check
@@ -315,25 +316,25 @@
   name: Digi-Key search with your own key
   summary: Add your own Digi-Key key and see stock in part search, with dated saved answers when you are offline.
   status: available
-  issues: [630, 631]
+  issues: [630, 631, 758]
   evidence: [test:a_newcomer_follows_the_card_and_adds_a_digikey_key, test:a_newcomer_searches_a_part_number_and_sees_a_digikey_result, test:a_newcomer_searches_a_distributor_offline_and_sees_the_dated_answer]
 - area: libraries
   name: Datasheet reader
   summary: Read a part's datasheet, search and copy its text, and press a value read from it to see where it came from.
   status: available
-  issues: [713]
+  issues: [360, 703, 713]
   evidence: [test:a_newcomer_searches_a_datasheet_and_steps_through_the_results, test:a_newcomer_selects_datasheet_text_and_copies_it, test:a_newcomer_clicks_a_datasheet_value_and_sees_where_it_was_read]
 - area: libraries
   name: Parts grid
   summary: Sort, filter and edit every part in a table, with layout columns for side, rotation, lock and position.
   status: available
-  issues: [169, 704]
+  issues: [84, 85, 704]
   evidence: [test:a_newcomer_sorts_and_filters_the_parts_grid, test:a_newcomer_renames_a_value_in_the_grid_and_it_is_one_undo_step, test:a_newcomer_turns_on_layout_columns_in_the_parts_grid_and_finds_side_rotation_locked_x_and_y]
 - area: libraries
   name: Export library files
   summary: Write an edited symbol to a library file you choose.
   status: desktop
-  issues: [97]
+  issues: [97, 98]
   evidence: [test:a_newcomer_exports_their_edited_part_to_a_file]
 - area: libraries
   name: Mouser search with your own key
@@ -423,7 +424,7 @@
   name: Analyze tab
   summary: A tab between Layout and Manufacture. It re-runs the checks, edits rule sets, makes and removes net classes and shows probe voltages, and pages with no data yet say what is missing.
   status: available
-  issues: [1421]
+  issues: [662, 1421]
   evidence: [test:a_newcomer_runs_the_checks_again_from_analyze, test:a_newcomer_reads_the_net_classes_of_the_design, test:a_newcomer_adds_and_removes_a_net_class, test:a_newcomer_is_told_what_is_missing_on_the_pages_with_no_data_source, test:a_newcomer_probes_a_net_and_reads_its_voltage]
 - area: rules
   name: DC voltage probes
@@ -441,13 +442,13 @@
   name: Impedance targets on net classes
   summary: Give a net class a target impedance and an allowed error, and get a finding when a differential pair misses it.
   status: available
-  issues: [841]
+  issues: [110, 841]
   evidence: [test:a_newcomer_gives_a_class_a_target_impedance_and_an_allowed_error, test:a_newcomer_sees_a_finding_when_the_usb_pair_impedance_misses_the_target]
 - area: rules
   name: Interface rule profiles
   summary: Preview a ready made interface profile, such as USB, under Analyze, Rule sets, and apply it in one step.
   status: available
-  issues: [251]
+  issues: [79, 251]
   evidence: [test:a_newcomer_adds_the_usb_profile_and_sees_the_pair_rule]
 - area: rules
   name: Set the width for an impedance target
@@ -462,21 +463,21 @@
   summary: See the board as a 3D model, with each part drawn from its model file or from a generated body with metal pins.
   status: browser
   key: true
-  issues: [357, 699]
+  issues: [11, 357, 699]
   evidence: [test:a_newcomer_opens_the_3d_view_and_sees_the_parts, test:a_newcomer_sees_the_real_part_model_in_3d, test:a_newcomer_opens_the_3d_view_and_every_part_shows_a_model_or_a_generated_body_with_pins]
 - area: view3d
   name: Turn the board around
   summary: Orbit the board with the pointer to look at any side.
   status: browser
   key: true
-  issues: [317]
+  issues: [11, 317]
   evidence: [test:a_newcomer_turns_the_board_around_in_3d]
 - area: view3d
   name: Pick a part in 3D
   summary: Click a part, or choose it from a list, and see its properties.
   status: browser
   key: true
-  issues: [317]
+  issues: [11, 317]
   evidence: [test:a_newcomer_clicks_a_part_in_3d_and_sees_its_properties, test:a_newcomer_picks_a_part_from_the_layers_tree_in_3d]
 - area: view3d
   name: Board mesh and STEP file
@@ -494,13 +495,13 @@
   name: Cutouts and holes through the 3D board
   summary: Cutouts, edge notches and slots are cut through the 3D board, and a line under the view says what could not be cut.
   status: available
-  issues: [626]
+  issues: [626, 627]
   evidence: [test:a_newcomer_adds_a_cutout_and_sees_it_in_the_3d_view, test:a_newcomer_cuts_a_notch_at_the_board_edge_and_sees_it_in_3d, test:a_newcomer_adds_a_slot_and_sees_it_in_the_3d_view, test:a_newcomer_reads_under_the_3d_view_what_could_not_be_cut]
 - area: view3d
   name: Assembly marks in 3D
   summary: Assembly marks show in their own colour on the top and the bottom of the 3D board.
   status: available
-  issues: [1198]
+  issues: [628, 1198]
   evidence: [test:a_newcomer_adds_an_assembly_mark_and_sees_it_in_the_3d_view, test:a_newcomer_flips_the_board_and_finds_the_back_marks]
 
 # ---------- Outputs and fabrication ----------
@@ -509,7 +510,7 @@
   summary: Write RS-274X copper for every layer in the stack, outline layers and an Excellon drill file.
   status: available
   key: true
-  issues: [225, 34]
+  issues: [28, 34, 225]
   evidence: [mcp:gerber.export]
 - area: outputs
   name: Fabrication bundle
@@ -523,7 +524,7 @@
   summary: Group components by value and footprint, with or without an assembly variant.
   status: browser
   key: true
-  issues: [447]
+  issues: [35, 447]
   evidence: [command:bom.export, test:a_newcomer_downloads_a_bill_of_materials_in_the_browser]
 - area: outputs
   name: Output jobs
@@ -569,7 +570,7 @@
   summary: Profiles for CNC mills, a galvo laser, a UV printer, a pick and place machine and a reflow oven ship in the repository.
   status: desktop
   key: true
-  issues: [1167]
+  issues: [243, 1167]
   evidence: [command:machine.list, file:machine-profiles/SCHEMA.md]
 - area: machines
   name: Import and export a profile
@@ -583,7 +584,7 @@
   summary: Write copper removal, drill, outline and stencil jobs for a galvo fiber laser.
   status: desktop
   key: true
-  issues: [1167]
+  issues: [1167, 1230]
   evidence: [command:laser_job.package]
 - area: machines
   name: Pick and place file
@@ -596,7 +597,7 @@
   name: Import drawings and images
   summary: Bring in DXF or SVG drawings as board graphics, or trace a PNG into outlines.
   status: desktop
-  issues: [809]
+  issues: [82, 809]
   evidence: [command:dxf.import, command:svg.import, command:image.trace]
 - area: machines
   name: Reflow oven profiles
@@ -665,7 +666,7 @@
   summary: Every interactive control has a name a screen reader can read.
   status: browser
   key: true
-  issues: [393, 295]
+  issues: [216, 295, 393]
   evidence: [test:every_interactive_control_has_an_accessible_name]
 - area: access
   name: Keyboard use
@@ -686,7 +687,7 @@
   summary: Every theme is checked against WCAG contrast minimums, and no control is too small to hit.
   status: browser
   key: true
-  issues: [192, 194]
+  issues: [192, 193, 194]
   evidence: [test:every_theme_meets_contrast_minimums, test:a_newcomer_never_meets_a_control_too_small_to_hit]
 - area: access
   name: Reduced motion
@@ -698,19 +699,19 @@
   name: Your language
   summary: Interface text comes from a catalog, and the app can switch to another language.
   status: browser
-  issues: [665]
+  issues: [46, 664, 665]
   evidence: [test:a_newcomer_switches_the_app_to_their_language, file:crates/text/strings/en.json]
 - area: access
   name: Your own tool keys
   summary: Change the key for each tool and what Shift, Ctrl and Alt do, and reset them to the defaults.
   status: available
-  issues: [218]
+  issues: [218, 331]
   evidence: [test:a_newcomer_changes_a_tool_key_and_a_modifier]
 - area: access
   name: Guided tours
   summary: Start a tour from the Help menu. A card can highlight the control it describes, works from the keyboard and can be skipped and resumed.
   status: available
-  issues: [769, 772]
+  issues: [382, 769, 772]
   evidence: [test:a_newcomer_opens_help_tours_and_sees_every_tour_listed, test:a_newcomer_follows_a_tour_card_with_a_spotlight_and_leaves_it_with_skip, test:a_newcomer_steps_through_a_tour_by_keyboard_only, test:a_newcomer_skips_a_tour_and_resumes_it_from_help]
 - area: access
   name: Turn off single letter shortcuts
@@ -738,7 +739,7 @@
   name: Edits survive a reload
   summary: The browser keeps a copy of the project as you work and opens it again after a reload when recovery storage saved one, and tells you that it did. The app warns you when recovery storage is off or an older copy may load.
   status: browser
-  issues: [380, 752, 1262, 86]
+  issues: [86, 380, 752, 1262]
   evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit, test:a_newcomer_is_told_their_last_session_came_back, test:a_newcomer_is_told_when_the_browser_refuses_to_save_recovery_for_a_small_design, test:a_newcomer_is_told_when_recovery_is_off_because_the_design_is_too_large]
 - area: browser
   name: Project archive

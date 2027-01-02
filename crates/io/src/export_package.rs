@@ -4,6 +4,8 @@
 //! - [`CONTENT_FORMATS`] lists writer ids. A format with no writer is unavailable, with its reason and tracking issue.
 //! - A package that uses an unavailable format never builds a partial file set.
 //! - Unknown options are refused. `{date}` and `{rev}` come from project metadata.
+//! - `stencil_cut` names files from the content name template, with default cut
+//!   geometry from [`crate::StencilOptions`].
 //! # Dependencies
 //! - crates/doc/src/package_def.rs (`PackageDef`, `check_template`)
 //! - crates/io/src/package.rs (`package_zip`, `package_manifest`, `PackageEntry`)
@@ -1304,6 +1306,90 @@ mod tests {
         assert!(
             err.contains("{side}") && err.contains("project-stencil-cut.svg"),
             "the package builder names the shared file and the fix: {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn package_stencil_cut_names_entries_from_the_record_template() -> Result<(), String> {
+        use pcbcraft_doc::{Component, Footprint};
+        use pcbcraft_geom::Point;
+
+        let mut p = Project {
+            name: "TestBoard".into(),
+            ..Default::default()
+        };
+        let at = Point::new(10.0, 20.0);
+        let pad = pcbcraft_doc::Pad {
+            number: "1".into(),
+            diameter: 0.8,
+            offset: Point::default(),
+            geometry: Some(pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: Point::default(),
+                rotation: 0.0,
+                size: Point::new(1.2, 0.8),
+                layers: vec!["F.Cu".into(), "F.Paste".into(), "F.Mask".into()],
+                drill: None,
+                roundrect_ratio: None,
+                chamfer: None,
+                polygon: vec![],
+                raw_source: String::new(),
+            }),
+            castellated: Default::default(),
+            net: Default::default(),
+        };
+        let smd_fp = |footprint_id: u64, component_id: u64| Footprint {
+            id: footprint_id,
+            component: component_id,
+            position: at,
+            rotation: 0.0,
+            pads: vec![pad.clone()],
+            side: None,
+            ..Default::default()
+        };
+        p.board.footprints = vec![smd_fp(3, 1)];
+        p.components.push(Component {
+            id: 1,
+            reference: "U1".into(),
+            value: "part".into(),
+            kind: "resistor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        crate::test_support::embed_pad_geometry(&mut p);
+        p.validate()?;
+
+        let def = bundled_packages()
+            .iter()
+            .find(|d| d.id == "stencil")
+            .cloned()
+            .ok_or("missing bundled stencil package")?;
+        let out = build_package(&p, &def, None)?;
+        assert!(
+            out.entries.iter().any(|e| e == "TestBoard-stencil-top.svg"),
+            "package export uses the record template: {:?}",
+            out.entries
+        );
+        assert!(
+            !out.entries.iter().any(|e| e == "stencil-cut-top.svg"),
+            "package export must not use stencil package cut names: {:?}",
+            out.entries
         );
         Ok(())
     }

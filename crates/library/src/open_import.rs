@@ -14,10 +14,10 @@
 //! # Do not
 //! - Write to a project; the caller runs `library.place_online` with the result.
 use crate::cad::{CadKind, CadRef, CadSource};
-use crate::online_import::{footprint_ref_from_field, import_footprint_only, import_part};
-use crate::open_library::{FOOTPRINT_SKU_PREFIX, OpenLibrarySource};
-use crate::read_symbols;
+use crate::online_import::{import_footprint_only, import_part};
+use crate::open_library::FOOTPRINT_SKU_PREFIX;
 use crate::sources::SourceError;
+use crate::symbol_inherit::read_symbol_with_parents;
 use serde_json::Value;
 
 fn invalid(text: &str) -> SourceError {
@@ -37,7 +37,7 @@ fn invalid(text: &str) -> SourceError {
 /// # Do not
 /// - Write to the project; the caller runs `library.place_online` with the result.
 pub fn import_open(
-    source: &OpenLibrarySource,
+    source: &dyn CadSource,
     sku: &str,
     fetch_3d: bool,
 ) -> Result<Value, SourceError> {
@@ -48,13 +48,8 @@ pub fn import_open(
         .split_once('/')
         .ok_or_else(|| invalid("this part has no library path to open"))?;
     let symbol = CadRef::new(CadKind::Symbol, library, name)?;
-    let file = source.fetch_symbol(&symbol)?;
-    let text = file.text().map_err(|e| invalid(&e.to_string()))?;
-    let footprint = read_symbols(text)
-        .map_err(|e| invalid(&format!("the symbol file could not be read: {e}")))?
-        .into_iter()
-        .find(|d| d.name == name)
-        .and_then(|d| footprint_ref_from_field(&d.footprint));
+    let (definition, _) = read_symbol_with_parents(source, &symbol)?;
+    let footprint = source.footprint_of(&definition)?;
     let model = footprint
         .as_ref()
         .and_then(|f| CadRef::new(CadKind::Model, &f.library, &f.name).ok());
@@ -84,7 +79,7 @@ fn footprint_cad_ref(rest: &str) -> Result<CadRef, SourceError> {
 /// A footprint found on its own, with a generic symbol and its 3D model when
 /// `fetch_3d` is true and one can be had.
 fn import_footprint_sku(
-    source: &OpenLibrarySource,
+    source: &dyn CadSource,
     rest: &str,
     fetch_3d: bool,
 ) -> Result<Value, SourceError> {

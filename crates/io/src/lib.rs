@@ -373,9 +373,10 @@ pub use spice_raw::{
 };
 pub use starter_models::{cache_subdir, materialize, resolve_path};
 pub use stencil::{
-    AreaRatioWarning, StencilCutFile, StencilManifest, StencilOptions, area_ratio_warnings,
-    paste_gerber_files, stencil_cut_files, stencil_cut_svg, stencil_files, stencil_manifest_text,
-    stencil_options_from_settings, validate_stencil_kerf_mm, validate_stencil_options,
+    AreaRatioWarning, STENCIL_CUT_FILE_NAME, StencilCutFile, StencilManifest, StencilOptions,
+    area_ratio_warnings, paste_gerber_files, stencil_cut_files, stencil_cut_svg, stencil_files,
+    stencil_manifest_text, stencil_options_from_settings, validate_stencil_kerf_mm,
+    validate_stencil_options,
 };
 pub use stencil_laser::{LaserBoardCutOptions, laser_board_cut_dxf, laser_board_cut_svg};
 pub use step_read::STEP_TOLERANCE_MM;

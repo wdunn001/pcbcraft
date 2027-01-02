@@ -16,7 +16,7 @@
 //! `crates/doc/src/fab.rs` (`FabRules`), `crates/geom/src/lib.rs`
 //! (`segment_distance`), `crates/rules/src/lib.rs` (`copper`, `Finding`).
 
-use super::{Finding, FindingMarkers, copper};
+use super::{Finding, FindingMarkers, copper, copper_segment};
 use pcbcraft_doc::{Id, Project, board_vscore_segments};
 use pcbcraft_geom::segment_distance;
 use std::collections::BTreeMap;
@@ -53,7 +53,8 @@ pub(crate) fn vscore_edge_findings(project: &Project) -> Vec<Finding> {
                     .fold(f64::INFINITY, f64::min);
                 min_outline - item.outline_error
             } else {
-                segment_distance(item.start, item.end, *a, *b) - item.radius
+                let (start, end) = copper_segment(&item);
+                segment_distance(start, end, *a, *b) - item.radius
             };
             if dist < worst.get(&item.id).copied().unwrap_or(f64::INFINITY) {
                 worst.insert(item.id, dist);

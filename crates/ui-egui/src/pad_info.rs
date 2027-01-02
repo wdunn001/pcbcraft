@@ -522,44 +522,50 @@ impl App {
         let t = theme::tokens(ui.ctx());
         let mut picked = None;
         section(ui, "pins", &t!("props.pins"), &t!("props.pins.tip"), |ui| {
-            egui::Grid::new("part-pin-table")
-                .num_columns(4)
-                .spacing([10.0, 6.0])
+            // Grid cells never wrap, so long pin and net names would push the whole aside
+            // wider. The table scrolls sideways instead.
+            egui::ScrollArea::horizontal()
+                .id_salt("part-pin-table-scroll")
                 .show(ui, |ui| {
-                    for head in [
-                        t!("props.pins.col_pin"),
-                        t!("props.pins.col_name"),
-                        t!("props.pins.col_function"),
-                        t!("props.pins.col_net"),
-                    ] {
-                        ui.label(fonts::section_caption(head).color(t.muted));
-                    }
-                    ui.end_row();
-                    for row in &rows {
-                        let lit = self.pin_lit(c.id, &row.number);
-                        let function = functions
-                            .iter()
-                            .find(|f| f.pin == row.number && !f.function.is_empty())
-                            .map(|f| f.function.clone())
-                            .unwrap_or_else(|| type_words(&row.electrical_type));
-                        let net = row
-                            .net
-                            .clone()
-                            .unwrap_or_else(|| t!("props.pin_unassigned"));
-                        let tip = t!("props.pins.row.tip", number = row.number.as_str());
-                        let response = ui
-                            .selectable_label(lit, fonts::mono(&row.number))
-                            .on_hover_text(tip);
-                        let name = t!("props.pins.row.name", number = row.number.as_str());
-                        crate::a11y::name_control(&response, &name, Some(lit));
-                        if response.clicked() {
-                            picked = Some(row.number.clone());
-                        }
-                        ui.label(fonts::text(Role::Body, &row.name).color(t.text));
-                        ui.label(fonts::text(Role::Body, function).color(t.muted));
-                        ui.label(fonts::text(Role::Body, net).color(t.text));
-                        ui.end_row();
-                    }
+                    egui::Grid::new("part-pin-table")
+                        .num_columns(4)
+                        .spacing([10.0, 6.0])
+                        .show(ui, |ui| {
+                            for head in [
+                                t!("props.pins.col_pin"),
+                                t!("props.pins.col_name"),
+                                t!("props.pins.col_function"),
+                                t!("props.pins.col_net"),
+                            ] {
+                                ui.label(fonts::section_caption(head).color(t.muted));
+                            }
+                            ui.end_row();
+                            for row in &rows {
+                                let lit = self.pin_lit(c.id, &row.number);
+                                let function = functions
+                                    .iter()
+                                    .find(|f| f.pin == row.number && !f.function.is_empty())
+                                    .map(|f| f.function.clone())
+                                    .unwrap_or_else(|| type_words(&row.electrical_type));
+                                let net = row
+                                    .net
+                                    .clone()
+                                    .unwrap_or_else(|| t!("props.pin_unassigned"));
+                                let tip = t!("props.pins.row.tip", number = row.number.as_str());
+                                let response = ui
+                                    .selectable_label(lit, fonts::mono(&row.number))
+                                    .on_hover_text(tip);
+                                let name = t!("props.pins.row.name", number = row.number.as_str());
+                                crate::a11y::name_control(&response, &name, Some(lit));
+                                if response.clicked() {
+                                    picked = Some(row.number.clone());
+                                }
+                                ui.label(fonts::text(Role::Body, &row.name).color(t.text));
+                                ui.label(fonts::text(Role::Body, function).color(t.muted));
+                                ui.label(fonts::text(Role::Body, net).color(t.text));
+                                ui.end_row();
+                            }
+                        });
                 });
         });
         if let Some(number) = picked {

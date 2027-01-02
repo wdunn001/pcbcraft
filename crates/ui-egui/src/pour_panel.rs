@@ -379,7 +379,7 @@ impl App {
                         egui::DragValue::new(&mut draft.island_area)
                             .speed(0.5)
                             .range(0.0..=10000.0)
-                            .suffix(" mm\u{b2}".to_string()),
+                            .suffix(format!(" {}", t!("unit.mm_sq"))),
                     )
                     .on_hover_text(tip);
                 a11y::name_control(&response, &t!("board.inspector.pour_island_area"), None);
