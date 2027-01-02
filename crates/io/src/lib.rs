@@ -670,7 +670,7 @@ fn project_graphic_svg(g: &pcbcraft_doc::Graphic) -> String {
             }
         };
         return format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"{}\"{}>{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"{}\" dominant-baseline=\"text-before-edge\"{}>{}</text>",
             anchor.x,
             anchor.y,
             g.width,
@@ -1134,6 +1134,21 @@ impl DrawPage for PdfPage {
 }
 const PDF_MAX_OPS: usize = 20_000;
 const PDF_K: f64 = 72.0 / 25.4;
+/// Ascender height as a fraction of em size for the embedded PDF Helvetica font.
+const PDF_TEXT_ASCENT_EM: f64 = 0.718;
+
+/// PDF user-space text-matrix origin when `at` is the top-left anchor corner.
+fn pdf_text_left_top_matrix_origin(
+    anchor_user: (f64, f64),
+    size_mm: f64,
+    page_scale: f64,
+    clockwise_deg: f64,
+) -> (f64, f64) {
+    let ascent = size_mm * PDF_TEXT_ASCENT_EM * PDF_K * page_scale;
+    let alpha = (-clockwise_deg).to_radians();
+    let (sin, cos) = alpha.sin_cos();
+    (anchor_user.0 + sin * ascent, anchor_user.1 - cos * ascent)
+}
 
 impl PdfPage {
     pub(crate) fn new() -> Self {
@@ -1302,7 +1317,8 @@ impl PdfPage {
         if value.is_empty() {
             return Ok(());
         }
-        let (x, y) = self.at(at);
+        let anchor_user = self.at(at);
+        let (x, y) = pdf_text_left_top_matrix_origin(anchor_user, size, self.scale, clockwise_deg);
         let font = if self.pdf_font {
             format!(
                 "/F1 {} Tf",
@@ -1335,6 +1351,47 @@ impl PdfPage {
             Self::n(y),
             Self::escape(value),
         ))
+    }
+}
+
+#[cfg(test)]
+impl PdfPage {
+    fn fit_project_view(&mut self, project: &Project, view: &str) {
+        let content_bounds = vector_plot_content_bounds(project, view);
+        if let Some(layout) = uses_drawing_frame(project, view)
+            .then(|| drawing_frame_layout(project, 0, content_bounds.0, content_bounds.1))
+        {
+            self.fit_to(
+                layout.width_mm * PDF_K,
+                layout.height_mm * PDF_K,
+                0.0,
+                Point::new(0.0, 0.0),
+                Point::new(layout.width_mm, layout.height_mm),
+            );
+        } else {
+            self.fit(content_bounds.0, content_bounds.1);
+        }
+    }
+
+    fn design_anchor_on_page(&self, project: &Project, view: &str, anchor: Point) -> Point {
+        let content_bounds = vector_plot_content_bounds(project, view);
+        if let Some(layout) = uses_drawing_frame(project, view)
+            .then(|| drawing_frame_layout(project, 0, content_bounds.0, content_bounds.1))
+        {
+            let (origin, scale) =
+                content_plot_transform(layout, content_bounds.0, content_bounds.1);
+            Point::new(origin.x + anchor.x * scale, origin.y + anchor.y * scale)
+        } else {
+            anchor
+        }
+    }
+
+    fn plot_scale(&self) -> f64 {
+        self.scale
+    }
+
+    fn user_at(&self, p: Point) -> (f64, f64) {
+        self.at(p)
     }
 }
 
@@ -14016,7 +14073,7 @@ mod tests {
         project.validate()?;
         let pcb = svg(&project, "pcb")?;
         assert!(
-            pcb.contains("<text x=\"10\" y=\"5\" font-size=\"2\" fill=\"#dbe7f2\" transform=\"rotate(-90 10 5)\">Acme Labs</text>"),
+            pcb.contains("<text x=\"10\" y=\"5\" font-size=\"2\" fill=\"#dbe7f2\" dominant-baseline=\"text-before-edge\" transform=\"rotate(-90 10 5)\">Acme Labs</text>"),
             "a turned label must render with its angle about the anchor"
         );
         assert!(
@@ -14051,7 +14108,7 @@ mod tests {
         let pcb = svg(&project, "pcb")?;
         assert!(
             pcb.contains(
-                "<text x=\"10\" y=\"5\" font-size=\"2\" transform=\"rotate(-90 10 5)\">EDGE</text>"
+                "<text x=\"10\" y=\"5\" font-size=\"2\" dominant-baseline=\"text-before-edge\" transform=\"rotate(-90 10 5)\">EDGE</text>"
             ),
             "a turned board drawing must match the canvas turn about its anchor"
         );
@@ -14074,7 +14131,7 @@ mod tests {
         let schematic = svg(&project, "schematic")?;
         assert!(
             schematic.contains(
-                "<text x=\"10\" y=\"5\" font-size=\"2\" transform=\"rotate(90 10 5)\">NOTE</text>"
+                "<text x=\"10\" y=\"5\" font-size=\"2\" dominant-baseline=\"text-before-edge\" transform=\"rotate(90 10 5)\">NOTE</text>"
             ),
             "a turned sheet drawing must match the canvas turn about its anchor"
         );
@@ -14106,16 +14163,41 @@ mod tests {
             let project = project_with_rotated_graphic_text(layer, rotation, "MARK")?;
             let vector = svg(&project, view)?;
             assert!(
-                vector.contains(&format!("transform=\"rotate({clockwise} 10 5)\"")),
-                "{layer} SVG must use the same clockwise turn as the canvas"
+                vector.contains("dominant-baseline=\"text-before-edge\"")
+                    && vector.contains(&format!("transform=\"rotate({clockwise} 10 5)\"")),
+                "{layer} SVG must hang text from the top-left anchor like the canvas"
             );
             let pdf_bytes = pdf_document(&project, view)?;
             let pdf = String::from_utf8_lossy(&pdf_bytes);
+            let mut page = PdfPage::new();
+            page.fit_project_view(&project, view);
+            let anchor = Point::new(10.0, 5.0);
+            let draw_anchor = page.design_anchor_on_page(&project, view, anchor);
+            let (tx, ty) = pdf_text_left_top_matrix_origin(
+                page.user_at(draw_anchor),
+                2.0,
+                page.plot_scale(),
+                clockwise,
+            );
+            let tm = format!("{matrix} {} {} Tm", PdfPage::n(tx), PdfPage::n(ty),);
             assert!(
-                pdf.contains(matrix) && pdf.contains("(MARK)"),
-                "{layer} PDF must use the matching text matrix about the anchor"
+                pdf.contains(&tm) && pdf.contains("(MARK)"),
+                "{layer} PDF must turn about the top-left anchor: expected {tm}"
             );
         }
+        Ok(())
+    }
+    #[test]
+    fn framed_schematic_pdf_turns_project_graphic_text() -> Result<(), String> {
+        let mut project = project_with_rotated_graphic_text("schematic", 90.0, "NOTE")?;
+        project.drawing_frame.enabled = true;
+        project.drawing_frame.page_size = "A4".into();
+        let pdf_bytes = pdf_document(&project, "schematic")?;
+        let pdf = String::from_utf8_lossy(&pdf_bytes);
+        assert!(
+            pdf.contains("0.000 -1.000 1.000 0.000") && pdf.contains("(NOTE)"),
+            "a framed schematic PDF must still rotate drawing text through the mapped plot page"
+        );
         Ok(())
     }
     #[test]
