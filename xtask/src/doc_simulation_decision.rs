@@ -17,8 +17,9 @@ const ADR: &str = "docs/adr-0001-simulation.md";
 
 /// Validates that #1121 records all six simulation decisions in the ADR.
 pub fn check(root: &Path) -> Result<(), String> {
-    let mut read_disk = |rel: &str| read(root, rel);
-    check_with(&mut read_disk)
+    check_with(&mut |rel| {
+        std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))
+    })
 }
 
 /// Same validation as [`check`], with all file reads routed through `read_file`.
@@ -32,10 +33,6 @@ pub fn check_with(
     } else {
         Err(errors.join("\n"))
     }
-}
-
-fn read(root: &Path, rel: &str) -> Result<String, String> {
-    std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))
 }
 
 /// Text after `heading`, up to the next `##` heading or the end of the file.
@@ -209,12 +206,16 @@ mod tests {
         }
     }
 
+    fn read_repo_file(root: &Path, rel: &str) -> Result<String, String> {
+        std::fs::read_to_string(root.join(rel)).map_err(|e| format!("{rel}: {e}"))
+    }
+
     /// Repo-relative paths `check_with` reads, in invocation order.
     fn paths_read_during_check(root: &Path) -> Result<Vec<String>, String> {
         let mut paths = Vec::new();
         let mut recording = |rel: &str| {
             paths.push(rel.to_string());
-            read(root, rel)
+            read_repo_file(root, rel)
         };
         if let Err(err) = check_with(&mut recording)
             && paths.is_empty()
@@ -246,18 +247,31 @@ mod tests {
         dependency_paths_match_read_paths(&header_dependency_paths(), &read_refs)
     }
 
-    #[test]
-    fn new_read_without_header_entry_fails() -> Result<(), String> {
-        let root = crate::root()?;
-        let listed = header_dependency_paths();
-        let mut paths = paths_read_during_check(&root)?;
-        paths.push("docs/doc-standard.md".to_string());
-        let read_refs: Vec<&str> = paths.iter().map(|p| p.as_str()).collect();
-        if dependency_paths_match_read_paths(&listed, &read_refs).is_err() {
-            Ok(())
-        } else {
-            Err("expected failure when check reads a path missing from the header".to_string())
+    /// Copies only header-listed files into a fresh directory so any extra `check` read fails.
+    fn temp_root_with_header_files_only(repo_root: &Path) -> Result<std::path::PathBuf, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "pcbcraft-sim-decision-header-only-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        for rel in header_dependency_paths() {
+            let dst = dir.join(&rel);
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let content = read_repo_file(repo_root, &rel)?;
+            std::fs::write(&dst, content).map_err(|e| e.to_string())?;
         }
+        Ok(dir)
+    }
+
+    #[test]
+    fn extra_disk_read_in_check_fails_on_header_only_tree() -> Result<(), String> {
+        let repo_root = crate::root()?;
+        let temp = temp_root_with_header_files_only(&repo_root)?;
+        let outcome = check(&temp);
+        let _ = std::fs::remove_dir_all(&temp);
+        outcome
     }
 
     #[test]
