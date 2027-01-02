@@ -195,6 +195,16 @@ fn name_field(response: &egui::Response, name: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, enabled, name));
 }
 
+/// Parse a length or ratio typed into a fabrication or net-class rule field.
+///
+/// Accepts either `.` or `,` as the decimal marker (via [`crate::number_entry::parse_box`])
+/// and ignores an optional trailing `mm` unit suffix.
+fn parse_length_input(text: &str) -> Option<f64> {
+    let trimmed = text.trim();
+    let without_unit = trimmed.strip_suffix("mm").unwrap_or(trimmed).trim();
+    crate::number_entry::parse_box(without_unit).ok()
+}
+
 /// A millimetre field that commits once, when the drag ends or the typed
 /// number is accepted, so one edit is one undo step. An unset value reads
 /// "not set". Returns the new number when it should be written.
@@ -226,7 +236,7 @@ fn commit_field(
                         format!("{n:.3}{unit}")
                     }
                 })
-                .custom_parser(|s| s.trim().trim_end_matches("mm").trim().parse::<f64>().ok()),
+                .custom_parser(parse_length_input),
         )
         .on_hover_text(tip);
     name_field(&response, name);
@@ -333,7 +343,7 @@ fn commit_decoupling_limit(
             egui::DragValue::new(&mut v)
                 .speed(0.01)
                 .custom_formatter(move |n, _| format!("{n:.3}{unit}"))
-                .custom_parser(|s| s.trim().trim_end_matches("mm").trim().parse::<f64>().ok()),
+                .custom_parser(parse_length_input),
         )
         .on_hover_text(tip);
     name_field(&response, name);
@@ -689,7 +699,8 @@ impl App {
                     egui::DragValue::new(&mut gap)
                         .speed(0.01)
                         .range(0.001..=100.0)
-                        .suffix(format!(" {}", t!("unit.mm"))),
+                        .suffix(format!(" {}", t!("unit.mm")))
+                        .custom_parser(parse_length_input),
                 )
                 .on_hover_text(t!("rules.fab.pair_gap_new.tip"));
             name_field(&response, &t!("rules.fab.pair_gap_new"));
@@ -905,6 +916,135 @@ mod tests {
         );
         assert_eq!(msg, Some(why), "the refusal stays visible");
         assert_eq!(rev, Some(4));
+        Ok(())
+    }
+
+    #[test]
+    fn parse_length_input_accepts_decimal_comma_and_point() {
+        assert_eq!(parse_length_input("3,5"), Some(3.5));
+        assert_eq!(parse_length_input("3,5 mm"), Some(3.5));
+        assert_eq!(parse_length_input("3.5 mm"), Some(3.5));
+        assert_eq!(parse_length_input(",2"), Some(0.2));
+        assert_eq!(parse_length_input("1,2,3"), None);
+        assert_eq!(parse_length_input("abc"), None);
+    }
+
+    #[test]
+    fn commit_field_accepts_decimal_comma() -> Result<(), String> {
+        let english = std::sync::Arc::new(pcbcraft_text::Catalog::english());
+        pcbcraft_text::activate(&english);
+        let ctx = context(true);
+        let parent = Id::new("fab-comma-commit-test");
+        let salt = "min_track";
+        let paint = |ui: &mut egui::Ui| {
+            commit_field(ui, salt, "Narrowest track", "tip", Some(0.15), Kind::Mm)
+        };
+        for _ in 0..2 {
+            frame(&ctx, vec![], |ui| {
+                ui.push_id(parent, |ui| {
+                    let _ = paint(ui);
+                });
+            });
+        }
+        frame(&ctx, key(Key::Tab), |ui| {
+            ui.push_id(parent, |ui| {
+                let _ = paint(ui);
+            });
+        });
+        for _ in 0..2 {
+            frame(&ctx, vec![], |ui| {
+                ui.push_id(parent, |ui| {
+                    let _ = paint(ui);
+                });
+            });
+        }
+        let select_all = |pressed: bool| Event::Key {
+            key: Key::A,
+            physical_key: Some(Key::A),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        frame(&ctx, vec![select_all(true), select_all(false)], |ui| {
+            ui.push_id(parent, |ui| {
+                let _ = paint(ui);
+            });
+        });
+        frame(&ctx, vec![Event::Text("3,5".into())], |ui| {
+            ui.push_id(parent, |ui| {
+                let _ = paint(ui);
+            });
+        });
+        let mut outcome = None;
+        frame(&ctx, key(Key::Enter), |ui| {
+            ui.push_id(parent, |ui| {
+                outcome = paint(ui);
+            });
+        });
+        assert_eq!(
+            outcome,
+            Some(3.5),
+            "typing 3,5 in a fabrication length field must commit 3.5 mm"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn commit_decoupling_limit_accepts_decimal_comma() -> Result<(), String> {
+        let english = std::sync::Arc::new(pcbcraft_text::Catalog::english());
+        pcbcraft_text::activate(&english);
+        let ctx = context(true);
+        let parent = Id::new("decoupling-comma-commit-test");
+        let salt = (7_u64, "decoupling_limit");
+        let paint = |ui: &mut egui::Ui| {
+            commit_decoupling_limit(ui, salt, "Decoupling distance limit", "tip", 5.0, Some(5.0))
+        };
+        for _ in 0..2 {
+            frame(&ctx, vec![], |ui| {
+                ui.push_id(parent, |ui| {
+                    let _ = paint(ui);
+                });
+            });
+        }
+        frame(&ctx, key(Key::Tab), |ui| {
+            ui.push_id(parent, |ui| {
+                let _ = paint(ui);
+            });
+        });
+        for _ in 0..2 {
+            frame(&ctx, vec![], |ui| {
+                ui.push_id(parent, |ui| {
+                    let _ = paint(ui);
+                });
+            });
+        }
+        let select_all = |pressed: bool| Event::Key {
+            key: Key::A,
+            physical_key: Some(Key::A),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        frame(&ctx, vec![select_all(true), select_all(false)], |ui| {
+            ui.push_id(parent, |ui| {
+                let _ = paint(ui);
+            });
+        });
+        frame(&ctx, vec![Event::Text("3,5".into())], |ui| {
+            ui.push_id(parent, |ui| {
+                let _ = paint(ui);
+            });
+        });
+        let mut outcome = None;
+        frame(&ctx, key(Key::Enter), |ui| {
+            ui.push_id(parent, |ui| {
+                outcome = paint(ui);
+            });
+        });
+        assert!(
+            matches!(outcome, Some(DecouplingLimitCommit::Written(v)) if (v - 3.5).abs() < 1e-9),
+            "typing 3,5 in the decoupling distance limit field must commit 3.5 mm"
+        );
         Ok(())
     }
 }
