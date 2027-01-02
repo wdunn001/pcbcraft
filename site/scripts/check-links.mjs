@@ -362,13 +362,13 @@ test('text_after_code_block_is_not_treated_as_inline_code', () => {
   assert.ok(scanned.includes('after-block'));
 });
 
-test('code_block_does_not_suppress_link_scan_until_code_close', () => {
+test('literal_href_after_code_block_before_real_code_close_is_reported', () => {
   withLinkFixture(
     (distDir) => {
       mkdirSync(distDir, { recursive: true });
       writeFileSync(
         join(distDir, 'index.html'),
-        '<code-block>literal href="/in-name/"</code-block><a href="/missing-after-code-block/">bad</a></code>',
+        '<code-block>doc</code-block> href="/missing-after-code-block/" <code>x</code>',
       );
     },
     (distDir) => {
