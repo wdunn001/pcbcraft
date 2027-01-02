@@ -62,15 +62,19 @@ impl HttpClient for DigikeyRecorded {
     }
 }
 
-fn app_with_distributors(
-    http: Arc<dyn HttpClient>,
-    store: Arc<MemoryKeyStore>,
-) -> Result<App, String> {
+fn app_with_distributors(http: Arc<dyn HttpClient>, store: Arc<MemoryKeyStore>) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app =
         App::create(shared, Preferences::default(), None, None).with_distributors(http, store);
     app.refresh();
-    Ok(app)
+    app
+}
+
+#[test]
+fn app_with_distributors_returns_app_directly() -> Result<(), String> {
+    let store = Arc::new(MemoryKeyStore::default());
+    let _app: App = app_with_distributors(Arc::new(MouserRecorded), store);
+    Ok(())
 }
 
 /// The sample design with the parts list beside the Schematic.
@@ -79,7 +83,7 @@ fn parts_list() -> Result<(egui::Context, App), String> {
     store
         .set(keys::MOUSER_API_KEY, "fake-mouser-key")
         .map_err(|e| e.to_string())?;
-    let mut app = app_with_distributors(Arc::new(MouserRecorded), store)?;
+    let mut app = app_with_distributors(Arc::new(MouserRecorded), store);
     app.tool_call("sample_design", json!({}));
     app.dock.roots = Some(Vec::new());
     app.region().left_tab = "library".to_owned();
@@ -101,7 +105,7 @@ fn parts_list_digikey() -> Result<(egui::Context, App), String> {
     store
         .set(keys::DIGIKEY_CLIENT_SECRET, FAKE_DIGIKEY_SECRET)
         .map_err(|e| e.to_string())?;
-    let mut app = app_with_distributors(Arc::new(DigikeyRecorded), store)?;
+    let mut app = app_with_distributors(Arc::new(DigikeyRecorded), store);
     app.tool_call("sample_design", json!({}));
     app.dock.roots = Some(Vec::new());
     app.region().left_tab = "library".to_owned();
