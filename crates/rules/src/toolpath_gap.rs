@@ -28,7 +28,7 @@ use pcbcraft_geom::segment_distance;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(test)]
-static FINDINGS_GATHER_SEGMENT_CALLS: AtomicUsize = AtomicUsize::new(0);
+static CANDIDATE_CELL_ENTRY_EXAMINES: AtomicUsize = AtomicUsize::new(0);
 
 /// Reference to one segment of a toolpath.
 ///
@@ -159,6 +159,8 @@ impl SegmentGrid {
         for y in bottom..=top {
             for x in first..=last {
                 for &other in &self.cells[y * self.cols + x] {
+                    #[cfg(test)]
+                    CANDIDATE_CELL_ENTRY_EXAMINES.fetch_add(1, Ordering::SeqCst);
                     if other <= item || segments[other].path_id == path_id {
                         continue;
                     }
@@ -180,11 +182,6 @@ impl SegmentGrid {
         (0..segments.len())
             .map(|item| self.candidates_for_segment(item, margin, segments).len())
             .sum()
-    }
-
-    #[cfg(test)]
-    fn retained_neighbour_list_count(&self) -> usize {
-        0
     }
 }
 
@@ -250,14 +247,12 @@ pub fn toolpath_gap_findings(
     let mut result = vec![];
 
     #[cfg(test)]
-    FINDINGS_GATHER_SEGMENT_CALLS.store(0, Ordering::SeqCst);
+    CANDIDATE_CELL_ENTRY_EXAMINES.store(0, Ordering::SeqCst);
 
     for (i, a) in segments.iter().enumerate() {
         if result.len() >= 50 {
             break;
         }
-        #[cfg(test)]
-        FINDINGS_GATHER_SEGMENT_CALLS.fetch_add(1, Ordering::SeqCst);
         let candidates = grid.candidates_for_segment(i, margin, segments);
         for j in candidates {
             let b = &segments[j];
@@ -435,16 +430,24 @@ mod tests {
         Ok(())
     }
 
+    /// If `SegmentGrid` gains a stored neighbour list per segment, this stops compiling.
+    fn assert_grid_has_no_stored_neighbour_lists(grid: SegmentGrid) {
+        let SegmentGrid {
+            cell: _,
+            min: _,
+            cols: _,
+            rows: _,
+            cells: _,
+            wide: _,
+        } = grid;
+    }
+
     #[test]
     fn neighbours_gathered_one_segment_at_a_time_not_all_pairs_in_memory() {
         let segments = dense_isolation_ring_segments(800);
-        let grid = SegmentGrid::new(&segments, 0.6);
-        assert_eq!(
-            grid.retained_neighbour_list_count(),
-            0,
-            "the grid must not retain a neighbour list per segment"
-        );
         let margin = 0.6;
+        assert_grid_has_no_stored_neighbour_lists(SegmentGrid::new(&segments, margin));
+        let grid = SegmentGrid::new(&segments, margin);
         let mut total = 0usize;
         for i in 0..segments.len() {
             total += grid.candidates_for_segment(i, margin, &segments).len();
@@ -478,11 +481,20 @@ mod tests {
             segments.push(seg([0.0, y], [40.0, y], index + 1));
         }
         assert!(segments.len() >= 80);
+        let margin = 0.6;
+        CANDIDATE_CELL_ENTRY_EXAMINES.store(0, Ordering::SeqCst);
         let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
         assert_eq!(findings.len(), 50);
+        let capped_examines = CANDIDATE_CELL_ENTRY_EXAMINES.load(Ordering::SeqCst);
+        CANDIDATE_CELL_ENTRY_EXAMINES.store(0, Ordering::SeqCst);
+        let grid = SegmentGrid::new(&segments, margin);
+        for i in 0..segments.len() {
+            grid.candidates_for_segment(i, margin, &segments);
+        }
+        let full_examines = CANDIDATE_CELL_ENTRY_EXAMINES.load(Ordering::SeqCst);
         assert!(
-            FINDINGS_GATHER_SEGMENT_CALLS.load(Ordering::SeqCst) < segments.len(),
-            "gathering should stop before every segment is visited when fifty findings exist"
+            capped_examines * 4 < full_examines,
+            "capped findings run examined {capped_examines} cell entries, full gather examined {full_examines}"
         );
     }
 
