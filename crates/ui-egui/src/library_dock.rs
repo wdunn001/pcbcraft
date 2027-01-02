@@ -497,7 +497,7 @@ impl Entry {
 }
 
 /// The cards in the order the library crate ranks one search for `query`
-/// (exact part number, package, name), a part held by two sources once.
+/// (see `library_rank.rs` for the rank sequence), a part held by two sources once.
 /// An empty query leaves the list as it is.
 ///
 /// # Rules

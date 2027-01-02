@@ -1,6 +1,6 @@
 //! Puts the cards of the Library tab in the order the library crate ranks one
-//! search: exact part number, then package, then name, with a part listed by
-//! two sources shown once.
+//! search: exact part number, then package, then name prefix, then name or
+//! description, then maker, with a part listed by two sources shown once.
 //!
 //! # Rules
 //! - An empty search keeps the list as it is; ranking starts when the person types.
@@ -113,6 +113,107 @@ pub(crate) fn order(query: &str, found: Vec<Found>) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pcbcraft_library::listing_search::Rank;
+
+    fn ranking_text(src: &str) -> Result<String, String> {
+        let mut text = String::new();
+        for line in src.lines() {
+            if !line.starts_with("//!") {
+                if !text.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            let Some(rest) = line.strip_prefix("//!") else {
+                continue;
+            };
+            let piece = rest.trim_start();
+            if !piece.is_empty() {
+                text.push_str(piece);
+                text.push(' ');
+            }
+        }
+        if text.contains("ranks one search:") {
+            Ok(text)
+        } else {
+            Err("module doc should describe library search ranking".to_string())
+        }
+    }
+
+    #[test]
+    fn header_lists_maker_after_name_and_description() -> Result<(), String> {
+        let header = ranking_text(include_str!("library_rank.rs"))?;
+        let maker = header
+            .find("maker")
+            .ok_or_else(|| "ranking text should mention maker".to_string())?;
+        let name_or_desc = header
+            .find("name or description")
+            .ok_or_else(|| "ranking text should mention name or description".to_string())?;
+        if maker <= name_or_desc {
+            return Err("maker should appear after name or description in the header".to_string());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn header_ranking_order_matches_rank_enum_in_listing_search() -> Result<(), String> {
+        if !(Rank::ExactMpn < Rank::Package
+            && Rank::Package < Rank::NamePrefix
+            && Rank::NamePrefix < Rank::NameContains
+            && Rank::NameContains < Rank::Maker)
+        {
+            return Err("Rank enum order in listing_search.rs changed".to_string());
+        }
+        let header = ranking_text(include_str!("library_rank.rs"))?;
+        let phrases = [
+            "exact part number",
+            "package",
+            "name prefix",
+            "name or description",
+            "maker",
+        ];
+        let mut last_pos = None::<usize>;
+        for phrase in phrases {
+            let pos = header
+                .find(phrase)
+                .ok_or_else(|| format!("ranking text should mention {phrase}"))?;
+            if let Some(prev) = last_pos {
+                if pos <= prev {
+                    return Err(format!(
+                        "{phrase} should follow earlier rank steps in the header"
+                    ));
+                }
+            }
+            last_pos = Some(pos);
+        }
+        let search_rules = include_str!("../../../library/src/listing_search.rs");
+        let rank_rule = search_rules
+            .lines()
+            .find(|line| line.contains("Rank by exact MPN"))
+            .ok_or_else(|| "listing_search.rs should document rank order".to_string())?;
+        let rule_phrases = [
+            "exact MPN",
+            "package",
+            "name prefix",
+            "name or description",
+            "maker",
+        ];
+        let mut rule_last = None::<usize>;
+        for phrase in rule_phrases {
+            let pos = rank_rule
+                .find(phrase)
+                .ok_or_else(|| format!("rank rule should mention {phrase}"))?;
+            if let Some(prev) = rule_last {
+                if pos <= prev {
+                    return Err(format!(
+                        "{phrase} should follow earlier rank steps in listing_search.rs"
+                    ));
+                }
+            }
+            rule_last = Some(pos);
+        }
+        Ok(())
+    }
 
     fn card(name: &str, source: ListingSource) -> Found {
         found_for(
