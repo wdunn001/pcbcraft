@@ -711,16 +711,24 @@ fn more_menu_layer_text_contains(
 }
 
 /// True when `needle` is painted on the open More menu layer at 320 points wide.
+///
+/// `extra_paint` runs after the app frame in the same pass at 320 points wide, so tests can add
+/// decoy text behind the menu without a second layout size.
 fn paints_text_in_more_menu_narrow(
     ctx: &egui::Context,
     app: &mut App,
     needle: &str,
+    extra_paint: impl FnOnce(&mut egui::Ui),
 ) -> Result<bool, String> {
     let popup = analyze_more_menu_popup(ctx, app)?;
     let menu = analyze_more_menu_rect(ctx, app)?;
     let needle = needle.to_owned();
     let found = std::cell::Cell::new(false);
+    let mut extra_paint = Some(extra_paint);
     replay_frame(ctx, app, NARROW_TOOLBAR.x, NARROW_TOOLBAR.y, |ui| {
+        if let Some(paint) = extra_paint.take() {
+            paint(ui);
+        }
         let shapes = more_menu_layer_text_shapes(ui.ctx(), popup);
         found.set(more_menu_layer_text_contains(&shapes, menu, &needle));
     });
@@ -823,7 +831,7 @@ fn reach_toolbar_button(
         }
         return Ok(ToolbarTool::InMore(control));
     }
-    if paints_text_in_more_menu_narrow(ctx, app, label)? {
+    if paints_text_in_more_menu_narrow(ctx, app, label, |_| {})? {
         dismiss_narrow_more(ctx, app)?;
         return Ok(ToolbarTool::InMoreDisabled);
     }
@@ -841,7 +849,7 @@ fn more_menu_text_check_only_counts_text_painted_by_the_menu() -> Result<(), Str
     press_narrow(&ctx, &mut app, "More")?;
     settled_narrow(&ctx, &mut app);
     assert!(
-        paints_text_in_more_menu_narrow(&ctx, &mut app, "Export image")?,
+        paints_text_in_more_menu_narrow(&ctx, &mut app, "Export image", |_| {})?,
         "Export image is painted by the open More menu at 320 points"
     );
     Ok(())
@@ -849,7 +857,7 @@ fn more_menu_text_check_only_counts_text_painted_by_the_menu() -> Result<(), Str
 
 #[test]
 fn page_text_behind_open_more_menu_inside_bounds_is_not_counted() -> Result<(), String> {
-    let decoy = "Analyze more menu decoy label";
+    let decoy = "Dx";
     let _tall = TallScope::enter();
     let (ctx, mut app) = analyze_open();
     app.analyze.entry = analyze::Entry::Scope;
@@ -857,37 +865,36 @@ fn page_text_behind_open_more_menu_inside_bounds_is_not_counted() -> Result<(), 
     press_narrow(&ctx, &mut app, "More")?;
     settled_narrow(&ctx, &mut app);
     let menu = analyze_more_menu_rect(&ctx, &app)?;
-    let popup = analyze_more_menu_popup(&ctx, &app)?;
     let decoy_clip = egui::Rect::from_min_max(
         menu.min + egui::vec2(6.0, 6.0),
         menu.min + egui::vec2(menu.width() - 6.0, 26.0),
     );
-    let counted_as_menu = std::cell::Cell::new(false);
-    let output = replay_frame(&ctx, &mut app, NARROW_TOOLBAR.x, NARROW_TOOLBAR.y, |ui| {
-        let place = decoy_clip.left_top();
-        egui::Area::new(egui::Id::new("e2e-decoy-behind-analyze-more"))
-            .order(egui::Order::Background)
-            .fixed_pos(place)
-            .show(ui.ctx(), |ui| {
-                ui.set_clip_rect(decoy_clip);
-                ui.label(decoy);
-            });
-        let shapes = more_menu_layer_text_shapes(ui.ctx(), popup);
-        counted_as_menu.set(more_menu_layer_text_contains(&shapes, menu, decoy));
-    });
+    let decoy_center = std::cell::Cell::new(None::<egui::Pos2>);
     assert!(
-        output.shapes.iter().any(|shape| {
-            if let egui::Shape::Text(text) = &shape.shape {
-                text.galley.text().contains(decoy)
-            } else {
-                false
-            }
-        }),
-        "the decoy label is painted behind the open More menu with a clip inside the menu bounds"
-    );
-    assert!(
-        !counted_as_menu.get(),
+        !paints_text_in_more_menu_narrow(&ctx, &mut app, decoy, |ui| {
+            let place = decoy_clip.left_top();
+            let font_id = egui::TextStyle::Body.resolve(ui.style());
+            let color = ui.visuals().text_color();
+            let galley = ui
+                .painter()
+                .layout_no_wrap(decoy.to_owned(), font_id, color);
+            decoy_center.set(Some(place + galley.size() / 2.0));
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Background,
+                egui::Id::new("e2e-decoy-behind-analyze-more"),
+            ));
+            painter
+                .with_clip_rect(decoy_clip)
+                .galley(place, galley, color);
+        })?,
         "page text behind the More menu must not count as a menu row"
+    );
+    let center = decoy_center
+        .get()
+        .ok_or_else(|| "the decoy label should have been laid out for painting".to_string())?;
+    assert!(
+        menu.contains(center) && decoy_clip.contains(center),
+        "a position-only menu check would count decoy text at {center:?} inside menu {menu:?}"
     );
     Ok(())
 }
@@ -902,7 +909,7 @@ fn analyze_toolbar_more_lists_overflow_tool_when_narrow() -> Result<(), String> 
     press_narrow(&ctx, &mut app, "More")?;
     settled_narrow(&ctx, &mut app);
     assert!(
-        paints_text_in_more_menu_narrow(&ctx, &mut app, overflow)?,
+        paints_text_in_more_menu_narrow(&ctx, &mut app, overflow, |_| {})?,
         "{overflow} lists in More when it does not fit the Analyze row at 320 points"
     );
     let bar = analyze_tool_bar(&ctx)?;
@@ -962,7 +969,7 @@ fn a_newcomer_finds_a_disabled_tool_inside_the_more_menu() -> Result<(), String>
     press_narrow(&ctx, &mut app, "More")?;
     settled_narrow(&ctx, &mut app);
     assert!(
-        paints_text_in_more_menu_narrow(&ctx, &mut app, "Export image")?,
+        paints_text_in_more_menu_narrow(&ctx, &mut app, "Export image", |_| {})?,
         "Export image is a disabled Scope tool that waits in More at 320 points"
     );
     let bar = analyze_tool_bar(&ctx)?;
@@ -971,7 +978,7 @@ fn a_newcomer_finds_a_disabled_tool_inside_the_more_menu() -> Result<(), String>
         "Run stays on the toolbar row while More is open at 320 points"
     );
     assert!(
-        !paints_text_in_more_menu_narrow(&ctx, &mut app, "Run")?,
+        !paints_text_in_more_menu_narrow(&ctx, &mut app, "Run", |_| {})?,
         "toolbar row labels must not count as inside the More menu"
     );
     Ok(())
