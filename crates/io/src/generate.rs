@@ -1806,21 +1806,17 @@ mod generate_tests {
 
     const SNAPMAKER_A350T: &str = "snapmaker-2-a350t-200w-cnc";
 
-    /// Isolation `check_bounds` names a coordinate pair; finalize uses axis and line number instead.
-    const ISOLATION_OUTSIDE_WORK_AREA: &str = "is outside the machine work area";
-    /// Outline writer refuses before Snapmaker finalize runs on the text.
-    const OUTLINE_EXCEEDS_WORK_AREA: &str = "outline exceeds the machine work area";
-
     fn snapmaker_isolation_work_area_refusal(err: &str) -> bool {
-        err.contains("coordinate") && err.contains(ISOLATION_OUTSIDE_WORK_AREA)
+        err.contains("coordinate") && err.contains(crate::cam::OUTSIDE_MACHINE_WORK_AREA_TAIL)
     }
 
     fn snapmaker_outline_work_area_refusal(err: &str) -> bool {
-        err.contains(OUTLINE_EXCEEDS_WORK_AREA)
+        err.contains(crate::cam_drill::OUTLINE_EXCEEDS_MACHINE_WORK_AREA)
     }
 
     fn snapmaker_drill_work_area_refusal(err: &str) -> bool {
-        err.contains("on line") && err.contains("work area of profile")
+        err.contains("on line")
+            && err.contains(crate::snapmaker::SNAPMAKER_AXIS_OUTSIDE_PROFILE_WORK_AREA)
     }
 
     fn outline_without_profile_artifact(settings: serde_json::Value) -> Artifact {
@@ -2446,9 +2442,15 @@ mod generate_tests {
     #[test]
     fn each_snapmaker_refusal_test_uses_unique_expected_wording() -> Result<(), String> {
         let needles = [
-            ("isolation", ISOLATION_OUTSIDE_WORK_AREA),
-            ("outline", OUTLINE_EXCEEDS_WORK_AREA),
-            ("drill finalize", "work area of profile"),
+            ("isolation", crate::cam::OUTSIDE_MACHINE_WORK_AREA_TAIL),
+            (
+                "outline",
+                crate::cam_drill::OUTLINE_EXCEEDS_MACHINE_WORK_AREA,
+            ),
+            (
+                "drill finalize",
+                crate::snapmaker::SNAPMAKER_AXIS_OUTSIDE_PROFILE_WORK_AREA,
+            ),
         ];
         for (i, (name_a, needle_a)) in needles.iter().enumerate() {
             for (name_b, needle_b) in needles.iter().skip(i + 1) {
@@ -2471,27 +2473,63 @@ mod generate_tests {
     }
 
     #[test]
-    fn isolation_refusal_test_fails_when_drill_or_finish_check_refused() -> Result<(), String> {
-        let drill_finalize = format!(
-            "X 350 mm on line 42 is outside the 0 to 320 mm work area of profile {SNAPMAKER_A350T}"
-        );
-        if snapmaker_isolation_work_area_refusal(&drill_finalize) {
-            return Err("drill finalize text must not pass the isolation needle".into());
+    fn cross_check_isolation_matcher_uses_production_drill_and_finish_refusal_messages()
+    -> Result<(), String> {
+        let drill = snapmaker_drill_hole_outside_work_area_err()?;
+        if snapmaker_isolation_work_area_refusal(&drill) {
+            return Err(format!(
+                "drill production refusal must not pass the isolation needle: {drill}"
+            ));
         }
-        if snapmaker_isolation_work_area_refusal(OUTLINE_EXCEEDS_WORK_AREA) {
-            return Err("outline text must not pass the isolation needle".into());
+        let outline = snapmaker_outline_board_larger_than_work_area_err()?;
+        if snapmaker_isolation_work_area_refusal(&outline) {
+            return Err(format!(
+                "outline production refusal must not pass the isolation needle: {outline}"
+            ));
         }
         Ok(())
     }
 
     #[test]
-    fn drill_refusal_test_fails_when_isolation_or_finish_check_refused() -> Result<(), String> {
-        let isolation = "coordinate (330.000, 10.000) is outside the machine work area";
-        if snapmaker_drill_work_area_refusal(isolation) {
-            return Err("isolation text must not pass the drill needle".into());
+    fn cross_check_drill_matcher_uses_production_isolation_and_finish_refusal_messages()
+    -> Result<(), String> {
+        let isolation = snapmaker_isolation_path_outside_work_area_err()?;
+        if snapmaker_drill_work_area_refusal(&isolation) {
+            return Err(format!(
+                "isolation production refusal must not pass the drill needle: {isolation}"
+            ));
         }
-        if snapmaker_drill_work_area_refusal(OUTLINE_EXCEEDS_WORK_AREA) {
-            return Err("outline text must not pass the drill needle".into());
+        let outline = snapmaker_outline_board_larger_than_work_area_err()?;
+        if snapmaker_drill_work_area_refusal(&outline) {
+            return Err(format!(
+                "outline production refusal must not pass the drill needle: {outline}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changing_a_production_refusal_message_makes_the_other_checks_matcher_cross_test_fail()
+    -> Result<(), String> {
+        let isolation = snapmaker_isolation_path_outside_work_area_err()?;
+        if isolation.contains(crate::snapmaker::SNAPMAKER_AXIS_OUTSIDE_PROFILE_WORK_AREA) {
+            return Err(
+                "isolation production text already matches drill finalize needle; cross-check drill test would pass wrongly".into(),
+            );
+        }
+        let drill = snapmaker_drill_hole_outside_work_area_err()?;
+        if drill.contains(crate::cam::OUTSIDE_MACHINE_WORK_AREA_TAIL) {
+            return Err(
+                "drill production text already matches isolation needle; cross-check isolation test would pass wrongly".into(),
+            );
+        }
+        let outline = snapmaker_outline_board_larger_than_work_area_err()?;
+        if outline.contains(crate::cam::OUTSIDE_MACHINE_WORK_AREA_TAIL)
+            || outline.contains(crate::snapmaker::SNAPMAKER_AXIS_OUTSIDE_PROFILE_WORK_AREA)
+        {
+            return Err(
+                "outline production text already matches another check needle; cross-check tests would pass wrongly".into(),
+            );
         }
         Ok(())
     }

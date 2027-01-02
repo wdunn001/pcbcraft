@@ -616,13 +616,17 @@ fn in_work_area(p: Point, profile: &CncProfile) -> bool {
         && p.y <= profile.work_max.y + SLACK
 }
 
+/// Tail of every isolation bounds refusal; Snapmaker finalize uses axis wording instead.
+pub(crate) const OUTSIDE_MACHINE_WORK_AREA_TAIL: &str = "is outside the machine work area";
+
+pub(crate) fn coordinate_outside_machine_work_area_message(x: f64, y: f64) -> String {
+    format!("coordinate ({x:.3}, {y:.3}) {OUTSIDE_MACHINE_WORK_AREA_TAIL}")
+}
+
 fn check_bounds(points: &[Point], profile: &CncProfile) -> Result<(), String> {
     for p in points {
         if !p.valid() || !in_work_area(*p, profile) {
-            return Err(format!(
-                "coordinate ({:.3}, {:.3}) is outside the machine work area",
-                p.x, p.y
-            ));
+            return Err(coordinate_outside_machine_work_area_message(p.x, p.y));
         }
     }
     Ok(())
