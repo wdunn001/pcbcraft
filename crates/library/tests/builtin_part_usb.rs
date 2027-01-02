@@ -353,7 +353,7 @@ fn ft232rl_pins_match_table_3_4_on_page_8() -> Result<(), String> {
 
 /// Figure 9.1 SSOP-28 on page 31 (datasheet revision FT000053-2.16). Derived gull-wing row span per `crates/library/data/parts/SCHEMA.md`.
 /// Figure 9.1 table: E overall including leads 7.65 min, 7.80 nom, 7.90 max mm; L 0.55 min, 0.75 nom, 0.95 max mm; e pitch 0.65 mm BSC.
-/// SCHEMA uses largest lead span E max 7.90 mm, smallest E min 7.65 mm, and L max 0.95 mm.
+/// SCHEMA uses largest lead span E max 7.90 mm, smallest lead span E min 7.65 mm, and L max 0.95 mm.
 /// SCHEMA outer land edge to edge: E max + 0.7 mm = 8.60 mm.
 /// SCHEMA inner land edge to edge: E min - 2 * L max - 0.1 mm = 5.65 mm.
 /// Row span (pad centre to pad centre): (8.60 + 5.65) / 2 = 7.125 mm (`span_mm` in the part file).
