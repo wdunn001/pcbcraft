@@ -6,7 +6,7 @@ mod routing_boards;
 use routing_boards::BOARDS;
 use serde_json::{Value, json};
 
-fn route(method: Option<&str>) -> Result<(Value, Value), String> {
+fn route(method: Option<&str>) -> Result<(Value, Value, Value), String> {
     let (_, build) = BOARDS
         .into_iter()
         .find(|(name, _)| *name == "obstacles")
@@ -19,14 +19,18 @@ fn route(method: Option<&str>) -> Result<(Value, Value), String> {
     let out = s
         .execute("route.auto", params, None)
         .map_err(|e| e.to_string())?;
-    Ok((out["result"].clone(), json!(s.project.board.tracks)))
+    Ok((
+        out["result"].clone(),
+        json!(s.project.board.tracks),
+        json!(s.project.board.vias),
+    ))
 }
 
 #[test]
 fn naming_walkaround_changes_nothing() -> Result<(), String> {
-    let (report, copper) = route(None)?;
+    let (report, copper, vias) = route(None)?;
     assert_eq!(report["method"], json!("walkaround"));
-    assert_eq!((report, copper), route(Some("walkaround"))?);
+    assert_eq!((report, copper, vias), route(Some("walkaround"))?);
     Ok(())
 }
 
