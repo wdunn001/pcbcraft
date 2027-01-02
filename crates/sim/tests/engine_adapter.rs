@@ -472,6 +472,12 @@ fn a_cancelled_run_is_readable_to_where_it_stopped() -> Result<(), String> {
     let stopped = run.time_ps();
     let mut whole = Dune.transient(&net, CANCEL_STEP, end).map_err(text)?;
     whole.advance_to(stopped).map_err(text)?;
+    near(
+        "node 2 volts",
+        run.node_volts(2).ok_or("no node 2")?,
+        whole.node_volts(2).ok_or("no node 2")?,
+        1e-6,
+    )?;
     let points = run.take_points();
     if points.is_empty() {
         return Err("a cancelled run kept no points".to_string());
