@@ -9,89 +9,89 @@ The design checks, as the Checks tab names them.
 
 | Check | Catalog key |
 | --- | --- |
-| check.annular_ring | `check.annular_ring` |
-| check.art_off_board | `check.art_off_board` |
-| check.aspect_ratio | `check.aspect_ratio` |
-| check.board_edge | `check.board_edge` |
-| check.cable_filter | `check.cable_filter` |
-| check.clearance | `check.clearance` |
-| check.copper_short | `check.copper_short` |
-| check.copper_to_edge | `check.copper_to_edge` |
-| check.copper_to_vscore | `check.copper_to_vscore` |
-| check.cut_hits_via | `check.cut_hits_via` |
-| check.cutout_clearance | `check.cutout_clearance` |
-| check.diffpair_gap | `check.diffpair_gap` |
-| check.diffpair_impedance | `check.diffpair_impedance` |
-| check.diffpair_skew | `check.diffpair_skew` |
-| check.impedance_target | `check.impedance_target` |
-| check.stub_length | `check.stub_length` |
-| check.peripheral_instance_conflict | `check.peripheral_instance_conflict` |
-| check.missing_companion | `check.missing_companion` |
-| check.companion_value | `check.companion_value` |
-| check.companion_far | `check.companion_far` |
-| check.sense_shared | `check.sense_shared` |
-| check.sense_mismatch | `check.sense_mismatch` |
-| check.part_keepout | `check.part_keepout` |
-| check.keepout | `check.keepout` |
-| check.length_group_skew | `check.length_group_skew` |
-| check.layer_change | `check.layer_change` |
-| check.mask_covers_pad | `check.mask_covers_pad` |
-| check.mask_web | `check.mask_web` |
-| check.notch_feature | `check.notch_feature` |
-| check.min_drill | `check.min_drill` |
-| check.min_npth | `check.min_npth` |
-| check.mounting_hole_screw_head | `check.mounting_hole_screw_head` |
-| check.mounting_hole_standoff | `check.mounting_hole_standoff` |
-| check.mounting_hole_washer | `check.mounting_hole_washer` |
-| check.hole_to_copper_via | `check.hole_to_copper_via` |
-| check.hole_to_copper_pth | `check.hole_to_copper_pth` |
-| check.hole_to_copper_npth | `check.hole_to_copper_npth` |
-| check.hole_to_hole_via | `check.hole_to_hole_via` |
-| check.hole_to_hole_pad | `check.hole_to_hole_pad` |
-| check.min_space | `check.min_space` |
-| check.min_track | `check.min_track` |
-| check.missing_footprint | `check.missing_footprint` |
-| check.pad_clearance_bound | `check.pad_clearance_bound` |
-| check.track_on_different_layer_pad | `check.track_on_different_layer_pad` |
-| check.panel_component_near_score | `check.panel_component_near_score` |
-| check.panel_copper_near_score | `check.panel_copper_near_score` |
-| check.panel_missing_fiducials | `check.panel_missing_fiducials` |
-| check.panel_tab_too_narrow | `check.panel_tab_too_narrow` |
-| check.panel_too_large_for_assembler | `check.panel_too_large_for_assembler` |
-| check.placement_feeders | `check.placement_feeders` |
-| check.placement_nozzle | `check.placement_nozzle` |
-| check.placement_nozzle_types | `check.placement_nozzle_types` |
-| check.pour_fill | `check.pour_fill` |
-| check.return_path | `check.return_path` |
-| check.silk_text_height | `check.silk_text_height` |
-| check.silk_line | `check.silk_line` |
-| check.backdrill_must_not_cut | `check.backdrill_must_not_cut` |
-| check.backdrill_stub_too_long | `check.backdrill_stub_too_long` |
-| check.single_pin_net | `check.single_pin_net` |
-| check.stacked_microvia | `check.stacked_microvia` |
-| check.switching_loop | `check.switching_loop` |
-| check.thermal_starved | `check.thermal_starved` |
-| check.thermal_imbalance | `check.thermal_imbalance` |
-| check.track_length | `check.track_length` |
-| check.net_too_long | `check.net_too_long` |
-| check.parallel_crosstalk | `check.parallel_crosstalk` |
-| check.net_electrically_long | `check.net_electrically_long` |
-| check.testpoint_coverage | `check.testpoint_coverage` |
-| check.testpoint_ground | `check.testpoint_ground` |
-| check.testpoint_expected_reading | `check.testpoint_expected_reading` |
-| check.testpoint_reading | `check.testpoint_reading` |
-| check.probe_out_of_range | `check.probe_out_of_range` |
-| check.regulator_not_checked | `check.regulator_not_checked` |
-| check.regulator_overheat | `check.regulator_overheat` |
-| check.regulator_overload | `check.regulator_overload` |
-| check.toolpath_gap | `check.toolpath_gap` |
-| check.track_width | `check.track_width` |
-| check.unassigned_pin | `check.unassigned_pin` |
-| check.unassigned_via | `check.unassigned_via` |
-| check.unrouted | `check.unrouted` |
-| check.via_aspect_ratio | `check.via_aspect_ratio` |
-| check.via_in_pad_not_capped | `check.via_in_pad_not_capped` |
-| check.via_span_not_allowed | `check.via_span_not_allowed` |
-| check.zone_island | `check.zone_island` |
-| check.zone_island_removed | `check.zone_island_removed` |
-| check.zone_unconnected | `check.zone_unconnected` |
+| Annular ring | `check.annular_ring` |
+| Art off board | `check.art_off_board` |
+| Aspect ratio | `check.aspect_ratio` |
+| Board edge | `check.board_edge` |
+| Cable connector filter estimate | `check.cable_filter` |
+| Clearance | `check.clearance` |
+| Copper short | `check.copper_short` |
+| Copper to edge | `check.copper_to_edge` |
+| Copper to scored edge | `check.copper_to_vscore` |
+| Cut hits via | `check.cut_hits_via` |
+| Cutout clearance | `check.cutout_clearance` |
+| Diffpair gap | `check.diffpair_gap` |
+| Diffpair impedance | `check.diffpair_impedance` |
+| Diffpair skew | `check.diffpair_skew` |
+| Impedance target | `check.impedance_target` |
+| Stub length | `check.stub_length` |
+| Peripheral conflict | `check.peripheral_instance_conflict` |
+| Companion parts present | `check.missing_companion` |
+| Companion part values | `check.companion_value` |
+| Companion parts close by | `check.companion_far` |
+| Sense tracks carry nothing else | `check.sense_shared` |
+| Sense tracks equally long | `check.sense_mismatch` |
+| Area a part must keep clear | `check.part_keepout` |
+| Keepout | `check.keepout` |
+| Length group skew | `check.length_group_skew` |
+| Layer change | `check.layer_change` |
+| Mask covers pad | `check.mask_covers_pad` |
+| Mask web between pads | `check.mask_web` |
+| Pad notch too fine | `check.notch_feature` |
+| Min drill | `check.min_drill` |
+| Min unplated hole | `check.min_npth` |
+| Copper or parts under screw head | `check.mounting_hole_screw_head` |
+| Copper or parts under standoff | `check.mounting_hole_standoff` |
+| Copper or parts under washer | `check.mounting_hole_washer` |
+| Via hole to copper | `check.hole_to_copper_via` |
+| Plated hole to copper | `check.hole_to_copper_pth` |
+| Unplated hole to copper | `check.hole_to_copper_npth` |
+| Via hole to hole | `check.hole_to_hole_via` |
+| Pad hole to hole | `check.hole_to_hole_pad` |
+| Min space | `check.min_space` |
+| Min track | `check.min_track` |
+| Missing footprint | `check.missing_footprint` |
+| Pad clearance bound | `check.pad_clearance_bound` |
+| Track on a layer its pad does not reach | `check.track_on_different_layer_pad` |
+| Panel component near score | `check.panel_component_near_score` |
+| Panel copper near score | `check.panel_copper_near_score` |
+| Panel missing fiducials | `check.panel_missing_fiducials` |
+| Panel tab too narrow | `check.panel_tab_too_narrow` |
+| Panel too large for assembler | `check.panel_too_large_for_assembler` |
+| Placement feeders | `check.placement_feeders` |
+| Placement nozzle | `check.placement_nozzle` |
+| Placement nozzle types | `check.placement_nozzle_types` |
+| Pour fill | `check.pour_fill` |
+| Return path | `check.return_path` |
+| Silk text height | `check.silk_text_height` |
+| Narrowest silk line | `check.silk_line` |
+| Back-drill cuts a layer it must not | `check.backdrill_must_not_cut` |
+| Back-drill stub too long | `check.backdrill_stub_too_long` |
+| Single pin net | `check.single_pin_net` |
+| Stacked microvia | `check.stacked_microvia` |
+| Switching loop area estimate | `check.switching_loop` |
+| Thermal starved | `check.thermal_starved` |
+| Thermal imbalance | `check.thermal_imbalance` |
+| Track length | `check.track_length` |
+| Net longer than its class maximum | `check.net_too_long` |
+| Parallel crosstalk estimate | `check.parallel_crosstalk` |
+| Electrically long net estimate | `check.net_electrically_long` |
+| Net with no probe pad | `check.testpoint_coverage` |
+| Test point far from ground | `check.testpoint_ground` |
+| Test point expected reading is not valid | `check.testpoint_expected_reading` |
+| Test point reading differs from expected | `check.testpoint_reading` |
+| Probe reads outside its expected range | `check.probe_out_of_range` |
+| Regulator inputs incomplete | `check.regulator_not_checked` |
+| Regulator junction temperature too high | `check.regulator_overheat` |
+| Regulator load above rating | `check.regulator_overload` |
+| Toolpaths too close together | `check.toolpath_gap` |
+| Track width | `check.track_width` |
+| Unassigned pin | `check.unassigned_pin` |
+| Via with no net | `check.unassigned_via` |
+| Disconnected copper islands | `check.unrouted` |
+| Via aspect ratio | `check.via_aspect_ratio` |
+| Via in pad not capped | `check.via_in_pad_not_capped` |
+| Via span not allowed | `check.via_span_not_allowed` |
+| Zone island | `check.zone_island` |
+| Zone island removed | `check.zone_island_removed` |
+| Zone unconnected | `check.zone_unconnected` |
