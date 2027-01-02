@@ -508,13 +508,14 @@ fn fails_when_any_header_pin_lacks_a_label_despite_extra_silk_lines_elsewhere() 
         (test_pin("1", "3V3", Some("3V3")), pad1),
         (test_pin("2", "GND", Some("GND")), pad2),
     ];
-    let err = assert_each_header_pin_has_silk_label_on_its_pad(
+    let Err(err) = assert_each_header_pin_has_silk_label_on_its_pad(
         &output.shapes,
         silk,
         &pin_pads,
         "fixture",
-    )
-    .unwrap_err();
+    ) else {
+        return Err("pin 2 missing its silk label should fail the per-pin check".into());
+    };
     assert!(
         err.contains("header pin 2") && err.contains("has no silk label on its pad"),
         "extra silk on pin 1 must not hide a missing pin 2 label: {err}"
@@ -527,8 +528,11 @@ fn failure_message_names_the_missing_pin_and_matches_per_pin_check() -> Result<(
     let silk = Color32::from_rgb(210, 220, 230);
     let pad = Rect::from_center_size(Pos2::new(80.0, 80.0), vec2(40.0, 40.0));
     let pin_pads = [(test_pin("5", "UART_TX", Some("UART_TX")), pad)];
-    let err = assert_each_header_pin_has_silk_label_on_its_pad(&[], silk, &pin_pads, "zoom 100")
-        .unwrap_err();
+    let Err(err) =
+        assert_each_header_pin_has_silk_label_on_its_pad(&[], silk, &pin_pads, "zoom 100")
+    else {
+        return Err("missing silk on the only pin should fail".into());
+    };
     assert_eq!(err, "header pin 5 has no silk label on its pad at zoom 100");
     Ok(())
 }
