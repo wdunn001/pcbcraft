@@ -7,6 +7,7 @@
 //!
 //! # Rules
 //! - Pinout and pad roles are shown before Place; ratings are stored as entered.
+//! - Frequency may be picked from presets or typed; values must stay within the generator bounds.
 //! - Oscillators do not offer the HC-49 can package.
 //!
 //! # Dependencies
@@ -22,7 +23,10 @@ use crate::ui_kit::button::{self, Size};
 use crate::{App, Tab, fonts, t};
 use pcbcraft_library::{
     CRYSTAL_PINOUTS, CrystalPinout, GeneratedTimingPart, OSCILLATOR_PINOUTS, OscillatorPinout,
-    TimingKind, TimingPackage, frequencies_for_decade, generate_timing_part, pad_role_lines,
+    TIMING_FREQUENCY_MAX_HZ, TIMING_FREQUENCY_MIN_HZ, TimingKind, TimingPackage,
+    frequencies_for_decade, generate_timing_part,
+    listing::{Unit, parse_value},
+    pad_role_lines,
     timing_generator::PadRole,
 };
 use serde_json::json;
@@ -86,12 +90,39 @@ fn decades() -> std::ops::RangeInclusive<i32> {
     3..=8
 }
 
+fn frequency_range_error() -> String {
+    t!(
+        "library.dock.timing.frequency.range_error",
+        min = frequency_text(TIMING_FREQUENCY_MIN_HZ),
+        max = frequency_text(TIMING_FREQUENCY_MAX_HZ)
+    )
+}
+
+/// Read a frequency in hertz from text the form accepts.
+pub(crate) fn parse_timing_frequency(text: &str) -> Result<f64, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(t!("library.dock.timing.frequency.parse_error"));
+    }
+    let (hz, unit) = parse_value(trimmed, Some(Unit::Hertz))
+        .ok_or_else(|| t!("library.dock.timing.frequency.parse_error"))?;
+    if unit != Unit::Hertz {
+        return Err(t!("library.dock.timing.frequency.parse_error"));
+    }
+    if !hz.is_finite() || !(TIMING_FREQUENCY_MIN_HZ..=TIMING_FREQUENCY_MAX_HZ).contains(&hz) {
+        return Err(frequency_range_error());
+    }
+    Ok(hz)
+}
+
 /// State for crystal and oscillator generator cards.
 pub(crate) struct TimingState {
     open: Option<TimingKind>,
     package: TimingPackage,
     exp: i32,
     frequency_hz: f64,
+    frequency_draft: String,
+    frequency_error: Option<String>,
     crystal_pinout: CrystalPinout,
     oscillator_pinout: OscillatorPinout,
     load_capacitance: String,
@@ -105,6 +136,8 @@ impl Default for TimingState {
             package: TimingPackage::Chip3225,
             exp: 7,
             frequency_hz: 16e6,
+            frequency_draft: frequency_text(16e6),
+            frequency_error: None,
             crystal_pinout: CrystalPinout::CaseOn24,
             oscillator_pinout: OscillatorPinout::VddOnPin4,
             load_capacitance: "18 pF".into(),
@@ -151,6 +184,8 @@ impl TimingState {
         self.package = TimingPackage::Chip3225;
         self.exp = 7;
         self.frequency_hz = nearest(&frequencies_for_decade(7), 16e6);
+        self.frequency_draft = frequency_text(self.frequency_hz);
+        self.frequency_error = None;
         self.crystal_pinout = CrystalPinout::CaseOn24;
         self.oscillator_pinout = OscillatorPinout::VddOnPin4;
         self.load_capacitance = "18 pF".into();
@@ -160,14 +195,47 @@ impl TimingState {
     pub(crate) fn set_decade(&mut self, exp: i32) {
         self.exp = exp;
         if let Some(first) = frequencies_for_decade(exp).first() {
-            self.frequency_hz = *first;
+            self.set_frequency_hz(*first);
         }
     }
 
-    pub(crate) fn make(&self, kind: TimingKind) -> Result<GeneratedTimingPart, String> {
+    pub(crate) fn set_frequency_hz(&mut self, hz: f64) {
+        self.frequency_hz = hz;
+        self.frequency_draft = frequency_text(hz);
+        self.frequency_error = None;
+    }
+
+    /// Apply typed frequency text when it is in range; otherwise return the reason.
+    pub(crate) fn apply_frequency_text(&mut self, text: &str) -> Result<(), String> {
+        let hz = parse_timing_frequency(text)?;
+        self.frequency_hz = hz;
+        self.frequency_draft = frequency_text(hz);
+        self.frequency_error = None;
+        Ok(())
+    }
+
+    pub(crate) fn commit_frequency_draft(&mut self) {
+        match parse_timing_frequency(&self.frequency_draft) {
+            Ok(hz) => self.set_frequency_hz(hz),
+            Err(reason) => self.frequency_error = Some(reason),
+        }
+    }
+
+    pub(crate) fn make(&mut self, kind: TimingKind) -> Result<GeneratedTimingPart, String> {
+        let hz = match parse_timing_frequency(&self.frequency_draft) {
+            Ok(hz) => {
+                self.frequency_hz = hz;
+                self.frequency_error = None;
+                hz
+            }
+            Err(reason) => {
+                self.frequency_error = Some(reason.clone());
+                return Err(reason);
+            }
+        };
         generate_timing_part(
             kind,
-            self.frequency_hz,
+            hz,
             self.package,
             &self.load_capacitance,
             &self.supply_voltage,
@@ -241,10 +309,33 @@ impl App {
                     let tip = t!("library.dock.timing.frequency.tip", value = text);
                     let on = (state.frequency_hz / hz - 1.0).abs() < 1e-9;
                     if chip(ui, &text, &tip, on) {
-                        state.frequency_hz = hz;
+                        state.set_frequency_hz(hz);
                     }
                 }
             });
+            ui.horizontal(|ui| {
+                ui.label(
+                    fonts::caption(t!("library.dock.timing.frequency.custom_label")).color(muted),
+                );
+                let tip = t!(
+                    "library.dock.timing.frequency.custom.tip",
+                    min = frequency_text(TIMING_FREQUENCY_MIN_HZ),
+                    max = frequency_text(TIMING_FREQUENCY_MAX_HZ)
+                );
+                let response = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut state.frequency_draft)
+                            .hint_text(t!("library.dock.timing.frequency.custom_hint"))
+                            .desired_width(120.0),
+                    )
+                    .on_hover_text(tip);
+                if response.lost_focus() {
+                    state.commit_frequency_draft();
+                }
+            });
+            if let Some(reason) = &state.frequency_error {
+                ui.label(fonts::caption(reason.clone()).color(crate::theme::tokens(ui.ctx()).red));
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.passive.package")).color(muted));
                 let packages: Vec<TimingPackage> = match kind {
@@ -353,7 +444,10 @@ impl App {
                 }
             }
         });
-        let made = self.dock.timing.make(kind);
+        let made = {
+            let state = &mut self.dock.timing;
+            state.make(kind)
+        };
         match &made {
             Ok(part) => {
                 let line = match kind {
@@ -447,6 +541,93 @@ mod tests {
         assert_eq!(state.open_for_test(), Some(TimingKind::Crystal));
         assert!((state.frequency_for_test() - 16e6).abs() < 1.0);
         state.make(TimingKind::Crystal)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_user_sets_crystal_frequency_above_100_mhz_through_form_state() -> Result<(), String> {
+        let mut state = TimingState::default();
+        state.start(TimingKind::Crystal);
+        state.apply_frequency_text("150 MHz")?;
+        assert!(
+            state.frequency_for_test() > 100e6,
+            "the crystal form should hold a frequency above 100 MHz"
+        );
+        let part = state.make(TimingKind::Crystal)?;
+        assert!(
+            (part.frequency_hz - 150e6).abs() < 1.0,
+            "the generated crystal should match the form frequency"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_user_sets_oscillator_frequency_above_100_mhz_through_form_state() -> Result<(), String> {
+        let mut state = TimingState::default();
+        state.start(TimingKind::Oscillator);
+        state.apply_frequency_text("200 MHz")?;
+        let part = state.make(TimingKind::Oscillator)?;
+        assert!(
+            (part.frequency_hz - 200e6).abs() < 1.0,
+            "the generated oscillator should match 200 MHz"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn frequency_below_timing_frequency_min_hz_is_rejected_with_reason() -> Result<(), String> {
+        let mut state = TimingState::default();
+        state.start(TimingKind::Crystal);
+        let before = state.frequency_for_test();
+        let err = state
+            .apply_frequency_text("1 kHz")
+            .err()
+            .ok_or("1 kHz should be below the minimum timing frequency")?;
+        assert!(
+            err.contains("32 kHz"),
+            "the form should name the lower bound: {err}"
+        );
+        assert!(
+            err.contains("200 MHz"),
+            "the form should name the upper bound: {err}"
+        );
+        assert_eq!(
+            state.frequency_for_test(),
+            before,
+            "an out of range entry must not change the stored frequency"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn frequency_above_timing_frequency_max_hz_is_rejected_with_reason() -> Result<(), String> {
+        let mut state = TimingState::default();
+        state.start(TimingKind::Oscillator);
+        let err = state
+            .apply_frequency_text("250 MHz")
+            .err()
+            .ok_or("250 MHz should be above the maximum timing frequency")?;
+        assert!(
+            err.contains("200 MHz"),
+            "the form should name the upper bound: {err}"
+        );
+        assert!(
+            err.contains("32 kHz"),
+            "the form should name the lower bound: {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generated_part_frequency_matches_form_state_above_100_mhz() -> Result<(), String> {
+        let mut state = TimingState::default();
+        state.start(TimingKind::Crystal);
+        state.set_frequency_hz(125e6);
+        let part = state.make(TimingKind::Crystal)?;
+        assert!(
+            (part.frequency_hz - 125e6).abs() < 1.0,
+            "generate should use the form frequency above 100 MHz"
+        );
         Ok(())
     }
 
