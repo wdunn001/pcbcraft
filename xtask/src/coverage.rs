@@ -802,17 +802,30 @@ mod tests {
     }
 
     #[test]
-    fn multiline_block_comment_braces_do_not_change_block_end() {
+    fn lone_close_brace_in_multiline_comment_does_not_end_block_early() {
         let lines = vec![
             "fn sample() {",
             "    /*",
-            "     * {",
             "     * }",
             "     */",
             "    let a = 1;",
             "}",
             "fn after() {}",
         ];
-        assert_eq!(block_end(&lines, 0), Some(6));
+        assert_eq!(block_end(&lines, 0), Some(5));
+    }
+
+    #[test]
+    fn lone_open_brace_in_multiline_comment_does_not_extend_into_next_item() {
+        let lines = vec![
+            "fn sample() {",
+            "    /*",
+            "     * {",
+            "     */",
+            "    let a = 1;",
+            "}",
+            "fn after() {}",
+        ];
+        assert_eq!(block_end(&lines, 0), Some(5));
     }
 }
