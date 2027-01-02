@@ -538,7 +538,7 @@ fn pin_tables<'a, 'i>(
                     if seen.insert(pin) {
                         numbers.push(pin.to_owned());
                     } else {
-                        duplicate_uses.push((terminal, pin.to_owned()));
+                        duplicate_uses.push((terminal.clone(), pin.to_owned()));
                     }
                 }
                 if !numbers.is_empty() {
