@@ -3126,7 +3126,6 @@
   "plugins.panel.export": "Export template",
   "plugins.panel.export_named": "Export {name}",
   "plugins.panel.export_named.tip": "Write {file} into the make folder.",
-  "plugins.panel.export_named_no_output.tip": "Write this template into the make folder when you click.",
   "plugins.panel.export.tip": "Write this export template from the plugin into the make folder.",
   "plugins.panel.export_blocked.tip": "Approve the plugin after you check its details; export stays off until then.",
   "plugins.panel.export_done": "Wrote {file} from the plugin export.",
