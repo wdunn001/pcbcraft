@@ -1014,16 +1014,16 @@ fn ring_edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
 fn region_rings<'a>(
     outline: &'a [Point],
     holes: &'a [Vec<Point>],
-) -> impl Iterator<Item = &'a [Point]> + '_ {
+) -> impl Iterator<Item = &'a [Point]> + 'a {
     std::iter::once(outline).chain(holes.iter().map(Vec::as_slice))
 }
 /// Segment edges of a copper region outline and its knock-outs.
 ///
 /// Uses [`ring_edges`] on each ring so the closing segment is always included.
-fn region_edges(
-    outline: &[Point],
-    holes: &[Vec<Point>],
-) -> impl Iterator<Item = (Point, Point)> + '_ {
+fn region_edges<'a>(
+    outline: &'a [Point],
+    holes: &'a [Vec<Point>],
+) -> impl Iterator<Item = (Point, Point)> + 'a {
     region_rings(outline, holes).flat_map(ring_edges)
 }
 /// Whether `point` lies inside the closed ring.
