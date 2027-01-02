@@ -245,7 +245,7 @@ fn relief_pour_width(
             continue;
         }
         let spokes = fill.relief_spokes_at(at);
-        sum += f64::from(spokes) * settings.spoke_width;
+        sum += spokes as f64 * settings.spoke_width;
     }
     Ok(sum)
 }
