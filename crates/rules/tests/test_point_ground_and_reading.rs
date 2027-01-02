@@ -104,6 +104,28 @@ fn findings_code(p: &Project, code: &str) -> Vec<Finding> {
 }
 
 #[test]
+fn board_with_no_ground_net_and_no_test_points_has_no_testpoint_ground_finding() -> T {
+    let mut p = Project::default();
+    p.board.width = 40.0;
+    p.board.height = 30.0;
+    p.nets.push(Net {
+        id: 2,
+        name: "SIG".into(),
+        ..Default::default()
+    });
+    p.validate()?;
+    assert!(findings_code(&p, GROUND_CODE).is_empty());
+    Ok(())
+}
+
+#[test]
+fn ground_warning_still_requires_placed_test_point() -> T {
+    let p = board_with_test_point(None)?;
+    assert_eq!(findings_code(&p, GROUND_CODE).len(), 1);
+    Ok(())
+}
+
+#[test]
 fn test_point_without_nearby_ground_reports_finding() -> T {
     let p = board_with_test_point(None)?;
     let found = findings_code(&p, GROUND_CODE);
