@@ -270,6 +270,32 @@ mod tests {
     }
 
     #[test]
+    fn mixed_inner_copper_layer_odb_suffix_is_mx() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "In1.Cu".into(),
+                kind: "copper".into(),
+                copper_role: Some("mixed".into()),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        assert_eq!(odb_layer_suffix(&project, Layer::from_index(1)?), "MX");
+        Ok(())
+    }
+
+    #[test]
     fn odb_layer_suffix_uses_gp_when_plane_role_comes_from_board_command() -> Result<(), String> {
         let mut project = Project::default();
         project.board.layer_records = vec![
