@@ -66,6 +66,41 @@ output_name = "pin-map.csv"
     Ok((dir, registry))
 }
 
+fn isolated_registry_two_templates_without_output_name()
+-> Result<(tempfile::TempDir, PathBuf), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let registry = dir.path().join("registry");
+    let plugin_dir = registry.join("example-pin-map");
+    std::fs::create_dir_all(plugin_dir.join("templates")).map_err(|e| e.to_string())?;
+    let fixture = fixtures_root().join("example-pin-map");
+    std::fs::copy(
+        fixture.join("templates/pin-map.tsv.toml"),
+        plugin_dir.join("templates/pin-map.tsv.toml"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        plugin_dir.join("plugin.toml"),
+        r#"schema = 1
+id = "example-pin-map"
+name = "Example pin map export"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+
+[[export_templates]]
+id = "pin-map-tsv"
+path = "templates/pin-map.tsv.toml"
+description = "Tab-separated pin map for tooling"
+
+[[export_templates]]
+id = "pin-map-csv"
+path = "templates/pin-map.tsv.toml"
+description = "Comma-separated pin map for spreadsheets"
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((dir, registry))
+}
+
 fn wired_project() -> Project {
     let mut p = Project::default();
     p.nets.push(Net {
@@ -245,6 +280,52 @@ fn a_newcomer_reads_the_enabled_single_template_export_tooltip() -> Result<(), S
     assert!(
         !paints_while_hovering(&ctx, &mut app, at, "export stays off")?,
         "the enabled single template export button must not show the blocked export tooltip"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_fallback_output_names_in_multi_template_export_tooltips() -> Result<(), String>
+{
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = wired_project();
+    app.refresh();
+    let (_registry_dir, registry) = isolated_registry_two_templates_without_output_name()?;
+    app.preferences.plugin_root = registry.to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Refresh list")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let tsv_at = multi_template_export_button_center(
+        &ctx,
+        &mut app,
+        "Export Tab-separated pin map for tooling",
+    )?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, tsv_at, "pin-map-tsv.txt")?,
+        "hovering the first export button must name the export_output_name fallback file"
+    );
+    let csv_at = multi_template_export_button_center(
+        &ctx,
+        &mut app,
+        "Export Comma-separated pin map for spreadsheets",
+    )?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, csv_at, "pin-map-csv.txt")?,
+        "hovering the second export button must name that template's fallback file"
     );
     Ok(())
 }
