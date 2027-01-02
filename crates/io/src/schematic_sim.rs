@@ -1337,52 +1337,12 @@ mod tests {
 
     fn vin_gnd_mid_with_inductor(value: &str) -> Project {
         let mut p = ferrite_divider_project();
-        p.components.retain(|c| c.reference != "L1");
-        p.components.push(Component {
-            id: 11,
-            reference: "L1".into(),
-            value: value.into(),
-            kind: "inductor".into(),
-            position: pcbcraft_geom::Point::default(),
-            rotation: 0.0,
-            pins: vec![
-                Pin {
-                    number: "1".into(),
-                    name: "1".into(),
-                    offset: pcbcraft_geom::Point::default(),
-                    net: Some(3),
-                    electrical_type: "passive".into(),
-                    direction: None,
-                    unit: 1,
-                    appearances: Default::default(),
-                },
-                Pin {
-                    number: "2".into(),
-                    name: "2".into(),
-                    offset: pcbcraft_geom::Point::default(),
-                    net: Some(2),
-                    electrical_type: "passive".into(),
-                    direction: None,
-                    unit: 1,
-                    appearances: Default::default(),
-                },
-            ],
-            units: vec![],
-            library_symbol: None,
-            library_footprint: None,
-            fields: vec![ComponentField {
-                key: "sim.model".into(),
-                value: "L".into(),
-            }],
-            sheet: 0,
-            compliance: Default::default(),
-            include_in_bom: true,
-            include_in_placement: true,
-            instance: Default::default(),
-            part: None,
-            prototype: Default::default(),
-            sourcing: Default::default(),
-        });
+        for c in &mut p.components {
+            if c.reference == "L1" {
+                c.value = value.into();
+                break;
+            }
+        }
         p
     }
 
@@ -1413,6 +1373,28 @@ mod tests {
         let built = build_schematic_netlist_for_dc(&zero_inductor_divider_project()?)?;
         if built.net.elements().iter().all(|e| e.name() != "L1") {
             return Err("wanted L1 stamped for a zero-valued inductor at DC".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dc_netlist_builds_with_inductor_empty_value_and_no_sim_value() -> Result<(), String> {
+        let built = build_schematic_netlist_for_dc(&vin_gnd_mid_with_inductor(""))?;
+        let names: Vec<&str> = built.net.elements().iter().map(|e| e.name()).collect();
+        if names != ["V1", "L1", "R1"] {
+            return Err(format!("unexpected elements: {names:?}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spice_export_refuses_inductor_with_no_value_and_says_part_needs_value() -> Result<(), String>
+    {
+        let err = spice_netlist(&vin_gnd_mid_with_inductor(""))
+            .err()
+            .ok_or("wanted spice export to refuse an inductor with no value")?;
+        if !err.contains("L1") || !err.contains("needs a value") {
+            return Err(format!("wanted L1 and a needs-a-value message, got: {err}"));
         }
         Ok(())
     }
