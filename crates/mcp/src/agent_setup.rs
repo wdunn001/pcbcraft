@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 /// Why an AppImage run has no lasting CLI path for setup to name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NoLastingCliWhy {
+pub(crate) enum NoLastingCliWhy {
     /// Desktop integration did not write `~/.local/bin/pcbcraft-cli`.
     LauncherMissing,
     /// Something else already occupies `~/.local/bin/pcbcraft-cli`.
