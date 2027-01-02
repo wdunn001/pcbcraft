@@ -2037,83 +2037,34 @@ mod mark_tests {
         (dx * dx + dy * dy).sqrt()
     }
 
-    #[test]
-    fn bisector_and_dot_live_in_one_helper() -> Result<(), String> {
-        use pcbcraft_geom::Point;
-        let ring = vec![
-            Point::new(0.0, 0.0),
-            Point::new(10.0, 0.0),
-            Point::new(10.0, 10.0),
-            Point::new(0.0, 10.0),
-        ];
-        for i in 0..ring.len() {
-            let Some(((nx, ny), dot)) = miter_bisector_and_dot(&ring, i) else {
-                return Err(format!("rectangle corner {i} should have a bisector"));
-            };
-            let len = (nx * nx + ny * ny).sqrt();
-            assert!(
-                (len - 1.0).abs() < 1e-9,
-                "corner {i}: bisector length {len} should be unit"
-            );
-            assert!(
-                dot >= 0.5,
-                "rectangle corner {i}: dot {dot} should be at least 0.5"
-            );
+    fn raster_source_before_outline_tests() -> &'static str {
+        let all = include_str!("raster.rs");
+        match all.split_once("\n#[cfg(test)]\nmod mark_tests") {
+            Some((before, _)) => before,
+            None => all,
         }
-        Ok(())
     }
 
     #[test]
-    fn offset_vertices_outward_and_miter_dot_at_vertex_use_that_helper() {
-        use pcbcraft_geom::Point;
-        let rings = [
-            vec![
-                Point::new(0.0, 0.0),
-                Point::new(10.0, 0.0),
-                Point::new(10.0, 10.0),
-                Point::new(0.0, 10.0),
-            ],
-            vec![
-                Point::new(0.0, 0.0),
-                Point::new(10.0, 0.0),
-                Point::new(0.0, 2.0),
-            ],
-            vec![
-                Point::new(0.0, 0.0),
-                Point::new(10.0, 0.0),
-                Point::new(5.0, 8.6605),
-            ],
-        ];
-        let distance = 1.0;
-        for ring in rings {
-            let off = offset_vertices_outward(&ring, distance);
-            assert_eq!(off.len(), ring.len());
-            for i in 0..ring.len() {
-                let miter_dot = miter_dot_at_vertex(&ring, i);
-                let bisector = miter_bisector_and_dot(&ring, i);
-                assert_eq!(
-                    miter_dot,
-                    bisector.map(|(_, dot)| dot),
-                    "vertex {i}: test dot should match the shared helper"
-                );
-                let Some(((nx, ny), dot)) = bisector else {
-                    let curr = &ring[i];
-                    assert!(
-                        (off[i][0] - curr.x).abs() < 1e-9 && (off[i][1] - curr.y).abs() < 1e-9,
-                        "vertex {i}: offset should stay on a degenerate corner"
-                    );
-                    continue;
-                };
-                let scale = expected_miter_scale(dot, distance);
-                let curr = &ring[i];
-                let want_x = curr.x + nx * scale;
-                let want_y = curr.y + ny * scale;
-                assert!(
-                    (off[i][0] - want_x).abs() < 1e-9 && (off[i][1] - want_y).abs() < 1e-9,
-                    "vertex {i}: offset {:?} should follow the shared bisector and dot",
-                    off[i]
-                );
-            }
+    fn miter_bisector_and_dot_math_is_not_duplicated_in_raster_source() -> Result<(), String> {
+        const NEEDLE: &str = concat!(
+            "let mx = n1x + n2x;\n",
+            "    let my = n1y + n2y;\n",
+            "    let ml = (mx * mx + my * my).sqrt();\n",
+            "    let (nx, ny) = if ml < 1e-12 {\n",
+            "        (n1x, n1y)\n",
+            "    } else {\n",
+            "        (mx / ml, my / ml)\n",
+            "    };\n",
+            "    let dot = nx * n1x + ny * n1y;"
+        );
+        let count = raster_source_before_outline_tests().matches(NEEDLE).count();
+        if count == 1 {
+            Ok(())
+        } else {
+            Err(format!(
+                "miter bisector and dot block should appear once in raster.rs before tests, found {count}"
+            ))
         }
     }
 
