@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn ranked_record_card_uses_empty_manufacturer_not_part_mfg() {
         let mpn = "CRCW060310K0FKEA";
-        let shops = vec![
+        let shops = [
             shop("Mouser", mpn, "71-CRCW060310K0FKEA"),
             shop("DigiKey", mpn, "311-10.0KFRCT-ND"),
         ];
