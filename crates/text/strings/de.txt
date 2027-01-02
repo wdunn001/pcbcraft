@@ -3405,6 +3405,7 @@ plugins.panel.approved.tip = Dieser Hash wurde freigegeben; Export bleibt verfü
 plugins.panel.approve = Plugin freigeben
 plugins.panel.approve.tip = Bestätigen, dass du Name, Version, Lizenz, Vorlagen und Hash geprüft hast, dann Export erlauben.
 plugins.panel.export = Exportvorlage
+plugins.panel.export_named = {name} exportieren
 plugins.panel.export.tip = Diese Exportvorlage des Plugins in den Fertigungsordner schreiben.
 plugins.panel.export_blocked.tip = Plugin freigeben, nachdem du die Angaben geprüft hast; Export bleibt bis dahin aus.
 plugins.panel.export_done = {file} aus dem Plugin-Export geschrieben.

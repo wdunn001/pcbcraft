@@ -1764,4 +1764,35 @@ mod strings_tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn xtask_i18n_does_not_list_export_named_missing() -> Result<(), String> {
+        use pcbcraft_text::{parse, parse_json, ENGLISH};
+        let root = super::root()?;
+        let english = parse_json(ENGLISH).0;
+        const KEY: &str = "plugins.panel.export_named";
+        for tag in ["de", "es", "fr", "pt-BR"] {
+            let path = root.join(format!("crates/text/strings/{tag}.txt"));
+            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let locale = parse(&text).0;
+            let missing = super::i18n::missing_keys_for_tag(tag, &english, &locale);
+            assert!(
+                !missing.iter().any(|k| k == KEY),
+                "{tag} should define {KEY}, still missing among {} keys",
+                missing.len()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn xtask_strings_check_passes_after_translations() -> Result<(), String> {
+        let root = super::root()?;
+        let english_path = root.join("crates/text/strings/en.json");
+        let english_json = std::fs::read_to_string(&english_path).map_err(|e| e.to_string())?;
+        let strings_dir = root.join("crates/text/strings");
+        let ui_src = root.join("crates/ui-egui/src");
+        check_strings_with(&english_json, &strings_dir, &ui_src)?;
+        Ok(())
+    }
 }

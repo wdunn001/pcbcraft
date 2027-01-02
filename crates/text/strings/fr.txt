@@ -3334,6 +3334,7 @@ plugins.panel.approved.tip = Ce hash a été approuvé ; l’export reste dispon
 plugins.panel.approve = Approuver le plugin
 plugins.panel.approve.tip = Enregistrez que vous avez vérifié le nom, la version, la licence, les modèles et le hash, puis autorisez l’export.
 plugins.panel.export = Modèle d’export
+plugins.panel.export_named = Exporter {name}
 plugins.panel.export.tip = Écrire ce modèle d’export du plugin dans le dossier de fabrication.
 plugins.panel.export_blocked.tip = Approuvez le plugin après avoir vérifié ses détails ; l’export reste désactivé jusqu’alors.
 plugins.panel.export_done = {file} écrit depuis l’export du plugin.
