@@ -566,9 +566,7 @@ fn a_newcomer_clears_the_board_corner_pick_after_accepted_removal() -> Result<()
     Ok(())
 }
 
-#[test]
-fn a_newcomer_keeps_a_picked_board_corner_when_the_inspector_remove_is_refused()
--> Result<(), String> {
+fn three_corner_board_with_picked_corner() -> Result<(egui::Context, App, usize), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
@@ -597,6 +595,49 @@ fn a_newcomer_keeps_a_picked_board_corner_when_the_inspector_remove_is_refused()
         .outline_ui
         .corner()
         .ok_or("the inspector needs a picked corner")?;
+    Ok((ctx, app, picked))
+}
+
+fn painted_label_center(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+) -> Result<egui::Pos2, String> {
+    let _ = scrolled_to(ctx, app, label)?;
+    let output = frame(ctx, app, vec![], Modifiers::NONE);
+    output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                let c = t.pos + t.galley.size() / 2.0;
+                shape.clip_rect.contains(c).then_some(c)
+            }
+            _ => None,
+        })
+        .next_back()
+        .ok_or_else(|| format!("{label} is not on screen"))
+}
+
+#[test]
+fn a_newcomer_sees_three_corner_minimum_in_remove_corner_hover() -> Result<(), String> {
+    let (ctx, mut app, _) = three_corner_board_with_picked_corner()?;
+    let at = painted_label_center(&ctx, &mut app, "Remove this corner")?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, at, "at least 3 corners")?,
+        "hovering Remove this corner on a triangle warns about the three-corner minimum"
+    );
+    assert!(
+        !paints_while_hovering(&ctx, &mut app, at, "Take away the corner")?,
+        "the normal remove-corner tip should not show on a three-corner shape"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_clicking_remove_corner_on_three_corners_leaves_shape_unchanged() -> Result<(), String>
+{
+    let (ctx, mut app, picked) = three_corner_board_with_picked_corner()?;
     let before = app.project.board.outline.as_ref().map(Vec::len);
     authoring::tests::tap(&ctx, &mut app, "Remove this corner")?;
     frame(&ctx, &mut app, vec![], Modifiers::NONE);
