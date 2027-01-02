@@ -617,7 +617,108 @@ fn check_relocated_companion_file(source: &Path, destination: &Path) -> Result<(
     Ok(())
 }
 
-fn copy_relocated_companion_file(source: &Path, destination: &Path) -> Result<(), String> {
+struct RelocatedCompanionCopyLedger {
+    design_dir: PathBuf,
+    pre_existing_files: HashSet<PathBuf>,
+    pre_existing_dirs: HashSet<PathBuf>,
+    created_files: Vec<PathBuf>,
+    created_dirs: Vec<PathBuf>,
+}
+
+impl RelocatedCompanionCopyLedger {
+    fn new(design_dir: PathBuf, destinations: &[PathBuf]) -> Self {
+        let mut pre_existing_files = HashSet::new();
+        let mut pre_existing_dirs = HashSet::from([design_dir.clone()]);
+        for destination in destinations {
+            if destination.is_file() {
+                pre_existing_files.insert(destination.clone());
+            }
+            let mut parent = destination.parent();
+            while let Some(path) = parent {
+                if path == design_dir.as_path() {
+                    if path.is_dir() {
+                        pre_existing_dirs.insert(path.to_path_buf());
+                    }
+                    break;
+                }
+                if !path.starts_with(&design_dir) {
+                    break;
+                }
+                if path.is_dir() {
+                    pre_existing_dirs.insert(path.to_path_buf());
+                }
+                parent = path.parent();
+            }
+        }
+        Self {
+            design_dir,
+            pre_existing_files,
+            pre_existing_dirs,
+            created_files: Vec::new(),
+            created_dirs: Vec::new(),
+        }
+    }
+
+    fn record_dirs_before_create(&mut self, parent: &Path) {
+        let mut chain = Vec::new();
+        let mut current = Some(parent);
+        while let Some(path) = current {
+            if path == self.design_dir.as_path() {
+                chain.push(path.to_path_buf());
+                break;
+            }
+            if !path.starts_with(&self.design_dir) {
+                break;
+            }
+            chain.push(path.to_path_buf());
+            current = path.parent();
+        }
+        chain.reverse();
+        for path in chain {
+            if self.pre_existing_dirs.contains(&path) {
+                continue;
+            }
+            if path.exists() {
+                self.pre_existing_dirs.insert(path);
+                continue;
+            }
+            if !self.created_dirs.contains(&path) {
+                self.created_dirs.push(path);
+            }
+        }
+    }
+
+    fn record_created_file(&mut self, path: PathBuf) {
+        if !self.pre_existing_files.contains(&path) {
+            self.created_files.push(path);
+        }
+    }
+
+    fn rollback(&self) {
+        for path in &self.created_files {
+            if path.is_file() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        let mut dirs = self.created_dirs.clone();
+        dirs.sort_by_key(|p| p.components().count());
+        dirs.reverse();
+        for path in dirs {
+            if self.pre_existing_dirs.contains(&path) {
+                continue;
+            }
+            if path.is_dir() {
+                let _ = std::fs::remove_dir(&path);
+            }
+        }
+    }
+}
+
+fn copy_relocated_companion_file(
+    source: &Path,
+    destination: &Path,
+    ledger: &mut RelocatedCompanionCopyLedger,
+) -> Result<(), String> {
     if !source.is_file() {
         return Ok(());
     }
@@ -645,8 +746,10 @@ fn copy_relocated_companion_file(source: &Path, destination: &Path) -> Result<()
         );
     }
     if let Some(parent) = destination.parent() {
+        ledger.record_dirs_before_create(parent);
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    ledger.record_created_file(destination.to_path_buf());
     std::fs::copy(source, destination).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -654,6 +757,8 @@ fn copy_relocated_companion_file(source: &Path, destination: &Path) -> Result<()
 /// Copy companion CAD files referenced by `project` when the design is saved to a new folder.
 ///
 /// Folder-relative companion model paths stay unchanged; only files those paths name are copied.
+/// When a copy fails after earlier copies succeeded, files and empty folders created in this call
+/// are removed before the error is returned. Pre-existing destination paths are left unchanged.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn copy_companion_folder_for_relocated_save(
     project: &Project,
@@ -682,8 +787,13 @@ pub fn copy_companion_folder_for_relocated_save(
     for (source, destination) in &copies {
         check_relocated_companion_file(source, destination)?;
     }
+    let destinations: Vec<PathBuf> = copies.iter().map(|(_, d)| d.clone()).collect();
+    let mut ledger = RelocatedCompanionCopyLedger::new(new_dir.to_path_buf(), &destinations);
     for (source, destination) in &copies {
-        copy_relocated_companion_file(source, destination)?;
+        if let Err(error) = copy_relocated_companion_file(source, destination, &mut ledger) {
+            ledger.rollback();
+            return Err(error);
+        }
     }
     Ok(())
 }
@@ -2340,9 +2450,12 @@ mod tests {
         Ok(())
     }
 
-    fn project_with_companion_model_path(path: &str) -> Result<Project, String> {
+    fn footprint_with_companion_model(
+        name: &str,
+        path: &str,
+    ) -> Result<FootprintDefinition, String> {
         let def = FootprintDefinition {
-            name: "pkg".into(),
+            name: name.into(),
             pads: vec![pcbcraft_library::FootprintPad {
                 number: "1".into(),
                 pad_type: "smd".into(),
@@ -2366,8 +2479,31 @@ mod tests {
             ..Default::default()
         };
         def.validate().map_err(|e| e.to_string())?;
+        Ok(def)
+    }
+
+    fn project_with_companion_model_path(path: &str) -> Result<Project, String> {
         let mut project = Project::default();
-        project.library.footprints.push(def);
+        project
+            .library
+            .footprints
+            .push(footprint_with_companion_model("pkg", path)?);
+        Ok(project)
+    }
+
+    fn project_with_two_companion_model_paths(
+        path_a: &str,
+        path_b: &str,
+    ) -> Result<Project, String> {
+        let mut project = Project::default();
+        project
+            .library
+            .footprints
+            .push(footprint_with_companion_model("pkg_a", path_a)?);
+        project
+            .library
+            .footprints
+            .push(footprint_with_companion_model("pkg_b", path_b)?);
         Ok(project)
     }
 
@@ -2423,6 +2559,57 @@ mod tests {
             bytes.as_slice(),
             b"dot-slash-model",
             "./companion-cad paths must copy on Save As"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_later_copy_fails_after_an_earlier_copy_succeeds() -> Check {
+        let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path_a = "companion-cad/pkg-a/a.solidcraft";
+        let path_b = "companion-cad/pkg-b/b.solidcraft";
+        let src_a = source_root.path().join(path_a);
+        let src_b = source_root.path().join(path_b);
+        std::fs::create_dir_all(src_a.parent().ok_or("parent")?).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(src_b.parent().ok_or("parent")?).map_err(|e| e.to_string())?;
+        std::fs::write(&src_a, b"model-a").map_err(|e| e.to_string())?;
+        std::fs::write(&src_b, b"model-b").map_err(|e| e.to_string())?;
+        let keeper = dest_root.path().join("keeper.txt");
+        std::fs::write(&keeper, b"untouched").map_err(|e| e.to_string())?;
+        let block = dest_root.path().join("companion-cad").join("pkg-b");
+        std::fs::create_dir_all(block.parent().ok_or("parent")?).map_err(|e| e.to_string())?;
+        std::fs::write(&block, b"blocks-second-copy").map_err(|e| e.to_string())?;
+        let previous = source_root.path().join("design.pcbcraft");
+        let new_design = dest_root.path().join("design.pcbcraft");
+        let project = project_with_two_companion_model_paths(path_a, path_b)?;
+        match copy_companion_folder_for_relocated_save(&project, &previous, &new_design) {
+            Err(_) => {}
+            Ok(_) => {
+                return Err("expected companion copy to fail when a folder path is blocked".into());
+            }
+        }
+        let copied_a = dest_root.path().join(path_a);
+        assert!(
+            !copied_a.exists(),
+            "after_failed_save_destination_holds_none_of_this_save_created_files_or_folders"
+        );
+        let created_tree = dest_root.path().join("companion-cad").join("pkg-a");
+        assert!(
+            !created_tree.exists(),
+            "after_failed_save_destination_holds_none_of_this_save_created_files_or_folders"
+        );
+        let keeper_after = std::fs::read(&keeper).map_err(|e| e.to_string())?;
+        assert_eq!(
+            keeper_after.as_slice(),
+            b"untouched",
+            "pre_existing_destination_files_and_folders_are_unchanged"
+        );
+        let block_after = std::fs::read(&block).map_err(|e| e.to_string())?;
+        assert_eq!(
+            block_after.as_slice(),
+            b"blocks-second-copy",
+            "pre_existing_destination_files_and_folders_are_unchanged"
         );
         Ok(())
     }
