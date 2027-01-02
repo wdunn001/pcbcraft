@@ -10,8 +10,8 @@
 //! - The writer ends each line with LF.
 //! - Outside quoted fields, the reader treats LF, CRLF and lone CR as a record end.
 //!   Line breaks inside a quoted cell stay part of that cell.
-//! - A reader makes listed waveforms and names a bad row by its number, counting
-//!   the header as row 1.
+//! - A reader names a bad data row by its number, counting the header as row 1.
+//!   Duplicate waveform names name row 1 and the column; decreasing time names the row.
 //! - The golden file is crates/io/tests/fixtures/sim/two_waves.csv.
 //!
 //! # Dependencies
@@ -19,6 +19,8 @@
 //!
 //! # Do not
 //! - Do not read or write a file here; the caller owns the bytes.
+use std::collections::HashMap;
+
 use pcbcraft_sim::{MAX_SAMPLES, MAX_WAVES, WaveSet, Waveform};
 
 /// Writes the waveforms as CSV text.
@@ -65,8 +67,17 @@ pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
         return Err(format!("row 1: at most {MAX_WAVES} waveforms"));
     }
     let mut names_units = Vec::with_capacity(header.len() - 1);
-    for cell in &header[1..] {
-        names_units.push(parse_wave_header(cell)?);
+    let mut first_column_for_name: HashMap<String, usize> = HashMap::new();
+    for (wave_idx, cell) in header[1..].iter().enumerate() {
+        let col = wave_idx + 2;
+        let parsed = parse_wave_header(cell)?;
+        if let Some(first_col) = first_column_for_name.insert(parsed.0.clone(), col) {
+            return Err(format!(
+                "row 1: column {col}: duplicate name {} (also column {first_col})",
+                parsed.0
+            ));
+        }
+        names_units.push(parsed);
     }
     let cols = header.len();
     let mut times: Vec<f64> = Vec::new();
@@ -95,11 +106,38 @@ pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
             columns[col].push(v);
         }
     }
+    for i in 1..times.len() {
+        if times[i] < times[i - 1] {
+            return Err(format!("row {}: time decreases", i + 2));
+        }
+    }
     let mut set = WaveSet::default();
-    for ((name, unit), values) in names_units.into_iter().zip(columns) {
-        set.push(Waveform::listed(&name, &unit, times.clone(), values)?)?;
+    for (wave_idx, ((name, unit), values)) in names_units.into_iter().zip(columns).enumerate() {
+        let col = wave_idx + 2;
+        let wave = Waveform::listed(&name, &unit, times.clone(), values)
+            .map_err(|why| listed_error_to_csv_row_column(&why, &name, col))?;
+        set.push(wave)
+            .map_err(|why| push_error_to_csv_column(&why, col))?;
     }
     Ok(set)
+}
+
+fn listed_error_to_csv_row_column(why: &str, name: &str, col: usize) -> String {
+    let prefix = format!("waveform {name} goes back in time at index ");
+    if let Some(rest) = why.strip_prefix(&prefix)
+        && let Ok(index) = rest.parse::<usize>()
+    {
+        return format!("row {}: time decreases", index + 2);
+    }
+    format!("column {col}: {why}")
+}
+
+fn push_error_to_csv_column(why: &str, col: usize) -> String {
+    let prefix = "there are two waveforms named ";
+    if why.starts_with(prefix) {
+        return format!("row 1: column {col}: {why}");
+    }
+    format!("column {col}: {why}")
 }
 
 const UNIT_SPACE_OPEN: &str = "\u{2060}(";

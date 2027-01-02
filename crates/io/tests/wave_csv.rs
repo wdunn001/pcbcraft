@@ -330,6 +330,31 @@ fn read_wave_csv_still_rejects_nan() -> Result<(), String> {
 }
 
 #[test]
+fn duplicate_header_names_name_row_and_column() -> Result<(), String> {
+    let why = read_wave_csv("time (s),a (V),a (A)\n0.000000000e0,1.000000000e0,2.000000000e0\n")
+        .err()
+        .ok_or("duplicate waveform names were accepted")?;
+    let want = "row 1: column 3: duplicate name a (also column 2)";
+    if why != want {
+        return Err(format!("got {why}, want {want}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn decreasing_time_names_the_csv_row() -> Result<(), String> {
+    let why = read_wave_csv(
+        "time (s),sig (V)\n0.000000000e0,1.000000000e0\n2.000000000e0,2.000000000e0\n1.000000000e0,3.000000000e0\n",
+    )
+    .err()
+    .ok_or("decreasing time was accepted")?;
+    if why != "row 4: time decreases" {
+        return Err(format!("got {why}, want row 4: time decreases"));
+    }
+    Ok(())
+}
+
+#[test]
 fn csv_refuses_ragged_row() -> Result<(), String> {
     let why = read_wave_csv("time (s),a (V)\n0,1\n1\n")
         .err()
