@@ -66,6 +66,14 @@ const SOIC_ROW_HALF_MM: f64 = 2.7;
 const SOIC_PITCH_MM: f64 = 1.27;
 const SOIC_PAD_SIZE: (f64, f64) = (1.55, 0.6);
 
+struct DualRowFootprintSpec {
+    row_half_x: f64,
+    pitch: f64,
+    pins_per_row: u32,
+    pad_size: (f64, f64),
+    drill_mm: Option<f64>,
+}
+
 fn assert_every_pad_position(
     part_id: &str,
     package_id: &str,
@@ -156,17 +164,13 @@ fn assert_dual_row_footprint(
     part_id: &str,
     package_id: &str,
     part: &GeneratedBuiltinPart,
-    row_half_x: f64,
-    pitch: f64,
-    pins_per_row: u32,
-    pad_size: (f64, f64),
-    drill_mm: Option<f64>,
+    spec: DualRowFootprintSpec,
 ) -> Result<(), String> {
-    let positions = dual_row_pad_positions(row_half_x, pitch, pins_per_row);
+    let positions = dual_row_pad_positions(spec.row_half_x, spec.pitch, spec.pins_per_row);
     let pin_count = positions.len();
     assert_every_pad_position(part_id, package_id, part, &positions)?;
-    assert_every_pad_size(part_id, package_id, part, pin_count, pad_size)?;
-    match drill_mm {
+    assert_every_pad_size(part_id, package_id, part, pin_count, spec.pad_size)?;
+    match spec.drill_mm {
         Some(d) => assert_every_pad_drill(part_id, package_id, part, pin_count, d)?,
         None => assert_every_pad_has_no_drill(part_id, package_id, part, pin_count)?,
     }
@@ -215,11 +219,13 @@ fn assert_dip8_footprint(
         part_id,
         "dip8",
         part,
-        DIP_ROW_HALF_MM,
-        DIP_PITCH_MM,
-        4,
-        DIP_PAD_SIZE,
-        Some(DIP_DRILL_MM),
+        DualRowFootprintSpec {
+            row_half_x: DIP_ROW_HALF_MM,
+            pitch: DIP_PITCH_MM,
+            pins_per_row: 4,
+            pad_size: DIP_PAD_SIZE,
+            drill_mm: Some(DIP_DRILL_MM),
+        },
     )?;
     let _ = drawing;
     Ok(())
@@ -234,11 +240,13 @@ fn assert_soic8_footprint(
         part_id,
         "soic8",
         part,
-        SOIC_ROW_HALF_MM,
-        SOIC_PITCH_MM,
-        4,
-        SOIC_PAD_SIZE,
-        None,
+        DualRowFootprintSpec {
+            row_half_x: SOIC_ROW_HALF_MM,
+            pitch: SOIC_PITCH_MM,
+            pins_per_row: 4,
+            pad_size: SOIC_PAD_SIZE,
+            drill_mm: None,
+        },
     )?;
     let _ = drawing;
     Ok(())
@@ -253,11 +261,13 @@ fn assert_dip14_footprint(
         part_id,
         "dip14",
         part,
-        DIP_ROW_HALF_MM,
-        DIP_PITCH_MM,
-        7,
-        DIP_PAD_SIZE,
-        Some(DIP_DRILL_MM),
+        DualRowFootprintSpec {
+            row_half_x: DIP_ROW_HALF_MM,
+            pitch: DIP_PITCH_MM,
+            pins_per_row: 7,
+            pad_size: DIP_PAD_SIZE,
+            drill_mm: Some(DIP_DRILL_MM),
+        },
     )?;
     let _ = drawing;
     Ok(())
@@ -272,11 +282,13 @@ fn assert_soic14_footprint(
         part_id,
         "soic14",
         part,
-        SOIC_ROW_HALF_MM,
-        SOIC_PITCH_MM,
-        7,
-        SOIC_PAD_SIZE,
-        None,
+        DualRowFootprintSpec {
+            row_half_x: SOIC_ROW_HALF_MM,
+            pitch: SOIC_PITCH_MM,
+            pins_per_row: 7,
+            pad_size: SOIC_PAD_SIZE,
+            drill_mm: None,
+        },
     )?;
     let _ = drawing;
     Ok(())
@@ -517,8 +529,10 @@ fn failure_message_includes_part_package_and_pad_number() -> Result<(), String> 
     let part = make("lm358", "dip8")?;
     let mut positions = dual_row_pad_positions(DIP_ROW_HALF_MM, DIP_PITCH_MM, 4);
     positions[0] = (-99.0, -99.0);
-    let err = assert_every_pad_position("lm358", "dip8", &part, &positions)
-        .expect_err("wrong position must fail");
+    let err = match assert_every_pad_position("lm358", "dip8", &part, &positions) {
+        Err(e) => e,
+        Ok(()) => return Err("wrong position must fail".to_string()),
+    };
     assert!(err.contains("lm358"), "part id in {err}");
     assert!(err.contains("dip8"), "package in {err}");
     assert!(err.contains("pad 1"), "pad number in {err}");
