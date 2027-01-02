@@ -1103,7 +1103,8 @@ summary: The library layout change file now ends with a newline.
 
     fn package_gerber_date_summary_states_fixed_creation_date(summary: &str) -> Result<(), String> {
         let lower = summary.to_ascii_lowercase();
-        if !lower.contains("fixed") || !lower.contains("creation") {
+        let pinned_or_fixed = lower.contains("fixed") || lower.contains("pinned");
+        if !pinned_or_fixed || !lower.contains("creation") {
             return Err(
                 "package Gerber date summary must state fabrication package Gerbers use a fixed creation date (issue #1968)".into(),
             );
