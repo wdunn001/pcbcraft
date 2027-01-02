@@ -320,8 +320,8 @@ mod tests {
     #[test]
     fn a_newcomer_is_told_when_the_supersession_note_is_missing() -> Result<(), String> {
         let text = sample_adr_with_section_ten(sample_section_ten_pins()).replace(
-            "## 1. Decision\n\nSuperseded by section 10.",
-            "## 1. Decision\n\n",
+            "Superseded by section 10 (#1121) for transient and AC.\n\n",
+            "",
         );
         let errs = check_text(&text);
         if errs.iter().any(|e| e.contains("section 1 must note")) {
