@@ -683,7 +683,7 @@ fn a_newcomer_does_not_send_a_saved_model_the_agent_no_longer_offers() -> Result
     settle(&ctx, &mut app);
     assert_eq!(
         heard(&lines)?,
-        ["model two"],
+        ["model two", "stop"],
         "a saved model absent from the new list is not sent again"
     );
     assert_eq!(app.assistant.model, "one");
