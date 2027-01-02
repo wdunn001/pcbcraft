@@ -2464,7 +2464,8 @@ mod tests {
                         "working directory should differ inside with_working_directory".into(),
                     );
                 }
-                std::panic::panic_any("simulated panic after chdir");
+                let _ = [0u8; 0][0];
+                Ok(())
             });
         }));
         assert!(
