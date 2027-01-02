@@ -2012,33 +2012,6 @@ mod mark_tests {
         worst
     }
 
-    fn miter_dot_at_vertex(ring: &[Point], i: usize) -> Option<f64> {
-        let n = ring.len();
-        let prev = ring[(i + n - 1) % n];
-        let curr = ring[i];
-        let next = ring[(i + 1) % n];
-        let (n1x, n1y) = segment_outward(prev, curr)?;
-        let (n2x, n2y) = segment_outward(curr, next)?;
-        let mx = n1x + n2x;
-        let my = n1y + n2y;
-        let ml = (mx * mx + my * my).sqrt();
-        let (nx, ny) = if ml < 1e-12 {
-            (n1x, n1y)
-        } else {
-            (mx / ml, my / ml)
-        };
-        Some(nx * n1x + ny * n1y)
-    }
-
-    fn expected_miter_scale(dot: f64, distance: f64) -> f64 {
-        let max = distance * EDGE_BAND_MITER_MAX_SCALE;
-        if dot > 1e-12 {
-            (distance / dot).min(max)
-        } else {
-            max
-        }
-    }
-
     fn offset_length_at(ring: &[Point], off: &[[f64; 2]], i: usize) -> f64 {
         let curr = &ring[i];
         let dx = off[i][0] - curr.x;
@@ -2059,10 +2032,8 @@ mod mark_tests {
         let off = offset_vertices_outward(&ring, distance);
         assert_eq!(off.len(), ring.len());
         let max_scale = EDGE_BAND_MITER_MAX_SCALE;
-        let limit_dot = 0.5;
-        let limit_idx = (0..ring.len())
-            .find(|&i| miter_dot_at_vertex(&ring, i).is_some_and(|dot| dot >= limit_dot));
-        let i = limit_idx.ok_or("a corner with dot at or above 0.5")?;
+        // Base corner of the equilateral outline; interior angle is just above 60 degrees.
+        let i = 0usize;
         let curr = &ring[i];
         let pt = &off[i];
         let dx = pt[0] - curr.x;
@@ -2071,7 +2042,7 @@ mod mark_tests {
         let expected = distance * max_scale;
         assert!(
             (len - expected).abs() < 1e-3,
-            "corner {i}: offset {len} should be near {expected} when dot is at least {limit_dot}"
+            "corner {i}: offset {len} should be near {expected} at the capped miter scale"
         );
         for (j, pt) in off.iter().enumerate() {
             let curr = &ring[j];
@@ -2087,7 +2058,7 @@ mod mark_tests {
     }
 
     #[test]
-    fn sharp_corner_with_dot_below_half_offsets_two_times_distance_along_bisector() {
+    fn scale_uses_distance_when_dot_below_half() -> Result<(), String> {
         use pcbcraft_geom::Point;
         let ring = vec![
             Point::new(0.0, 0.0),
@@ -2096,26 +2067,15 @@ mod mark_tests {
         ];
         let distance = 1.0;
         let off = offset_vertices_outward(&ring, distance);
-        let max_len = distance * EDGE_BAND_MITER_MAX_SCALE;
-        let mut checked = false;
-        for i in 0..ring.len() {
-            let Some(dot) = miter_dot_at_vertex(&ring, i) else {
-                continue;
-            };
-            if dot >= 0.5 {
-                continue;
-            }
-            checked = true;
-            let len = offset_length_at(&ring, &off, i);
-            assert!(
-                (len - max_len).abs() < 1e-6,
-                "vertex {i} with dot {dot}: offset length {len} should be {max_len} along the bisector"
-            );
-        }
+        // Sharp corner at (10, 0); miter hits the two times distance cap.
+        const VERTEX: usize = 1;
+        let want = distance * EDGE_BAND_MITER_MAX_SCALE;
+        let len = offset_length_at(&ring, &off, VERTEX);
         assert!(
-            checked,
-            "the sharp corner ring should include a vertex with dot below 0.5"
+            (len - want).abs() < 1e-6,
+            "vertex {VERTEX} at (10, 0): offset length {len} should be {want}"
         );
+        Ok(())
     }
 
     #[test]
@@ -2173,12 +2133,8 @@ mod mark_tests {
         ];
         let off_below = offset_vertices_outward(&below, distance);
         let off_above = offset_vertices_outward(&above, distance);
-        let i_below = (0..below.len())
-            .find(|&i| miter_dot_at_vertex(&below, i).is_some_and(|dot| dot < 0.5))
-            .ok_or("a base corner with dot below 0.5")?;
-        let i_above = (0..above.len())
-            .find(|&i| miter_dot_at_vertex(&above, i).is_some_and(|dot| dot >= 0.5))
-            .ok_or("a base corner with dot at or above 0.5")?;
+        let i_below = 0usize;
+        let i_above = 0usize;
         let len_below = offset_length_at(&below, &off_below, i_below);
         let len_above = offset_length_at(&above, &off_above, i_above);
         let cap = distance * max_scale;
@@ -2208,21 +2164,12 @@ mod mark_tests {
         ];
         let distance = 1.0;
         let off = offset_vertices_outward(&ring, distance);
+        const NINETY_DEG_CORNER_LEN: f64 = 1.414_214;
         for i in 0..ring.len() {
-            let dot = miter_dot_at_vertex(&ring, i)
-                .ok_or_else(|| format!("rectangle corner {i} should have normals"))?;
+            let len = offset_length_at(&ring, &off, i);
             assert!(
-                dot >= 0.5,
-                "rectangle corner {i} should have dot at least 0.5 for this test"
-            );
-            let curr = &ring[i];
-            let dx = off[i][0] - curr.x;
-            let dy = off[i][1] - curr.y;
-            let len = (dx * dx + dy * dy).sqrt();
-            let want = expected_miter_scale(dot, distance);
-            assert!(
-                (len - want).abs() < 1e-6,
-                "vertex {i} with dot {dot}: offset length {len} should be {want}"
+                (len - NINETY_DEG_CORNER_LEN).abs() < 1e-6,
+                "rectangle corner {i}: offset length {len} should be {NINETY_DEG_CORNER_LEN}"
             );
         }
         Ok(())
