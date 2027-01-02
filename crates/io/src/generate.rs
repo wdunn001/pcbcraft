@@ -1835,13 +1835,10 @@ mod generate_tests {
             let end = (or_pos + 2 + 200).min(src.len());
             let window = &src[start..end];
             let rel_or = or_pos - start;
-            let Some(work_pos) = window.find(LOOSE_WORK_AREA_CONTAINS) else {
-                return false;
-            };
-            let Some(out_pos) = window.find(LOOSE_OUTSIDE_CONTAINS) else {
-                return false;
-            };
-            (work_pos < rel_or && out_pos > rel_or) || (out_pos < rel_or && work_pos > rel_or)
+            let (before, after) = window.split_at(rel_or);
+            (before.contains(LOOSE_WORK_AREA_CONTAINS) && after.contains(LOOSE_OUTSIDE_CONTAINS))
+                || (before.contains(LOOSE_OUTSIDE_CONTAINS)
+                    && after.contains(LOOSE_WORK_AREA_CONTAINS))
         })
     }
 
@@ -2526,6 +2523,18 @@ mod generate_tests {
         let wrapped = format!("err{contains}(\"work area\")\n    || err{contains}(\"outside\")");
         if !snapmaker_work_area_source_has_loose_or_assertion(&wrapped) {
             return Err("guard must catch line wrapped OR operands".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn loose_work_area_guard_rejects_or_after_unrelated_lone_check() -> Result<(), String> {
+        let contains = ".contains";
+        let sample = format!(
+            "assert!({contains}(\"outside\"));\nassert!({contains}(\"work area\") || {contains}(\"outside\"));"
+        );
+        if !snapmaker_work_area_source_has_loose_or_assertion(&sample) {
+            return Err("guard must catch a loose OR after an unrelated lone check".into());
         }
         Ok(())
     }
