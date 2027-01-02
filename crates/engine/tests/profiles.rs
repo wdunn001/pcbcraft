@@ -948,7 +948,6 @@ fn every_listed_profile_resolves_by_its_id() -> Result<(), Error> {
 
 #[test]
 fn profile_list_skips_an_oversized_user_file_with_a_message() -> Result<(), Error> {
-    use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let base = std::env::temp_dir().join(format!(
@@ -958,12 +957,7 @@ fn profile_list_skips_an_oversized_user_file_with_a_message() -> Result<(), Erro
     ));
     let profiles = base.join("pcbcraft").join("interface-profiles");
     std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
-    let path = profiles.join("too-big.toml");
-    let mut file = std::fs::File::create(&path).map_err(|e| Error::Invalid(e.to_string()))?;
-    file.set_len(pcbcraft_io::MAX_FILE_BYTES + 1)
-        .map_err(|e| Error::Invalid(e.to_string()))?;
-    file.write_all(b"#")
-        .map_err(|e| Error::Invalid(e.to_string()))?;
+    write_oversized_profile_toml(&profiles.join("too-big.toml"))?;
     let mut session = Session::default();
     session.config = UserConfig::in_folder(base.join("pcbcraft"));
     let out = session.execute("rules.profile_list", json!({}), None)?;
@@ -980,6 +974,79 @@ fn profile_list_skips_an_oversized_user_file_with_a_message() -> Result<(), Erro
         .iter()
         .any(|row| row["id"].as_str() == Some("too-big"));
     assert!(!listed, "oversized profile must not be listed");
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(())
+}
+
+fn write_oversized_profile_toml(path: &std::path::Path) -> Result<(), Error> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path).map_err(|e| Error::Invalid(e.to_string()))?;
+    file.set_len(pcbcraft_io::MAX_FILE_BYTES + 1)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    file.write_all(b"#")
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    Ok(())
+}
+
+#[test]
+fn profile_read_refuses_an_oversized_user_folder_profile_by_id() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profile-read-oversize-id-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    write_oversized_profile_toml(&profiles.join("too-big.toml"))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let err = match session.execute("rules.profile_read", json!({"id": "too-big"}), None) {
+        Ok(_) => {
+            return Err(Error::Invalid(
+                "oversized user profile read by id should fail".into(),
+            ));
+        }
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("exceeds 8 MiB"),
+        "unexpected error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(())
+}
+
+#[test]
+fn profile_read_refuses_an_oversized_profile_by_filesystem_path() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profile-read-oversize-path-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&base).map_err(|e| Error::Invalid(e.to_string()))?;
+    let path = base.join("huge.toml");
+    write_oversized_profile_toml(&path)?;
+    let mut session = Session::default();
+    let err = match session.execute(
+        "rules.profile_read",
+        json!({"path": path.to_string_lossy()}),
+        None,
+    ) {
+        Ok(_) => {
+            return Err(Error::Invalid(
+                "oversized profile read by path should fail".into(),
+            ));
+        }
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("exceeds 8 MiB"),
+        "unexpected error: {err}"
+    );
     let _ = std::fs::remove_dir_all(&base);
     Ok(())
 }
