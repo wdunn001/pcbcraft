@@ -526,16 +526,29 @@ fn a_newcomer_adds_and_removes_a_shared_library() -> Result<(), String> {
     let typed = |app: &App| app.preferences.shared_libraries.clone();
     assert_eq!(typed(&app).len(), 1);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    for (address, kept) in [
-        ("https://example.invalid/a/b", 1),
-        ("https://gitlab.com/someone/parts", 2),
-        ("https://gitlab.com/someone/parts", 2),
-    ] {
-        app.shared_library.typed = address.to_owned();
-        tap_id(&ctx, &mut app, "button:Add")?;
-        assert_eq!(typed(&app).len(), kept, "{address}");
-    }
-    assert!(!app.shared_library.error.is_empty(), "twice is refused");
+    let bad_address = pcbcraft_text::t!("library.shared.bad_address");
+    let twice = pcbcraft_text::t!("library.shared.twice");
+    app.shared_library.typed = "https://example.invalid/a/b".to_owned();
+    tap_id(&ctx, &mut app, "button:Add")?;
+    assert_eq!(typed(&app).len(), 1, "a bad address does not grow the list");
+    assert_eq!(
+        app.shared_library.error, bad_address,
+        "a bad address is refused with the catalog reason"
+    );
+    app.shared_library.typed = "https://gitlab.com/someone/parts".to_owned();
+    tap_id(&ctx, &mut app, "button:Add")?;
+    assert_eq!(typed(&app).len(), 2);
+    app.shared_library.typed = "https://gitlab.com/someone/parts".to_owned();
+    tap_id(&ctx, &mut app, "button:Add")?;
+    assert_eq!(
+        typed(&app).len(),
+        2,
+        "the same library twice does not grow the list"
+    );
+    assert_eq!(
+        app.shared_library.error, twice,
+        "a duplicate library is refused with the catalog reason"
+    );
     tap_id(
         &ctx,
         &mut app,
