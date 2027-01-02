@@ -1474,23 +1474,19 @@ summary: The library layout change file now ends with a newline.
     #[test]
     fn release_note_summary_does_not_claim_offline_allows_distributor_requests()
     -> Result<(), String> {
+        let label = open_library_switch_label_from_catalog()?;
         let (_, c) = read_cur_issue_2024_changeset()?;
-        let lower = c.summary.to_ascii_lowercase();
-        for needle in [
-            "offline was off",
-            "offline switch was off",
-            "when offline was off",
-            "even when offline",
-        ] {
-            if lower.contains(needle) {
-                return Err(format!(
-                    "issue 2024 summary must not imply Offline off allows distributor reach ({needle:?}, issue #3530)"
-                ));
-            }
+        let off_before_clause = format!("{label} was off before");
+        if !c.summary.contains(&off_before_clause) {
+            return Err(format!(
+                "issue 2024 summary must name the catalog switch in the off-before clause ({off_before_clause:?}, got {:?}, issue #3530)",
+                c.summary
+            ));
         }
-        if lower.contains("offline") && lower.contains("distributor") {
+        let lower = c.summary.to_ascii_lowercase();
+        if lower.contains("online switch was off") {
             return Err(
-                "issue 2024 summary must not pair Offline with distributor access (issue #3530)"
+                "issue 2024 summary must not describe off-before with online switch (issue #3530)"
                     .into(),
             );
         }
