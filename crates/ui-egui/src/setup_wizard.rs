@@ -6,6 +6,8 @@ use pcbcraft_text::t;
 
 type StackLayer = (&'static str, &'static str, f64);
 
+const ONE_LAYER: &[StackLayer] = &[("Top copper", "copper", 0.035)];
+
 const TWO_LAYERS: &[StackLayer] = &[
     ("Top copper", "copper", 0.035),
     ("Core", "core", 1.53),
@@ -39,6 +41,32 @@ enum Step {
 /// Sentinel `preset_index` when no fab preset is chosen yet.
 const NO_FAB_PRESET: usize = FAB_PRESET_NAMES.len();
 
+/// Starter stack choices on the Layers step of the setup wizard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayerStackChoice {
+    One,
+    Two,
+    Four,
+}
+
+impl LayerStackChoice {
+    fn from_copper_count(count: u8) -> Self {
+        match count {
+            1 => Self::One,
+            2 => Self::Two,
+            _ => Self::Four,
+        }
+    }
+
+    fn stack_layers(self) -> &'static [StackLayer] {
+        match self {
+            Self::One => ONE_LAYER,
+            Self::Two => TWO_LAYERS,
+            Self::Four => FOUR_LAYERS,
+        }
+    }
+}
+
 /// Draft values for the setup wizard; lives on the app shell, not in the design file.
 #[derive(Clone)]
 pub(super) struct State {
@@ -46,9 +74,9 @@ pub(super) struct State {
     step: Step,
     width: f64,
     height: f64,
-    four_layers: bool,
-    /// Layer count when the wizard opened; stack commands run only when this differs.
-    opened_four_layers: bool,
+    layer_choice: LayerStackChoice,
+    /// Layer choice when the wizard opened; stack commands run only when this differs.
+    opened_layer_choice: LayerStackChoice,
     preset_index: usize,
     /// Set when the user picks a preset in the Fab preset step.
     preset_user_set: bool,
@@ -100,8 +128,8 @@ impl Default for State {
             step: Step::BoardSize,
             width: 60.0,
             height: 40.0,
-            four_layers: true,
-            opened_four_layers: true,
+            layer_choice: LayerStackChoice::Four,
+            opened_layer_choice: LayerStackChoice::Four,
             preset_index: 0,
             preset_user_set: false,
             default_clearance: 0.2,
@@ -118,7 +146,7 @@ impl State {
     /// Opens the wizard with board size, layer count, fab preset, clearance,
     /// track width and Power or Signal class drafts copied from `project`.
     pub fn open_for_project(project: &Project) -> Self {
-        let four_layers = project.copper_layer_count() > 2;
+        let layer_choice = LayerStackChoice::from_copper_count(project.copper_layer_count());
         let preset_index = project
             .board
             .rules
@@ -131,8 +159,8 @@ impl State {
             height: project.board.height,
             default_clearance: project.board.clearance,
             default_width: project.board.track_width,
-            four_layers,
-            opened_four_layers: four_layers,
+            layer_choice,
+            opened_layer_choice: layer_choice,
             preset_index,
             preset_user_set: false,
             open: true,
@@ -153,19 +181,25 @@ impl State {
 
     #[cfg(test)]
     pub(crate) fn is_four_layer_draft(&self) -> bool {
-        self.four_layers
+        self.layer_choice == LayerStackChoice::Four
+    }
+
+    #[cfg(test)]
+    pub(crate) fn layer_stack_choice(&self) -> LayerStackChoice {
+        self.layer_choice
+    }
+
+    fn summary_layers_label(&self) -> String {
+        let key = match self.layer_choice {
+            LayerStackChoice::One => "setup.wizard.summary.layers_one",
+            LayerStackChoice::Two => "setup.wizard.summary.layers_two",
+            LayerStackChoice::Four => "setup.wizard.summary.layers_four",
+        };
+        t!(key)
     }
 
     fn preset_name(&self) -> Option<&'static str> {
         FAB_PRESET_NAMES.get(self.preset_index).copied()
-    }
-
-    fn stack_layers(&self) -> &'static [StackLayer] {
-        if self.four_layers {
-            FOUR_LAYERS
-        } else {
-            TWO_LAYERS
-        }
     }
 
     fn board_size_ok(&self) -> Result<(), String> {
@@ -221,12 +255,12 @@ impl State {
             command: "board.resize".into(),
             params: json!({"width": self.width, "height": self.height}),
         }];
-        if self.four_layers != self.opened_four_layers {
+        if self.layer_choice != self.opened_layer_choice {
             commands.push(Command {
                 command: "board.clear_layer_records".into(),
                 params: json!({}),
             });
-            for (name, kind, thickness) in self.stack_layers() {
+            for (name, kind, thickness) in self.layer_choice.stack_layers() {
                 commands.push(Command {
                     command: "board.set_layer_record".into(),
                     params: json!({"name": name, "kind": kind, "thickness": thickness}),
@@ -356,22 +390,39 @@ impl App {
                     Step::Layers => {
                         ui.label(crate::fonts::title(t!("setup.wizard.step.layers")));
                         ui.label(t!("setup.wizard.stack_hint"));
+                        let one_layer = t!("setup.wizard.one_layer");
                         let two_layers = t!("setup.wizard.two_layers");
                         let four_layers = t!("setup.wizard.four_layers");
                         ui.horizontal(|ui| {
                             if ui
-                                .selectable_label(!w.four_layers, &two_layers)
+                                .selectable_label(
+                                    w.layer_choice == LayerStackChoice::One,
+                                    &one_layer,
+                                )
+                                .on_hover_text(t!("setup.wizard.one_layer.tip"))
+                                .clicked()
+                            {
+                                w.layer_choice = LayerStackChoice::One;
+                            }
+                            if ui
+                                .selectable_label(
+                                    w.layer_choice == LayerStackChoice::Two,
+                                    &two_layers,
+                                )
                                 .on_hover_text(t!("setup.wizard.two_layers.tip"))
                                 .clicked()
                             {
-                                w.four_layers = false;
+                                w.layer_choice = LayerStackChoice::Two;
                             }
                             if ui
-                                .selectable_label(w.four_layers, &four_layers)
+                                .selectable_label(
+                                    w.layer_choice == LayerStackChoice::Four,
+                                    &four_layers,
+                                )
                                 .on_hover_text(t!("setup.wizard.four_layers.tip"))
                                 .clicked()
                             {
-                                w.four_layers = true;
+                                w.layer_choice = LayerStackChoice::Four;
                             }
                         });
                     }
@@ -454,11 +505,7 @@ impl App {
                     }
                     Step::Summary => {
                         ui.label(crate::fonts::title(t!("setup.wizard.step.summary")));
-                        let layers = if w.four_layers {
-                            t!("setup.wizard.summary.layers_four")
-                        } else {
-                            t!("setup.wizard.summary.layers_two")
-                        };
+                        let layers = w.summary_layers_label();
                         ui.label(t!(
                             "setup.wizard.summary.board",
                             width = format!("{:.1}", w.width),
@@ -633,9 +680,100 @@ mod tests {
         let project = Project::default();
         assert_eq!(project.copper_layer_count(), 2, "a new board is two layers");
         let state = State::open_for_project(&project);
-        assert!(
-            !state.is_four_layer_draft(),
+        assert_eq!(
+            state.layer_stack_choice(),
+            LayerStackChoice::Two,
             "the layers step should open with two layers selected"
+        );
+        Ok(())
+    }
+
+    fn session_with_one_copper_row() -> Result<Session, String> {
+        let mut session = Session::default();
+        session
+            .execute("board.clear_layer_records", json!({}), None)
+            .map_err(|e| e.to_string())?;
+        session
+            .execute(
+                "board.set_layer_record",
+                json!({"name":"Top copper","kind":"copper","thickness":0.035}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            session.project.copper_layer_count(),
+            1,
+            "the fixture should be a one copper row board"
+        );
+        Ok(session)
+    }
+
+    #[test]
+    fn open_for_project_with_one_copper_row() -> Result<(), String> {
+        let session = session_with_one_copper_row()?;
+        let state = State::open_for_project(&session.project);
+        assert_eq!(
+            state.layer_stack_choice(),
+            LayerStackChoice::One,
+            "one copper row should open on the one layer choice"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_copper_board_layers_and_summary_do_not_say_two_layers() -> Result<(), String> {
+        let session = session_with_one_copper_row()?;
+        let state = State::open_for_project(&session.project);
+        assert_ne!(
+            state.layer_stack_choice(),
+            LayerStackChoice::Two,
+            "the layers step should not show two layers selected"
+        );
+        assert_eq!(
+            state.summary_layers_label(),
+            t!("setup.wizard.summary.layers_one"),
+            "the summary should describe one copper layer"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn finish_without_changing_layer_count_keeps_one_copper_stack() -> Result<(), String> {
+        let mut session = session_with_one_copper_row()?;
+        let layers_before = session.project.board.layer_records.clone();
+        let state = State::open_for_project(&session.project);
+        assert!(
+            !layer_stack_commands(&state.finish_commands(&session.project)?),
+            "finish without a layer change should not replace the stack"
+        );
+        run_wizard_finish(&state, &mut session)?;
+        assert_eq!(
+            session.project.board.layer_records, layers_before,
+            "the recorded stack should match what was there before finish"
+        );
+        assert_eq!(
+            session.project.copper_layer_count(),
+            1,
+            "the board should stay one copper layer"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_two_layers_then_finish_applies_two_layer_stack() -> Result<(), String> {
+        let mut session = session_with_one_copper_row()?;
+        let mut state = State::open_for_project(&session.project);
+        state.layer_choice = LayerStackChoice::Two;
+        let commands = state.finish_commands(&session.project)?;
+        assert!(
+            layer_stack_commands(&commands),
+            "choosing two layers should schedule a stack replacement"
+        );
+        run_wizard_finish(&state, &mut session)?;
+        assert_eq!(
+            session.project.copper_layer_count(),
+            2,
+            "finish should give the board two copper layers"
         );
         Ok(())
     }
