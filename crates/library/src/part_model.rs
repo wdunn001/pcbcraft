@@ -875,6 +875,7 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
     let Some(outline) = child(shape, "Rectangle") else {
         let has_outline = shape
             .children()
+            .filter(Node::is_element)
             .any(|c| c.tag_name().name() != "ShapeCenter");
         return Some(if has_outline {
             BoxBodyOmission::NonRectangularOutline
