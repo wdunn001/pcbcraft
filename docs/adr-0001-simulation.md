@@ -35,6 +35,8 @@ If the plain matrix still has a pivot below 1e-18, the solver retries once with 
 
 ## 5. Diodes
 
+Superseded by section 10. The paragraph below is the pre-#1121 plan only. Newton iteration, gmin stepping and source stepping are not current implementation work.
+
 Diodes come after the passive solver. The method is Newton iteration on the Shockley equation, bounded at about 100 iterations. If it fails, gmin stepping: start with a large shunt on every node and remove it in steps. If that fails, source stepping: ramp all sources up from zero, each step starting from the last solution. Each step limits the junction voltage change so `exp` cannot overflow. The error names the stage that failed. There is no standard LED parameter set, so the documented default is a generic diode with an emission coefficient near 2. The convergence aids come from secondary sources (the Electronic Design article on SPICE internals), so treat the numbers as starting points.
 
 ## 6. Acceptance fixture
@@ -59,7 +61,7 @@ Update 2026-12-27: permissively licensed Rust engines now exist, so the statemen
 
 1. This page (#754).
 2. The `crates/sim` crate: value parser, topology checks, DC solver for R, V and I (#755).
-3. Filed after step 2 merges, so their anchors are real: the engine command `sim.dc` (read-only, no revision bump), `pcbcraft_io::spice_netlist` beside `hyperlynx_csv` with a `spice` output kind, diodes with the fallbacks in section 5, and a results section in the Checks tab with the story `a_newcomer_reads_the_voltage_on_each_net`.
+3. Filed after step 2 merges, so their anchors are real: the engine command `sim.dc` (read-only, no revision bump), `pcbcraft_io::spice_netlist` beside `hyperlynx_csv` with a `spice` output kind, nonlinear diodes through the section 10 engine (the section 5 fallbacks are replaced, not planned), and a results section in the Checks tab with the story `a_newcomer_reads_the_voltage_on_each_net`.
 
 Sources: SPICE3 manual, circuit description chapter; Electronic Design, "Taking a peek under the hood of your SPICE circuit simulation engine"; crates.io licence fields for the solver crates; research-292-simulation.md.
 

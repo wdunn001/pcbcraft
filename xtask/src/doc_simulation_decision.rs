@@ -62,6 +62,17 @@ fn check_text(text: &str) -> Vec<String> {
         sec7.is_some_and(|s| s.contains("Superseded by section 10")),
         "section 7 must note it is superseded by section 10",
     );
+    let sec5 = section_body(text, "## 5. Diodes");
+    need(
+        &mut errors,
+        sec5.is_some_and(|s| s.contains("Superseded by section 10")),
+        "section 5 must note its diode solving method is superseded by section 10",
+    );
+    need(
+        &mut errors,
+        section_nine_step_three_ok(text),
+        "section 9 step 3 must not plan section 5 gmin and source-stepping fallbacks without noting they are replaced by section 10",
+    );
 
     let Some(s10) = section_ten(text) else {
         errors.push(format!("{ADR}: missing section 10 (The engine)"));
@@ -145,6 +156,17 @@ fn section_one_scope(text: &str) -> bool {
         && !head.contains("leaves transient work to whichever engine the user already trusts")
 }
 
+fn section_nine_step_three_ok(text: &str) -> bool {
+    let Some(sec9) = section_body(text, "## 9. Plan") else {
+        return false;
+    };
+    let legacy = "diodes with the fallbacks in section 5";
+    if sec9.contains(legacy) {
+        return false;
+    }
+    sec9.contains("section 10") && sec9.contains("section 5")
+}
+
 fn section_seven_superseded(text: &str) -> bool {
     let Some(start) = text.find("## 7. Out of version one") else {
         return false;
@@ -217,8 +239,35 @@ mod tests {
     }
 
     #[test]
-    fn docs_check_simulation_decision_reads_adr_from_disk() -> Result<(), String> {
+    fn cargo_xtask_docs_check_passes_after_adr_edit() -> Result<(), String> {
         check(&crate::root()?)
+    }
+
+    #[test]
+    fn section_five_says_diode_method_replaced_by_section_ten() -> Result<(), String> {
+        let text = read(&crate::root()?, ADR)?;
+        let Some(sec5) = section_body(&text, "## 5. Diodes") else {
+            return Err(format!("{ADR}: missing section 5"));
+        };
+        if sec5.contains("Superseded by section 10") {
+            Ok(())
+        } else {
+            Err(format!(
+                "{ADR}: section 5 must say the diode method is superseded by section 10"
+            ))
+        }
+    }
+
+    #[test]
+    fn section_nine_step_three_does_not_plan_section_five_diode_fallbacks() -> Result<(), String> {
+        let text = read(&crate::root()?, ADR)?;
+        if section_nine_step_three_ok(&text) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{ADR}: section 9 step 3 must not list section 5 fallbacks as planned work"
+            ))
+        }
     }
 
     #[test]
