@@ -531,15 +531,20 @@ struct RouteConnectionOpts<'a> {
     protected_vias: &'a BTreeSet<Id>,
 }
 
-/// After shove routing, add ids assigned to a pushed line onto the routed step
-/// that already owns part of that line.
+/// After shove routing, record pushed line ids on a routed step so improvement
+/// rip-up removes every segment the shove added.
+///
+/// When a step on the pushed net already shares ids with the push, ids merge
+/// there. Otherwise they attach to the step being built (foreign push from the
+/// connection that just routed).
 fn record_shove_pushed_tracks(
     run_result: &Value,
     routed: &mut [RoutedConnection],
     protected_tracks: &BTreeSet<Id>,
-) {
+) -> BTreeSet<Id> {
+    let mut for_current = BTreeSet::new();
     let Some(pushed) = run_result.get("pushed").and_then(Value::as_array) else {
-        return;
+        return for_current;
     };
     for entry in pushed {
         let Some(net) = entry.get("net").and_then(Value::as_u64) else {
@@ -552,17 +557,27 @@ fn record_shove_pushed_tracks(
         if used.is_empty() {
             continue;
         }
+        let mut attached = false;
         for step in routed.iter_mut() {
             if step.conn.net != net || step.tracks.is_disjoint(&used) {
                 continue;
             }
+            attached = true;
             for id in used.iter().copied() {
                 if !protected_tracks.contains(&id) {
                     step.tracks.insert(id);
                 }
             }
         }
+        if !attached {
+            for id in used.iter().copied() {
+                if !protected_tracks.contains(&id) {
+                    for_current.insert(id);
+                }
+            }
+        }
     }
+    for_current
 }
 
 fn route_connection(
@@ -609,7 +624,7 @@ fn route_connection(
             return Err(e.to_string());
         }
     };
-    record_shove_pushed_tracks(&run_result, routed, opts.protected_tracks);
+    let shove_pushed = record_shove_pushed_tracks(&run_result, routed, opts.protected_tracks);
 
     if connection_still_open(p, conn) {
         p.board.tracks = saved_tracks;
@@ -635,6 +650,7 @@ fn route_connection(
             .is_some_and(|v| v.net == conn.net)
             && !opts.protected_vias.contains(id)
     });
+    tracks.extend(shove_pushed);
 
     Ok(RoutedConnection {
         conn: conn.clone(),
