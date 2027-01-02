@@ -2,6 +2,77 @@
 
 use super::super::*;
 use super::support::*;
+use pcbcraft_geom::Point;
+
+fn toolpath_gap_place_from_message(message: &str) -> Result<[f64; 2], String> {
+    let rest = message
+        .strip_prefix("Toolpath gap near ")
+        .ok_or("the gap warning should name its place")?;
+    let coords = rest
+        .split(" mm")
+        .next()
+        .ok_or("the gap warning should name millimetres")?;
+    let mut parts = coords.split(',').map(str::trim);
+    let x: f64 = parts
+        .next()
+        .ok_or("the gap warning needs an x coordinate")?
+        .parse()
+        .map_err(|e| e.to_string())?;
+    let y: f64 = parts
+        .next()
+        .ok_or("the gap warning needs a y coordinate")?
+        .parse()
+        .map_err(|e| e.to_string())?;
+    Ok([x, y])
+}
+
+fn walk_shapes<F: FnMut(&egui::Shape)>(shape: &egui::Shape, f: &mut F) {
+    if let egui::Shape::Vec(inner) = shape {
+        inner.iter().for_each(|s| walk_shapes(s, f));
+    } else {
+        f(shape);
+    }
+}
+
+fn line_segments(output: &egui::FullOutput) -> Vec<[egui::Pos2; 2]> {
+    let mut out = Vec::new();
+    for clipped in &output.shapes {
+        walk_shapes(&clipped.shape, &mut |shape| {
+            if let egui::Shape::LineSegment { points, .. } = shape {
+                out.push(*points);
+            }
+        });
+    }
+    out
+}
+
+fn near(a: egui::Pos2, b: egui::Pos2) -> bool {
+    a.distance(b) < 2.0
+}
+
+fn segment_matches(segments: &[[egui::Pos2; 2]], from: egui::Pos2, to: egui::Pos2) -> bool {
+    segments
+        .iter()
+        .any(|[a, b]| (near(*a, from) && near(*b, to)) || (near(*a, to) && near(*b, from)))
+}
+
+fn gap_cross_painted_at(app: &App, output: &egui::FullOutput, mm: [f64; 2]) -> bool {
+    let p = canvas_screen(app, Point::new(mm[0], mm[1]));
+    if !near(p, app.canvas_rect.center()) {
+        return false;
+    }
+    let size = 6.0;
+    let segs = line_segments(output);
+    segment_matches(
+        &segs,
+        p + egui::vec2(-size, -size),
+        p + egui::vec2(size, size),
+    ) && segment_matches(
+        &segs,
+        p + egui::vec2(-size, size),
+        p + egui::vec2(size, -size),
+    )
+}
 
 /// Click the last on-screen label that contains `needle`, like [`authoring::tests::tap`]
 /// but for rows that paint a full sentence.
@@ -247,11 +318,27 @@ fn a_newcomer_reads_a_toolpath_gap_warning_in_the_cnc_preview() -> Result<(), St
         app.message
     );
     tap_painted_containing(&ctx, &mut app, warning)?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.tab,
         Tab::Pcb,
         "clicking the warning opens Layout at the place on the board"
+    );
+    let place = toolpath_gap_place_from_message(&app.message)?;
+    assert!(
+        (app.pcb.center.x - place[0]).abs() < 0.05 && (app.pcb.center.y - place[1]).abs() < 0.05,
+        "clicking the warning centres the view on the gap: {}",
+        app.message
+    );
+    assert!(
+        app.pcb.zoom >= 12.0,
+        "the view zooms in enough to see the gap place: {}",
+        app.pcb.zoom
+    );
+    assert!(
+        gap_cross_painted_at(&app, &output, place),
+        "the layout canvas marks the gap place: {}",
+        app.message
     );
     Ok(())
 }
