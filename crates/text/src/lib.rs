@@ -1676,6 +1676,32 @@ mod tests {
     }
 
     #[test]
+    fn remove_corner_tip_strings_agree_in_de_es_fr_and_pt_br() {
+        const KEY: &str = "shape.corner.too_few";
+        let english = Catalog::english().get(KEY);
+        assert!(
+            english.contains('3'),
+            "English remove-corner minimum should name three corners: {english}"
+        );
+        for (locale, blob) in [
+            ("de", GERMAN_DE),
+            ("es", SPANISH_ES),
+            ("fr", FRENCH_FR),
+            ("pt-BR", PORTUGUESE_PT_BR),
+        ] {
+            let tip = Catalog::english().with_language(locale, blob).get(KEY);
+            assert!(
+                tip.contains('3'),
+                "{locale} shape.corner.too_few should name three corners: {tip}"
+            );
+            assert_ne!(
+                tip, english,
+                "{locale} shape.corner.too_few should be translated, not English fallback: {tip}"
+            );
+        }
+    }
+
+    #[test]
     fn footer_tip_in_four_locales_mentions_shift_arrows_and_ten_grid_steps() {
         for (locale, blob) in [
             ("de", GERMAN_DE),

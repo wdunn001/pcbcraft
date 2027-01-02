@@ -510,7 +510,11 @@ impl App {
                 if let Some(corner) = self.outline_ui.corner()
                     && ui
                         .button(t!("shape.corner.remove"))
-                        .on_hover_text(t!("shape.corner.remove.tip"))
+                        .on_hover_text(if n == 3 {
+                            t!("shape.corner.too_few")
+                        } else {
+                            t!("shape.corner.remove.tip")
+                        })
                         .clicked()
                     && self.shape_remove_corner(corner)
                 {
