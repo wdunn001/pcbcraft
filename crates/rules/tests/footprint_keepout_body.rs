@@ -79,8 +79,8 @@ fn violator_project(at: Point, body: FootprintBoxBody, pad_x: f64) -> Result<Pro
         box_body: Some(body),
         ..FootprintDefinition::default()
     };
-    let mut component = component_template("resistor", 2, "R1".into(), at)
-        .ok_or("component template")?;
+    let mut component =
+        component_template("resistor", 2, "R1".into(), at).ok_or("component template")?;
     component.pins[0].net = Some(1);
     component.pins[1].net = Some(1);
     component.library_footprint = Some(LibraryFootprint {

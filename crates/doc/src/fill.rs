@@ -1268,11 +1268,7 @@ pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
             let Some(body) = piece_of(&body_outline, |point| point) else {
                 continue;
             };
-            if poly::intersect(
-                std::slice::from_ref(&body),
-                std::slice::from_ref(&piece),
-            )
-            .is_empty()
+            if poly::intersect(std::slice::from_ref(&body), std::slice::from_ref(&piece)).is_empty()
             {
                 continue;
             }
