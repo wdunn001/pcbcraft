@@ -198,45 +198,45 @@ struct DxfRawSeg {
 }
 
 /// Chains Edge-layer segments into one closed loop. Valid outlines are a single
-/// cycle: each vertex has degree two, so greedy extension from any edge is
-/// unique once its direction is fixed. Only the first segment and both
-/// orientations are tried.
+/// cycle: each vertex has degree two, so greedy extension from the first segment
+/// in list order is unique.
 fn chain_raw_segments(raw: &[DxfRawSeg]) -> Result<Vec<DxfRawSeg>, String> {
-    let try_from = |start: usize, flip: bool| -> Option<Vec<DxfRawSeg>> {
-        let mut unused: Vec<usize> = (0..raw.len()).filter(|&i| i != start).collect();
-        let mut first = raw[start].clone();
-        if flip {
-            std::mem::swap(&mut first.a, &mut first.b);
-        }
-        let mut chain = vec![first];
-        while !unused.is_empty() {
-            let tail = chain.last()?.b;
-            let pos = unused
-                .iter()
-                .position(|&i| points_close(raw[i].a, tail) || points_close(raw[i].b, tail))?;
-            let idx = unused.remove(pos);
-            let mut seg = raw[idx].clone();
-            if points_close(seg.b, tail) && !points_close(seg.a, tail) {
-                std::mem::swap(&mut seg.a, &mut seg.b);
-            }
-            if !points_close(seg.a, tail) {
-                return None;
-            }
-            chain.push(seg);
-        }
-        let first = chain.first()?.a;
-        let last = chain.last()?.b;
-        if !points_close(first, last) {
-            return None;
-        }
-        Some(chain)
-    };
-    for flip in [false, true] {
-        if let Some(chain) = try_from(0, flip) {
-            return Ok(chain);
-        }
+    if raw.is_empty() {
+        return Err("edge segments do not form one closed loop".into());
     }
-    Err("edge segments do not form one closed loop".into())
+    let mut unused: Vec<usize> = (1..raw.len()).collect();
+    let mut chain = vec![raw[0].clone()];
+    while !unused.is_empty() {
+        let tail = chain
+            .last()
+            .ok_or_else(|| "edge segments do not form one closed loop".to_string())?
+            .b;
+        let pos = unused
+            .iter()
+            .position(|&i| points_close(raw[i].a, tail) || points_close(raw[i].b, tail))
+            .ok_or_else(|| "edge segments do not form one closed loop".to_string())?;
+        let idx = unused.remove(pos);
+        let mut seg = raw[idx].clone();
+        if points_close(seg.b, tail) && !points_close(seg.a, tail) {
+            std::mem::swap(&mut seg.a, &mut seg.b);
+        }
+        if !points_close(seg.a, tail) {
+            return Err("edge segments do not form one closed loop".into());
+        }
+        chain.push(seg);
+    }
+    let first = chain
+        .first()
+        .ok_or_else(|| "edge segments do not form one closed loop".to_string())?
+        .a;
+    let last = chain
+        .last()
+        .ok_or_else(|| "edge segments do not form one closed loop".to_string())?
+        .b;
+    if !points_close(first, last) {
+        return Err("edge segments do not form one closed loop".into());
+    }
+    Ok(chain)
 }
 
 /// Counter-clockwise sweep in degrees from `start_deg` to `end_deg`; equal angles count as one full turn.
@@ -428,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn chain_raw_segments_closes_from_segment_zero_in_either_direction() -> Result<(), String> {
+    fn chain_raw_segments_closes_a_rectangle_from_segment_zero() -> Result<(), String> {
         let seg = |a: Point, b: Point| DxfRawSeg { a, b, mid: None };
         let p = Point::new;
         let raw = vec![
