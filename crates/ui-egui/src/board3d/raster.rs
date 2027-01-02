@@ -407,9 +407,14 @@ fn offset_vertices_outward(ring: &[Point], distance: f64) -> Vec<[f64; 2]> {
             (mx / ml, my / ml)
         };
         let dot = nx * n1x + ny * n1y;
-        // Offset length is at most 2 * distance, so no separate miter cap: scale uses
-        // distance / dot only when dot >= 0.5 (scale then at most 2 * distance); else scale is distance.
-        let scale = if dot < 0.5 { distance } else { distance / dot };
+        // Miter scale is distance / dot along the bisector, capped at two times distance so
+        // sharp corners stay at the limit instead of dropping to one times distance.
+        let max_scale = 2.0 * distance;
+        let scale = if dot > 1e-12 {
+            (distance / dot).min(max_scale)
+        } else {
+            max_scale
+        };
         out.push([curr.x + nx * scale, curr.y + ny * scale]);
     }
     out
@@ -1414,7 +1419,7 @@ fn blur(map: &mut [u8], w: usize, h: usize) {
 #[cfg(test)]
 mod mark_tests {
     use super::*;
-    /// Upper bound checked on miter offset scale in [`offset_vertices_outward`] tests.
+    /// Cap on offset length as a multiple of distance in [`offset_vertices_outward`] tests.
     const EDGE_BAND_MITER_MAX_SCALE: f64 = 2.0;
     use crate::board3d::View3d;
     use pcbcraft_doc::Project;
@@ -2026,7 +2031,19 @@ mod mark_tests {
     }
 
     fn expected_miter_scale(dot: f64, distance: f64) -> f64 {
-        if dot < 0.5 { distance } else { distance / dot }
+        let max = distance * EDGE_BAND_MITER_MAX_SCALE;
+        if dot > 1e-12 {
+            (distance / dot).min(max)
+        } else {
+            max
+        }
+    }
+
+    fn offset_length_at(ring: &[Point], off: &[[f64; 2]], i: usize) -> f64 {
+        let curr = &ring[i];
+        let dx = off[i][0] - curr.x;
+        let dy = off[i][1] - curr.y;
+        (dx * dx + dy * dy).sqrt()
     }
 
     #[test]
@@ -2070,7 +2087,7 @@ mod mark_tests {
     }
 
     #[test]
-    fn scale_uses_distance_when_dot_below_half() {
+    fn sharp_corner_with_dot_below_half_offsets_two_times_distance_along_bisector() {
         use pcbcraft_geom::Point;
         let ring = vec![
             Point::new(0.0, 0.0),
@@ -2079,6 +2096,7 @@ mod mark_tests {
         ];
         let distance = 1.0;
         let off = offset_vertices_outward(&ring, distance);
+        let max_len = distance * EDGE_BAND_MITER_MAX_SCALE;
         let mut checked = false;
         for i in 0..ring.len() {
             let Some(dot) = miter_dot_at_vertex(&ring, i) else {
@@ -2088,20 +2106,95 @@ mod mark_tests {
                 continue;
             }
             checked = true;
-            let curr = &ring[i];
-            let dx = off[i][0] - curr.x;
-            let dy = off[i][1] - curr.y;
-            let len = (dx * dx + dy * dy).sqrt();
-            let want = expected_miter_scale(dot, distance);
+            let len = offset_length_at(&ring, &off, i);
             assert!(
-                (len - want).abs() < 1e-6,
-                "vertex {i} with dot {dot}: offset length {len} should be {want}"
+                (len - max_len).abs() < 1e-6,
+                "vertex {i} with dot {dot}: offset length {len} should be {max_len} along the bisector"
             );
         }
         assert!(
             checked,
             "the sharp corner ring should include a vertex with dot below 0.5"
         );
+    }
+
+    #[test]
+    fn no_vertex_offset_exceeds_two_times_distance() {
+        use pcbcraft_geom::Point;
+        let rings = [
+            vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(10.0, 10.0),
+                Point::new(0.0, 10.0),
+            ],
+            vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(0.0, 2.0),
+            ],
+            vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(5.0, 8.6605),
+            ],
+        ];
+        let distance = 1.0;
+        let max_len = distance * EDGE_BAND_MITER_MAX_SCALE;
+        for ring in rings {
+            let off = offset_vertices_outward(&ring, distance);
+            assert_eq!(off.len(), ring.len());
+            for i in 0..ring.len() {
+                let len = offset_length_at(&ring, &off, i);
+                assert!(
+                    len <= max_len + 1e-9,
+                    "vertex {i}: offset {len} exceeds {max_len}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn corners_just_above_and_below_sixty_degrees_have_nearly_same_offset_length()
+    -> Result<(), String> {
+        use pcbcraft_geom::Point;
+        let distance = 1.0;
+        let max_scale = EDGE_BAND_MITER_MAX_SCALE;
+        // Apex height tweaks base corners from just below to just above dot 0.5 (60 degree threshold).
+        let below = vec![
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(5.0, 8.55),
+        ];
+        let above = vec![
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(5.0, 8.77),
+        ];
+        let off_below = offset_vertices_outward(&below, distance);
+        let off_above = offset_vertices_outward(&above, distance);
+        let i_below = (0..below.len())
+            .find(|&i| miter_dot_at_vertex(&below, i).is_some_and(|dot| dot < 0.5))
+            .ok_or("a base corner with dot below 0.5")?;
+        let i_above = (0..above.len())
+            .find(|&i| miter_dot_at_vertex(&above, i).is_some_and(|dot| dot >= 0.5))
+            .ok_or("a base corner with dot at or above 0.5")?;
+        let len_below = offset_length_at(&below, &off_below, i_below);
+        let len_above = offset_length_at(&above, &off_above, i_above);
+        let cap = distance * max_scale;
+        assert!(
+            (len_below - cap).abs() < 1e-2,
+            "sharp corner offset {len_below} should be near the {max_scale} times cap"
+        );
+        assert!(
+            (len_above - cap).abs() < 1e-2,
+            "near-threshold corner offset {len_above} should be near the {max_scale} times cap"
+        );
+        assert!(
+            (len_below - len_above).abs() < 0.05,
+            "offsets {len_below} and {len_above} should nearly match across the 60 degree threshold"
+        );
+        Ok(())
     }
 
     #[test]
@@ -2149,31 +2242,6 @@ mod mark_tests {
         );
         Ok(())
     }
-    #[test]
-    fn offset_never_exceeds_twice_distance_when_dot_at_least_half() {
-        use pcbcraft_geom::Point;
-        let ring = vec![
-            Point::new(0.0, 0.0),
-            Point::new(10.0, 0.0),
-            Point::new(10.0, 10.0),
-            Point::new(0.0, 10.0),
-        ];
-        let distance = 1.0;
-        let off = offset_vertices_outward(&ring, distance);
-        assert_eq!(off.len(), ring.len());
-        let max_scale = EDGE_BAND_MITER_MAX_SCALE;
-        for (i, pt) in off.iter().enumerate() {
-            let curr = &ring[i];
-            let dx = pt[0] - curr.x;
-            let dy = pt[1] - curr.y;
-            let len = (dx * dx + dy * dy).sqrt();
-            assert!(
-                len <= distance * max_scale + 1e-9,
-                "vertex {i}: offset {len} exceeds {max_scale} times distance"
-            );
-        }
-    }
-
     #[test]
     fn offset_vertices_outward_behaviour_unchanged() {
         use pcbcraft_geom::Point;

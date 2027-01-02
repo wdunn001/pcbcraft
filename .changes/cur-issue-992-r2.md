@@ -3,6 +3,6 @@ type: test
 area: library
 issues: [992]
 user_visible: false
-docs: n/a: tests only, the PIC parts and their documentation are already in the app
-summary: Tests now check built-in PIC pinouts, pad layout, fabrication outline, and MCU category.
+docs: n/a: test coverage only; PIC parts and their docs already ship in the app
+summary: Built-in PIC tests now cover pinouts, pad layout, fab outline, and MCU category.
 ---

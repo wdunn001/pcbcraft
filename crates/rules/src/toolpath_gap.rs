@@ -452,7 +452,7 @@ mod tests {
     fn toolpath_gap_findings_on_a_dense_large_board_finishes_within_its_budget()
     -> Result<(), String> {
         const SEGMENTS: usize = 6000;
-        const LIMIT_MS: u128 = 15_000;
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
         let segments = dense_isolation_ring_segments(SEGMENTS);
         assert!(segments.len() > 4000);
         #[expect(
@@ -461,17 +461,12 @@ mod tests {
         )]
         let started = std::time::Instant::now();
         let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
-        let elapsed_ms = started.elapsed().as_millis();
+        pcbcraft_clock::time_limit("the dense board gap findings", started.elapsed(), LIMIT);
         assert!(
             findings.len() < 50,
             "the bench board should stay under the fifty-finding cap, got {}",
             findings.len()
         );
-        if elapsed_ms > LIMIT_MS {
-            return Err(format!(
-                "toolpath_gap_findings on {SEGMENTS} segments took {elapsed_ms} ms, above the {LIMIT_MS} ms gate"
-            ));
-        }
         Ok(())
     }
 }
