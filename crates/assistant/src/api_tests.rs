@@ -862,7 +862,7 @@ fn stop_cancels_an_openai_stream_within_a_second() -> Result<(), String> {
     let t = pcbcraft_clock::instant_now();
     b.cancel();
     let events = run_until(&mut b, ended)?;
-    assert!(t.elapsed() < Duration::from_secs(1));
+    pcbcraft_clock::time_limit("stopping the stream", t.elapsed(), Duration::from_secs(1));
     assert!(matches!(events.last(), Some(Event::TurnEnded { reason }) if reason == "cancelled"));
     Ok(())
 }
@@ -876,7 +876,7 @@ fn stop_cancels_an_anthropic_stream_within_a_second() -> Result<(), String> {
     let t = pcbcraft_clock::instant_now();
     b.cancel();
     let events = run_until(&mut b, ended)?;
-    assert!(t.elapsed() < Duration::from_secs(1));
+    pcbcraft_clock::time_limit("stopping the stream", t.elapsed(), Duration::from_secs(1));
     assert!(matches!(events.last(), Some(Event::TurnEnded { reason }) if reason == "cancelled"));
     Ok(())
 }

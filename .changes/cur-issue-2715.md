@@ -1,6 +1,6 @@
 ---
 type: fix
-area: layout
+area: ui
 issues: [2715]
 user_visible: true
 docs: n/a: tooltip strings only in en.json; no layout rule change

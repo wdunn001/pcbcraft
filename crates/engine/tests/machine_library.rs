@@ -422,10 +422,82 @@ fn reflow_oven_profiles_can_be_added_listed_and_removed() -> Result<(), String> 
 }
 
 #[test]
+fn adding_a_second_laser_keeps_rivets_when_the_board_already_has_connection_data()
+-> Result<(), String> {
+    let (mut s, folder) = session("laser-rivets-second");
+    laser_with_rivets_on_disk(&folder, "shop-laser-a")?;
+    laser_with_rivets_on_disk(&folder, "shop-laser-b")?;
+    run(
+        &mut s,
+        "board.layer_connection.set",
+        json!({
+            "method": "rivet",
+            "via_rivet": "M1.0x3.0",
+            "rivet": [{
+                "name": "M1.0x3.0",
+                "barrel_mm": 1.0,
+                "length_mm": 3.0,
+                "pad_mm": 2.0
+            }]
+        }),
+    )?;
+    let board_before = s.project.board.layer_connection.clone();
+    let added = run(&mut s, "machine.add", json!({"preset": "shop-laser-b"}))?;
+    assert_eq!(
+        added["board_rivets_applied"], false,
+        "the result says rivets were not moved onto the board"
+    );
+    assert_eq!(
+        s.project.board.layer_connection, board_before,
+        "existing board connection data is unchanged"
+    );
+    let on_project = s
+        .project
+        .machine_profiles
+        .iter()
+        .find(|m| m.id == "shop-laser-b")
+        .ok_or("the second laser is on the project")?;
+    assert_eq!(on_project.laser.via_rivet.as_deref(), Some("M0.9x2.5"));
+    assert_eq!(on_project.laser.rivet.len(), 1);
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn plated_defaults_with_no_rivet_data_still_take_a_new_laser_rivet_settings() -> Result<(), String>
+{
+    let (mut s, folder) = session("laser-rivets-plated-empty");
+    laser_with_rivets_on_disk(&folder, "shop-laser")?;
+    assert!(
+        s.project.board.layer_connection.is_empty(),
+        "plated defaults count as empty for rivet migration"
+    );
+    let added = run(&mut s, "machine.add", json!({"preset": "shop-laser"}))?;
+    assert_eq!(
+        added["board_rivets_applied"], true,
+        "rivets moved onto the board"
+    );
+    assert_eq!(s.project.board.layer_connection.rivet.len(), 1);
+    let on_project = s
+        .project
+        .machine_profiles
+        .iter()
+        .find(|m| m.id == "shop-laser")
+        .ok_or("the laser is on the project")?;
+    assert!(
+        on_project.laser.rivet.is_empty() && on_project.laser.via_rivet.is_none(),
+        "rivets cleared from the project copy after they moved to the board"
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
 fn adding_a_user_laser_moves_rivets_to_the_board_instead_of_dropping_them() -> Result<(), String> {
     let (mut s, folder) = session("laser-rivets-add");
     laser_with_rivets_on_disk(&folder, "shop-laser")?;
-    run(&mut s, "machine.add", json!({"preset": "shop-laser"}))?;
+    let added = run(&mut s, "machine.add", json!({"preset": "shop-laser"}))?;
+    assert_eq!(added["board_rivets_applied"], true);
     assert_eq!(
         s.project.board.layer_connection.rivet.len(),
         1,

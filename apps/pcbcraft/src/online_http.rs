@@ -551,7 +551,11 @@ mod tests {
         let started = pcbcraft_clock::instant_now();
         let err = fetcher.get(&url(&server, "/a")).err();
         assert!(matches!(err, Some(FetchError::Failed(_))), "{err:?}");
-        assert!(started.elapsed() < Duration::from_secs(3));
+        pcbcraft_clock::time_limit(
+            "the silent host timeout",
+            started.elapsed(),
+            Duration::from_secs(3),
+        );
         Ok(())
     }
 
