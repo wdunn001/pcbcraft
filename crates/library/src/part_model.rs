@@ -488,7 +488,8 @@ fn repeat_pin_note(package_id: &str, pin: &str, terminal: &str) -> String {
 /// # Rules
 /// - A pin number that already appeared in the same table is not used again; each ignored use is
 ///   named in `missing` with its terminal and package id when the file gives one, up to
-///   [`MAX_REPEAT_PIN_NOTES`] distinct notes per table.
+///   [`MAX_REPEAT_PIN_NOTES`] distinct notes per table. Later duplicates in that table add one
+///   summary line instead of more full notes.
 fn pin_tables<'a, 'i>(
     root: Node<'a, 'i>,
     kinds: &PinKinds<'a, 'i>,
@@ -501,6 +502,7 @@ fn pin_tables<'a, 'i>(
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         let mut repeat_pin_notes_listed = 0usize;
         let mut repeat_pin_notes_omitted = 0usize;
+        let mut repeat_pin_noted: BTreeSet<(&str, &str)> = BTreeSet::new();
         for map in children(holder, "TerminalMap") {
             let kind = kinds.of(map);
             // Older files wrap each pair in a Map element.
@@ -519,17 +521,18 @@ fn pin_tables<'a, 'i>(
                     }
                     if seen.insert(pin) {
                         numbers.push(pin.to_owned());
-                    } else {
+                    } else if repeat_pin_noted.contains(&(pin, terminal.as_str())) {
+                        continue;
+                    } else if repeat_pin_notes_listed < MAX_REPEAT_PIN_NOTES {
                         let note = repeat_pin_note(package_id, pin, &terminal);
+                        repeat_pin_noted.insert((pin, terminal.as_str()));
                         if missing.contains(&note) {
                             continue;
                         }
-                        if repeat_pin_notes_listed < MAX_REPEAT_PIN_NOTES {
-                            missing.insert(note);
-                            repeat_pin_notes_listed += 1;
-                        } else {
-                            repeat_pin_notes_omitted += 1;
-                        }
+                        missing.insert(note);
+                        repeat_pin_notes_listed += 1;
+                    } else {
+                        repeat_pin_notes_omitted += 1;
                     }
                 }
                 if !numbers.is_empty() {
