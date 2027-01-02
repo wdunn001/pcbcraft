@@ -445,6 +445,26 @@ pub fn staleness_errors(
 mod tests {
     use super::*;
 
+    /// Parsed `en.json` pairs for tests that must cover the whole catalog.
+    fn catalog_pairs() -> Result<Vec<(String, String)>, String> {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/text/strings/en.json");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (pairs, errors) = pcbcraft_text::parse_json(&text);
+        if !errors.is_empty() {
+            return Err(format!("{errors:?}"));
+        }
+        Ok(pairs)
+    }
+
+    fn read_repo_file(rel: &str) -> Option<String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(rel);
+        std::fs::read_to_string(path).ok()
+    }
+
     fn entries() -> Vec<(String, String)> {
         [
             ("menu.file", "File"),
@@ -471,31 +491,49 @@ mod tests {
     }
 
     #[test]
-    fn reference_pages_list_every_shortcut_key() {
-        let pages = generate(&entries(), &[], &|_| None);
+    fn reference_pages_list_every_shortcut_key() -> Result<(), String> {
+        let pairs = catalog_pairs()?;
+        let pages = generate(&pairs, &[], &|_| None);
         let page = pages
             .get(&format!("{REFERENCE_DIR}/shortcuts.md"))
             .map(|p| p.as_str())
             .unwrap_or("");
-        for key in [
-            "shortcut.undo_the_last_action",
-            "shortcut.keys.scroll",
-            "shortcut.context.pcb_tab",
-        ] {
+        for (key, _) in pairs.iter().filter(|(k, _)| k.starts_with("shortcut.")) {
             assert_eq!(count(page, key), 1, "{key}");
         }
+        Ok(())
     }
 
     #[test]
-    fn reference_pages_list_every_check_key() {
-        let pages = generate(&entries(), &[], &|_| None);
+    fn reference_pages_list_every_check_key() -> Result<(), String> {
+        let pairs = catalog_pairs()?;
+        let pages = generate(&pairs, &[], &|_| None);
         let page = pages
             .get(&format!("{REFERENCE_DIR}/checks.md"))
             .map(|p| p.as_str())
             .unwrap_or("");
-        assert_eq!(count(page, "check.clearance"), 1);
-        assert_eq!(count(page, "check.unrouted"), 1);
-        assert_eq!(count(page, "checks.measure.part_count_above"), 0);
+        for (key, _) in pairs.iter().filter(|(k, _)| is_check_key(k)) {
+            assert_eq!(count(page, key), 1, "{key}");
+        }
+        for (key, _) in pairs.iter().filter(|(k, _)| k.starts_with("checks.")) {
+            assert_eq!(count(page, key), 0, "{key}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_shortcut_or_check_without_a_regenerated_page_fails_the_staleness_check()
+    -> Result<(), String> {
+        let pairs = catalog_pairs()?;
+        let read = |p: &str| read_repo_file(p);
+        let fresh_all = generate(&pairs, &[], &read);
+        let fresh: BTreeMap<_, _> = fresh_all
+            .into_iter()
+            .filter(|(p, _)| p.ends_with("/shortcuts.md") || p.ends_with("/checks.md"))
+            .collect();
+        let stale = staleness_errors(&fresh, &read);
+        assert!(stale.is_empty(), "{stale:?}");
+        Ok(())
     }
 
     #[test]
@@ -528,12 +566,7 @@ mod tests {
 
     #[test]
     fn menu_reference_tables_follow_screen_order() -> Result<(), String> {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/text/strings/en.json");
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let (pairs, errors) = pcbcraft_text::parse_json(&text);
-        assert!(errors.is_empty(), "{errors:?}");
+        let pairs = catalog_pairs()?;
         let pages = generate(&pairs, &[], &|_| None);
         let page = pages
             .get(&format!("{REFERENCE_DIR}/menus.md"))
