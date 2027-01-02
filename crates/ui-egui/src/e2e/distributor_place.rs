@@ -118,7 +118,7 @@ fn shared_helper_takes_http_client_and_key_store() -> Result<(), String> {
     store
         .set(keys::MOUSER_API_KEY, "fake-mouser-key")
         .map_err(|e| e.to_string())?;
-    let (_ctx, app) = parts_list_with_distributors(Arc::new(MouserRecorded), store)?;
+    let (_ctx, mut app) = parts_list_with_distributors(Arc::new(MouserRecorded), store)?;
     assert_eq!(app.tab, Tab::Schematic);
     assert_eq!(app.region().left_tab, "library");
     assert!(
@@ -135,8 +135,8 @@ fn mouser_setup_uses_shared_helper() -> Result<(), String> {
     store
         .set(keys::MOUSER_API_KEY, "fake-mouser-key")
         .map_err(|e| e.to_string())?;
-    let (_direct, direct) = parts_list_with_distributors(Arc::new(MouserRecorded), store)?;
-    let (_ctx, app) = parts_list()?;
+    let (_direct, mut direct) = parts_list_with_distributors(Arc::new(MouserRecorded), store)?;
+    let (_ctx, mut app) = parts_list()?;
     assert_eq!(app.tab, direct.tab);
     assert_eq!(app.region().left_tab, direct.region().left_tab);
     assert_eq!(
@@ -156,8 +156,8 @@ fn digikey_setup_uses_shared_helper() -> Result<(), String> {
     store
         .set(keys::DIGIKEY_CLIENT_SECRET, FAKE_DIGIKEY_SECRET)
         .map_err(|e| e.to_string())?;
-    let (_direct, direct) = parts_list_with_distributors(Arc::new(DigikeyRecorded), store)?;
-    let (_ctx, app) = parts_list_digikey()?;
+    let (_direct, mut direct) = parts_list_with_distributors(Arc::new(DigikeyRecorded), store)?;
+    let (_ctx, mut app) = parts_list_digikey()?;
     assert_eq!(app.tab, direct.tab);
     assert_eq!(app.region().left_tab, direct.region().left_tab);
     assert_eq!(
