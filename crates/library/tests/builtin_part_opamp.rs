@@ -38,27 +38,155 @@ fn pad(part: &GeneratedBuiltinPart, number: &str) -> Result<FootprintPad, String
         .ok_or_else(|| format!("no pad {number}"))
 }
 
-fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
-    let got = pad(part, number)?.position;
-    assert!(
-        (got.x - x).abs() < 0.001 && (got.y - y).abs() < 0.001,
-        "{} pad {number} at {got:?}, wanted {x}, {y}",
-        part.footprint.name
-    );
-    Ok(())
-}
-
-fn assert_size(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
-    let got = pad(part, number)?.size;
-    assert!(
-        (got.x - x).abs() < 0.001 && (got.y - y).abs() < 0.001,
-        "{} pad {number} size {got:?}, wanted {x}, {y}",
-        part.footprint.name
-    );
-    Ok(())
-}
-
 const TOL: f64 = 0.001;
+
+const OPAMP_AND_COMPARATOR_PARTS: &[&str] = &[
+    "lm741", "tl071", "lm358", "tl072", "lm324", "tl074", "lm393", "lm311",
+];
+
+/// Counterclockwise pads on two rows; pin 1 is the top left.
+fn dual_row_pad_positions(row_half_x: f64, pitch: f64, pins_per_row: u32) -> Vec<(f64, f64)> {
+    let y0 = -((pins_per_row as f64) - 1.0) * pitch / 2.0;
+    let mut out = Vec::with_capacity((pins_per_row * 2) as usize);
+    for i in 0..pins_per_row {
+        out.push((-row_half_x, y0 + f64::from(i) * pitch));
+    }
+    for i in 0..pins_per_row {
+        out.push((row_half_x, y0 + f64::from(pins_per_row - 1 - i) * pitch));
+    }
+    out
+}
+
+const DIP_ROW_HALF_MM: f64 = 3.81;
+const DIP_PITCH_MM: f64 = 2.54;
+const DIP_PAD_SIZE: (f64, f64) = (1.6, 1.6);
+const DIP_DRILL_MM: f64 = 0.8;
+
+const SOIC_ROW_HALF_MM: f64 = 2.7;
+const SOIC_PITCH_MM: f64 = 1.27;
+const SOIC_PAD_SIZE: (f64, f64) = (1.55, 0.6);
+
+fn assert_every_pad_position(
+    part_id: &str,
+    package_id: &str,
+    part: &GeneratedBuiltinPart,
+    positions: &[(f64, f64)],
+) -> Result<(), String> {
+    if part.footprint.pads.len() != positions.len() {
+        return Err(format!(
+            "{part_id} {package_id}: expected {} pads, got {}",
+            positions.len(),
+            part.footprint.pads.len()
+        ));
+    }
+    for (index, (want_x, want_y)) in positions.iter().enumerate() {
+        let number = (index + 1).to_string();
+        let got = pad(part, &number)?.position;
+        if (got.x - want_x).abs() >= TOL || (got.y - want_y).abs() >= TOL {
+            return Err(format!(
+                "{part_id} {package_id} pad {number} at ({}, {}), wanted ({want_x}, {want_y})",
+                got.x, got.y
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn assert_every_pad_size(
+    part_id: &str,
+    package_id: &str,
+    part: &GeneratedBuiltinPart,
+    pin_count: usize,
+    size: (f64, f64),
+) -> Result<(), String> {
+    for index in 0..pin_count {
+        let number = (index + 1).to_string();
+        let got = pad(part, &number)?.size;
+        if (got.x - size.0).abs() >= TOL || (got.y - size.1).abs() >= TOL {
+            return Err(format!(
+                "{part_id} {package_id} pad {number} size ({}, {}), wanted ({}, {})",
+                got.x, got.y, size.0, size.1
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn assert_every_pad_drill(
+    part_id: &str,
+    package_id: &str,
+    part: &GeneratedBuiltinPart,
+    pin_count: usize,
+    drill_mm: f64,
+) -> Result<(), String> {
+    for index in 0..pin_count {
+        let number = (index + 1).to_string();
+        let got = pad(part, &number)?;
+        let Some(drill) = got.drill.as_ref() else {
+            return Err(format!("{part_id} {package_id} pad {number} has no drill"));
+        };
+        if (drill.size.x - drill_mm).abs() >= TOL || (drill.size.y - drill_mm).abs() >= TOL {
+            return Err(format!(
+                "{part_id} {package_id} pad {number} drill ({}, {}), wanted {drill_mm}",
+                drill.size.x, drill.size.y
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn assert_every_pad_has_no_drill(
+    part_id: &str,
+    package_id: &str,
+    part: &GeneratedBuiltinPart,
+    pin_count: usize,
+) -> Result<(), String> {
+    for index in 0..pin_count {
+        let number = (index + 1).to_string();
+        if pad(part, &number)?.drill.is_some() {
+            return Err(format!(
+                "{part_id} {package_id} pad {number} must not have a drill"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn assert_dual_row_footprint(
+    part_id: &str,
+    package_id: &str,
+    part: &GeneratedBuiltinPart,
+    row_half_x: f64,
+    pitch: f64,
+    pins_per_row: u32,
+    pad_size: (f64, f64),
+    drill_mm: Option<f64>,
+) -> Result<(), String> {
+    let positions = dual_row_pad_positions(row_half_x, pitch, pins_per_row);
+    let pin_count = positions.len();
+    assert_every_pad_position(part_id, package_id, part, &positions)?;
+    assert_every_pad_size(part_id, package_id, part, pin_count, pad_size)?;
+    match drill_mm {
+        Some(d) => assert_every_pad_drill(part_id, package_id, part, pin_count, d)?,
+        None => assert_every_pad_has_no_drill(part_id, package_id, part, pin_count)?,
+    }
+    Ok(())
+}
+
+fn for_each_builtin_on_package(
+    package_id: &str,
+    f: &mut dyn FnMut(&str, &GeneratedBuiltinPart) -> Result<(), String>,
+) -> Result<(), String> {
+    for part_id in OPAMP_AND_COMPARATOR_PARTS {
+        let file = load_builtin(part_id)?;
+        if !file.package.iter().any(|p| p.id == package_id) {
+            continue;
+        }
+        let part = make(part_id, package_id)?;
+        f(part_id, &part)?;
+    }
+    Ok(())
+}
 
 /// Through-hole DIP row spacing from Microchip C04-018B, used on TI P package drawings.
 fn assert_dip_land_params(land: &LandPattern) -> Result<(), String> {
@@ -78,42 +206,78 @@ fn assert_soic_land_params(land: &LandPattern) -> Result<(), String> {
     Ok(())
 }
 
-fn assert_dip8_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
-    assert_at(part, "1", -3.81, -3.81)?;
-    assert_at(part, "4", -3.81, 3.81)?;
-    assert_at(part, "5", 3.81, 3.81)?;
-    assert_at(part, "8", 3.81, -3.81)?;
-    assert_size(part, "1", 1.6, 1.6)?;
+fn assert_dip8_footprint(
+    part_id: &str,
+    part: &GeneratedBuiltinPart,
+    drawing: &str,
+) -> Result<(), String> {
+    assert_dual_row_footprint(
+        part_id,
+        "dip8",
+        part,
+        DIP_ROW_HALF_MM,
+        DIP_PITCH_MM,
+        4,
+        DIP_PAD_SIZE,
+        Some(DIP_DRILL_MM),
+    )?;
     let _ = drawing;
     Ok(())
 }
 
-fn assert_soic8_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
-    assert_at(part, "1", -2.7, -1.905)?;
-    assert_at(part, "4", -2.7, 1.905)?;
-    assert_at(part, "5", 2.7, 1.905)?;
-    assert_at(part, "8", 2.7, -1.905)?;
-    assert_size(part, "1", 1.55, 0.6)?;
+fn assert_soic8_footprint(
+    part_id: &str,
+    part: &GeneratedBuiltinPart,
+    drawing: &str,
+) -> Result<(), String> {
+    assert_dual_row_footprint(
+        part_id,
+        "soic8",
+        part,
+        SOIC_ROW_HALF_MM,
+        SOIC_PITCH_MM,
+        4,
+        SOIC_PAD_SIZE,
+        None,
+    )?;
     let _ = drawing;
     Ok(())
 }
 
-fn assert_dip14_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
-    assert_at(part, "1", -3.81, -7.62)?;
-    assert_at(part, "7", -3.81, 7.62)?;
-    assert_at(part, "8", 3.81, 7.62)?;
-    assert_at(part, "14", 3.81, -7.62)?;
-    assert_size(part, "1", 1.6, 1.6)?;
+fn assert_dip14_footprint(
+    part_id: &str,
+    part: &GeneratedBuiltinPart,
+    drawing: &str,
+) -> Result<(), String> {
+    assert_dual_row_footprint(
+        part_id,
+        "dip14",
+        part,
+        DIP_ROW_HALF_MM,
+        DIP_PITCH_MM,
+        7,
+        DIP_PAD_SIZE,
+        Some(DIP_DRILL_MM),
+    )?;
     let _ = drawing;
     Ok(())
 }
 
-fn assert_soic14_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
-    assert_at(part, "1", -2.7, -3.81)?;
-    assert_at(part, "7", -2.7, 3.81)?;
-    assert_at(part, "8", 2.7, 3.81)?;
-    assert_at(part, "14", 2.7, -3.81)?;
-    assert_size(part, "1", 1.55, 0.6)?;
+fn assert_soic14_footprint(
+    part_id: &str,
+    part: &GeneratedBuiltinPart,
+    drawing: &str,
+) -> Result<(), String> {
+    assert_dual_row_footprint(
+        part_id,
+        "soic14",
+        part,
+        SOIC_ROW_HALF_MM,
+        SOIC_PITCH_MM,
+        7,
+        SOIC_PAD_SIZE,
+        None,
+    )?;
     let _ = drawing;
     Ok(())
 }
@@ -138,17 +302,13 @@ fn assert_land_matches_drawing(
         }
     }
     match pkg.id.as_str() {
-        "dip8" => assert_dip8_footprint(part, drawing),
-        "soic8" => assert_soic8_footprint(part, drawing),
-        "dip14" => assert_dip14_footprint(part, drawing),
-        "soic14" => assert_soic14_footprint(part, drawing),
+        "dip8" => assert_dip8_footprint(part_id, part, drawing),
+        "soic8" => assert_soic8_footprint(part_id, part, drawing),
+        "dip14" => assert_dip14_footprint(part_id, part, drawing),
+        "soic14" => assert_soic14_footprint(part_id, part, drawing),
         id => Err(format!("{part_id} has unchecked package {id}")),
     }
 }
-
-const OPAMP_AND_COMPARATOR_PARTS: &[&str] = &[
-    "lm741", "tl071", "lm358", "tl072", "lm324", "tl074", "lm393", "lm311",
-];
 
 // SNOSBJ1E, pin configuration, page 20.
 const LM311: &str = "GND IN+ IN- V- BALANCE BALANCE/STROBE OUTPUT V+";
@@ -261,6 +421,107 @@ fn each_op_amp_and_comparator_land_matches_its_cited_drawing() -> Result<(), Str
             })?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn dip8_every_pad_position_matches_expected() -> Result<(), String> {
+    let positions = dual_row_pad_positions(DIP_ROW_HALF_MM, DIP_PITCH_MM, 4);
+    for_each_builtin_on_package("dip8", &mut |part_id, part| {
+        assert_every_pad_position(part_id, "dip8", part, &positions)
+    })
+}
+
+#[test]
+fn dip14_every_pad_position_matches_expected() -> Result<(), String> {
+    let positions = dual_row_pad_positions(DIP_ROW_HALF_MM, DIP_PITCH_MM, 7);
+    for_each_builtin_on_package("dip14", &mut |part_id, part| {
+        assert_every_pad_position(part_id, "dip14", part, &positions)
+    })
+}
+
+#[test]
+fn soic8_every_pad_position_matches_expected() -> Result<(), String> {
+    let positions = dual_row_pad_positions(SOIC_ROW_HALF_MM, SOIC_PITCH_MM, 4);
+    for_each_builtin_on_package("soic8", &mut |part_id, part| {
+        assert_every_pad_position(part_id, "soic8", part, &positions)
+    })
+}
+
+#[test]
+fn soic14_every_pad_position_matches_expected() -> Result<(), String> {
+    let positions = dual_row_pad_positions(SOIC_ROW_HALF_MM, SOIC_PITCH_MM, 7);
+    for_each_builtin_on_package("soic14", &mut |part_id, part| {
+        assert_every_pad_position(part_id, "soic14", part, &positions)
+    })
+}
+
+#[test]
+fn dip8_every_pad_size_matches_expected() -> Result<(), String> {
+    for_each_builtin_on_package("dip8", &mut |part_id, part| {
+        assert_every_pad_size(part_id, "dip8", part, 8, DIP_PAD_SIZE)
+    })
+}
+
+#[test]
+fn dip14_every_pad_size_matches_expected() -> Result<(), String> {
+    for_each_builtin_on_package("dip14", &mut |part_id, part| {
+        assert_every_pad_size(part_id, "dip14", part, 14, DIP_PAD_SIZE)
+    })
+}
+
+#[test]
+fn soic8_every_pad_size_matches_expected() -> Result<(), String> {
+    for_each_builtin_on_package("soic8", &mut |part_id, part| {
+        assert_every_pad_size(part_id, "soic8", part, 8, SOIC_PAD_SIZE)
+    })
+}
+
+#[test]
+fn soic14_every_pad_size_matches_expected() -> Result<(), String> {
+    for_each_builtin_on_package("soic14", &mut |part_id, part| {
+        assert_every_pad_size(part_id, "soic14", part, 14, SOIC_PAD_SIZE)
+    })
+}
+
+#[test]
+fn dip8_every_generated_pad_drill_matches_expected() -> Result<(), String> {
+    for_each_builtin_on_package("dip8", &mut |part_id, part| {
+        assert_every_pad_drill(part_id, "dip8", part, 8, DIP_DRILL_MM)
+    })
+}
+
+#[test]
+fn dip14_every_generated_pad_drill_matches_expected() -> Result<(), String> {
+    for_each_builtin_on_package("dip14", &mut |part_id, part| {
+        assert_every_pad_drill(part_id, "dip14", part, 14, DIP_DRILL_MM)
+    })
+}
+
+#[test]
+fn soic8_every_generated_pad_has_no_drill() -> Result<(), String> {
+    for_each_builtin_on_package("soic8", &mut |part_id, part| {
+        assert_every_pad_has_no_drill(part_id, "soic8", part, 8)
+    })
+}
+
+#[test]
+fn soic14_every_generated_pad_has_no_drill() -> Result<(), String> {
+    for_each_builtin_on_package("soic14", &mut |part_id, part| {
+        assert_every_pad_has_no_drill(part_id, "soic14", part, 14)
+    })
+}
+
+#[test]
+fn failure_message_includes_part_package_and_pad_number() -> Result<(), String> {
+    let part = make("lm358", "dip8")?;
+    let mut positions = dual_row_pad_positions(DIP_ROW_HALF_MM, DIP_PITCH_MM, 4);
+    positions[0] = (-99.0, -99.0);
+    let err = assert_every_pad_position("lm358", "dip8", &part, &positions)
+        .expect_err("wrong position must fail");
+    assert!(err.contains("lm358"), "part id in {err}");
+    assert!(err.contains("dip8"), "package in {err}");
+    assert!(err.contains("pad 1"), "pad number in {err}");
     Ok(())
 }
 
