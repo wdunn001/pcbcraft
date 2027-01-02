@@ -418,6 +418,7 @@ fn a_newcomer_on_a_narrow_window_reads_the_manufacture_tool_bar_from_icons_and_t
 -> Result<(), String> {
     let (ctx, mut app, folder, want) = manufacture_app("narrow-bar")?;
     app.select_subject(want);
+    app.panel_enabled = true;
     let wide = egui::Vec2::new(1280.0, 900.0);
     let narrow = egui::Vec2::new(640.0, 900.0);
     let bar_labels = [
