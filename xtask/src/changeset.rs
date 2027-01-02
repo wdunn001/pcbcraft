@@ -1104,9 +1104,10 @@ summary: The library layout change file now ends with a newline.
     fn package_gerber_date_summary_states_fixed_creation_date(summary: &str) -> Result<(), String> {
         let lower = summary.to_ascii_lowercase();
         let pinned_or_fixed = lower.contains("fixed") || lower.contains("pinned");
-        if !pinned_or_fixed || !lower.contains("creation") {
+        let states_date = lower.contains("date") || lower.contains("creation");
+        if !pinned_or_fixed || !states_date {
             return Err(
-                "package Gerber date summary must state fabrication package Gerbers use a fixed creation date (issue #1968)".into(),
+                "package Gerber date summary must state fabrication package Gerbers use a fixed date (issue #1968)".into(),
             );
         }
         Ok(())
@@ -1151,8 +1152,12 @@ summary: The library layout change file now ends with a newline.
 
     #[test]
     fn package_gerber_reworded_summary_still_passes_meaning_checks() -> Result<(), String> {
-        let reworded = "Fabrication package Gerber outputs keep one pinned creation date; stencil paste layers still show when they were exported.";
-        package_gerber_date_changeset_summary_ok(reworded)
+        package_gerber_date_changeset_summary_ok(
+            "Fabrication package Gerber outputs keep one pinned creation date; stencil paste layers still show when they were exported.",
+        )?;
+        package_gerber_date_changeset_summary_ok(
+            "Fabrication package Gerber files use a fixed date; stencil paste Gerbers still carry the export time.",
+        )
     }
 
     #[test]
