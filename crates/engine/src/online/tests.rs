@@ -623,9 +623,37 @@ fn place_online_saves_sourcing_on_the_placed_part() -> Result<(), Error> {
 
 #[test]
 fn place_online_refuses_positions_out_of_range() -> Result<(), Error> {
+    let is_position_refusal = |err: &Error| {
+        err.to_string()
+            .contains("the position must be finite and within 100000 mm")
+    };
     let mut s = Session::default();
+    let revision = s.revision;
+    let components = s.project.components.clone();
+    let footprints = s.project.board.footprints.clone();
     let params = place_params("schematic", 1.0e9, 0.0)?;
-    assert!(s.execute("library.place_online", params, None).is_err());
+    let err = s
+        .execute("library.place_online", params, None)
+        .err()
+        .ok_or_else(missing)?;
+    assert!(is_position_refusal(&err), "{err}");
+    assert_eq!(s.revision, revision);
+    assert_eq!(s.project.components, components);
+    assert_eq!(s.project.board.footprints, footprints);
+
+    let mut s = Session::default();
+    let revision = s.revision;
+    let components = s.project.components.clone();
+    let footprints = s.project.board.footprints.clone();
+    let params = place_params("layout", 1.0e9, 0.0)?;
+    let err = s
+        .execute("library.place_online", params, None)
+        .err()
+        .ok_or_else(missing)?;
+    assert!(is_position_refusal(&err), "{err}");
+    assert_eq!(s.revision, revision);
+    assert_eq!(s.project.components, components);
+    assert_eq!(s.project.board.footprints, footprints);
     Ok(())
 }
 
