@@ -1999,4 +1999,91 @@ summary: The library layout change file now ends with a newline.
         }
         Ok(())
     }
+
+    const CUR_ISSUE_3492_SLUG: &str = "cur-issue-3492";
+    const CUR_ISSUE_3492_CHANGESET: &str = ".changes/cur-issue-3492.md";
+
+    const CUR_ISSUE_3760_SLUG: &str = "cur-issue-3760";
+    const CUR_ISSUE_3760_CHANGESET: &str = ".changes/cur-issue-3760.md";
+
+    fn load_cur_issue_3492_changeset(root: &Path) -> Result<Changeset, String> {
+        let path = find_changeset_file(root, CUR_ISSUE_3492_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_3492_SLUG, &text).map_err(|e| format!("parse issue 3492 changeset: {e}"))
+    }
+
+    #[test]
+    fn change_note_says_auto_picked_pair_is_not_saved() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_3492_changeset(&root)?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["auto picked", "not saved"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 3492 summary must say the auto picked pair is not saved ({needle:?}, issue #3760)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_note_says_how_pair_can_be_stored() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_3492_changeset(&root)?;
+        if !c.summary.contains("eye.set_settings") {
+            return Err(
+                "issue 3492 summary must name eye.set_settings as how to store a pair (issue #3760)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_note_wording_matches_eye_diagram_page_behavior() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_3492_changeset(&root)?;
+        let lower = c.summary.to_ascii_lowercase();
+        for forbidden in ["pair choice", "save only when you change"] {
+            if lower.contains(forbidden) {
+                return Err(format!(
+                    "issue 3492 summary must not claim pair choice on the page ({forbidden:?}, issue #3760)"
+                ));
+            }
+        }
+        if !lower.contains("stored pair") {
+            return Err(
+                "issue 3492 summary must say bit rate keeps a stored pair id (issue #3760)".into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_3760_change_note_checks_pass() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_3760_SLUG)?;
+        let text_3760 =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_3760_SLUG, &text_3760)
+            .map_err(|e| format!("parse issue 3760 changeset: {e}"))?;
+        let path_3492 = find_changeset_file(&root, CUR_ISSUE_3492_SLUG)?;
+        let text_3492 = std::fs::read_to_string(&path_3492)
+            .map_err(|e| format!("read {}: {e}", path_3492.display()))?;
+        let pr = files(&[
+            CUR_ISSUE_3760_CHANGESET,
+            CUR_ISSUE_3492_CHANGESET,
+            "xtask/src/changeset.rs",
+        ]);
+        let read = |p: &str| match p {
+            CUR_ISSUE_3760_CHANGESET => Some(text_3760.clone()),
+            CUR_ISSUE_3492_CHANGESET => Some(text_3492.clone()),
+            _ => None,
+        };
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 3760 changeset should pass check: {e}"))?;
+        Ok(())
+    }
 }
