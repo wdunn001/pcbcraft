@@ -611,8 +611,6 @@ mod stencil_tests {
         Ok(p)
     }
 
-    /// The offset of a pad counts once and the part's rotation counts too:
-    /// a 1.2 by 0.8 pad, 2 mm right of a part turned a quarter.
     #[test]
     fn saved_stencil_settings_reject_removed_cut_file_name() -> Result<(), String> {
         let settings = serde_json::json!({"cut_file_name": "x-{side}.svg"});
@@ -641,6 +639,8 @@ mod stencil_tests {
         Ok(())
     }
 
+    /// The offset of a pad counts once and the part's rotation counts too:
+    /// a 1.2 by 0.8 pad, 2 mm right of a part turned a quarter.
     #[test]
     fn a_turned_part_gets_its_opening_on_the_pad() -> Result<(), String> {
         let mut p = smd_fixture_at(Point::new(2.0, 0.0))?;
