@@ -351,7 +351,7 @@ fn a_newcomer_saves_a_block_and_inserts_it_on_another_design() -> Result<(), Str
 }
 
 #[test]
-fn a_newcomer_in_the_browser_is_told_design_blocks_need_the_desktop() -> Result<(), String> {
+fn a_newcomer_in_the_browser_design_blocks_are_refused() -> Result<(), String> {
     let (ctx, mut app) = fresh()?;
     app.browser = true;
     channel_template(&mut app)?;
