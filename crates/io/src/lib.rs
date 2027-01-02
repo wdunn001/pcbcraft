@@ -11991,6 +11991,79 @@ mod tests {
     }
 
     #[test]
+    fn back_side_package_puts_pad_without_geometry_on_bottom_copper_only() -> Result<(), String> {
+        let pad = pcbcraft_doc::Pad {
+            number: "1".into(),
+            offset: Point::new(0.0, 0.0),
+            diameter: 0.8,
+            net: None,
+            castellated: None,
+            geometry: None,
+        };
+        let mut project = Project::default();
+        project.components.push(pcbcraft_doc::Component {
+            id: 1,
+            reference: "U1".into(),
+            value: "part".into(),
+            kind: "ic".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![pcbcraft_doc::Pin::default()],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sheet: Default::default(),
+            sourcing: Default::default(),
+        });
+        project.board.footprints.push(pcbcraft_doc::Footprint {
+            id: 2,
+            component: 1,
+            position: Point::new(5.0, 5.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(pcbcraft_doc::Layer::Back),
+            pads: vec![pad],
+            preserved: Default::default(),
+        });
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let top = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/top"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "top copper features are not UTF-8")?;
+        let bottom = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/bottom"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "bottom copper features are not UTF-8")?;
+        let circle_symbol = ".Symbol C800";
+        assert!(
+            bottom.contains(circle_symbol),
+            "the back-side pad without geometry lands in bottom copper features"
+        );
+        assert!(
+            !top.contains(circle_symbol),
+            "top copper must not plot a back-side pad without geometry"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn four_layer_ipc2581_lists_copper_layers_and_stackup_section() -> Result<(), String> {
         let project = four_layer_sig_gnd_fixture()?;
         let ipc = ipc2581_text(&project)?;
