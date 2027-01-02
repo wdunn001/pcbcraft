@@ -7,6 +7,9 @@ const MAX_TOOLS: usize = 64;
 const MAX_HITS: usize = 50_000;
 const LINEARIZE_STEP_MM: f64 = 0.01;
 
+/// Comment text emitted in a drill file when the board has no holes to drill.
+pub const EMPTY_DRILL_MARKER: &str = "no holes";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// G-code flavours the drill and outline writers speak. Snapmaker output is produced by running the
 /// result through `snapmaker_finalize`.
@@ -687,7 +690,7 @@ pub fn drill_gcode(
 fn empty_drill(profile: &CamProfile) -> Result<String, String> {
     let mut w = GcodeWriter::new(profile.dialect);
     w.write_header("drill");
-    w.comment("no holes");
+    w.comment(EMPTY_DRILL_MARKER);
     w.write_footer();
     Ok(w.into_string())
 }
@@ -1281,6 +1284,18 @@ mod tests {
         assert!(close(start.1, 12.0 - 0.8 * 2.5, 5e-4), "start {start:?}");
         assert!(close(end.0, 11.5 + 0.6 * 2.5, 5e-4), "end {end:?}");
         assert!(close(end.1, 12.0 + 0.8 * 2.5, 5e-4), "end {end:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn empty_drill_marker_is_a_single_shared_constant() {
+        assert_eq!(EMPTY_DRILL_MARKER, "no holes");
+    }
+
+    #[test]
+    fn empty_drill_output_uses_the_shared_marker_constant() -> Result<(), String> {
+        let text = empty_drill(&test_profile())?;
+        assert!(text.contains(&format!("; {EMPTY_DRILL_MARKER}")), "{text}");
         Ok(())
     }
 }

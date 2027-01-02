@@ -497,7 +497,8 @@ fn check_axis(
 const NO_DRILL_HOLES_MSG: &str = "the board has no holes to drill";
 
 fn comment_marks_no_drill_holes(text: &str) -> bool {
-    text.trim().eq_ignore_ascii_case("no holes")
+    text.trim()
+        .eq_ignore_ascii_case(crate::cam_drill::EMPTY_DRILL_MARKER)
 }
 
 /// Rewrites one generic G-code file as a Snapmaker file.
@@ -697,6 +698,33 @@ pub fn snapmaker_files(
         .into_iter()
         .map(|(name, text)| Ok((name, snapmaker_finalize(&text, s)?)))
         .collect()
+}
+
+#[cfg(test)]
+mod empty_drill_marker_tests {
+    use super::*;
+    use crate::cam_drill::EMPTY_DRILL_MARKER;
+    use crate::machine_profile::builtin_machine_profile;
+
+    const A350T: &str = "snapmaker-2-a350t-200w-cnc";
+
+    #[test]
+    fn comment_marks_no_drill_holes_uses_the_shared_marker_constant() {
+        assert!(comment_marks_no_drill_holes(EMPTY_DRILL_MARKER));
+        assert!(comment_marks_no_drill_holes("  NO HOLES  "));
+        assert!(!comment_marks_no_drill_holes("no holes to drill"));
+    }
+
+    #[test]
+    fn empty_board_refusal_still_says_board_has_no_holes_to_drill() -> Result<(), String> {
+        let profile = builtin_machine_profile(A350T)?;
+        let s = snapmaker_settings(&profile, false)?;
+        let err = snapmaker_finalize(&format!("; {EMPTY_DRILL_MARKER}\n"), &s)
+            .err()
+            .ok_or("expected refusal")?;
+        assert_eq!(err, NO_DRILL_HOLES_MSG);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
