@@ -5,6 +5,8 @@ Rust EDA app, MIT OR Apache-2.0, MCP-first. Home: [wdunn001/pcbcraft](https://gi
 The agent rules live in `.cursor/rules/*.mdc`, one topic per file. This file only points to them.
 
 - **Tooltips.** Each control tooltip states what it does, why or when to use it, any shortcut from the keymap, and limits when needed, in at most two short lines. See [docs/tooltips.md](docs/tooltips.md).
+- **Test runs.** Before each run, state the question it answers and its stopping condition (pass, one named failure, or a frame or time budget). Stop when the condition is met. Do not repeat expensive runs until output looks clean without a stated reason. Mechanical test rules: `pcbcraft-tests.mdc` and [docs/testing-standard.md](docs/testing-standard.md).
+- **Failure paths.** A pull request that touches blocking I/O, concurrency or shared state reviews stalls, full queues, disconnects and overlapping operations in code, not only the happy path. In the build report, say which of those were covered by tests and which were only read in review.
 
 | File | Topic |
 | --- | --- |
