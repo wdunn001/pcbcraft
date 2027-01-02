@@ -848,21 +848,11 @@ fn distance_point_segment(at: Point, start: Point, end: Point) -> f64 {
 }
 
 fn angle_on_arc(arc: pcbcraft_geom::Arc, angle: f64) -> bool {
-    let wrap = |a: f64| {
-        let mut a = a % (2.0 * std::f64::consts::PI);
-        if a < 0.0 {
-            a += 2.0 * std::f64::consts::PI;
-        }
-        a
-    };
-    let a0 = arc.start_angle;
-    let ccw = wrap(arc.start_angle + arc.sweep - a0);
-    let on = wrap(angle - a0);
-    if arc.sweep >= 0.0 {
-        on <= ccw + 1e-9
-    } else {
-        on >= ccw - 1e-9
-    }
+    const EPS: f64 = 1e-9;
+    let two_pi = 2.0 * std::f64::consts::PI;
+    let dir = if arc.sweep >= 0.0 { 1.0 } else { -1.0 };
+    let offset = (dir * (angle - arc.start_angle)).rem_euclid(two_pi);
+    offset <= arc.sweep.abs() + EPS || offset >= two_pi - EPS
 }
 
 fn distance_point_arc(at: Point, arc: pcbcraft_geom::Arc) -> f64 {
@@ -1210,4 +1200,60 @@ pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
         }
     }
     Ok(hits)
+}
+
+#[cfg(test)]
+mod angle_on_arc_tests {
+    use super::angle_on_arc;
+    use pcbcraft_geom::{Arc, Point};
+
+    const PI: f64 = std::f64::consts::PI;
+
+    fn arc_from_origin(sweep: f64) -> Arc {
+        Arc {
+            center: Point::new(0.0, 0.0),
+            radius: 1.0,
+            start_angle: 0.0,
+            sweep,
+        }
+    }
+
+    #[test]
+    fn start_angle_is_on_arc_for_positive_and_negative_sweep() {
+        assert!(angle_on_arc(arc_from_origin(PI / 2.0), 0.0));
+        assert!(angle_on_arc(arc_from_origin(-PI / 2.0), 0.0));
+    }
+
+    #[test]
+    fn end_and_interior_angles_are_on_arc_for_both_sweep_directions() {
+        assert!(angle_on_arc(arc_from_origin(PI / 2.0), PI / 2.0));
+        assert!(angle_on_arc(arc_from_origin(PI / 2.0), PI / 4.0));
+        assert!(angle_on_arc(arc_from_origin(-PI / 2.0), -PI / 2.0));
+        assert!(angle_on_arc(arc_from_origin(-PI / 2.0), -PI / 4.0));
+    }
+
+    #[test]
+    fn angle_just_outside_sweep_ends_is_not_on_arc() {
+        let outside_cw = -PI / 2.0 - 1e-6;
+        assert!(!angle_on_arc(arc_from_origin(PI / 2.0), PI));
+        assert!(!angle_on_arc(arc_from_origin(PI / 2.0), PI / 2.0 + 1e-6));
+        assert!(!angle_on_arc(arc_from_origin(-PI / 2.0), PI / 4.0));
+        assert!(!angle_on_arc(arc_from_origin(-PI / 2.0), outside_cw));
+    }
+
+    #[test]
+    fn three_quarter_sweep_end_interior_and_outside_use_sweep_direction() {
+        let sweep_ccw = 3.0 * PI / 2.0;
+        let sweep_cw = -3.0 * PI / 2.0;
+        // Angles match `atan2` on the unit circle (start at 0).
+        assert!(angle_on_arc(arc_from_origin(sweep_ccw), 0.0));
+        assert!(angle_on_arc(arc_from_origin(sweep_ccw), -PI / 2.0));
+        assert!(angle_on_arc(arc_from_origin(sweep_ccw), -3.0 * PI / 4.0));
+        assert!(!angle_on_arc(arc_from_origin(sweep_ccw), -PI / 2.0 + 1e-6));
+
+        assert!(angle_on_arc(arc_from_origin(sweep_cw), 0.0));
+        assert!(angle_on_arc(arc_from_origin(sweep_cw), PI / 2.0));
+        assert!(angle_on_arc(arc_from_origin(sweep_cw), 3.0 * PI / 4.0));
+        assert!(!angle_on_arc(arc_from_origin(sweep_cw), PI / 2.0 - 1e-6));
+    }
 }
