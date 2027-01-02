@@ -909,9 +909,19 @@ mod tests {
         svg.matches("<polyline").count() + svg.matches("<circle").count()
     }
 
-    fn hpgl_max_plot_y(body: &str) -> Option<i64> {
-        let mut max_y = i64::MIN;
-        let mut found = false;
+    /// Plotter coordinates for a fabrication-sheet point using the fab view fit.
+    fn hpgl_fab_sheet_to_plot(sheet_x: f64, sheet_y: f64) -> (i64, i64) {
+        let scale = (950.0 / FAB_PAGE_W).min(700.0 / FAB_PAGE_H);
+        let ox = 25.0;
+        let oy = 25.0;
+        (
+            (sheet_x * scale + ox).round() as i64,
+            (sheet_y * scale + oy).round() as i64,
+        )
+    }
+
+    fn hpgl_plot_points(body: &str) -> Vec<(i64, i64)> {
+        let mut out = Vec::new();
         for line in body.lines() {
             for segment in line.split(';') {
                 let segment = segment.trim();
@@ -922,13 +932,20 @@ mod tests {
                     continue;
                 };
                 let nums: Vec<i64> = rest.split(',').filter_map(|n| n.parse().ok()).collect();
-                for y in nums.iter().skip(1).step_by(2) {
-                    max_y = max_y.max(*y);
-                    found = true;
+                for pair in nums.chunks(2) {
+                    if let [x, y] = pair {
+                        out.push((*x, *y));
+                    }
                 }
             }
         }
-        found.then_some(max_y)
+        out
+    }
+
+    fn hpgl_has_plot_point_near(points: &[(i64, i64)], want_x: i64, want_y: i64, tol: i64) -> bool {
+        points
+            .iter()
+            .any(|(x, y)| (x - want_x).abs() <= tol && (y - want_y).abs() <= tol)
     }
 
     /// Reads one quoted attribute from the text of an SVG element.
@@ -1337,11 +1354,25 @@ mod tests {
         assert!(ps.starts_with("%!PS-Adobe-3.0"), "fab PostScript opens");
         let hpgl = crate::hpgl_plot(&project, "fab")?;
         assert!(hpgl.starts_with("IN;SP1;"), "fab HP-GL opens");
-        let max_y = hpgl_max_plot_y(hpgl.strip_prefix("IN;SP1;\n").unwrap_or(&hpgl))
-            .ok_or("fab HP-GL plot moves carry y coordinates")?;
+        let body = hpgl
+            .strip_prefix("IN;SP1;\n")
+            .ok_or("fab HP-GL body follows the header")?;
+        let points = hpgl_plot_points(body);
+        assert!(!points.is_empty(), "fab HP-GL plot moves carry coordinates");
+        let tol = 2_i64;
+        let (title_x, title_y) = hpgl_fab_sheet_to_plot(10.0, FAB_PAGE_H - 8.0);
         assert!(
-            max_y > 500,
-            "fab HP-GL title stays near the top of the sheet (max plot y {max_y})"
+            hpgl_has_plot_point_near(&points, title_x, title_y, tol),
+            "fab HP-GL places the title box at ({title_x},{title_y})"
+        );
+        let (legend_x, legend_y) = hpgl_fab_sheet_to_plot(10.0, 54.0);
+        assert!(
+            hpgl_has_plot_point_near(&points, legend_x, legend_y, tol),
+            "fab HP-GL places the drill legend heading at ({legend_x},{legend_y})"
+        );
+        assert!(
+            title_y > legend_y + 100,
+            "the title sits higher on the sheet than the drill legend (title y {title_y}, legend y {legend_y})"
         );
         Ok(())
     }
