@@ -177,6 +177,11 @@ fn drop_point(app: &App, screen: egui::Pos2) -> Point {
     canvas::snap(app.schematic.world(screen, app.canvas_rect))
 }
 
+/// Schematic center used so placement stories do not pass when the default center matches.
+fn distinctive_view_center() -> Point {
+    Point::new(412.0, 287.0)
+}
+
 /// Where a card place from its menu or double click lands on the schematic.
 fn at_view_center(app: &App) -> Point {
     canvas::snap(app.schematic.center)
@@ -267,6 +272,12 @@ fn a_newcomer_places_a_distributor_part_from_its_menu_at_the_view_center() -> Re
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
     let before = app.project.components.len();
+    assert_ne!(
+        canvas::snap(distinctive_view_center()),
+        at_view_center(&app),
+        "the distinctive center must differ from the schematic view before the story moves it"
+    );
+    app.schematic.center = distinctive_view_center();
     let expected = at_view_center(&app);
     place_from_card_menu(&ctx, &mut app, "SAMPLE-R10K")?;
     confirm_resistor_dialog(&ctx, &mut app, "SAMPLE-R10K")?;
@@ -305,6 +316,12 @@ fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
     let before = app.project.components.len();
+    assert_ne!(
+        canvas::snap(distinctive_view_center()),
+        at_view_center(&app),
+        "the distinctive center must differ from the schematic view before the story moves it"
+    );
+    app.schematic.center = distinctive_view_center();
     let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
     let expected = at_view_center(&app);
     let none = egui::Modifiers::NONE;
