@@ -263,7 +263,7 @@
   summary: Read symbols and footprints from files on disk into the project library.
   status: desktop
   issues: [97, 172]
-  evidence: [command:library.import_symbol_file, command:library.import_footprint_file]
+  evidence: [command:library.import_symbol_file, command:library.import_footprint_file, command:library.import_part_model]
 - area: libraries
   name: Courtyards
   summary: Generate a courtyard around a footprint's pads and artwork with a margin.

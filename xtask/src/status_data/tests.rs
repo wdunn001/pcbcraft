@@ -1499,3 +1499,36 @@ fn an_explicit_issue_number_is_not_read_as_an_old_tracker_number() {
     let doc = generate(&snap, yaml, &load("ROADMAP.md"), &tests, false).unwrap_or(Value::Null);
     assert_eq!(feature(&doc, "Newer")["issues"], json!([798]));
 }
+
+#[test]
+fn import_library_files_lists_import_part_model_command() -> Result<(), String> {
+    let yaml = std::fs::read_to_string(workspace().join(FEATURES_PATH))
+        .map_err(|e| format!("{FEATURES_PATH}: {e}"))?;
+    let entry = parse_features(&yaml)
+        .into_iter()
+        .find(|e| e.name == "Import library files")
+        .ok_or("Import library files entry is missing from features.yaml")?;
+    for id in [
+        "command:library.import_symbol_file",
+        "command:library.import_footprint_file",
+        "command:library.import_part_model",
+    ] {
+        if !entry.evidence.iter().any(|ev| ev == id) {
+            return Err(format!("Import library files evidence is missing {id}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn site_data_checks_pass_after_features_yaml_change() -> Result<(), String> {
+    let root = workspace();
+    let status_path = root.join(OUT_PATH);
+    let text = std::fs::read_to_string(&status_path)
+        .map_err(|e| format!("{}: {e}", status_path.display()))?;
+    let doc: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", status_path.display()))?;
+    super::check_doc(&root, &doc)?;
+    super::check_joins(&root, &doc)?;
+    Ok(())
+}
