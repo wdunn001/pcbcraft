@@ -531,7 +531,7 @@ fn revert_foreign_shove_line(
         t.end = saved.end;
         t.width = saved.width;
         t.layer = saved.layer;
-        t.arc = saved.arc.clone();
+        t.arc = saved.arc;
     }
     p.board.tracks.retain(|t| {
         t.net != line.net || !line.tracks.contains(&t.id) || protected_tracks.contains(&t.id)
