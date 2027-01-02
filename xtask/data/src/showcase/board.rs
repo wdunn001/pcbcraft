@@ -75,9 +75,11 @@ pub fn check_stats() -> (usize, usize) {
 }
 
 /// Count of design-rule findings that are not plain missing connections.
-/// The two decoupling path advisories are left out: the generator routes by
-/// clearance and connectivity, and the shipped sample board is fixed by that
-/// routing, so a placement advisory must not steer it.
+/// `via_in_pad_not_capped`, the two decoupling path advisories
+/// (`decoupling_distance`, `decoupling_ground_via`), and `testpoint_ground`
+/// are also left out: the generator routes by clearance and connectivity,
+/// placement advisories must not steer it, and the finish passes cap pad vias
+/// and place ground vias after pours and stitching.
 pub fn bad_count(g: &Gen) -> usize {
     let started = pcbcraft_clock::instant_now();
     let n = pcbcraft_rules::drc(&g.s.project)
@@ -554,7 +556,7 @@ pub fn build(g: &mut Gen) -> Res<()> {
     super::finish::cap_vias_in_pads(g)?;
     super::finish::builds(g)?;
     super::finish::manufacture(g)?;
-    super::finish::battery_testpoint_ground(g)?;
+    super::finish::testpoint_ground_vias(g)?;
     super::finish::decoupling_ground_vias(g)?;
     report(g);
     for f in pcbcraft_rules::drc(&g.s.project)
