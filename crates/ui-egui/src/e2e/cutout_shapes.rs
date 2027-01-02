@@ -363,12 +363,7 @@ fn a_newcomer_nudges_a_cutout_side_with_arrows_on_the_curve_marker() -> Result<(
         }
     }
     key(&ctx, &mut app, egui::Key::ArrowRight);
-    let (_, hi) = only_extent(&app)?;
-    assert!(
-        (hi.x - 30.5).abs() < 1e-6,
-        "one grid step on the right side: {hi:?}"
-    );
-    Ok(())
+    spans(&app, (10.0, 10.0), (30.5, 22.0))
 }
 
 #[test]
