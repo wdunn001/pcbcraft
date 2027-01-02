@@ -697,13 +697,13 @@ fn improve_routed(
         for step in &routed[start..start + span] {
             trial_nets.insert(step.conn.net);
             rip_tracks.extend(step.tracks.iter().copied());
-            rip_vias.extend(step.vias.iter().copied());
         }
         for t in &p.board.tracks {
             if trial_nets.contains(&t.net) && !opts.protected_tracks.contains(&t.id) {
                 rip_tracks.insert(t.id);
             }
         }
+        // Routed steps on trial nets list every via this trial may rip; other vias on those nets stay.
         for step in routed.iter() {
             if trial_nets.contains(&step.conn.net) {
                 rip_vias.extend(step.vias.iter().copied());
@@ -1361,6 +1361,16 @@ mod tests {
     use super::*;
     use crate::{Error, Session};
     use pcbcraft_rules::airwires;
+
+    #[test]
+    fn improve_routed_fills_rip_vias_at_one_site_only() {
+        const SRC: &str = include_str!("route_auto.rs");
+        let sites = SRC.matches("rip_vias.extend").count();
+        assert_eq!(
+            sites, 1,
+            "improve_routed must collect rip_vias in one place only, found {sites}"
+        );
+    }
 
     #[test]
     fn route_auto_schema_names_the_default_routing_mode() -> Result<(), String> {
