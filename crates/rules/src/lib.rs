@@ -664,9 +664,9 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
         if !shape.filled {
             continue;
         }
-        let Some(&first) = shape.outline.first() else {
+        if shape.outline.is_empty() {
             continue;
-        };
+        }
         for layer in shape.layers {
             let zone = pcbcraft_doc::CopperZone {
                 id: shape.id,
@@ -1055,14 +1055,6 @@ fn ring_edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
         .zip(ring.iter().cycle().skip(1))
         .map(|(a, b)| (*a, *b))
 }
-/// Whether `point` lies inside the closed ring.
-fn in_ring(point: Point, ring: &[Point]) -> bool {
-    ring_edges(ring).fold(false, |within, (a, b)| {
-        let crosses = (a.y > point.y) != (b.y > point.y)
-            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
-        within != crosses
-    })
-}
 /// Distance between the copper of a pour piece with knockouts and `other`,
 /// negative or zero when they meet.
 fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
@@ -1075,7 +1067,7 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
     let (start, end) = copper_segment(other);
     let middle = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
     let track_samples = match &other.outline {
-        Some(points) => points.iter().copied().collect::<Vec<_>>(),
+        Some(points) => points.to_vec(),
         None => vec![start, middle, end],
     };
     let around = pour
