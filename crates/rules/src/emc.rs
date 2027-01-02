@@ -161,6 +161,7 @@ fn pad_world(project: &Project, footprint_id: Id, pad: &pcbcraft_doc::Pad) -> Po
     }
 }
 
+/// World points on the given nets within `radius_mm` of `near` (pads and track ends).
 fn collect_net_points(
     project: &Project,
     nets: &BTreeSet<Id>,
@@ -168,7 +169,6 @@ fn collect_net_points(
     radius_mm: f64,
 ) -> Vec<Point> {
     let mut out = vec![];
-    let r2 = radius_mm * radius_mm;
     for track in &project.board.tracks {
         if !nets.contains(&track.net) {
             continue;
@@ -189,15 +189,6 @@ fn collect_net_points(
             }
         }
     }
-    if out.is_empty() {
-        for track in &project.board.tracks {
-            if nets.contains(&track.net) {
-                out.push(track.start);
-                out.push(track.end);
-            }
-        }
-    }
-    let _ = r2;
     out
 }
 
@@ -641,6 +632,147 @@ mod tests {
         });
         p.validate().map_err(|e| e.to_string())?;
         Ok(p)
+    }
+
+    fn buck_with_only_distant_loop_copper() -> Result<Project, String> {
+        let mut p = Project::default();
+        for (id, name) in [(1, "VIN"), (2, "SW"), (3, "GND")] {
+            p.nets.push(Net {
+                id,
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        let at = Point::new(0.0, 0.0);
+        let mut buck = component_template("buck", 10, "U1".into(), at).ok_or("buck template")?;
+        if let Some(pn) = buck.pins.iter_mut().find(|p| p.number == "1") {
+            pn.net = Some(1);
+            pn.electrical_type = "power_in".into();
+            pn.name = "VIN".into();
+        }
+        if let Some(pn) = buck.pins.iter_mut().find(|p| p.number == "2") {
+            pn.net = Some(2);
+            pn.electrical_type = "power_out".into();
+            pn.name = "SW".into();
+        }
+        buck.pins.push(pcbcraft_doc::Pin {
+            number: "3".into(),
+            name: "GND".into(),
+            offset: Point::new(0.0, -2.0),
+            net: Some(3),
+            electrical_type: "passive".into(),
+            direction: None,
+            unit: 1,
+            appearances: vec![],
+        });
+        p.components.push(buck);
+        p.board.footprints.push(Footprint {
+            id: 60,
+            component: 10,
+            position: at,
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![
+                Pad {
+                    number: "1".into(),
+                    offset: Point::new(-40.0, 0.0),
+                    diameter: 1.0,
+                    net: Some(1),
+                    castellated: None,
+                    geometry: None,
+                },
+                Pad {
+                    number: "2".into(),
+                    offset: Point::new(40.0, 0.0),
+                    diameter: 1.0,
+                    net: Some(2),
+                    castellated: None,
+                    geometry: None,
+                },
+                Pad {
+                    number: "3".into(),
+                    offset: Point::new(0.0, -40.0),
+                    diameter: 1.0,
+                    net: Some(3),
+                    castellated: None,
+                    geometry: None,
+                },
+            ],
+            preserved: Default::default(),
+        });
+        add_track(&mut p, 1, 1, 100.0, 0.0, 130.0, 0.0);
+        add_track(&mut p, 2, 2, 100.0, 25.0, 130.0, 25.0);
+        add_track(&mut p, 3, 3, 130.0, 0.0, 130.0, 25.0);
+        p.validate().map_err(|e| e.to_string())?;
+        Ok(p)
+    }
+
+    #[test]
+    fn buck_vin_sw_gnd_outside_radius_reports_no_track_loop_area() -> Result<(), String> {
+        let p = buck_with_only_distant_loop_copper()?;
+        let loops: Vec<_> = emc_risks(&p)
+            .into_iter()
+            .filter(|r| r.kind == "switching_loop")
+            .collect();
+        assert!(
+            loops.is_empty(),
+            "distant VIN, SW and GND copper must not produce a switching loop risk: {:?}",
+            loops
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn no_points_within_radius_yields_no_area_from_distant_tracks() -> Result<(), String> {
+        let p = buck_with_only_distant_loop_copper()?;
+        let anchor = footprint_anchor(&p, 10).ok_or("buck footprint")?;
+        let nets: BTreeSet<Id> = [1, 2, 3].into_iter().collect();
+        let points = collect_net_points(&p, &nets, anchor, LOOP_RADIUS_MM);
+        for track in &p.board.tracks {
+            if !nets.contains(&track.net) {
+                continue;
+            }
+            for end in [track.start, track.end] {
+                if end.distance(anchor) > LOOP_RADIUS_MM + 1e-6 {
+                    assert!(
+                        !points.contains(&end),
+                        "distant track end must not be collected: {:?}",
+                        end
+                    );
+                }
+            }
+        }
+        assert!(
+            bbox_area(&points) <= SWITCHING_LOOP_LIMIT_MM2 + 1e-6,
+            "distant VIN, SW and GND tracks must not inflate the loop area"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn copper_beyond_loop_radius_does_not_increase_loop_area() -> Result<(), String> {
+        let p = buck_with_large_loop()?;
+        let score_before = emc_risks(&p)
+            .into_iter()
+            .find(|r| r.kind == "switching_loop")
+            .map(|r| r.score)
+            .ok_or("expected a switching loop risk before distant tracks")?;
+        let mut p2 = p;
+        add_track(&mut p2, 50, 1, 200.0, 0.0, 250.0, 0.0);
+        add_track(&mut p2, 51, 2, 200.0, 40.0, 250.0, 40.0);
+        add_track(&mut p2, 52, 3, 250.0, 0.0, 250.0, 40.0);
+        p2.validate().map_err(|e| e.to_string())?;
+        let score_after = emc_risks(&p2)
+            .into_iter()
+            .find(|r| r.kind == "switching_loop")
+            .map(|r| r.score)
+            .ok_or("expected a switching loop risk after distant tracks")?;
+        assert!(
+            (score_before - score_after).abs() < 1e-6,
+            "distant copper must not change the loop area: before {score_before}, after {score_after}"
+        );
+        Ok(())
     }
 
     #[test]
