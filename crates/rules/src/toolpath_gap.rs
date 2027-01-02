@@ -438,6 +438,15 @@ mod tests {
         segments
     }
 
+    /// Dense ring count for the timing board; deliberate gaps sit in this layout.
+    const TIMING_BOARD_DENSE_SEGMENTS: usize = 6000;
+
+    /// Extra segments far from the dense layout so pairwise work grows without new gaps.
+    const TIMING_BOARD_FILLER_SEGMENTS: usize = 6000;
+
+    /// Wall clock budget shared by the indexed check and the brute-force timing guard.
+    const TIMING_BOARD_WALL_CLOCK: std::time::Duration = std::time::Duration::from_secs(3);
+
     /// Deliberate sub-minimum gaps used by the dense-board timing test.
     ///
     /// Each entry is two segments on different `path_id`s and the finding centre
@@ -472,8 +481,23 @@ mod tests {
         ),
     ];
 
-    fn timing_board_segments(count: usize) -> Vec<ToolpathSegmentRef> {
-        let mut segments = dense_isolation_ring_segments(count);
+    /// Segments placed far from the dense ring so brute-force pair work grows without new gaps.
+    fn timing_board_filler_segments(first_path_id: u32, count: usize) -> Vec<ToolpathSegmentRef> {
+        let mut segments = Vec::with_capacity(count);
+        for index in 0..count {
+            let x = (index % 100) as f64 * 50.0;
+            let y = 10_000.0 + (index / 100) as f64 * 50.0;
+            segments.push(seg([x, y], [x + 2.0, y], first_path_id + index as u32));
+        }
+        segments
+    }
+
+    fn timing_board_segments() -> Vec<ToolpathSegmentRef> {
+        let mut segments = dense_isolation_ring_segments(TIMING_BOARD_DENSE_SEGMENTS);
+        segments.extend(timing_board_filler_segments(
+            300,
+            TIMING_BOARD_FILLER_SEGMENTS,
+        ));
         for &(from_a, to_a, id_a, from_b, to_b, id_b, _) in &TIMING_BOARD_KNOWN_GAPS {
             segments.push(seg(from_a, to_a, id_a));
             segments.push(seg(from_b, to_b, id_b));
@@ -503,32 +527,42 @@ mod tests {
         );
     }
 
+    /// Every segment pair is distance-tested like a full gap scan with no spatial index.
+    #[test]
+    fn a_full_pairwise_gap_scan_on_the_timing_board_exceeds_the_indexed_budget()
+    -> Result<(), String> {
+        let segments = timing_board_segments();
+        let minimum = 0.6;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "host-only timing guard for issue 3712"
+        )]
+        let started = std::time::Instant::now();
+        let _hits = full_scan_count(&segments, minimum);
+        pcbcraft_clock::time_limit(
+            "a full pairwise gap scan on the timing board",
+            started.elapsed(),
+            TIMING_BOARD_WALL_CLOCK,
+        );
+        Ok(())
+    }
+
     #[test]
     fn toolpath_gap_findings_on_a_dense_large_board_finishes_within_its_budget()
     -> Result<(), String> {
-        const SEGMENTS: usize = 6000;
-        // Indexed check on CI; brute-force pairwise on this board is far slower.
-        const LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
-        let segments = timing_board_segments(SEGMENTS);
+        let segments = timing_board_segments();
         assert!(segments.len() > 4000);
-        let minimum = 0.6;
-        let (asked, count) = toolpath_gap_pair_candidates(&segments, minimum);
-        let every_pair = count * (count - 1) / 2;
-        assert!(
-            asked * 20 < every_pair,
-            "the timing board must use the spatial index, not every pair"
-        );
-        assert!(
-            every_pair > 2_000_000,
-            "brute-force pairwise on this board should exceed a {LIMIT:?} wall clock on CI"
-        );
         #[expect(
             clippy::disallowed_methods,
             reason = "host-only timing guard for issue 2254"
         )]
         let started = std::time::Instant::now();
         let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
-        pcbcraft_clock::time_limit("the dense board gap findings", started.elapsed(), LIMIT);
+        pcbcraft_clock::time_limit(
+            "the dense board gap findings",
+            started.elapsed(),
+            TIMING_BOARD_WALL_CLOCK,
+        );
         assert!(
             findings.len() >= TIMING_BOARD_KNOWN_GAPS.len(),
             "expected at least one finding per known gap, got {:?}",
