@@ -221,10 +221,18 @@ impl App {
             text::step_n(st.next + 1, st.commands.len()),
             self.assistant_title("execute", &args)
         );
+        let detail = self
+            .session
+            .lock()
+            .ok()
+            .and_then(|session| {
+                pcbcraft_assistant::tool_rules_edit_detail("execute", &args, &session)
+            })
+            .unwrap_or_default();
         self.assistant.transcript.push(Item::Approval {
             id,
             title,
-            detail: String::new(),
+            detail,
             summary: Some(summary),
             answer: None,
         });

@@ -32,6 +32,8 @@ export const STATUSES = {
 const EVIDENCE = /^(command|mcp|test|issue|file):(\S.*)$/;
 
 /** Lower-case slug for a feature id. Matches `feature_id` in xtask status-data. */
+export { scanTests, browserStoryProvesDesignChange };
+
 export function featureId(entry) {
   if (typeof entry?.id === 'string' && entry.id.trim()) return entry.id.trim();
   const text = `${entry.area ?? ''} ${entry.name ?? ''}`;
@@ -47,6 +49,77 @@ const BANNED = /\b(kicad|altium|eagle|easyeda|orcad|allegro|librepcb|diptrace|pr
 /** Summary wording that claims the browser build can change the design. */
 const DESIGN_CHANGE_CLAIM =
   /\b(change\s+(the|your)\s+design|edit\s+(the|your)\s+board)\b/i;
+
+/** Guided tours summary wording that claims every step highlights a control. */
+const GUIDED_TOUR_STEP_OVERCLAIM = /\b(each|every) control in turn\b/i;
+
+/** Rust patterns that show the test edits the design, not only names a change in chat. */
+const DESIGN_CHANGE_PROOF = /"component\.add"|component\.add\b|tool_call\s*\([^)]*"component\./;
+
+/** The cited test runs the browser build, not only a mixed desktop and browser file. */
+const BROWSER_TEST_SETUP = /app_in\s*\(\s*true\s*\)|app\.browser\s*=\s*true/;
+
+/** Body of one #[test] fn, from its `fn` line through the closing brace. */
+function testFnBody(lines, fnLine) {
+  let depth = 0;
+  let started = false;
+  const parts = [];
+  for (let i = fnLine; i < lines.length; i++) {
+    for (const ch of lines[i]) {
+      if (ch === '{') {
+        depth++;
+        started = true;
+      } else if (ch === '}') depth--;
+    }
+    if (started) parts.push(lines[i]);
+    if (started && depth === 0) break;
+  }
+  return parts.join('\n');
+}
+
+/**
+ * Maps test function names to the file that defines them and that function body.
+ * Same rules as xtask status-data `scan_tests`.
+ * @param {string} repoRoot
+ * @returns {Map<string, { file: string, fileText: string, body: string }>}
+ */
+function scanTests(repoRoot) {
+  const out = new Map();
+  if (!repoRoot || !existsSync(join(repoRoot, 'Cargo.toml'))) return out;
+  const root = repoRoot.replace(/\\/g, '/').replace(/\/$/, '');
+
+  const indexFile = (path) => {
+    const text = readFileSync(path, 'utf8');
+    const rel = path.replace(/\\/g, '/').replace(`${root}/`, '');
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const after = lines[i].trimStart().match(/^fn ([\w]+)/);
+      if (!after) continue;
+      const fname = after[1];
+      const from = Math.max(0, i - 3);
+      const isTest = lines.slice(from, i).some((l) => l.includes('#[test]') || l.includes('::test]'));
+      if (!isTest || !fname) continue;
+      out.set(fname, { file: rel, fileText: text, body: testFnBody(lines, i) });
+    }
+  };
+
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (name === 'target' || name === 'node_modules' || name === 'fixtures') continue;
+      if (statSync(p).isDirectory()) walk(p);
+      else if (name.endsWith('.rs')) indexFile(p);
+    }
+  };
+  for (const d of ['crates', 'apps']) if (existsSync(join(repoRoot, d))) walk(join(repoRoot, d));
+  return out;
+}
+
+/** True when the cited test body runs the browser build and records a design edit. */
+function browserStoryProvesDesignChange(meta) {
+  if (!meta || !BROWSER_TEST_SETUP.test(meta.body)) return false;
+  return DESIGN_CHANGE_PROOF.test(meta.body);
+}
 
 /** All Rust source text under crates/ and apps/, or null outside a full checkout. */
 function rustSource(repoRoot) {
@@ -84,6 +157,7 @@ export function parseFeatures(text, opts = {}) {
   const commandIds = commands ? new Set((commands.commands ?? commands).map((c) => c.id)) : null;
   const toolNames = tools ? new Set((tools.tools ?? tools).map((t) => t.name)) : null;
   const rust = rustSource(opts.repoRoot);
+  const tests = scanTests(opts.repoRoot);
   const seen = new Set();
   const keyCount = {};
 
@@ -99,15 +173,22 @@ export function parseFeatures(text, opts = {}) {
     if (e.key) keyCount[e.area] = (keyCount[e.area] ?? 0) + 1;
     if (BANNED.test(`${e.name} ${e.summary}`)) problems.push(`${where}: names another tool`);
     if (typeof e.summary === 'string' && /[–—]/.test(e.summary)) problems.push(`${where}: dash in summary`);
-    if (e.status === 'browser' && typeof e.summary === 'string' && DESIGN_CHANGE_CLAIM.test(e.summary)) {
-      // Accepts test: evidence when the name contains _in_the_browser and add_, change_, or design.
-      // It does not read the test body; a misnamed test could satisfy this gate.
-      const browserStory = (e.evidence ?? []).some(
-        (ev) =>
-          String(ev).startsWith('test:') &&
-          /_in_the_browser/.test(String(ev)) &&
-          /(add_|change_|design)/i.test(String(ev)),
+    if (
+      e.area === 'access' &&
+      e.name === 'Guided tours' &&
+      typeof e.summary === 'string' &&
+      GUIDED_TOUR_STEP_OVERCLAIM.test(e.summary)
+    ) {
+      problems.push(
+        `${where}: summary claims highlighting each control in turn but spotlight stories do not prove that`,
       );
+    }
+    if (e.status === 'browser' && typeof e.summary === 'string' && DESIGN_CHANGE_CLAIM.test(e.summary)) {
+      const browserStory = (e.evidence ?? []).some((ev) => {
+        const m = EVIDENCE.exec(String(ev));
+        if (!m || m[1] !== 'test') return false;
+        return browserStoryProvesDesignChange(tests.get(m[2]));
+      });
       if (!browserStory) {
         problems.push(
           `${where}: status browser but summary claims design changes without a browser story`,

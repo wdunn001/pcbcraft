@@ -22,14 +22,14 @@ Without models, a probe shows no reading and the card says why. Name the ground 
 DC simulation (`sim.dc` and the probe card) refuses an inductor with both pins on one net.
 It also refuses parallel inductors or ferrites modelled as `L` that form a loop.
 
-On the board, {{ui:analyze.tool.probe}} is under {{ui:toolbar.more}}.
+On the board, {{ui:analyze.tool.probe}} is on the tool bar while you work on copper.
 
 ![The probe card listing one probe with no reading, because no part has a model.](shot:probe-card)
 
 ## What is not there yet
 
 - The {{ui:analyze.scope.plot}} draws no waveforms. No simulation run feeds it.
-- The {{ui:analyze.entry.eye_diagram}} page is an estimate against a teaching mask.
+- The {{ui:analyze.entry.eye_diagram}} page is an estimate against a teaching mask. With a routed differential pair, it starts from that pair's length, width and dielectric height and names the pair.
 - {{ui:analyze.entry.firmware}}, {{ui:analyze.entry.hardware_link}} and {{ui:analyze.entry.ide_link}} are not built.
 
 Do not rely on these pages to prove that a circuit works.

@@ -96,3 +96,25 @@ fn ground_and_no_connection_pins_keep_current_types() -> Result<(), Boxed> {
     assert_eq!(pin_kind(&nc, "2")?, "no_connect");
     Ok(())
 }
+
+#[test]
+fn terminal_with_power_and_ground_links_imports_as_power_in() -> Result<(), Boxed> {
+    let xml = part_model(
+        r#"<ElectricalMap><Terminal><TerminalMapID>tg</TerminalMapID></Terminal><PropertyID>supply</PropertyID></ElectricalMap>
+           <ElectricalMap><Terminal><TerminalMapID>tg</TerminalMapID></Terminal><PropertyID>ground</PropertyID></ElectricalMap>"#,
+        r#"<TerminalMap><ID>tg</ID><TerminalName>G</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    assert_eq!(pin_kind(&xml, "1")?, "power_in");
+    Ok(())
+}
+
+#[test]
+fn terminal_with_power_and_no_connect_links_imports_as_no_connect() -> Result<(), Boxed> {
+    let xml = part_model(
+        r#"<ElectricalMap><Terminal><TerminalMapID>tn</TerminalMapID></Terminal><PropertyID>supply</PropertyID></ElectricalMap>
+           <ElectricalMap><Terminal><TerminalMapID>tn</TerminalMapID></Terminal><PropertyID>nc</PropertyID></ElectricalMap>"#,
+        r#"<TerminalMap><ID>tn</ID><TerminalName>N</TerminalName><TerminalNumber>2</TerminalNumber></TerminalMap>"#,
+    );
+    assert_eq!(pin_kind(&xml, "2")?, "no_connect");
+    Ok(())
+}

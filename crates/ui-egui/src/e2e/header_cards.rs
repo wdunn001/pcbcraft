@@ -153,6 +153,30 @@ fn a_newcomer_makes_a_socket_from_its_card_and_places_it_on_the_schematic() -> R
     Ok(())
 }
 
+#[test]
+fn a_newcomer_makes_short_pin_header_strips_from_the_position_chips_and_places_them_on_the_schematic()
+-> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Pin header generator")?;
+    for positions in [2u32, 3, 5] {
+        press_named(&ctx, &mut app, &format!("Button {positions}"))?;
+        assert!(
+            paints_text_tall(
+                &ctx,
+                &mut app,
+                &format!("Makes GEN-HDR-254-1x{positions}-linear, pinout Linear 1 to N")
+            )?,
+            "the form shows the row count chosen on the chip row"
+        );
+        let before = app.project.components.len();
+        tap_id(&ctx, &mut app, "button:Place on schematic")?;
+        settle(&ctx, &mut app);
+        assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+        undo(&mut app)?;
+    }
+    Ok(())
+}
+
 fn press_named(ctx: &egui::Context, app: &mut App, name: &str) -> Result<(), String> {
     tap_named_holding(ctx, app, name, egui::Modifiers::NONE)?;
     settle(ctx, app);
@@ -171,6 +195,40 @@ fn pick_pad_for_pin(
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(ctx, app, &format!("Pad {pad}"))?;
     settle(ctx, app);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_editing_header_pin_map_sees_custom_summary_not_preset_pinout() -> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Pin header generator")?;
+    press_named(&ctx, &mut app, "Button 4")?;
+    // Pressing a chip resets the dock scroll, so the summary can sit below the usual fold.
+    assert!(
+        paints_text_tall(
+            &ctx,
+            &mut app,
+            "Makes GEN-HDR-254-1x4-linear, pinout Linear 1 to N"
+        )?,
+        "the form starts on the preset pinout"
+    );
+    pick_pad_for_pin(&ctx, &mut app, "1", "4")?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, "pin to pad map edited")?,
+        "the summary names the edited map"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Custom map")?,
+        "the pinout row shows a custom map chip"
+    );
+    assert!(
+        !paints_text_tall(&ctx, &mut app, "Pin 1 is")?,
+        "the form should not state a preset pin 1 position"
+    );
+    assert!(
+        !paints_text_tall(&ctx, &mut app, "pinout Linear 1 to N")?,
+        "the summary line should not name a preset pinout"
+    );
     Ok(())
 }
 
@@ -264,7 +322,7 @@ fn a_newcomer_swaps_a_header_pin_pad_map_in_the_picker_and_places_it() -> Result
         paints_text_tall(
             &ctx,
             &mut app,
-            &format!("Makes {}, pinout Linear 1 to N", made.name)
+            &format!("Makes {}, pin to pad map edited", made.name)
         )?,
         "the form shows the remapped generic name"
     );

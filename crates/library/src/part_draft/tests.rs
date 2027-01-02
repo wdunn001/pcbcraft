@@ -485,6 +485,58 @@ fn valid_json_form_surrounded_by_prose_with_braces_still_reads() -> Outcome {
 }
 
 #[test]
+fn prose_braces_on_both_sides_of_a_valid_form_still_allow_read() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = blank(&wanted);
+    let reply = format!("Use {{ to open.\n{MIN_PINS_FORM}\nand }} to close.");
+    take_reply(Topic::Pins, &reply, &[4], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.pins.len(), 1);
+    assert_eq!(draft.pins[0].name, "OUT");
+    Ok(())
+}
+
+#[test]
+fn braces_in_prose_before_and_after_a_valid_form_still_allow_read() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = blank(&wanted);
+    let reply = format!(
+        "Symbols like {{A}} and }}junk{{\n{MIN_PINS_FORM}\nNote: keepout region {{x}} on page 4."
+    );
+    take_reply(Topic::Pins, &reply, &[4], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.pins.len(), 1);
+    assert_eq!(draft.pins[0].name, "OUT");
+    Ok(())
+}
+
+const TRAILING_COMMA_PINS: &str = r#"{"package": "SOT-23-5", "pins": [{"number": "1", "name": "OUT", "kind": "output", "unit": 1, "page": 4},]}"#;
+
+#[test]
+fn a_trailing_comma_with_nested_objects_returns_not_a_form() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = wanted.clone();
+    assert_eq!(
+        take_reply(Topic::Pins, TRAILING_COMMA_PINS, &[4], &mut draft),
+        Err(ReplyError::NotAForm)
+    );
+    assert_eq!(draft, wanted);
+    Ok(())
+}
+
+const CUT_OFF_AFTER_INNER: &str = r#"{"package": "SOT-23-5", "pins": [{"number": "1", "name": "OUT", "kind": "output", "unit": 1, "page": 4}]"#;
+
+#[test]
+fn a_form_cut_off_after_a_complete_inner_object_returns_not_a_form() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = wanted.clone();
+    assert_eq!(
+        take_reply(Topic::Pins, CUT_OFF_AFTER_INNER, &[4], &mut draft),
+        Err(ReplyError::NotAForm)
+    );
+    assert_eq!(draft, wanted);
+    Ok(())
+}
+
+#[test]
 fn prose_with_inch_mark_before_valid_object_is_read() -> Outcome {
     let wanted = read(INA180)?;
     let mut draft = blank(&wanted);
@@ -623,6 +675,13 @@ fn the_question_holds_the_right_pages_and_closes_their_tags() -> Outcome {
     assert_eq!(pick_pages(Topic::Package, &draft, &pages), [40, 41]);
     assert_eq!(pick_pages(Topic::Pins, &draft, &[]), [0u32; 0]);
     Ok(())
+}
+
+#[test]
+fn a_pin_table_on_the_last_page_asks_for_no_page_after_it() {
+    let pages = ["Typical curves".to_owned(), "Pin Functions".to_owned()];
+    let picked = pick_pages(Topic::Pins, &PartDraft::default(), &pages);
+    assert_eq!(picked, [2]);
 }
 
 #[test]

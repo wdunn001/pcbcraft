@@ -151,7 +151,7 @@ egui: `fn list_row(ui, selected, add_contents) -> Response` using `ui.allocate_e
 48 high minimum. Severity icon (warn triangle in `gold`, error circle in `red`, ok circle in `mask`), a strong one-line title ("VCC is not fully routed"), a muted detail line (where, which layer), a Mono chip for the net or part, then Show (secondary small), Hide and Mute (ghost small). Selected: as list row. Compact variant (36 high, one line) in the bottom sheet.
 
 ### 5.9 Form row with label
-Two columns: label column 200 on pages (104 in the right aside), control column fills. Label 13 `text`; optional hint under it, Caption `muted`. Row min height 40 (36 in aside) with a 55 percent `line` divider. Validation message goes under the control in `red` with an error icon.
+Two columns: label column 200 on pages (104 in the right aside), control column fills. Label 13 `text`; optional hint under it, Caption `muted`. In the right aside a label longer than its column wraps, and no control is wider than the control column, so a row never widens the aside. Row min height 40 (36 in aside) with a 55 percent `line` divider. Validation message goes under the control in `red` with an error icon.
 egui: `egui::Grid` with fixed first column width, or a helper `form_row(ui, label, hint, |ui| ..)` that uses `ui.horizontal` inside a 2 column `StripBuilder`.
 
 ### 5.10 Number field with unit
@@ -169,6 +169,8 @@ Centered column: 40 px circle on `raised` with a muted icon, strong one-line sta
 
 ### 5.14 Tool bar button (secondary toolbar)
 28 high, 10 px padding, icon 16 plus label 13, radius 4. Rest: `text`. Hover: `raised`. Active tool: copper tint fill, 1 px `copper` border, `copper` text, 600. Toggles that are not tools (Preview on Manufacture) use the same look with an eye icon. The icon and the label are centred vertically in the button with equal side padding; a layout test checks this on every tab. Groups separated by a 1 px divider with 8 px margin. Context options (grid, width, corners) are placed after the group divider with a `muted` label.
+
+A tool bar is contextual when its tab has tools for unlike work: the tools every kind of work uses keep their places at the start, the tools after them follow the work, and the rest wait in More under their group. A hidden tool keeps its key and its command search row, and using it moves to a layer it works on.
 
 ### 5.15 Chip
 20 high, Mono 12, `raised` fill, 1 px `line`, radius 4. For nets, pins, file kinds.

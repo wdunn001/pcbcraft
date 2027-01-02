@@ -13,6 +13,7 @@
 //! - crates/doc/src/lib.rs ArtShape, BoardText, Fiducial, Footprint, Id, Layer, Project, Track, Via
 //! - crates/geom/src/lib.rs Point
 //! - crates/library/src/lib.rs Graphic
+use crate::board_mesh::footprint_graphic_on_layer;
 use pcbcraft_doc::{ArtShape, BoardText, Fiducial, Footprint, Id, Layer, Project, Track, Via};
 use pcbcraft_geom::Point;
 use pcbcraft_library::Graphic;
@@ -234,12 +235,26 @@ fn push_fiducial(shapes: &mut Vec<Shape>, fid: &Fiducial, p: &Project) {
     ));
 }
 
-fn silk_layer(top: bool) -> &'static str {
-    if top { "F.SilkS" } else { "B.SilkS" }
+fn local_place(pt: Point, fp: &Footprint, mirror_local: bool, p: &Project) -> Point {
+    let local = if mirror_local {
+        Point::new(-pt.x, pt.y)
+    } else {
+        pt
+    };
+    fabrication_point(
+        p,
+        pcbcraft_doc::place_local(fp.position, fp.rotation, local),
+    )
 }
 
-fn push_graphic(shapes: &mut Vec<Shape>, g: &Graphic, origin: Point, rotation: f64, p: &Project) {
-    let map = |pt: Point| fabrication_point(p, pcbcraft_doc::place_local(origin, rotation, pt));
+fn push_placed_graphic(
+    shapes: &mut Vec<Shape>,
+    g: &Graphic,
+    fp: &Footprint,
+    mirror_local: bool,
+    p: &Project,
+) {
+    let map = |pt: Point| local_place(pt, fp, mirror_local, p);
     match g {
         Graphic::Line {
             start, end, width, ..
@@ -534,16 +549,22 @@ pub fn layer_shapes(p: &Project, layer: FabLayer) -> Result<LayerShapes, String>
         }
         FabLayer::LegendTop | FabLayer::LegendBottom => {
             let top = matches!(layer, FabLayer::LegendTop);
-            let layer_name = silk_layer(top);
+            let export = if top { Layer::Front } else { Layer::Back };
             for f in &p.board.footprints {
                 if let Some(library) = p
                     .component(f.component)
                     .and_then(|c| c.library_footprint.as_ref())
                 {
                     for graphic in &library.definition.graphics {
-                        if graphic.layer() == layer_name {
-                            push_graphic(&mut out.shapes, graphic, f.position, f.rotation, p);
+                        let layer_name = graphic.layer();
+                        if !layer_name.contains("Silk") {
+                            continue;
                         }
+                        let Some(mirror_local) = footprint_graphic_on_layer(f, layer_name, export)
+                        else {
+                            continue;
+                        };
+                        push_placed_graphic(&mut out.shapes, graphic, f, mirror_local, p);
                     }
                 }
             }

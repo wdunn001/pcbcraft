@@ -32,17 +32,18 @@
   },
   "pipeline": {
     "title": {
-      "text": "Five tabs, one project",
+      "text": "Six tabs, one project",
       "placeholder": false
     },
     "sub": {
-      "text": "The window has five tabs, in the order you work through them.",
+      "text": "The window has six tabs, in the order you work through them.",
       "placeholder": false
     },
     "steps": [
       "Files",
       "Schematic",
       "Layout",
+      "Analyze",
       "Manufacture",
       "Library"
     ]

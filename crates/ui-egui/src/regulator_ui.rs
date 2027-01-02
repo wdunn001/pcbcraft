@@ -1,7 +1,7 @@
 //! Regulator section of Properties for parts of kind `ldo`.
 //!
 //! # Rules
-//! - One row per `reg.*` value and its `reg.*.source` field.
+//! - One row per `reg.*` value, with its `reg.*.source` field under the value box.
 //! - While a value box has focus, its text lives in egui temp data keyed by part and field.
 //! - Edits commit through `component.field` when the box loses focus with a changed value.
 //!
@@ -151,7 +151,11 @@ impl App {
         row: Row<'_>,
     ) {
         form_row(ui, ROW, &row.label, None, None, |ui| {
-            ui.horizontal(|ui| {
+            // Side by side the two boxes are wider than the control column and push the whole
+            // aside wider, so the source sits under its value.
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = crate::theme::SPACE[0];
+                ui.add_space(crate::theme::SPACE[0]);
                 let field_id = egui::Id::new(("reg-value", id, row.value_key));
                 let current = c.field(row.value_key).unwrap_or("");
                 let mut buffer: String = ui
@@ -204,6 +208,7 @@ impl App {
                         json!({"id": id, "key": row.source_key, "value": slug}),
                     );
                 }
+                ui.add_space(crate::theme::SPACE[0]);
             });
         });
     }

@@ -4,7 +4,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { featureId, parseFeatures } from '../src/lib/features-core.js';
+import {
+  browserStoryProvesDesignChange,
+  featureId,
+  parseFeatures,
+  scanTests,
+} from '../src/lib/features-core.js';
 import { badgeLabelsForFeature, featureForStatusBadge, loadStatusData } from '../src/lib/status-core.js';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
@@ -66,6 +71,25 @@ test('guided_tours_summary_rejects_every_control_in_turn', () => {
   }, /one spotlight story/);
 });
 
+const guidedTourFeature = (summary) => `- area: access
+  name: Guided tours
+  summary: ${summary}
+  status: available
+  evidence: [test:a_newcomer_opens_help_tours_and_sees_every_tour_listed, test:a_newcomer_follows_a_tour_card_with_a_spotlight_and_leaves_it_with_skip, test:a_newcomer_steps_through_a_tour_by_keyboard_only, test:a_newcomer_skips_a_tour_and_resumes_it_from_help]
+`;
+
+for (const summary of [
+  'Highlights each control in turn while you step.',
+  'Highlights every control in turn while you step.',
+]) {
+  test(`guided_tours_summary_rejects_overclaim: ${summary}`, () => {
+    assert.throws(
+      () => parseFeatures(guidedTourFeature(summary), opts),
+      /each control in turn/,
+    );
+  });
+}
+
 const designClaimWithoutBrowserStory = (summary) => `- area: assistant
   name: Assistant panel
   summary: ${summary}
@@ -95,6 +119,42 @@ test('browser_status_cannot_claim_design_changes_without_a_browser_story', () =>
   evidence: [test:a_newcomer_asks_the_assistant_to_add_a_resistor, test:a_newcomer_adds_a_key_and_the_assistant_answers_in_the_browser]
 `;
   assert.throws(() => parseFeatures(bad, opts), /design changes without a browser story/);
+});
+
+test('browser_design_claim_evidence_must_live_in_a_browser_story_file', () => {
+  const tests = scanTests(opts.repoRoot);
+  assert.equal(
+    browserStoryProvesDesignChange(tests.get('a_newcomer_asks_the_assistant_to_add_a_resistor')),
+    false,
+    'desktop assistant stories are not browser evidence',
+  );
+  assert.equal(
+    browserStoryProvesDesignChange(tests.get('a_newcomer_adds_a_key_and_the_assistant_answers_in_the_browser')),
+    false,
+    'connecting a model is not a design edit',
+  );
+  assert.equal(
+    browserStoryProvesDesignChange(tests.get('a_newcomer_reloads_the_browser_page_and_finds_the_edit')),
+    true,
+  );
+  assert.equal(
+    browserStoryProvesDesignChange(
+      tests.get('the_desktop_build_does_not_write_a_project_copy_into_page_storage'),
+    ),
+    false,
+    'desktop app_in(false) tests must not pass as browser design evidence',
+  );
+});
+
+test('browser_status_accepts_design_claim_when_evidence_is_a_browser_edit_story', () => {
+  const ok = yaml + `- area: browser
+  name: Demo
+  summary: You can change your design here.
+  status: browser
+  issues: [2002]
+  evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit]
+`;
+  assert.doesNotThrow(() => parseFeatures(ok, opts));
 });
 
 test('edits_survive_a_reload_summary_matches_recovery_behavior', () => {
