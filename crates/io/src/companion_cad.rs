@@ -749,8 +749,8 @@ fn copy_relocated_companion_file(
         ledger.record_dirs_before_create(parent);
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    std::fs::copy(source, destination).map_err(|e| e.to_string())?;
     ledger.record_created_file(destination.to_path_buf());
+    std::fs::copy(source, destination).map_err(|e| e.to_string())?;
     Ok(())
 }
 
