@@ -202,6 +202,32 @@ fn csv_reads_main_style_header_with_paren_in_name() -> Result<(), String> {
 }
 
 #[test]
+fn a_quoted_waveform_name_with_lone_cr_round_trips_with_unit_and_samples() -> Result<(), String> {
+    let name = "probe\rline";
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        name,
+        "V",
+        vec![0.0, 1e-3],
+        vec![0.0, 1.0],
+    )?)?;
+    assert_waves_match(&waves, &read_wave_csv(&write_wave_csv(&waves)?)?)
+}
+
+#[test]
+fn a_quoted_waveform_name_with_crlf_round_trips_with_unit_and_samples() -> Result<(), String> {
+    let name = "probe\r\nline";
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        name,
+        "V",
+        vec![0.0, 1e-3],
+        vec![0.0, 1.0],
+    )?)?;
+    assert_waves_match(&waves, &read_wave_csv(&write_wave_csv(&waves)?)?)
+}
+
+#[test]
 fn csv_roundtrip_name_with_line_break() -> Result<(), String> {
     let mut waves = WaveSet::default();
     waves.push(Waveform::listed(
