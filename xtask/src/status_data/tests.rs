@@ -1260,6 +1260,64 @@ fn beta_with_built_owner_tested_link_and_unbuilt_epic_passes() {
 }
 
 #[test]
+fn beta_with_tags_array_epic_and_built_owner_tested_link_passes() {
+    let doc = json!({
+        "issues": [
+            {
+                "number": 9011,
+                "state": "built",
+                "owner_tested": true,
+                "tags": ["kind:feature", "status:open"],
+                "migrated_from": null
+            },
+            {
+                "number": 9012,
+                "state": "planned",
+                "owner_tested": false,
+                "tags": ["kind:epic", "status:open"],
+                "migrated_from": null
+            }
+        ],
+        "features": [{"id": "beta-tags-mix", "state": "built", "issues": [9011, 9012]}]
+    });
+    let yaml = "- area: test\n  id: beta-tags-mix\n  name: Beta tags mix\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [9011, 9012]\n  evidence: [command:layer.record]\n";
+    assert!(
+        check_doc(yaml, &doc).is_ok(),
+        "unbuilt epic with kind:epic in tags must not block beta when a built owner-tested issue is linked"
+    );
+}
+
+#[test]
+fn beta_fails_when_tags_array_epic_missing_kind_epic() {
+    let doc = json!({
+        "issues": [
+            {
+                "number": 9011,
+                "state": "built",
+                "owner_tested": true,
+                "tags": ["kind:feature", "status:open"],
+                "migrated_from": null
+            },
+            {
+                "number": 9012,
+                "state": "planned",
+                "owner_tested": false,
+                "tags": ["status:open"],
+                "migrated_from": null
+            }
+        ],
+        "features": [{"id": "beta-tags-mix", "state": "built", "issues": [9011, 9012]}]
+    });
+    let yaml = "- area: test\n  id: beta-tags-mix\n  name: Beta tags mix\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [9011, 9012]\n  evidence: [command:layer.record]\n";
+    assert!(
+        check_doc(yaml, &doc).is_err_and(|err| {
+            err.contains("feature `beta-tags-mix` is beta but issue #9012 is not owner-tested")
+        }),
+        "without kind:epic in tags the unbuilt epic counts as a blocking non-epic link"
+    );
+}
+
+#[test]
 fn beta_with_only_linked_epics_fails_no_non_epic_links() {
     let doc = json!({
         "issues": [{
