@@ -1,7 +1,7 @@
 //! Keeps the Status data section of `docs/ci.md` aligned with `fetch_snapshot`.
 //!
 //! # Rules
-//! - `REFRESH_PATH_DOC_ROWS` pairs each refresh path needle with the prose phrase `check_all` requires in the Status data section of `docs/ci.md`.
+//! - `REFRESH_PATH_DOC_ROWS` pairs each refresh path needle with the prose phrases `check_all` requires in the Status data section of `docs/ci.md`.
 //! - `fetch_snapshot_covers_documented_paths` requires each row's path needle inside `fetch_snapshot` in `xtask/src/status_data.rs`.
 //! - The doc must say issues and pulls are paged separately.
 //! - The Status data workflow bullet must say non-push deploy decisions query CI runs
