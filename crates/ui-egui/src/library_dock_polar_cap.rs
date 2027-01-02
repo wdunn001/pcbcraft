@@ -661,7 +661,12 @@ mod tests {
         let tantalum = offered_capacitances(PolarCapKind::Tantalum);
         let e_min = value_text(PassiveKind::Capacitor, electrolytic[0]);
         let t_min = value_text(PassiveKind::Capacitor, tantalum[0]);
-        let t_max = value_text(PassiveKind::Capacitor, *tantalum.last().unwrap());
+        let t_max = value_text(
+            PassiveKind::Capacitor,
+            *tantalum
+                .last()
+                .ok_or_else(|| "tantalum offered capacitances must not be empty".to_string())?,
+        );
         let lower = section.to_lowercase();
         assert!(
             lower.contains("electrolytic capacitor generator"),
