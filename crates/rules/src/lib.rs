@@ -3247,15 +3247,28 @@ pub fn drc(project: &Project) -> Vec<Finding> {
                         || format!("keepout area {}", hit.area),
                         |c| format!("the keepout area of {}", c.reference),
                     );
-                result.push(Finding {
-                    code: "keepout",
-                    severity: project.rule_severity("keepout", "error"),
-                    message: format!(
+                let message = if matches!(
+                    hit.kind,
+                    pcbcraft_doc::KeepoutKind::Footprints | pcbcraft_doc::KeepoutKind::Pads
+                ) {
+                    let part = project
+                        .footprint(hit.object)
+                        .and_then(|f| project.component(f.component))
+                        .map(|c| c.reference.as_str())
+                        .unwrap_or("part");
+                    format!("{part} enters {area}")
+                } else {
+                    format!(
                         "{} {} {} enters {area}",
                         project.net_name(hit.net),
                         hit.kind.label(),
                         hit.object
-                    ),
+                    )
+                };
+                result.push(Finding {
+                    code: "keepout",
+                    severity: project.rule_severity("keepout", "error"),
+                    message,
                     objects: vec![hit.object, hit.area],
                     hint: None,
                     markers: FindingMarkers::default(),

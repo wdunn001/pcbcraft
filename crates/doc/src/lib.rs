@@ -1081,6 +1081,9 @@ pub struct Keepout {
     /// Poured zones and other copper regions may not enter the area.
     #[serde(default = "forbidden")]
     pub zones: bool,
+    /// Other parts may not enter the area.
+    #[serde(default)]
+    pub footprints: bool,
 }
 fn forbidden() -> bool {
     true
@@ -1116,30 +1119,35 @@ impl RuleForbid {
                 vias: true,
                 pads: true,
                 zones: true,
+                footprints: false,
             },
             Self::Tracks => Keepout {
                 tracks: true,
                 vias: false,
                 pads: false,
                 zones: false,
+                footprints: false,
             },
             Self::Vias => Keepout {
                 tracks: false,
                 vias: true,
                 pads: false,
                 zones: false,
+                footprints: false,
             },
             Self::Pads => Keepout {
                 tracks: false,
                 vias: false,
                 pads: true,
                 zones: false,
+                footprints: false,
             },
             Self::Zones => Keepout {
                 tracks: false,
                 vias: false,
                 pads: false,
                 zones: true,
+                footprints: false,
             },
         }
     }
@@ -1152,6 +1160,7 @@ impl Default for Keepout {
             vias: true,
             pads: true,
             zones: true,
+            footprints: false,
         }
     }
 }

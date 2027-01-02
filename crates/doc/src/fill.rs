@@ -18,6 +18,7 @@ use crate::{
 };
 use pcbcraft_geom::poly::{self, Piece, Region, Ring};
 use pcbcraft_geom::{Point, polygon_area};
+use pcbcraft_library::PackageKey;
 
 /// Most vertices a poured outline may carry before the fill gives up.
 pub const MAX_OUTLINE_VERTICES: usize = 256;
@@ -644,6 +645,8 @@ pub enum KeepoutKind {
     Pads,
     /// Poured zones and other copper regions.
     Zones,
+    /// Other placed parts.
+    Footprints,
 }
 
 impl Keepout {
@@ -654,8 +657,45 @@ impl Keepout {
             KeepoutKind::Vias => self.vias,
             KeepoutKind::Pads => self.pads,
             KeepoutKind::Zones => self.zones,
+            KeepoutKind::Footprints => self.footprints,
         }
     }
+}
+
+/// Board corners of one part body for keepout checks against other parts.
+///
+/// # Rules
+/// - An explicit box body on the footprint wins, then package-key dimensions,
+///   then nothing when the body cannot be inferred.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs (`FootprintBoxBody`, `PackageKey`)
+/// - crates/doc/src/lib.rs (`Footprint::place`, `Component::is_bare_pad`)
+///
+/// # Do not
+/// - Count bare test-point pads as a body.
+pub fn footprint_body_outline(project: &Project, footprint: &Footprint) -> Option<Vec<Point>> {
+    let component = project.component(footprint.component)?;
+    if component.is_bare_pad() {
+        return None;
+    }
+    let definition = &component.library_footprint.as_ref()?.definition;
+    let local = if let Some(body) = definition.box_body {
+        body.outline()
+    } else {
+        let key = PackageKey::from_footprint_name(&definition.name)
+            .or_else(|_| PackageKey::from_footprint(definition))
+            .ok()?;
+        let hx = key.body_length_mm / 2.0;
+        let hy = key.body_width_mm / 2.0;
+        vec![
+            Point::new(-hx, -hy),
+            Point::new(hx, -hy),
+            Point::new(hx, hy),
+            Point::new(-hx, hy),
+        ]
+    };
+    Some(local.iter().map(|p| footprint.place(*p)).collect())
 }
 
 /// Ids of the pads' footprints, vias, mechanical holes, tracks and zones that
@@ -1057,6 +1097,30 @@ fn pad_reaches(project: &Project, footprint: &Footprint, pad: &Pad, layer: Layer
     face == layer
 }
 
+/// True when a footprint keepout on these layers can hit this part's body.
+fn footprint_body_on_keepout_layers(
+    project: &Project,
+    layers: &[Layer],
+    footprint: &Footprint,
+) -> bool {
+    let through = footprint
+        .pads
+        .iter()
+        .any(|pad| match pad.geometry.as_ref() {
+            None => false,
+            Some(g) => g.pad_type == "thru_hole" || g.layers.iter().any(|l| l == "*.Cu"),
+        });
+    if through {
+        return layers.iter().any(|&layer| {
+            footprint
+                .pads
+                .iter()
+                .any(|pad| project.pad_on_copper(footprint, pad, layer))
+        });
+    }
+    layers.contains(&project.face_layer(footprint.board_side()))
+}
+
 /// Drill-sized copper for a plated pad when the land is omitted on a layer.
 fn pad_barrel_piece(footprint: &Footprint, pad: &Pad) -> Option<Piece> {
     let hole = pad.drill_capsule().filter(|h| h.plated && h.radius > 0.0)?;
@@ -1149,13 +1213,14 @@ impl KeepoutKind {
             Self::Vias => "via",
             Self::Pads => "pad",
             Self::Zones => "zone",
+            Self::Footprints => "part",
         }
     }
 }
 
-/// Every track, via and pad that enters a keepout area, on every copper layer of
-/// the board. One hit per object and area, so a via that crosses on
-/// several layers is reported once.
+/// Every track, via, pad and other part body that enters a keepout area, on every
+/// copper layer of the board for copper. One hit per object and area, so a via
+/// that crosses on several layers is reported once.
 pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
     let mut hits: Vec<KeepoutHit> = Vec::new();
     let areas = keepout_shapes(project);
@@ -1207,6 +1272,46 @@ pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
                     kind,
                 });
             }
+        }
+    }
+    for area in &areas {
+        if !area.keepout.forbids(KeepoutKind::Footprints) {
+            continue;
+        }
+        let Some(outline) = ring(&area.outline) else {
+            continue;
+        };
+        let piece: Piece = vec![outline];
+        for other in &project.board.footprints {
+            if Some(other.id) == area.owner {
+                continue;
+            }
+            if !footprint_body_on_keepout_layers(project, &area.layers, other) {
+                continue;
+            }
+            let Some(body_outline) = footprint_body_outline(project, other) else {
+                continue;
+            };
+            let Some(body) = piece_of(&body_outline, |point| point) else {
+                continue;
+            };
+            if poly::intersect(std::slice::from_ref(&body), std::slice::from_ref(&piece)).is_empty()
+            {
+                continue;
+            }
+            if hits
+                .iter()
+                .any(|hit| hit.area == area.id && hit.object == other.id)
+            {
+                continue;
+            }
+            hits.push(KeepoutHit {
+                area: area.id,
+                carried: area.carried,
+                object: other.id,
+                net: 0,
+                kind: KeepoutKind::Footprints,
+            });
         }
     }
     Ok(hits)

@@ -121,7 +121,7 @@ A footprint may carry its own keepout area, such as the space around the antenna
 - A pour is cut out of the area. A ground plane drawn across it is not a finding.
 - The autorouter export writes the area for the copper layers it covers. An area that only stops pours or pads is left out, because the file has no word for it.
 - The board file and the footprint file keep the area.
-- Not acted on yet: the rule that keeps other parts out is stored and exported, but only their pads are checked. Automatic routing and part placement in the program do not steer around the area, so run the check after them.
+- The check that keeps other parts out reports a part when its body enters the area, not only when a pad does. Automatic routing and part placement do not steer around the area, so run the check after them.
 - An area with curved sides, and copper drawn in a footprint as a zone, are still refused when the part is placed.
 
 ## pad.add, pad.edit and pad.remove

@@ -4,10 +4,11 @@
 //! The fixtures are small files written for this repository.
 use pcbcraft_io::{
     kicad_board, read_board_interchange, read_board_interchange_report,
-    read_board_interchange_with_rules,
+    read_board_interchange_with_rules, specctra_dsn,
 };
 
 const MODERN: &str = include_str!("fixtures/board_import_modern_6layer.kicad_pcb");
+const PARTS_ONLY_KEEPOUT: &str = include_str!("fixtures/board_import_parts_only_keepout.kicad_pcb");
 const MODERN_8: &str = include_str!("fixtures/board_import_modern_8layer.kicad_pcb");
 const ORDINAL: &str = include_str!("fixtures/board_import_ordinal_nets.kicad_pcb");
 
@@ -194,6 +195,22 @@ fn blind_and_buried_vias_keep_their_spans() -> Result<(), String> {
     assert_eq!(p.via_kind(&p.board.vias[0]), ViaKind::Through);
     assert_eq!(p.via_kind(&p.board.vias[2]), ViaKind::Buried);
     assert!(p.board.via_spans.contains(&(0, 2)) || p.allowed_via_spans().len() > 3);
+    Ok(())
+}
+
+#[test]
+fn imported_parts_only_keepout_leaves_the_autorouter_file_unblocked() -> Result<(), String> {
+    let p = read_board_interchange(PARTS_ONLY_KEEPOUT)?;
+    assert_eq!(p.board.rule_areas.len(), 1);
+    let k = p.board.rule_areas[0]
+        .keepout
+        .as_ref()
+        .ok_or("expected a keepout rule area")?;
+    assert!(!k.tracks && !k.vias && k.footprints);
+    let dsn = specctra_dsn(&p)?;
+    assert!(!dsn.contains("(keepout "));
+    assert!(!dsn.contains("wire_keepout"));
+    assert!(!dsn.contains("via_keepout"));
     Ok(())
 }
 
