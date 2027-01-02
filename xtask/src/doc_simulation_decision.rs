@@ -281,7 +281,7 @@ mod tests {
         let outside = sample_section_ten_pins();
         let mut text = sample_adr_with_section_ten("(empty)\n");
         text = text.replace(
-            &format!("## 8. Licence notes\n\nno longer holds"),
+            "## 8. Licence notes\n\nno longer holds",
             &format!("## 8. Licence notes\n\n{outside}no longer holds"),
         );
         let errs = check_text(&text);
