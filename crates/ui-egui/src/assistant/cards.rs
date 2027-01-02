@@ -592,7 +592,7 @@ fn rows(ui: &mut egui::Ui, t: &Tokens, s: &pcbcraft_engine::ChangeSummary) {
             ui,
             text::review_row_moved(),
             text::review_row_moved_tip(),
-            format!("{}", first_names(moved)),
+            first_names(moved).to_string(),
         );
     }
     let changed: Vec<&str> = s.changed.iter().map(|(_, n)| n.as_str()).collect();
@@ -601,7 +601,7 @@ fn rows(ui: &mut egui::Ui, t: &Tokens, s: &pcbcraft_engine::ChangeSummary) {
             ui,
             text::review_row_changed(),
             text::review_row_changed_tip(),
-            format!("{}", first_names(changed)),
+            first_names(changed).to_string(),
         );
     }
     if s.nets_changed > 0 {

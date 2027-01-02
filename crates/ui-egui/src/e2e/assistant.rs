@@ -942,12 +942,14 @@ fn a_review_card_ui_test_fails_if_rule_lines_are_not_passed_to_the_card() -> Res
         !detail.contains(&line),
         "detail must not repeat the dry-run summary line: {detail:?}"
     );
-    let session = app
-        .session
-        .lock()
-        .map_err(|_| "the design is busy".to_string())?;
-    let rules = pcbcraft_assistant::tool_rules_edit_detail("batch", &batch_args, &session)
-        .ok_or("the batch should include rules detail lines")?;
+    let rules = {
+        let session = app
+            .session
+            .lock()
+            .map_err(|_| "the design is busy".to_string())?;
+        pcbcraft_assistant::tool_rules_edit_detail("batch", &batch_args, &session)
+            .ok_or("the batch should include rules detail lines")?
+    };
     for rule_line in rules.lines() {
         assert!(
             paints_text(&ctx, &mut app, rule_line)?,
