@@ -1349,6 +1349,7 @@ mod more_overflow {
 
     fn run_ui<T>(f: impl FnOnce(&mut egui::Ui) -> T) -> Result<T, String> {
         let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
         let mut out = None;
         let mut f = Some(f);
         let mut full = ctx.run_ui(egui::RawInput::default(), |root| {
