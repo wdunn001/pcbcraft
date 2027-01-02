@@ -11738,6 +11738,15 @@ mod tests {
             in1.contains(".Line 0.250000"),
             "the inner plane track is written in the in1_cu feature file"
         );
+        let misc = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/misc"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "misc features are not UTF-8".to_string())?;
+        assert!(
+            !misc.contains(".Line 0.250000"),
+            "the inner plane track must only appear in the in1_cu feature file, not misc"
+        );
         for other in ["f_cu", "in2_cu", "b_cu"] {
             let text = String::from_utf8(
                 stored_zip_entry(&package, &format!("{prefix}/features/{other}"))
