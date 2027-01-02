@@ -375,4 +375,57 @@ mod tests {
         assert!(svg.contains("id=\"board-cut\""));
         Ok(())
     }
+
+    #[test]
+    fn laser_board_cut_moves_same_way_for_either_winding() -> Result<(), String> {
+        let ccw = vec![
+            Point::new(0.0, 0.0),
+            Point::new(20.0, 0.0),
+            Point::new(20.0, 10.0),
+            Point::new(0.0, 10.0),
+        ];
+        let cw = vec![
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 10.0),
+            Point::new(20.0, 10.0),
+            Point::new(20.0, 0.0),
+        ];
+        for (label, outline) in [("ccw", ccw), ("cw", cw)] {
+            let mut project = Project::default();
+            project.board.width = 20.0;
+            project.board.height = 10.0;
+            project.board.outline = Some(outline);
+            for (kerf, exp_min_x, exp_max_x, exp_min_y, exp_max_y) in
+                [(0.2, -0.2, 20.2, -0.2, 10.2), (-0.2, 0.2, 19.8, 0.2, 9.8)]
+            {
+                let rings = board_cut_rings(&project, kerf)?;
+                let ring = rings.first().ok_or("missing outer ring")?;
+                let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+                let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+                for p in ring {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+                assert!(
+                    (min_x - exp_min_x).abs() < 1e-6,
+                    "{label} {kerf} min_x {min_x}"
+                );
+                assert!(
+                    (max_x - exp_max_x).abs() < 1e-6,
+                    "{label} {kerf} max_x {max_x}"
+                );
+                assert!(
+                    (min_y - exp_min_y).abs() < 1e-6,
+                    "{label} {kerf} min_y {min_y}"
+                );
+                assert!(
+                    (max_y - exp_max_y).abs() < 1e-6,
+                    "{label} {kerf} max_y {max_y}"
+                );
+            }
+        }
+        Ok(())
+    }
 }

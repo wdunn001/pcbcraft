@@ -585,10 +585,14 @@ pub fn snapmaker_finalize(input: &str, s: &SnapmakerSettings) -> Result<String, 
             "G0" | "G00" | "G1" | "G01" => {
                 let rapid = code == "G0" || code == "G00";
                 let target = [word(line, 'X'), word(line, 'Y'), word(line, 'Z')];
-                if let Some(v) = target[0] {
+                if let Some(v) = target[0]
+                    && (!v.is_finite() || v > s.work_x_mm + 1e-9 || v < -s.work_x_mm - 1e-9)
+                {
                     check_axis("X", v, 0.0, s.work_x_mm, s, line_no)?;
                 }
-                if let Some(v) = target[1] {
+                if let Some(v) = target[1]
+                    && (!v.is_finite() || v > s.work_y_mm + 1e-9 || v < -s.work_y_mm - 1e-9)
+                {
                     check_axis("Y", v, 0.0, s.work_y_mm, s, line_no)?;
                 }
                 if let Some(v) = target[2] {
@@ -637,6 +641,26 @@ pub fn snapmaker_finalize(input: &str, s: &SnapmakerSettings) -> Result<String, 
             return Err(NO_DRILL_HOLES_MSG.into());
         }
         return Err("G-code never starts the spindle".into());
+    }
+    if let (Some(min_x), Some(max_x)) = (bounds.min[0], bounds.max[0])
+        && max_x - min_x > s.work_x_mm + 1e-9
+    {
+        return Err(format!(
+            "X span {} mm is outside the 0 to {} mm work area of profile {}",
+            num(max_x - min_x),
+            num(s.work_x_mm),
+            s.profile_id
+        ));
+    }
+    if let (Some(min_y), Some(max_y)) = (bounds.min[1], bounds.max[1])
+        && max_y - min_y > s.work_y_mm + 1e-9
+    {
+        return Err(format!(
+            "Y span {} mm is outside the 0 to {} mm work area of profile {}",
+            num(max_y - min_y),
+            num(s.work_y_mm),
+            s.profile_id
+        ));
     }
     let mut lines: Vec<String> = Vec::new();
     lines.push(";Header Start".into());

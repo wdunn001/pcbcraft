@@ -2263,9 +2263,15 @@ mod generate_tests {
 
     fn snapmaker_outline_board_larger_than_work_area_err() -> Result<String, String> {
         let mut project = Project::default();
-        project.board.width = 100.0;
-        project.board.height = 340.0;
+        project.board.width = 110.0;
+        project.board.height = 350.0;
         project.board.thickness = 1.6;
+        project.board.outline = Some(vec![
+            pcbcraft_geom::Point::new(10.0, 10.0),
+            pcbcraft_geom::Point::new(110.0, 10.0),
+            pcbcraft_geom::Point::new(110.0, 350.0),
+            pcbcraft_geom::Point::new(10.0, 350.0),
+        ]);
         let artifact = Artifact {
             id: 1,
             name: "outline".into(),

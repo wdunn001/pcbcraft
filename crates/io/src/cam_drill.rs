@@ -707,13 +707,17 @@ pub(crate) fn offset_ring(points: &[Point], distance: f64) -> Vec<Point> {
     if n < 2 {
         return points.to_vec();
     }
-    let open = if points.first() == points.last() {
+    let open_slice = if points.first() == points.last() {
         &points[..n - 1]
     } else {
         points
     };
-    if open.len() < 3 {
+    if open_slice.len() < 3 {
         return points.to_vec();
+    }
+    let mut open = open_slice.to_vec();
+    if polygon_area(&open) < 0.0 {
+        open.reverse();
     }
     let mut out = Vec::with_capacity(open.len() + 1);
     let count = open.len();
@@ -731,19 +735,20 @@ pub(crate) fn offset_ring(points: &[Point], distance: f64) -> Vec<Point> {
             out.push(curr);
             continue;
         }
-        let n1x = -e1y / l1;
-        let n1y = e1x / l1;
-        let n2x = -e2y / l2;
-        let n2y = e2x / l2;
+        // `open` is CCW, so the right-hand normal points outward.
+        let n1x = e1y / l1;
+        let n1y = -e1x / l1;
+        let n2x = e2y / l2;
+        let n2y = -e2x / l2;
         let mx = n1x + n2x;
         let my = n1y + n2y;
-        let ml = mx.hypot(my);
-        let (nx, ny) = if ml < 1e-12 {
-            (n1x, n1y)
+        let denom = 1.0 + n1x * n2x + n1y * n2y;
+        let (dx, dy) = if denom < 1e-6 {
+            (n1x * distance, n1y * distance)
         } else {
-            (mx / ml, my / ml)
+            (mx / denom * distance, my / denom * distance)
         };
-        out.push(Point::new(curr.x + nx * distance, curr.y + ny * distance));
+        out.push(Point::new(curr.x + dx, curr.y + dy));
     }
     if let Some(first) = out.first().copied() {
         out.push(first);
@@ -805,10 +810,7 @@ fn bounds_of_points(points: &[Point]) -> (Point, Point) {
 
 fn within_work_area(points: &[Point], profile: &CamProfile) -> bool {
     let (min, max) = bounds_of_points(points);
-    min.x >= 0.0
-        && min.y >= 0.0
-        && max.x <= profile.work_x_mm + 1e-6
-        && max.y <= profile.work_y_mm + 1e-6
+    max.x - min.x <= profile.work_x_mm + 1e-6 && max.y - min.y <= profile.work_y_mm + 1e-6
 }
 
 /// Writes the board outline cut in depth passes, with tabs on every pass above the final one and
@@ -1281,6 +1283,96 @@ mod tests {
         assert!(close(start.1, 12.0 - 0.8 * 2.5, 5e-4), "start {start:?}");
         assert!(close(end.0, 11.5 + 0.6 * 2.5, 5e-4), "end {end:?}");
         assert!(close(end.1, 12.0 + 0.8 * 2.5, 5e-4), "end {end:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn outline_compensation_outside_cuts_outside_either_winding() -> Result<(), String> {
+        let ccw = vec![
+            Point::new(0.0, 0.0),
+            Point::new(40.0, 0.0),
+            Point::new(40.0, 30.0),
+            Point::new(0.0, 30.0),
+        ];
+        let cw = vec![
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 30.0),
+            Point::new(40.0, 30.0),
+            Point::new(40.0, 0.0),
+        ];
+        let profile = test_profile();
+        let radius = 1.5;
+        for (label, outline) in [("ccw", ccw), ("cw", cw)] {
+            let mut p = Project::default();
+            p.board.width = 40.0;
+            p.board.height = 30.0;
+            p.board.outline = Some(outline);
+
+            let out_opts = OutlineOptions {
+                tool: tool(1, 3.0),
+                pass_depth_mm: 2.0,
+                tabs: Tabs {
+                    count: 0,
+                    width_mm: 3.0,
+                    height_mm: 0.4,
+                },
+                compensation: OutlineCompensation::Outside,
+                cutouts: false,
+            };
+            let out_gcode = outline_gcode(&p, &out_opts, &profile)?;
+            let out_pts: Vec<(f64, f64)> = out_gcode.lines().filter_map(xy_of).collect();
+            assert!(!out_pts.is_empty(), "{label} outside has no XY moves");
+            let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in &out_pts {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+                let dist_out = (-x).max(x - 40.0).max(-y).max(y - 30.0);
+                assert!(
+                    dist_out >= radius - 1e-3,
+                    "{label} outside point ({x}, {y}) is not {radius} mm outside board"
+                );
+            }
+            assert!(close(min_x, -radius, 1e-3), "{label} min_x {min_x}");
+            assert!(close(max_x, 40.0 + radius, 1e-3), "{label} max_x {max_x}");
+            assert!(close(min_y, -radius, 1e-3), "{label} min_y {min_y}");
+            assert!(close(max_y, 30.0 + radius, 1e-3), "{label} max_y {max_y}");
+
+            let in_opts = OutlineOptions {
+                compensation: OutlineCompensation::Inside,
+                ..out_opts
+            };
+            let in_gcode = outline_gcode(&p, &in_opts, &profile)?;
+            let in_pts: Vec<(f64, f64)> = in_gcode.lines().filter_map(xy_of).collect();
+            assert!(!in_pts.is_empty(), "{label} inside has no XY moves");
+            let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in &in_pts {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+                assert!(
+                    x >= radius - 1e-3
+                        && x <= 40.0 - radius + 1e-3
+                        && y >= radius - 1e-3
+                        && y <= 30.0 - radius + 1e-3,
+                    "{label} inside point ({x}, {y}) is not {radius} mm inside board"
+                );
+            }
+            assert!(close(min_x, radius, 1e-3), "{label} in min_x {min_x}");
+            assert!(
+                close(max_x, 40.0 - radius, 1e-3),
+                "{label} in max_x {max_x}"
+            );
+            assert!(close(min_y, radius, 1e-3), "{label} in min_y {min_y}");
+            assert!(
+                close(max_y, 30.0 - radius, 1e-3),
+                "{label} in max_y {max_y}"
+            );
+        }
         Ok(())
     }
 }
