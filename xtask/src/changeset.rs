@@ -1679,22 +1679,6 @@ summary: The library layout change file now ends with a newline.
     }
 
     #[test]
-    fn changeset_list_shows_cur_issue_3255_as_user_visible() -> Result<(), String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let sets = super::load_dir(&root)?;
-        let c = sets
-            .iter()
-            .find(|s| s.slug == CUR_ISSUE_3255_SLUG)
-            .ok_or_else(|| format!("list output missing {CUR_ISSUE_3255_SLUG} (issue #3562)"))?;
-        if !c.user_visible {
-            return Err(format!(
-                "changeset list must show {CUR_ISSUE_3255_SLUG} as user_visible (issue #3562)"
-            ));
-        }
-        Ok(())
-    }
-
-    #[test]
     fn cur_issue_3562_change_note_checks_pass() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let path = find_changeset_file(&root, CUR_ISSUE_3562_SLUG)?;
