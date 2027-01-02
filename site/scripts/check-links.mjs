@@ -905,7 +905,7 @@ test('rel_is_declared_where_decoded_path_is_sliced', () => {
   const body = collectLinkProblemsFunctionSource();
   const relDecls = [...body.matchAll(/\b(?:const|let)\s+rel\s*=/g)];
   assert.equal(relDecls.length, 1);
-  assert.match(body, /\bconst\s+rel\s*=\s*decodedPath\.slice\(/);
+  assert.match(body, /\bconst\s+rel\s*=\s*sitePathToDistRel\(sitePath,\s*basePath\)/);
 });
 
 test('link_check_tests_still_pass_after_refactor', () => {
