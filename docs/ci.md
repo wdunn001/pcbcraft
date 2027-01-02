@@ -381,8 +381,7 @@ Site product images use a different path. After `npm ci` in `site/`, run
 `site/shots.json` headlessly (`render_the_shot_catalog` in the shot harness,
 `WGPU_BACKEND=vulkan`, default output `target/site-shots`), then runs
 `site/scripts/make-screens.mjs --captures` to rebuild `site/src/assets/screens/` using the
-crops in `site/src/data/screens.json`. Pass `NAME,NAME` to render only those named captures
-into the output folder; that run does not call `make-screens.mjs` and site images under
+crops in `site/src/data/screens.json`. Pass `NAME,NAME` to render only those named captures into the output folder; that run does not call `make-screens.mjs` and site images under
 `site/src/assets/screens/` are not rebuilt. Each shot uses a fresh settings folder and the
 default dark theme.
 
