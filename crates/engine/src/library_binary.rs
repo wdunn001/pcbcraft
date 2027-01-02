@@ -6,8 +6,8 @@
 //!   cannot be, the footprint still arrives and the notes say the model did not.
 //! - Every note of the readers goes back to the caller with the name of its definition.
 //! - PartModel imports keep unlike geometry under a new name with a note, link symbols to the
-//!   footprint this import stored, and add no library row when identical content is imported again
-//!   under the same name or a numbered copy (`name_2`, and so on) that already matches.
+//!   footprint this import stored, and add or change no library entry when identical content is
+//!   imported again under the same name or a numbered copy (`name_2`, and so on) that already matches.
 //!   Revision and undo still advance with the caller's batch step.
 //!
 //! # Dependencies

@@ -53,9 +53,9 @@ fn rules_do_not_imply_full_noop(rules: &str, label: &str) -> Result<(), String> 
 #[test]
 fn module_rule_repeat_import_leaves_library_unchanged() -> Result<(), String> {
     let rules = module_rules_section()?;
-    if !rules.contains("add no library row when identical content is imported again") {
+    if !rules.contains("add or change no library entry when identical content is imported again") {
         return Err(
-            "module rules must say a repeat import adds no library row for identical content"
+            "module rules must say a repeat import adds or changes no library entry for identical content"
                 .into(),
         );
     }
