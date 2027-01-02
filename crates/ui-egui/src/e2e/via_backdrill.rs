@@ -295,7 +295,7 @@ fn stub_over_limit_still_shows_warning_colour() -> Result<(), String> {
     let label = stub_left_label(&app, stub_mm);
     let warn = stub_left_text_color(&ctx, &mut app, &label)?
         .ok_or_else(|| format!("stub readout should paint: {label}"))?;
-    let want = ctx.style().visuals.warn_fg_color;
+    let want = ctx.style_of(ctx.theme()).visuals.warn_fg_color;
     assert_eq!(
         warn, want,
         "an over-limit stub should use the warning colour"
