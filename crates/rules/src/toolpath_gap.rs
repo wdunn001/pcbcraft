@@ -442,7 +442,7 @@ mod tests {
     const TIMING_BOARD_DENSE_SEGMENTS: usize = 6000;
 
     /// Extra segments far from the dense layout so pairwise work grows without new gaps.
-    const TIMING_BOARD_FILLER_SEGMENTS: usize = 6000;
+    const TIMING_BOARD_FILLER_SEGMENTS: usize = 10_000;
 
     /// Wall clock budget shared by the indexed check and the brute-force timing guard.
     const TIMING_BOARD_WALL_CLOCK: std::time::Duration = std::time::Duration::from_secs(3);
@@ -527,40 +527,37 @@ mod tests {
         );
     }
 
-    /// Every segment pair is distance-tested like a full gap scan with no spatial index.
-    #[test]
-    fn a_full_pairwise_gap_scan_on_the_timing_board_exceeds_the_indexed_budget()
-    -> Result<(), String> {
-        let segments = timing_board_segments();
-        let minimum = 0.6;
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "host-only timing guard for issue 3712"
-        )]
-        let started = std::time::Instant::now();
-        let _hits = full_scan_count(&segments, minimum);
-        pcbcraft_clock::time_limit(
-            "a full pairwise gap scan on the timing board",
-            started.elapsed(),
-            TIMING_BOARD_WALL_CLOCK,
-        );
-        Ok(())
-    }
-
     #[test]
     fn toolpath_gap_findings_on_a_dense_large_board_finishes_within_its_budget()
     -> Result<(), String> {
         let segments = timing_board_segments();
         assert!(segments.len() > 4000);
+        let minimum = 0.6;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "issue 3712 acceptance measures brute-force scan wall clock in the test profile"
+        )]
+        let brute_started = std::time::Instant::now();
+        let _hits = full_scan_count(&segments, minimum);
+        let brute_force = brute_started.elapsed();
+        assert!(
+            brute_force > TIMING_BOARD_WALL_CLOCK,
+            "a full pairwise scan took {brute_force:?}; the indexed budget is {TIMING_BOARD_WALL_CLOCK:?}"
+        );
         #[expect(
             clippy::disallowed_methods,
             reason = "host-only timing guard for issue 2254"
         )]
-        let started = std::time::Instant::now();
+        let indexed_started = std::time::Instant::now();
         let findings = toolpath_gap_findings(&segments, 0.5, 0.1);
+        let indexed = indexed_started.elapsed();
+        assert!(
+            indexed < TIMING_BOARD_WALL_CLOCK,
+            "the indexed check took {indexed:?}; it must finish under {TIMING_BOARD_WALL_CLOCK:?} (brute force took {brute_force:?})"
+        );
         pcbcraft_clock::time_limit(
             "the dense board gap findings",
-            started.elapsed(),
+            indexed,
             TIMING_BOARD_WALL_CLOCK,
         );
         assert!(
