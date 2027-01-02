@@ -4392,6 +4392,65 @@ fn inspector(ui: &mut egui::Ui) {
     }
 
     #[test]
+    fn retry_tip_french_uses_formal_vous_throughout() -> Result<(), String> {
+        let tip = Catalog::english()
+            .with_language("fr", FRENCH_FR)
+            .get("agents.access.retry.tip");
+        if !tip.starts_with("Réessayez") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should start with formal Réessayez: {tip}"
+            ));
+        }
+        if tip.contains("Réessaie") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should not use informal Réessaie: {tip}"
+            ));
+        }
+        if !tip.contains("Vous pouvez") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should keep formal Vous pouvez: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn retry_tip_french_keeps_same_meaning_as_english() -> Result<(), String> {
+        let english = Catalog::english().get("agents.access.retry.tip");
+        let tip = Catalog::english()
+            .with_language("fr", FRENCH_FR)
+            .get("agents.access.retry.tip");
+        if english
+            != "Try once more to open the channel. You can also turn Let AI agents connect off and on."
+        {
+            return Err(format!(
+                "agents.access.retry.tip in en changed from the intended meaning: {english}"
+            ));
+        }
+        if !tip.contains("ouvrir le canal") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should say try opening the channel again: {tip}"
+            ));
+        }
+        if !tip.contains("une fois") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should say once more: {tip}"
+            ));
+        }
+        if !tip.contains("désactiver puis réactiver") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should say turn the setting off and on: {tip}"
+            ));
+        }
+        if !tip.contains("« Autoriser les agents IA à se connecter »") {
+            return Err(format!(
+                "agents.access.retry.tip in fr should quote the allow preference label: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn french_reset_tip_matches_english_meaning() -> Result<(), String> {
         let tip = Catalog::english()
             .with_language("fr", FRENCH_FR)
