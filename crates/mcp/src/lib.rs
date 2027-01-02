@@ -44,7 +44,7 @@ use serde_json::{Value, json};
 use std::io::BufReader;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// One design session shared between the window, the tools and the server.
 ///
@@ -92,7 +92,7 @@ pub fn shared(session: Session) -> SharedSession {
 ///
 /// # Dependencies
 /// - crates/engine/src/lib.rs (`commands()`)
-pub fn tool_list() -> Value {
+fn build_tool_list() -> Value {
     let object = |properties: Value, required: &[&str]| json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
     let loose = |properties: Value, required: &[&str]| json!({"type":"object","properties":properties,"required":required,"additionalProperties":true});
     let point = loose(
@@ -227,6 +227,13 @@ pub fn tool_list() -> Value {
         tool["annotations"] = annotations_for(&name);
     }
     json!({"tools":tools})
+}
+
+static TOOL_LIST: LazyLock<Value> = LazyLock::new(build_tool_list);
+
+/// Cached copy of [`build_tool_list`]; the registry is fixed at build time.
+pub fn tool_list() -> Value {
+    TOOL_LIST.clone()
 }
 
 /// Which family a tool belongs to, for its client-facing hints.
@@ -401,12 +408,9 @@ pub fn check_args(name: &str, args: &Value) -> Result<(), String> {
     validate_tool_schema(name, args)?;
     let one = |command: &Value| -> Result<(), String> {
         let id = command.get("command").and_then(Value::as_str).unwrap_or("");
-        let spec = pcbcraft_engine::commands()
-            .into_iter()
-            .find(|c| c.id == id)
-            .ok_or_else(|| format!("unknown command: {id}"))?;
+        let schema = command_input_schema(id).ok_or_else(|| format!("unknown command: {id}"))?;
         let params = command.get("params").cloned().unwrap_or(json!({}));
-        validate_schema(&params, &spec.input_schema, &format!("{id} params"))
+        validate_schema(&params, schema, &format!("{id} params"))
     };
     match name {
         "execute" => one(args)?,
@@ -424,6 +428,19 @@ pub fn check_args(name: &str, args: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+
+static COMMAND_INPUT_SCHEMAS: LazyLock<std::collections::HashMap<&'static str, Value>> =
+    LazyLock::new(|| {
+        pcbcraft_engine::commands()
+            .into_iter()
+            .map(|spec| (spec.id, spec.input_schema))
+            .collect()
+    });
+
+fn command_input_schema(id: &str) -> Option<&Value> {
+    COMMAND_INPUT_SCHEMAS.get(id)
+}
+
 pub(crate) fn validate_tool_schema(name: &str, args: &Value) -> Result<(), String> {
     let tools = tool_list();
     let schema = tools
