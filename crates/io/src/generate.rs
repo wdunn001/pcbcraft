@@ -1955,11 +1955,7 @@ mod generate_tests {
         let GeneratedOutput::Files(map) = out else {
             return Err("expected files".into());
         };
-        let text = map
-            .values()
-            .next()
-            .ok_or("missing drill file")?
-            .as_str();
+        let text = map.values().next().ok_or("missing drill file")?.as_str();
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/drill_three_tools.nc");
         let expected = std::fs::read_to_string(&fixture).map_err(|e| e.to_string())?;
