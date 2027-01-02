@@ -392,6 +392,14 @@ pub use wave_csv::{read_wave_csv, write_wave_csv};
 /// Maximum size in bytes for project files, 8 MiB.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
+/// User-visible message when [`read_text`] rejects a file over [`MAX_FILE_BYTES`].
+pub const READ_TEXT_SIZE_LIMIT_MESSAGE: &str = "project exceeds 8 MiB";
+
+/// True when `err` is the size-limit failure from [`read_text`].
+pub fn is_read_text_size_limit(err: &str) -> bool {
+    err == READ_TEXT_SIZE_LIMIT_MESSAGE
+}
+
 /// Load a project from a JSON file at the given path.
 /// # Rules
 /// - Validates the loaded project structure
@@ -448,7 +456,7 @@ pub fn read_text(path: &Path) -> Result<String, String> {
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err("project exceeds 8 MiB".into());
+        return Err(READ_TEXT_SIZE_LIMIT_MESSAGE.into());
     }
     std::str::from_utf8(&bytes)
         .map(|text| text.to_owned())
@@ -10734,8 +10742,8 @@ mod tests {
         let path = oversized_non_ascii_temp_path("limit")?;
         write_oversized_file_with_split_multibyte(&path)?;
         let err = read_text(&path).err().ok_or("oversized file should fail")?;
-        assert_eq!(
-            err, "project exceeds 8 MiB",
+        assert!(
+            is_read_text_size_limit(&err),
             "size limit must win over UTF-8 decode: {err}"
         );
         let parent = path
@@ -10751,8 +10759,8 @@ mod tests {
         let path = oversized_non_ascii_temp_path("utf8")?;
         std::fs::write(&path, [0xff, 0xfe]).map_err(|e| e.to_string())?;
         let err = read_text(&path).err().ok_or("invalid UTF-8 should fail")?;
-        assert_ne!(
-            err, "project exceeds 8 MiB",
+        assert!(
+            !is_read_text_size_limit(&err),
             "small invalid UTF-8 is not a size error: {err}"
         );
         let parent = path
@@ -10780,11 +10788,33 @@ mod tests {
         let err = read_text(&path)
             .err()
             .ok_or("oversized split multibyte file should fail")?;
-        assert_eq!(err, "project exceeds 8 MiB", "got: {err}");
+        assert!(
+            is_read_text_size_limit(&err),
+            "oversized read must use the shared size-limit message: {err}"
+        );
+        assert_eq!(err, READ_TEXT_SIZE_LIMIT_MESSAGE, "got: {err}");
         let parent = path
             .parent()
             .ok_or("temp path should have a parent directory")?;
         let _ = std::fs::remove_dir_all(parent);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn read_text_size_limit_uses_shared_constant_and_detector() -> Result<(), String> {
+        let dir =
+            std::env::temp_dir().join(format!("pcbcraft-io-size-detect-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("big.txt");
+        let bytes = vec![b'x'; MAX_FILE_BYTES as usize + 1];
+        std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+        let err = read_text(&path)
+            .err()
+            .ok_or("oversized read_text should fail")?;
+        assert!(is_read_text_size_limit(&err), "got: {err}");
+        assert_eq!(err, READ_TEXT_SIZE_LIMIT_MESSAGE);
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 

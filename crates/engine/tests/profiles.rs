@@ -947,6 +947,60 @@ fn every_listed_profile_resolves_by_its_id() -> Result<(), Error> {
 }
 
 #[test]
+fn detects_profile_size_limit_via_io_typed_error_or_constant() -> Result<(), Error> {
+    assert!(pcbcraft_io::is_read_text_size_limit(
+        pcbcraft_io::READ_TEXT_SIZE_LIMIT_MESSAGE
+    ));
+    assert!(!pcbcraft_io::is_read_text_size_limit("read failed"));
+    Ok(())
+}
+
+#[test]
+fn profiles_rs_does_not_compare_io_size_limit_wording() -> Result<(), Error> {
+    let src = include_str!("../src/profiles.rs");
+    assert!(
+        !src.contains("project exceeds 8 MiB"),
+        "profiles.rs must detect size limits through the io crate, not message text"
+    );
+    Ok(())
+}
+
+#[test]
+fn oversized_profile_reports_profile_file_exceeds_8_mib() -> Result<(), Error> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profiles-oversize-msg-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    let path = profiles.join("huge.toml");
+    let mut file = std::fs::File::create(&path).map_err(|e| Error::Invalid(e.to_string()))?;
+    file.set_len(pcbcraft_io::MAX_FILE_BYTES + 1)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    file.write_all(b"#")
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let out = session.execute("rules.profile_list", json!({}), None)?;
+    let skipped = out["result"]["skipped"].as_array().ok_or_else(missing)?;
+    let note = skipped
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|line| line.contains("huge"))
+        .ok_or_else(|| Error::Invalid("expected skip note for huge profile".into()))?;
+    assert!(
+        note.contains("profile file exceeds 8 MiB"),
+        "note should use profile wording: {note}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(())
+}
+
+#[test]
 fn profile_list_skips_an_oversized_user_file_with_a_message() -> Result<(), Error> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};

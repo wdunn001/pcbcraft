@@ -106,7 +106,7 @@ fn user_profiles_dir(config: &UserConfig) -> Result<PathBuf, String> {
 
 fn read_profile_file(path: &Path) -> Result<String, String> {
     pcbcraft_io::read_text(path).map_err(|message| {
-        if message == "project exceeds 8 MiB" {
+        if pcbcraft_io::is_read_text_size_limit(&message) {
             "profile file exceeds 8 MiB".into()
         } else {
             message
