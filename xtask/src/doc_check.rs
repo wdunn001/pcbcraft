@@ -36,7 +36,6 @@ const README_MD: &str = "README.md";
 const DOCS_README_MD: &str = "docs/README.md";
 const SOURCES_RS: &str = "crates/library/src/sources.rs";
 const BACKEND_RS: &str = "crates/assistant/src/backend.rs";
-const SHEET_TEXT_TOOL_RS: &str = "crates/ui-egui/src/sheet_text_tool.rs";
 const SHOT_CATALOG_RS: &str = "crates/ui-egui/src/shots/site_catalog.rs";
 const E2E_SESSION_RS: &str = "crates/ui-egui/src/e2e_session.rs";
 const ROOT_DOC_LINK_FILES: [&str; 3] = ["CONTRIBUTING.md", "README.md", "AGENTS.md"];
@@ -252,7 +251,8 @@ pub(crate) fn repo_file_extension(ext: &str) -> bool {
 /// True when `token` is a listed engine command id (`track.add`), not a repo path.
 fn command_name_token(token: &str, command_ids: &BTreeSet<String>) -> bool {
     let t = token.trim().trim_matches('`');
-    if !t.contains('.') || t.contains('/') {
+    let t = t.trim_end_matches(['.', '!', '?', ':', ';', ',']);
+    if !t.contains('.') || t.contains('/') || t.starts_with('.') {
         return false;
     }
     if !t
@@ -371,6 +371,7 @@ fn parenthetical_path_tokens(item: &str, command_ids: &BTreeSet<String>) -> Vec<
 fn list_item_word_token(word: &str) -> String {
     word.trim_matches('`')
         .trim_matches(|c: char| c == '(' || c == ')' || c == ',')
+        .trim_end_matches(['.', '!', '?', ':', ';'])
         .split('#')
         .next()
         .unwrap_or("")
@@ -387,6 +388,23 @@ fn slash_path_tokens(item: &str, command_ids: &BTreeSet<String>) -> Vec<String> 
         }
     }
     out
+}
+
+/// The first token of a list item, then every other path on it, so a path after a command id is found.
+fn dependency_list_path_tokens(item: &str, command_ids: &BTreeSet<String>) -> Vec<String> {
+    let primary = item_path(item);
+    let mut seen = BTreeSet::from([normalized_path_token(&primary)]);
+    let mut paths = vec![primary];
+    for token in slash_path_tokens(item, command_ids)
+        .into_iter()
+        .chain(parenthetical_path_tokens(item, command_ids))
+    {
+        let path = normalized_path_token(&token);
+        if seen.insert(path.clone()) {
+            paths.push(path);
+        }
+    }
+    paths
 }
 
 /// True when the item names more than one path on one line.
@@ -454,14 +472,16 @@ fn check_paths(
                                 "{file}:{line}: use one path per line; split the list item"
                             ));
                         } else {
-                            push_path_existence_error(
-                                &mut errors,
-                                file,
-                                line,
-                                &item_path(&item),
-                                exists,
-                                command_ids,
-                            );
+                            for path in dependency_list_path_tokens(&item, command_ids) {
+                                push_path_existence_error(
+                                    &mut errors,
+                                    file,
+                                    line,
+                                    &path,
+                                    exists,
+                                    command_ids,
+                                );
+                            }
                         }
                     }
                 }
@@ -1067,17 +1087,6 @@ pub fn check_doc_standard_markdown(
     errors
 }
 
-/// The `fn` identifier on a line, if the line declares a function.
-fn declared_function_name(line: &str) -> Option<String> {
-    let rest = line.trim().split_once("fn ")?;
-    let name: String = rest
-        .1
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
-    (!name.is_empty()).then_some(name)
-}
-
 /// The shot catalog file header must list `e2e_session.rs` when `app_for` calls `private_config`.
 fn check_shot_catalog_e2e_session_dependency(rel: &str, text: &str) -> Vec<String> {
     if rel != SHOT_CATALOG_RS {
@@ -1113,53 +1122,18 @@ fn check_shot_catalog_e2e_session_dependency(rel: &str, text: &str) -> Vec<Strin
     )]
 }
 
-/// The `submit_sheet_text` dependency note must name `graphic.add` and the one-point text rule.
-fn check_sheet_text_tool_submit_note(rel: &str, text: &str) -> Vec<String> {
-    if rel != SHEET_TEXT_TOOL_RS {
-        return Vec::new();
-    }
-    let source_lines: Vec<&str> = text.lines().collect();
-    for block in parse_blocks(text) {
-        let idx = block.after_line.saturating_sub(1);
-        let Some(line) = source_lines.get(idx) else {
-            continue;
-        };
-        if declared_function_name(line).as_deref() != Some("submit_sheet_text") {
-            continue;
-        }
-        let deps_section = sections(&block)
-            .into_iter()
-            .find(|s| s.name == "Dependencies");
-        let deps_text: String = deps_section
-            .as_ref()
-            .map(|s| {
-                s.items
-                    .iter()
-                    .map(|(_, t)| t.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .unwrap_or_default();
-        let line_no = deps_section
-            .and_then(|s| s.items.first().map(|(n, _)| *n))
-            .unwrap_or(block.start);
-        let prefix = format!("docs-check: {rel}:{line_no}:");
-        let mut errors = Vec::new();
-        if !deps_text.contains("graphic.add") {
-            errors.push(format!(
-                "{prefix} submit_sheet_text dependency note must name `graphic.add`"
-            ));
-        }
-        if !deps_text.contains("one point") {
-            errors.push(format!(
-                "{prefix} submit_sheet_text dependency note must say a text graphic has one point"
-            ));
-        }
-        return errors;
-    }
-    vec![format!(
-        "docs-check: {rel}: submit_sheet_text doc block not found"
-    )]
+/// Path and shot-catalog dependency checks for one Rust source file.
+fn per_file_doc_check_errors(
+    rel: &str,
+    text: &str,
+    exists: &dyn Fn(&str) -> bool,
+    command_ids: &BTreeSet<String>,
+) -> Vec<String> {
+    let blocks = parse_blocks(text);
+    let mut errors = Vec::new();
+    errors.extend(check_paths(rel, &blocks, exists, command_ids));
+    errors.extend(check_shot_catalog_e2e_session_dependency(rel, text));
+    errors
 }
 
 /// Entry point: runs the six checks; `--static` skips (5), `--write-ratchet` rewrites the counts.
@@ -1192,9 +1166,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let (mut defs, mut impls) = (Vec::new(), Vec::new());
     for (rel, text) in &files {
         let blocks = parse_blocks(text);
-        errors.extend(check_paths(rel, &blocks, &exists, &command_ids));
-        errors.extend(check_shot_catalog_e2e_session_dependency(rel, text));
-        errors.extend(check_sheet_text_tool_submit_note(rel, text));
+        errors.extend(per_file_doc_check_errors(rel, text, &exists, &command_ids));
         for warning in long_block_warnings(rel, &blocks) {
             eprintln!("{warning}");
         }
@@ -1275,6 +1247,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SHEET_TEXT_TOOL_RS: &str = "crates/ui-egui/src/sheet_text_tool.rs";
 
     /// Strips the `|` margin that keeps fixture lines from looking like real doc comments.
     fn fx(text: &str) -> String {
@@ -1577,6 +1551,18 @@ mod tests {
     }
 
     #[test]
+    fn prose_ending_in_a_period_after_one_path_is_accepted() {
+        let text = fx("|//! # Dependencies\n|//! - crates/io/src/lib.rs for the file writes.\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/io/src/lib.rs"]),
+            &ids(),
+        );
+        assert!(bad.is_empty());
+    }
+
+    #[test]
     fn a_missing_second_path_on_one_line_is_not_skipped() {
         let text = fx("|//! # Dependencies\n|//! - crates/a/src/one.rs, crates/a/src/gone.rs\n");
         let bad = check_paths(
@@ -1638,6 +1624,17 @@ mod tests {
     }
 
     #[test]
+    fn comma_form_fails_when_crates_gone_rs_missing() {
+        let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add`, `crates/gone.rs`\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad[0].contains("one path per line") || bad[0].contains("crates/gone.rs"),
+            "expected path or split message: {bad:?}"
+        );
+    }
+
+    #[test]
     fn missing_build_sh_on_dependency_line_is_reported() {
         let text = fx("|//! # Dependencies\n|//! - build.sh\n");
         let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
@@ -1645,6 +1642,55 @@ mod tests {
         assert!(
             bad.iter()
                 .all(|m| m.contains("build.sh") && m.contains("does not exist"))
+        );
+    }
+
+    #[test]
+    fn in_form_fails_when_crates_gone_rs_missing() {
+        let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add` in crates/gone.rs\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids());
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad[0].contains("one path per line") || bad[0].contains("crates/gone.rs"),
+            "expected path or split message: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn an_existing_path_after_a_command_name_is_accepted() {
+        for item in [
+            "`track.add`, `crates/a.rs`",
+            "`track.add` in crates/a.rs.",
+            "`track.add` (`crates/a.rs`)",
+        ] {
+            let text = fx(&format!("|//! # Dependencies\n|//! - {item}\n"));
+            let blocks = parse_blocks(&text);
+            let ok = check_paths("f.rs", &blocks, &exists_in(&["crates/a.rs"]), &ids());
+            assert!(ok.is_empty(), "{item}: {ok:?}");
+            let bad = check_paths("f.rs", &blocks, &exists_in(&[]), &ids());
+            assert_eq!(bad, ["f.rs:2: path does not exist: crates/a.rs"], "{item}");
+        }
+    }
+
+    #[test]
+    fn command_names_only_line_still_passes() {
+        let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add`, `zone.place`\n");
+        assert!(check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]), &ids()).is_empty());
+    }
+
+    #[test]
+    fn existing_file_with_command_names_in_parens_still_passes() {
+        let text = fx(
+            "|//!\n|//! # Dependencies\n|//! - crates/engine/src/lib.rs commands (`track.add`, `zone.place`)\n",
+        );
+        assert!(
+            check_paths(
+                "f.rs",
+                &parse_blocks(&text),
+                &exists_in(&["crates/engine/src/lib.rs"]),
+                &ids(),
+            )
+            .is_empty()
         );
     }
 
@@ -2213,13 +2259,88 @@ mod tests {
         assert!(bad[0].contains(E2E_SESSION_RS));
     }
 
+    /// The `fn` identifier on a line, if the line declares a function.
+    fn declared_function_name(line: &str) -> Option<String> {
+        let rest = line.trim().split_once("fn ")?;
+        let name: String = rest
+            .1
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// Problems with the `submit_sheet_text` dependency note in one file (unit-test guard).
+    fn submit_sheet_text_dependency_note_problems(rel: &str, text: &str) -> Vec<String> {
+        if rel != SHEET_TEXT_TOOL_RS {
+            return Vec::new();
+        }
+        let source_lines: Vec<&str> = text.lines().collect();
+        for block in parse_blocks(text) {
+            let idx = block.after_line.saturating_sub(1);
+            let Some(line) = source_lines.get(idx) else {
+                continue;
+            };
+            if declared_function_name(line).as_deref() != Some("submit_sheet_text") {
+                continue;
+            }
+            let deps_section = sections(&block)
+                .into_iter()
+                .find(|s| s.name == "Dependencies");
+            let deps_text: String = deps_section
+                .as_ref()
+                .map(|s| {
+                    s.items
+                        .iter()
+                        .map(|(_, t)| t.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            let line_no = deps_section
+                .and_then(|s| s.items.first().map(|(n, _)| *n))
+                .unwrap_or(block.start);
+            let prefix = format!("docs-check: {rel}:{line_no}:");
+            let mut errors = Vec::new();
+            if !deps_text.contains("graphic.add") {
+                errors.push(format!(
+                    "{prefix} submit_sheet_text dependency note must name `graphic.add`"
+                ));
+            }
+            if !deps_text.contains("one point") {
+                errors.push(format!(
+                    "{prefix} submit_sheet_text dependency note must say a text graphic has one point"
+                ));
+            }
+            return errors;
+        }
+        vec![format!(
+            "docs-check: {rel}: submit_sheet_text doc block not found"
+        )]
+    }
+
     #[test]
-    fn a_newcomer_sees_graphic_add_and_one_point_in_the_sheet_text_tool_note() -> Result<(), String>
-    {
+    fn general_docs_check_ignores_submit_sheet_text_note() {
+        let body = "|/// Place the typed note at the stored spot.\n|///\n|/// # Dependencies\n\
+            |/// - crates/engine/src/lib.rs\n|pub(crate) fn submit_sheet_text() {}";
+        let bad = per_file_doc_check_errors(
+            SHEET_TEXT_TOOL_RS,
+            &fx(body),
+            &exists_in(&["crates/engine/src/lib.rs"]),
+            &ids(),
+        );
+        assert!(
+            bad.iter().all(|m| !m.contains("submit_sheet_text")),
+            "general docs check must not enforce submit_sheet_text note: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn submit_sheet_text_real_file_dependency_note_is_valid() -> Result<(), String> {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         let text = std::fs::read_to_string(root.join(SHEET_TEXT_TOOL_RS))
             .map_err(|e| format!("{SHEET_TEXT_TOOL_RS}: {e}"))?;
-        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &text);
+        let bad = submit_sheet_text_dependency_note_problems(SHEET_TEXT_TOOL_RS, &text);
         if bad.is_empty() {
             Ok(())
         } else {
@@ -2228,10 +2349,24 @@ mod tests {
     }
 
     #[test]
+    fn missing_submit_sheet_text_doc_block_returns_exactly_one_error() {
+        let body = "|//! Sheet text placement.\n|pub(crate) fn place_sheet_text() {}\n";
+        let bad = submit_sheet_text_dependency_note_problems(SHEET_TEXT_TOOL_RS, &fx(body));
+        assert_eq!(bad.len(), 1);
+    }
+
+    #[test]
+    fn missing_submit_sheet_text_doc_block_error_says_not_found() {
+        let body = "|//! Sheet text placement.\n|pub(crate) fn place_sheet_text() {}\n";
+        let bad = submit_sheet_text_dependency_note_problems(SHEET_TEXT_TOOL_RS, &fx(body));
+        assert!(bad[0].contains("submit_sheet_text doc block not found"));
+    }
+
+    #[test]
     fn only_exact_submit_sheet_text_matches_not_submit_sheet_text_now() {
         let body = "|/// Place text now.\n|///\n|/// # Dependencies\n\
             |/// - crates/engine/src/lib.rs (`graphic.add`)\n|pub(crate) fn submit_sheet_text_now() {}";
-        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &fx(body));
+        let bad = submit_sheet_text_dependency_note_problems(SHEET_TEXT_TOOL_RS, &fx(body));
         assert_eq!(bad.len(), 1);
         assert!(bad[0].contains("submit_sheet_text doc block not found"));
     }
@@ -2240,7 +2375,7 @@ mod tests {
     fn a_newcomer_is_told_when_the_sheet_text_dependency_note_is_incomplete() {
         let body = "|/// Place the typed note at the stored spot.\n|///\n|/// # Dependencies\n\
             |/// - crates/engine/src/lib.rs\n|pub(crate) fn submit_sheet_text() {}";
-        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &fx(body));
+        let bad = submit_sheet_text_dependency_note_problems(SHEET_TEXT_TOOL_RS, &fx(body));
         assert_eq!(bad.len(), 2);
         assert!(bad.iter().all(|m| m.contains("submit_sheet_text")));
     }

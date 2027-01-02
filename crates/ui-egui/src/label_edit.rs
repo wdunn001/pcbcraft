@@ -60,20 +60,25 @@ impl App {
             .filter(|l| crate::page_scope::in_view(&sheet, page, sheet.schematic_label_page(l)))
             .filter(|l| l.kind != "bus")
             .filter(|l| !self.sheet_row_hidden(l.id))
-            .filter(|l| Self::label_distance(&sheet, l, pos) * f64::from(zoom) <= reach(l))
+            .filter(|l| self.label_distance(&sheet, l, pos) * f64::from(zoom) <= reach(l))
             .min_by(|a, b| {
-                Self::label_distance(&sheet, a, pos)
-                    .total_cmp(&Self::label_distance(&sheet, b, pos))
+                self.label_distance(&sheet, a, pos)
+                    .total_cmp(&self.label_distance(&sheet, b, pos))
             })
             .cloned()
     }
 
     /// How far `pos` is from a label. A power port counts its whole symbol
     /// (the stem and bars drawn from its anchor), so a press on the symbol
-    /// body picks the port up. Other labels count their anchor.
-    pub(crate) fn label_distance(sheet: &Project, label: &Label, pos: Point) -> f64 {
+    /// body picks the port up. A label on a pin counts the length of its text;
+    /// other labels count their anchor.
+    pub(crate) fn label_distance(&self, sheet: &Project, label: &Label, pos: Point) -> f64 {
         if label.kind != "power" {
-            return label.position.distance(pos);
+            let spot = canvas::sheet::label_spot(sheet, label, self.schematic);
+            if spot.at == spot.end {
+                return spot.at.distance(pos);
+            }
+            return pcbcraft_geom::point_segment(pos, spot.at, spot.end);
         }
         let ground = match label.style.as_str() {
             "ground" => true,
@@ -94,7 +99,7 @@ impl App {
         let sheet = self.sheet_view();
         sheet
             .pin_position(pin)
-            .is_none_or(|at| Self::label_distance(&sheet, label, pos) <= at.distance(pos))
+            .is_none_or(|at| self.label_distance(&sheet, label, pos) <= at.distance(pos))
     }
 
     /// A press on a label: select it and give back where it stands.
@@ -204,7 +209,8 @@ impl App {
     /// - Junctions and bus labels get no section.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs for `label.set`
+    /// - crates/engine/src/lib.rs
+    /// - `label.set`
     ///
     /// # Do not
     /// - Run a command while typing; only on commit.

@@ -22,7 +22,7 @@ const STORY_TESTS: &str = "test(a_newcomer_) | test(e2e_audit_walk)";
 
 /// The two tests that run the story modules again against sentinel configuration
 /// folders. They take minutes, so they run with the stories.
-const CONFIG_PROOF: &str = "(test(=tests::the_ui_suite_leaves_the_real_configuration_folder_untouched) | test(=tests::the_library_stories_leave_the_real_configuration_folder_untouched))";
+const CONFIG_PROOF: &str = "(test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_board3d) | test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_files_settings) | test(=e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_datasheet_online_tours) | test(=e2e::config_proof::the_library_stories_leave_the_real_configuration_folder_untouched))";
 
 fn module_tests<'a>(modules: impl Iterator<Item = &'a String>) -> String {
     let names: Vec<&str> = modules.map(String::as_str).collect();
@@ -52,10 +52,12 @@ pub fn scope_filter(plan: &Plan) -> String {
                 } else {
                     format!(" & not {CONFIG_PROOF}")
                 };
-                format!(
-                    "(package({UI}) & (not test(/^e2e::/) | {}){proof})",
+                let e2e_pick = if proves_config(&plan) {
+                    format!("({} | {CONFIG_PROOF})", module_tests(modules.iter()))
+                } else {
                     module_tests(modules.iter())
-                )
+                };
+                format!("(package({UI}) & (not test(/^e2e::/) | {e2e_pick}){proof})")
             }
         });
     }
@@ -279,6 +281,6 @@ mod tests {
     fn the_configuration_check_runs_with_the_stories_it_covers() {
         let plan = selected(&[UI], modules(&["library"]));
         assert!(e2e_filter(&plan).is_some_and(|f| f.contains(CONFIG_PROOF)));
-        assert!(!scope_filter(&plan).contains(CONFIG_PROOF));
+        assert!(scope_filter(&plan).contains(CONFIG_PROOF));
     }
 }

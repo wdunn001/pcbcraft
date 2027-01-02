@@ -1520,7 +1520,7 @@ fn decal_rings(text: &str, cx: f64, cy: f64, span_w: f64, span_h: f64) -> Vec<Ve
             for col in 0..3 {
                 if bits & (1 << (2 - col)) != 0 {
                     let px = x0 + (col as f64 - 1.0) * char_w * 0.32;
-                    let py = cy + (1.0 - row as f64) * char_h * 0.32;
+                    let py = cy + (row as f64 - 1.0) * char_h * 0.32;
                     rings.push(rect_ring(px, py, dot, dot));
                 }
             }
@@ -1800,19 +1800,19 @@ pub fn board_mesh_with_dir(
                 continue;
             };
             for g in &lib.definition.graphics {
-                let Some((layer, width)) = graphic_layer(g) else {
+                let Some((_, width)) = graphic_layer(g) else {
                     continue;
                 };
-                if !layer.contains("Silk") {
-                    continue;
-                }
-                let on_top = layer.starts_with('F');
-                if !on_top && !layer.starts_with('B') {
-                    continue;
-                }
-                let pts = thin_polyline(&map_ring(fp, &g.path_points()), 48);
-                for pair in pts.windows(2) {
-                    strokes.push((pair[0], pair[1], width.clamp(0.1, 1.0), on_top));
+                for (export_layer, on_top_stroke) in [(Layer::Front, true), (Layer::Back, false)] {
+                    let Some(path) = footprint_silk_polyline(fp, g, export_layer, 48) else {
+                        continue;
+                    };
+                    if path.is_empty() {
+                        continue;
+                    }
+                    for pair in path.windows(2) {
+                        strokes.push((pair[0], pair[1], width.clamp(0.1, 1.0), on_top_stroke));
+                    }
                 }
             }
         }
@@ -2007,6 +2007,67 @@ pub(crate) fn pad_sides(fp: &Footprint, pad: &Pad) -> (bool, bool, bool) {
         }
     }
 }
+/// Whether a library `F.` or `B.` footprint graphic prints on `export_layer`.
+///
+/// When true, mirror its local path about the vertical axis before placement.
+pub(crate) fn footprint_graphic_on_layer(
+    fp: &Footprint,
+    layer_name: &str,
+    export_layer: Layer,
+) -> Option<bool> {
+    let graphic_front = layer_name.starts_with('F');
+    if !graphic_front && !layer_name.starts_with('B') {
+        return None;
+    }
+    let fp_front = fp.board_side() == Layer::Front;
+    let (on_front, mirror_local) = if fp_front {
+        (graphic_front, false)
+    } else if graphic_front {
+        (false, true)
+    } else {
+        (true, true)
+    };
+    if on_front != (export_layer == Layer::Front) {
+        return None;
+    }
+    Some(mirror_local)
+}
+
+/// Whether a library silk graphic prints on `export_layer` for a placed footprint.
+///
+/// When true, mirror its local path about the vertical axis before placement.
+pub(crate) fn footprint_silk_on_layer(
+    fp: &Footprint,
+    graphic: &pcbcraft_library::Graphic,
+    export_layer: Layer,
+) -> Option<bool> {
+    let (name, _width) = graphic_layer(graphic)?;
+    if !name.contains("Silk") {
+        return None;
+    }
+    footprint_graphic_on_layer(fp, name, export_layer)
+}
+
+/// Footprint silk as a board-space polyline for one export layer.
+pub(crate) fn footprint_silk_polyline(
+    fp: &Footprint,
+    graphic: &pcbcraft_library::Graphic,
+    export_layer: Layer,
+    max_segments: usize,
+) -> Option<Vec<Point>> {
+    let mirror_local = footprint_silk_on_layer(fp, graphic, export_layer)?;
+    let local = graphic.path_points();
+    if local.is_empty() {
+        return Some(Vec::new());
+    }
+    let local: Vec<Point> = if mirror_local {
+        local.iter().map(|p| Point::new(-p.x, p.y)).collect()
+    } else {
+        local
+    };
+    Some(thin_polyline(&map_ring(fp, &local), max_segments))
+}
+
 pub(crate) fn graphic_layer(g: &pcbcraft_library::Graphic) -> Option<(&str, f64)> {
     use pcbcraft_library::Graphic as G;
     match g {
@@ -3207,6 +3268,42 @@ mod tests {
     }
 
     #[test]
+    fn flipped_footprint_silk_lands_on_the_bottom_ink_layer() -> Check {
+        let mut p = resistor_project();
+        let line = pcbcraft_library::Graphic::Line {
+            start: Point::new(2.0, 1.0),
+            end: Point::new(3.0, 1.0),
+            width: 0.12,
+            layer: "F.SilkS".into(),
+        };
+        if let Some(c) = p.components.first_mut()
+            && let Some(lib) = c.library_footprint.as_mut()
+        {
+            lib.definition.graphics.push(line);
+        }
+        if let Some(fp) = p.board.footprints.first_mut() {
+            fp.side = Some(Layer::Back);
+        }
+        p.validate()?;
+        let mesh = board_mesh(&p, MeshLayers::default())?;
+        let top = part(&mesh, PartKind::SilkTop)?;
+        let bottom = part(&mesh, PartKind::SilkBottom)?;
+        assert_eq!(top.indices.len(), 0, "top silk stays empty");
+        assert!(
+            !bottom.indices.is_empty(),
+            "bottom silk carries the mirrored stroke"
+        );
+        let (lo, hi) = bottom.bounds().ok_or("bottom silk bounds")?;
+        assert!(
+            hi[0] < 19.0 && lo[0] > 16.0,
+            "the stroke sits on the mirrored x side: {:?}..{:?}",
+            lo,
+            hi
+        );
+        Ok(())
+    }
+
+    #[test]
     fn silk_user_layers_become_thin_strokes_above_the_mask() -> Check {
         let mut p = base();
         p.board.user_layers.push(pcbcraft_doc::ArtLayer {
@@ -3448,6 +3545,34 @@ mod tests {
                 covered(part(&without, PartKind::Board)?, at),
                 "without its hole the board is solid at {}",
                 hole.id
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn part_marking_letter_l_bar_sits_lowest_after_local_ring() -> Check {
+        let rings = decal_rings("L", 0.0, 0.0, 12.0, 6.0);
+        assert_eq!(
+            rings.len(),
+            5,
+            "L is two stem dots and three bar dots in footprint space"
+        );
+        let mut centroids: Vec<f64> = Vec::new();
+        let mut bar_centroids: Vec<f64> = Vec::new();
+        for (i, ring) in rings.iter().enumerate() {
+            let mapped = local_ring(ring, false);
+            let cy = mapped.iter().map(|p| p.y).sum::<f64>() / mapped.len() as f64;
+            centroids.push(cy);
+            if i >= rings.len() - 3 {
+                bar_centroids.push(cy);
+            }
+        }
+        let min_y = centroids.iter().copied().fold(f64::INFINITY, f64::min);
+        for y in bar_centroids {
+            assert!(
+                (y - min_y).abs() < 1e-6,
+                "the three dot bar should share the lowest y after local_ring: {y} vs {min_y}"
             );
         }
         Ok(())

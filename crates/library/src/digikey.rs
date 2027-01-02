@@ -8,8 +8,8 @@ use crate::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use crate::rate_limit::{Clock, SystemClock, TokenBucket, rate_limited};
 use crate::source_errors::map_auth_or_permission;
 use crate::sources::{
-    Attribution, DEFAULT_CACHE_SECS, PartResult, PartSource, PriceBreak, SetupCard, SourceError,
-    check_query,
+    Attribution, DEFAULT_CACHE_SECS, MAX_RESULTS, PartResult, PartSource, PriceBreak, SetupCard,
+    SourceError, check_query,
 };
 use serde::Deserialize;
 use std::sync::{Arc, Mutex};
@@ -211,11 +211,7 @@ impl DigiKeySource {
             SourceError::Unavailable(format!("the search answer was not valid: {e}"))
         })?;
         let now = self.now();
-        Ok(parsed
-            .Products
-            .into_iter()
-            .filter_map(|p| part_from_product(p, now))
-            .collect())
+        Ok(flatten_search_within_cap(parsed.Products, now, MAX_RESULTS))
     }
 
     fn fetch_live(&self, mpn: &str) -> Result<PartResult, SourceError> {
@@ -417,10 +413,58 @@ struct PriceJson {
 }
 
 fn part_from_product(p: ProductJson, retrieved_at: u64) -> Option<PartResult> {
-    if p.ManufacturerProductNumber.is_empty() {
-        return None;
+    parts_from_product(p, retrieved_at).into_iter().next()
+}
+
+/// Spread product rows across the search cap so each product keeps at least one row.
+fn flatten_search_within_cap(
+    products: Vec<ProductJson>,
+    retrieved_at: u64,
+    max: usize,
+) -> Vec<PartResult> {
+    let per_product: Vec<Vec<PartResult>> = products
+        .into_iter()
+        .map(|p| parts_from_product(p, retrieved_at))
+        .filter(|rows| !rows.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    for rows in &per_product {
+        if out.len() >= max {
+            break;
+        }
+        if let Some(first) = rows.first() {
+            out.push(first.clone());
+        }
     }
-    let price_breaks = p
+    let mut extra = 1usize;
+    loop {
+        if out.len() >= max {
+            break;
+        }
+        let mut added = false;
+        for rows in &per_product {
+            if out.len() >= max {
+                break;
+            }
+            if extra < rows.len() {
+                out.push(rows[extra].clone());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+        extra += 1;
+    }
+    out
+}
+
+/// One search row per variation so the stored SKU matches the row the user picked.
+fn parts_from_product(p: ProductJson, retrieved_at: u64) -> Vec<PartResult> {
+    if p.ManufacturerProductNumber.is_empty() {
+        return Vec::new();
+    }
+    let price_breaks: Vec<PriceBreak> = p
         .StandardPricing
         .into_iter()
         .map(|b| PriceBreak {
@@ -433,27 +477,37 @@ fn part_from_product(p: ProductJson, retrieved_at: u64) -> Option<PartResult> {
             },
         })
         .collect();
-    Some(PartResult {
+    let package = package_text(p.Parameters.unwrap_or_default());
+    let skus: Vec<String> = p
+        .ProductVariations
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.DigiKeyProductNumber.filter(|n| !n.is_empty()))
+        .collect();
+    let build = |sku: String| PartResult {
         source: SOURCE_NAME.into(),
-        mpn: p.ManufacturerProductNumber,
-        manufacturer: p.Manufacturer.Name,
-        description: p.Description.ProductDescription,
-        kind: p.Category.and_then(|c| c.Name).unwrap_or_default(),
-        distributor: SOURCE_NAME.into(),
-        sku: p
-            .ProductVariations
-            .unwrap_or_default()
-            .into_iter()
-            .find_map(|v| v.DigiKeyProductNumber)
+        mpn: p.ManufacturerProductNumber.clone(),
+        manufacturer: p.Manufacturer.Name.clone(),
+        description: p.Description.ProductDescription.clone(),
+        kind: p
+            .Category
+            .as_ref()
+            .and_then(|c| c.Name.clone())
             .unwrap_or_default(),
+        distributor: SOURCE_NAME.into(),
+        sku,
         stock: p.QuantityAvailable,
-        price_breaks,
-        lifecycle: p.ProductStatus.Status,
-        datasheet_url: p.DatasheetUrl,
-        product_url: p.ProductUrl,
+        price_breaks: price_breaks.clone(),
+        lifecycle: p.ProductStatus.Status.clone(),
+        datasheet_url: p.DatasheetUrl.clone(),
+        product_url: p.ProductUrl.clone(),
         retrieved_at,
-        package: package_text(p.Parameters.unwrap_or_default()),
-    })
+        package: package.clone(),
+    };
+    if skus.is_empty() {
+        return vec![build(String::new())];
+    }
+    skus.into_iter().map(build).collect()
 }
 
 fn map_cred_err(e: crate::credentials::CredentialError) -> SourceError {
@@ -510,6 +564,50 @@ fn url_encode_path(s: &str) -> String {
 
 fn escape_json_string(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+#[cfg(test)]
+mod search_cap_tests {
+    use super::*;
+
+    fn sample_product(mpn: &str, skus: &[&str]) -> ProductJson {
+        ProductJson {
+            ManufacturerProductNumber: mpn.into(),
+            Manufacturer: ManufacturerJson { Name: "TI".into() },
+            Description: DescriptionJson::default(),
+            QuantityAvailable: 1,
+            ProductUrl: String::new(),
+            DatasheetUrl: String::new(),
+            ProductStatus: StatusJson::default(),
+            StandardPricing: Vec::new(),
+            Category: None,
+            ProductVariations: Some(
+                skus.iter()
+                    .map(|sku| VariationJson {
+                        DigiKeyProductNumber: Some((*sku).into()),
+                    })
+                    .collect(),
+            ),
+            Parameters: None,
+        }
+    }
+
+    #[test]
+    fn every_product_keeps_a_row_before_extra_variations_fill_the_cap() {
+        let products: Vec<_> = (0..20)
+            .map(|i| sample_product(&format!("MPN-{i:02}"), &["a", "b", "c"]))
+            .collect();
+        let out = flatten_search_within_cap(products, 0, MAX_RESULTS);
+        assert_eq!(out.len(), MAX_RESULTS);
+        let mpns: Vec<&str> = out.iter().map(|p| p.mpn.as_str()).collect();
+        for i in 0..20 {
+            let want = format!("MPN-{i:02}");
+            assert!(
+                mpns.contains(&want.as_str()),
+                "missing at least one row for {want}: {mpns:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

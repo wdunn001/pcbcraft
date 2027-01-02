@@ -325,6 +325,161 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), S
 }
 
 #[test]
+fn library_drag_angle_snap_anchor_follows_the_press_not_the_drag_threshold() -> Result<(), String> {
+    let (ctx, mut app) = library_open()?;
+    type_in_library_search(&ctx, &mut app, "resistor")?;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let from = painted_at(&output, "Resistor").ok_or("no Resistor card")?;
+    let to = egui::pos2(920.0, 480.0);
+    let primary = egui::PointerButton::Primary;
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(from)],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(from, primary, true)],
+        egui::Modifiers::NONE,
+    );
+    for step in 1..=6 {
+        let at = from + (to - from) * (step as f32 / 6.0);
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(at)],
+            egui::Modifiers::NONE,
+        );
+    }
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(to)],
+        egui::Modifiers::NONE,
+    );
+    let anchor = app
+        .dock
+        .dragged_from()
+        .ok_or("a library card drag should record a press anchor")?;
+    let press = app.schematic.world(from, app.canvas_rect);
+    let pointer = app.schematic.world(to, app.canvas_rect);
+    assert!(
+        (anchor.x - press.x).abs() < 1e-6 && (anchor.y - press.y).abs() < 1e-6,
+        "Shift angle snap measures from the press in world mm, not from {:?} (press {:?}, pointer {:?})",
+        anchor,
+        press,
+        pointer
+    );
+    assert!(
+        (anchor.x - pointer.x).abs() > 1.0 || (anchor.y - pointer.y).abs() > 1.0,
+        "press and pointer should differ enough to catch a drag-threshold anchor"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_library_drag_lands_the_same_with_move_tool_active() -> Result<(), String> {
+    let drop = egui::pos2(650.0, 550.0);
+    let shift = egui::Modifiers {
+        shift: true,
+        ..egui::Modifiers::NONE
+    };
+    let baseline = {
+        let (ctx, mut app) = library_open()?;
+        type_in_library_search(&ctx, &mut app, "resistor")?;
+        let before = app.project.components.len();
+        drag_card_to(&ctx, &mut app, "Resistor", drop, shift)?;
+        app.project
+            .components
+            .get(before)
+            .ok_or("the drag should add one part")?
+            .position
+    };
+    let with_move = {
+        let (ctx, mut app) = library_open()?;
+        type_in_library_search(&ctx, &mut app, "resistor")?;
+        let id = app
+            .project
+            .components
+            .first()
+            .ok_or("the sample design should have a part")?
+            .id;
+        let part_at = app
+            .project
+            .component(id)
+            .ok_or("the sample part should still exist")?
+            .position;
+        let screen = app.schematic.screen(part_at, app.canvas_rect);
+        tap_at(&ctx, &mut app, screen)?;
+        for _ in 0..2 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        tap_strip(&ctx, &mut app, "icon:tool-move")?;
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        assert!(
+            matches!(app.tool, Tool::Move),
+            "the move tool stays active while a library card is dragged"
+        );
+        let before = app.project.components.len();
+        drag_card_to(&ctx, &mut app, "Resistor", drop, shift)?;
+        app.project
+            .components
+            .get(before)
+            .ok_or("the drag should add one part")?
+            .position
+    };
+    assert!(
+        (with_move.x - baseline.x).abs() < 1e-3 && (with_move.y - baseline.y).abs() < 1e-3,
+        "the active move tool must not move the drop point: {:?} vs {:?}",
+        with_move,
+        baseline
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_library_drag_grid_snap_ignores_move_alt() -> Result<(), String> {
+    let drop = egui::pos2(923.0, 483.0);
+    let baseline = {
+        let (ctx, mut app) = library_open()?;
+        type_in_library_search(&ctx, &mut app, "resistor")?;
+        let before = app.project.components.len();
+        drag_card_to(&ctx, &mut app, "Resistor", drop, egui::Modifiers::NONE)?;
+        app.project
+            .components
+            .get(before)
+            .ok_or("the drag should add one part")?
+            .position
+    };
+    let with_move_alt = {
+        let (ctx, mut app) = library_open()?;
+        type_in_library_search(&ctx, &mut app, "resistor")?;
+        tap_strip(&ctx, &mut app, "icon:tool-move")?;
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        let alt = egui::Modifiers {
+            alt: true,
+            ..egui::Modifiers::NONE
+        };
+        let before = app.project.components.len();
+        drag_card_to(&ctx, &mut app, "Resistor", drop, alt)?;
+        app.project
+            .components
+            .get(before)
+            .ok_or("the drag should add one part")?
+            .position
+    };
+    assert!(
+        (with_move_alt.x - baseline.x).abs() < 1e-3 && (with_move_alt.y - baseline.y).abs() < 1e-3,
+        "alt with move armed must not turn off grid snap during a library drag: {:?} vs {:?}",
+        with_move_alt,
+        baseline
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_drops_a_library_part_where_the_shift_constrained_ghost_was() -> Result<(), String> {
     let (ctx, mut app) = library_open()?;
     type_in_library_search(&ctx, &mut app, "resistor")?;

@@ -18,7 +18,8 @@
 //! # Dependencies
 //! - crates/ui-egui/src/canvas.rs (`symbol_outline` gives the corners)
 //! - crates/ui-egui/src/canvas/sheet.rs (`paint_selection` draws the handles)
-//! - crates/engine/src/authoring.rs for `component.symbol_body_resize` applies it
+//! - crates/engine/src/authoring.rs
+//! - `component.symbol_body_resize` applies it
 //!
 //! # Do not
 //! - Resize anything but the part under the pointer. The handle belongs to

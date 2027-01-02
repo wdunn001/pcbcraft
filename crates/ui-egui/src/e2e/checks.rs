@@ -601,6 +601,165 @@ fn a_newcomer_sees_why_a_decoupling_limit_below_0_1_mm_was_refused() -> Result<(
     Ok(())
 }
 
+/// A newcomer types a class decoupling limit above 50 mm and reads why it was
+/// refused; the stored limit stays unchanged.
+#[test]
+fn a_newcomer_sees_why_a_decoupling_limit_above_50_mm_was_refused() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let class_id = {
+        let mut s = shared.lock().map_err(|e| e.to_string())?;
+        let class = s
+            .execute(
+                "netclass.add",
+                json!({"name":"High","clearance":0.2,"width":0.3}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let class_id = class["result"]["id"]
+            .as_u64()
+            .ok_or("netclass.add returned no id")?;
+        s.execute(
+            "rules.decoupling_set",
+            json!({"class": class_id, "max_distance_mm": 5.0}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        class_id
+    };
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    authoring::tests::tap(&ctx, &mut app, "Net classes")?;
+    authoring::tests::tap(&ctx, &mut app, "High")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let before = app.revision;
+    type_into(&ctx, &mut app, "spinbutton:Decoupling distance limit", "60")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        before, app.revision,
+        "a limit above 50 mm must not run rules.decoupling_set: {}",
+        app.message
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Enter a value from 0.100 to 50.000 mm.")?,
+        "the refusal is painted under the field: {}",
+        app.message
+    );
+    let stored = {
+        let s = shared.lock().map_err(|e| e.to_string())?;
+        s.project.decoupling.class_max_mm.get(&class_id).copied()
+    };
+    assert_eq!(
+        stored,
+        Some(5.0),
+        "typing 60 must not change the stored class limit: {}",
+        app.message
+    );
+    Ok(())
+}
+
+/// A newcomer refuses a class decoupling limit, starts another project, then
+/// opens the first project again and does not see the old range sentence on the
+/// class that keeps the same id.
+#[test]
+fn a_newcomer_does_not_see_a_decoupling_refusal_after_switching_projects_with_the_same_class_id()
+-> Result<(), String> {
+    const REFUSAL: &str = "Enter a value from 0.100 to 50.000 mm.";
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let class_id = {
+        let mut s = shared.lock().map_err(|e| e.to_string())?;
+        let class = s
+            .execute(
+                "netclass.add",
+                json!({"name":"Supply","clearance":0.2,"width":0.3}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let class_id = class["result"]["id"]
+            .as_u64()
+            .ok_or("netclass.add returned no id")?;
+        s.execute(
+            "rules.decoupling_set",
+            json!({"class": class_id, "max_distance_mm": 5.0}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        class_id
+    };
+    // The setup wizard would open over the menus when the second project starts.
+    let preferences = Preferences {
+        setup_wizard_seen: true,
+        ..Preferences::default()
+    };
+    let mut app = App::create(shared, preferences, None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    authoring::tests::tap(&ctx, &mut app, "Net classes")?;
+    authoring::tests::tap(&ctx, &mut app, "Supply")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    type_into(
+        &ctx,
+        &mut app,
+        "spinbutton:Decoupling distance limit",
+        "0.05",
+    )?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, REFUSAL)?,
+        "project A shows the refusal under Supply: {}",
+        app.message
+    );
+    let path = std::env::temp_dir().join(format!(
+        "pcbcraft-decoupling-refusal-{}.pcbcraft",
+        std::process::id()
+    ));
+    let path = path.to_string_lossy().into_owned();
+    app.path = path.clone();
+    if !app.tool_call("save", json!({"path": &path})) {
+        return Err(format!("could not save project A: {}", app.message));
+    }
+    if !app.tool_call("new_design", json!({})) {
+        return Err(format!("new_design failed: {}", app.message));
+    }
+    app.refresh();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !paints_text(&ctx, &mut app, REFUSAL)?,
+        "a fresh project must not show project A's refusal: {}",
+        app.message
+    );
+    if !app.tool_call("open", json!({"path": &path})) {
+        return Err(format!("could not reopen project A: {}", app.message));
+    }
+    app.refresh();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    authoring::tests::tap(&ctx, &mut app, "Net classes")?;
+    authoring::tests::tap(&ctx, &mut app, "Supply")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let reopened_id = app
+        .project
+        .net_classes
+        .iter()
+        .find(|c| c.name == "Supply")
+        .map(|c| c.id)
+        .ok_or("Supply class missing after reopen")?;
+    assert_eq!(
+        reopened_id, class_id,
+        "the reopened class keeps the same id"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, REFUSAL)?,
+        "reopened Supply must not show the earlier refusal: {}",
+        app.message
+    );
+    let _ = std::fs::remove_file(&path);
+    Ok(())
+}
+
 /// A newcomer presses Use default on a net class decoupling limit and the
 /// class no longer overrides the project distance.
 #[test]
@@ -653,6 +812,142 @@ fn a_newcomer_clears_a_class_decoupling_limit_with_use_default() -> Result<(), S
     assert!(
         paints_text(&ctx, &mut app, "project 2.000 mm")?,
         "the field should follow the project default after clear: {}",
+        app.message
+    );
+    Ok(())
+}
+
+const DECOUPLING_LIMIT_RANGE_SENTENCE: &str = "Enter a value from 0.100 to 50.000 mm.";
+
+fn supply_class_decoupling_limit_editor() -> Result<(egui::Context, App), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    {
+        let mut s = shared.lock().map_err(|e| e.to_string())?;
+        let class = s
+            .execute(
+                "netclass.add",
+                json!({"name":"Supply","clearance":0.2,"width":0.3}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let class_id = class["result"]["id"]
+            .as_u64()
+            .ok_or("netclass.add returned no id")?;
+        s.execute(
+            "rules.decoupling_set",
+            json!({"class": class_id, "max_distance_mm": 5.0}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    authoring::tests::tap(&ctx, &mut app, "Net classes")?;
+    authoring::tests::tap(&ctx, &mut app, "Supply")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    Ok((ctx, app))
+}
+
+/// A newcomer retypes the stored class decoupling limit and the range refusal goes away.
+#[test]
+fn a_newcomer_clears_a_decoupling_limit_refusal_by_retyping_the_stored_limit() -> Result<(), String>
+{
+    let (ctx, mut app) = supply_class_decoupling_limit_editor()?;
+    type_into(
+        &ctx,
+        &mut app,
+        "spinbutton:Decoupling distance limit",
+        "0.05",
+    )?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, DECOUPLING_LIMIT_RANGE_SENTENCE)?,
+        "the refusal is painted under the field: {}",
+        app.message
+    );
+    type_into(&ctx, &mut app, "spinbutton:Decoupling distance limit", "5")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !paints_text(&ctx, &mut app, DECOUPLING_LIMIT_RANGE_SENTENCE)?,
+        "retyping the stored limit drops the sentence: {}",
+        app.message
+    );
+    Ok(())
+}
+
+/// A newcomer focuses the project-default decoupling limit and leaves without typing.
+#[test]
+fn a_newcomer_leaving_the_project_default_decoupling_field_does_not_set_a_class_limit()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    {
+        let mut s = shared.lock().map_err(|e| e.to_string())?;
+        s.execute(
+            "netclass.add",
+            json!({"name":"Supply","clearance":0.2,"width":0.3}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    authoring::tests::tap(&ctx, &mut app, "Net classes")?;
+    authoring::tests::tap(&ctx, &mut app, "Supply")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let class_id = app
+        .project
+        .net_classes
+        .iter()
+        .find(|c| c.name == "Supply")
+        .ok_or("the Supply class is open")?
+        .id;
+    assert!(
+        !app.project.decoupling.class_max_mm.contains_key(&class_id),
+        "the class starts without its own decoupling limit"
+    );
+    let before = app.revision;
+    tap_id(&ctx, &mut app, "spinbutton:Decoupling distance limit")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "spinbutton:Clearance")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        before, app.revision,
+        "focus and leave must not run rules.decoupling_set: {}",
+        app.message
+    );
+    assert!(
+        !app.project.decoupling.class_max_mm.contains_key(&class_id),
+        "the class still follows the project default: {}",
+        app.message
+    );
+    Ok(())
+}
+
+/// A newcomer clicks Use default after a refused decoupling limit and the range sentence goes away.
+#[test]
+fn a_newcomer_clears_a_decoupling_limit_refusal_with_use_default() -> Result<(), String> {
+    let (ctx, mut app) = supply_class_decoupling_limit_editor()?;
+    type_into(
+        &ctx,
+        &mut app,
+        "spinbutton:Decoupling distance limit",
+        "0.05",
+    )?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, DECOUPLING_LIMIT_RANGE_SENTENCE)?,
+        "the refusal is painted under the field: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Use default")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !paints_text(&ctx, &mut app, DECOUPLING_LIMIT_RANGE_SENTENCE)?,
+        "Use default drops the sentence: {}",
         app.message
     );
     Ok(())
@@ -1050,5 +1345,230 @@ fn a_newcomer_narrows_the_findings_to_warnings_and_back() -> Result<(), String> 
             "picking {entry} sets the filter the list uses"
         );
     }
+    Ok(())
+}
+
+/// The sample board with one IC power pin, 5 mm of copper from its capacitor C9, and the id of C9.
+fn app_with_a_decoupled_pin() -> Result<(App, Id), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    assert!(app.tool_call("sample_design", json!({})), "{}", app.message);
+    let run = |app: &mut App, command: &str, params: Value| -> Result<Value, String> {
+        let out = shared
+            .lock()
+            .map_err(|e| e.to_string())?
+            .execute(command, params, None)
+            .map_err(|e| e.to_string())?;
+        app.refresh();
+        Ok(out)
+    };
+    {
+        let mut s = shared.lock().map_err(|e| e.to_string())?;
+        let u1 = s
+            .project
+            .components
+            .iter()
+            .find(|c| c.reference == "R1")
+            .map(|c| c.id)
+            .ok_or("R1")?;
+        if let Some(c) = s.project.components.iter_mut().find(|c| c.id == u1) {
+            c.kind = "ic".into();
+            for p in c.pins.iter_mut().filter(|p| p.number == "1") {
+                p.electrical_type = "power_in".into();
+            }
+        }
+    }
+    let vcc = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "VCC")
+        .map(|n| n.id)
+        .ok_or("VCC")?;
+    let gnd = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "GND")
+        .map(|n| n.id)
+        .ok_or("GND")?;
+    let r1 = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "R1")
+        .map(|c| c.id)
+        .ok_or("R1")?;
+    let d1 = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "D1")
+        .map(|c| c.id)
+        .ok_or("D1")?;
+    let added = run(
+        &mut app,
+        "component.add",
+        json!({"kind":"capacitor","reference":"C9","value":"100n","position":{"x":40,"y":30}}),
+    )?;
+    let c9 = added["result"]["id"].as_u64().ok_or("capacitor id")?;
+    run(
+        &mut app,
+        "wire.connect",
+        json!({"net":vcc,"from":{"component":r1,"pin":"1"},"to":{"component":c9,"pin":"1"}}),
+    )?;
+    run(
+        &mut app,
+        "wire.connect",
+        json!({"net":gnd,"from":{"component":d1,"pin":"2"},"to":{"component":c9,"pin":"2"}}),
+    )?;
+    run(&mut app, "board.sync", json!({}))?;
+    let fp_u1 = app
+        .project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.component == r1)
+        .map(|f| f.id)
+        .ok_or("U footprint")?;
+    let fp_c9 = app
+        .project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.component == c9)
+        .map(|f| f.id)
+        .ok_or("C footprint")?;
+    let pad = |app: &App, fp: u64, num: &str| -> Result<(f64, f64), String> {
+        app.project
+            .footprint(fp)
+            .and_then(|f| f.pad_position(num))
+            .map(|p| (p.x, p.y))
+            .ok_or_else(|| format!("pad {num}"))
+    };
+    let move_fp = |app: &mut App, fp: u64, pos: (f64, f64)| -> Result<(), String> {
+        run(
+            app,
+            "footprint.move",
+            json!({"id":fp,"position":{"x":pos.0,"y":pos.1}}),
+        )?;
+        Ok(())
+    };
+    let place_pad = |app: &mut App, fp: u64, number: &str, at: (f64, f64)| -> Result<(), String> {
+        let origin = app
+            .project
+            .footprint(fp)
+            .map(|f| (f.position.x, f.position.y))
+            .ok_or("footprint")?;
+        let now = pad(app, fp, number)?;
+        move_fp(app, fp, (origin.0 + at.0 - now.0, origin.1 + at.1 - now.1))
+    };
+    place_pad(&mut app, fp_u1, "1", (40.0, 40.0))?;
+    let u_pad = pad(&app, fp_u1, "1")?;
+    place_pad(&mut app, fp_c9, "1", (u_pad.0, u_pad.1 - 5.0))?;
+    run(
+        &mut app,
+        "track.add",
+        json!({"net":vcc,"start":{"x":u_pad.0,"y":u_pad.1},"end":{"x":u_pad.0,"y":u_pad.1 - 5.0},"width":0.2}),
+    )?;
+    Ok((app, c9))
+}
+
+/// True when the whole caption of the Loop column is inside the visible part of the table.
+fn shows_the_loop_caption(output: &egui::FullOutput) -> bool {
+    output.shapes.iter().any(|shape| match &shape.shape {
+        egui::Shape::Text(text) => {
+            text.galley.text().eq_ignore_ascii_case("loop")
+                && shape
+                    .clip_rect
+                    .contains_rect(text.galley.rect.translate(text.pos.to_vec2()))
+        }
+        _ => false,
+    })
+}
+
+/// A newcomer reads the decoupling table on the Checks sheet and opens a capacitor.
+#[test]
+fn a_newcomer_reads_the_decoupling_table_and_opens_a_capacitor() -> Result<(), String> {
+    let (mut app, c9) = app_with_a_decoupled_pin()?;
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Decoupling capacitors")?,
+        "the decoupling table is on the Checks sheet"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "C9")?,
+        "the capacitor reference is listed"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "5.0 mm")?,
+        "the copper distance is shown"
+    );
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        shows_the_loop_caption(&output),
+        "the Loop column fits inside the table"
+    );
+    app.selected = None;
+    tap_id(&ctx, &mut app, "button:Open C# on the board")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(app.tab, Tab::Pcb);
+    assert_eq!(
+        app.selected,
+        Some(c9),
+        "Open selects the capacitor on the board"
+    );
+    Ok(())
+}
+
+/// On a window narrower than the table, a newcomer scrolls it sideways to Loop and Open.
+#[test]
+fn a_newcomer_scrolls_the_decoupling_table_sideways_in_a_narrow_window() -> Result<(), String> {
+    let (mut app, c9) = app_with_a_decoupled_pin()?;
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    REPLAY_SCREEN.with(|cell| cell.set(Some((520.0, 940.0))));
+    let result = (|| -> Result<(), String> {
+        for _ in 0..4 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        let row = leftmost_painted_text_center_filtered(&ctx, &mut app, "5.0 mm", |_| true)?
+            .ok_or("the table row is on screen in a narrow window")?;
+        for _ in 0..10 {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-60.0, 0.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(row), wheel],
+                egui::Modifiers::NONE,
+            );
+        }
+        // The wheel is smoothed over a few frames, so let it come to rest.
+        let mut output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        for _ in 0..20 {
+            output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        assert!(
+            shows_the_loop_caption(&output),
+            "scrolling sideways brings the Loop column into view"
+        );
+        app.selected = None;
+        tap_id(&ctx, &mut app, "button:Open C# on the board")
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    result?;
+    assert_eq!(
+        app.selected,
+        Some(c9),
+        "Open selects the capacitor in a narrow window too"
+    );
     Ok(())
 }

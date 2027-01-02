@@ -1145,6 +1145,52 @@ fn features_list_their_issues() {
 }
 
 #[test]
+fn beta_with_built_owner_tested_link_and_unbuilt_epic_passes() {
+    let doc = json!({
+        "issues": [
+            {
+                "number": 9001,
+                "state": "built",
+                "owner_tested": true,
+                "tags_line": "**Tags:** `kind:feature` `status:open`",
+                "migrated_from": null
+            },
+            {
+                "number": 9002,
+                "state": "planned",
+                "owner_tested": false,
+                "tags_line": "**Tags:** `kind:epic` `status:open`",
+                "migrated_from": null
+            }
+        ],
+        "features": [{"id": "beta-mix", "state": "built", "issues": [9001, 9002]}]
+    });
+    let yaml = "- area: test\n  id: beta-mix\n  name: Beta mix\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [9001, 9002]\n  evidence: [command:layer.record]\n";
+    assert!(
+        check_doc(yaml, &doc).is_ok(),
+        "unbuilt epic must not block beta when a built owner-tested issue is linked"
+    );
+}
+
+#[test]
+fn beta_with_only_linked_epics_fails_no_non_epic_links() {
+    let doc = json!({
+        "issues": [{
+            "number": 9003,
+            "state": "planned",
+            "owner_tested": false,
+            "tags_line": "**Tags:** `kind:epic` `status:open`",
+            "migrated_from": null
+        }],
+        "features": [{"id": "beta-epics", "state": "planned", "issues": [9003]}]
+    });
+    let yaml = "- area: test\n  id: beta-epics\n  name: Beta epics\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [9003]\n  evidence: [command:layer.record]\n";
+    assert!(check_doc(yaml, &doc).is_err_and(|err| {
+        err.contains("feature `beta-epics` is beta but lists no linked non-epic issues")
+    }));
+}
+
+#[test]
 fn beta_needs_owner_tested() {
     let doc = make(&snapshot());
     let yaml = "- area: test\n  id: beta-item\n  name: Beta item\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [642]\n  evidence: [command:layer.record]\n";
@@ -1189,7 +1235,8 @@ fn beta_follows_an_old_number_to_the_issue_generate_links() {
         found.as_ref().is_err_and(|err| err == want),
         "old number: {found:?}"
     );
-    // 798 is also another current issue; the old number still wins.
+    // 798 is also another current issue. Evidence may be old, so the old number still wins there;
+    // an explicit `issues:` list is written against this tracker and means issue 798.
     let mut snap = snapshot();
     if let Some(list) = snap["issues"].as_array_mut() {
         list.push(json!({"number": 798, "title": "Another", "url": "https://example.com/798",
@@ -1197,10 +1244,21 @@ fn beta_follows_an_old_number_to_the_issue_generate_links() {
     }
     let doc = make(&snap);
     assert_eq!(issue(&doc, 798)["number"], 798);
+    let evidence = yaml
+        .replace("issues: [798]", "issues: [607]")
+        .replace("command:layer.record", "issue:#798");
+    let both = format!("feature `beta-old` is beta but issue #607 is not owner-tested\n{want}");
+    let found = check_doc(&evidence, &doc);
+    assert!(
+        found.as_ref().is_err_and(|err| *err == both),
+        "shared number: {found:?}"
+    );
     let found = check_doc(yaml, &doc);
     assert!(
-        found.as_ref().is_err_and(|err| err == want),
-        "shared number: {found:?}"
+        found.as_ref().is_err_and(
+            |err| err == "feature `beta-old` is beta but issue #798 is not owner-tested"
+        ),
+        "listed number: {found:?}"
     );
 }
 
@@ -1248,8 +1306,34 @@ fn available_claim_needs_built_or_released() {
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `access-planned-dialog` claims available but state is in-progress")
     }));
-    let ok = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  claim: available\n  issues: [642]\n  evidence: [command:layer.record]\n";
-    assert!(check_doc(ok, &doc).is_ok());
+    let awaiting_yaml = "- area: sim\n  id: sim-dc-solver\n  name: DC solver\n  summary: x\n  status: browser\n  claim: available\n  issues: [596]\n  evidence: [command:layer.record]\n";
+    let awaiting_doc = generate(
+        &snapshot(),
+        awaiting_yaml,
+        &load("ROADMAP.md"),
+        &scan_tests(&dir().join("repo")),
+        false,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(
+        feature(&awaiting_doc, "DC solver")["state"],
+        "awaiting-test"
+    );
+    assert!(check_doc(awaiting_yaml, &awaiting_doc).is_err_and(|err| {
+        err.contains("feature `sim-dc-solver` claims available but state is awaiting-test")
+    }));
+    let available = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  claim: available\n  issues: [642]\n  evidence: [command:layer.record]\n";
+    assert_eq!(feature(&doc, "Layer record")["state"], "built");
+    assert!(check_doc(available, &doc).is_ok());
+    let mut released_snap = snapshot();
+    released_snap["releases"] = json!([{"tag": "v0.1.0", "published_at": "2026-10-29T16:00:00Z"}]);
+    let released_doc = make(&released_snap);
+    assert_eq!(issue(&released_doc, 642)["state"], "released");
+    assert_eq!(feature(&released_doc, "Layer record")["state"], "released");
+    assert!(
+        check_doc(available, &released_doc).is_ok(),
+        "available claim must succeed when delivery state is released, not only built"
+    );
 }
 
 #[test]
@@ -1281,6 +1365,45 @@ fn feature_state_skips_epic_issues_for_least_advanced() {
         feature(&doc, "Epic skip")["state"],
         "built",
         "a counted epic would pull state down to planned"
+    );
+}
+
+#[test]
+fn feature_linked_only_to_epics_is_unlinked() {
+    let mut snap = snapshot();
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({
+            "number": 9200,
+            "title": "Epic only one",
+            "url": "https://example.com/9200",
+            "state": "open",
+            "tags_line": "**Tags:** `kind:epic` `status:open`",
+            "migrated_from": null,
+            "depends_line": ""
+        }));
+        list.push(json!({
+            "number": 9201,
+            "title": "Epic only two",
+            "url": "https://example.com/9201",
+            "state": "open",
+            "tags_line": "**Tags:** `kind:epic` `status:ready`",
+            "migrated_from": null,
+            "depends_line": ""
+        }));
+    }
+    let yaml = "- area: test\n  id: epic-only\n  name: Epic only\n  summary: x\n  status: browser\n  issues: [9200, 9201]\n  evidence: [command:layer.record]\n";
+    let doc = generate(
+        &snap,
+        yaml,
+        &load("ROADMAP.md"),
+        &scan_tests(&dir().join("repo")),
+        false,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(
+        feature(&doc, "Epic only")["state"],
+        "unlinked",
+        "epic-linked issues alone must not set feature state"
     );
 }
 
@@ -1361,4 +1484,18 @@ fn unlisted_built_issue_warns() {
             .any(|w| w.contains("built issue #42 is not listed by any feature")),
         "{warnings:?}"
     );
+}
+
+#[test]
+fn an_explicit_issue_number_is_not_read_as_an_old_tracker_number() {
+    let mut snap = snapshot();
+    // 798 is the old number of 642; here it is also an issue of this tracker.
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({"number": 798, "title": "A newer issue", "url": "https://example.com/798",
+            "state": "open", "tags_line": "**Tags:** `status:open`", "migrated_from": null, "depends_line": ""}));
+    }
+    let tests = scan_tests(&dir().join("repo"));
+    let yaml = "- area: test\n  name: Newer\n  summary: x\n  status: browser\n  issues: [798]\n  evidence: [command:layer.record]\n";
+    let doc = generate(&snap, yaml, &load("ROADMAP.md"), &tests, false).unwrap_or(Value::Null);
+    assert_eq!(feature(&doc, "Newer")["issues"], json!([798]));
 }

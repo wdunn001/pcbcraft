@@ -59,6 +59,25 @@ fn a_newcomer_compares_their_board_with_yesterdays() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_sees_which_button_builds_the_compare_report() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.compare_open = true;
+    app.compare_report_open = true;
+    let ctx = egui::Context::default();
+    let run = pcbcraft_text::lookup("menu.file.compare.run", &[]);
+    let hint = pcbcraft_text::lookup("menu.file.compare.report_empty", &[("action", &run)]);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, &hint)?,
+        "the empty compare report should name the run button: {hint}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_compares_from_the_file_menu() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);

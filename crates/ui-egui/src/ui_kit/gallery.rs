@@ -36,7 +36,7 @@ const SWATCH_TILE_WIDTH: f32 = 96.0;
 /// How many swatches `swatch_rows` lays out on one line.
 const SWATCHES_PER_ROW: usize = 9;
 
-/// Minimum viewport width so a full row of nine swatches is not clipped.
+/// Minimum viewport width so a full row of swatches is not clipped.
 pub const SWATCH_ROW_MIN_WIDTH: f32 =
     SWATCHES_PER_ROW as f32 * SWATCH_TILE_WIDTH + (SWATCHES_PER_ROW as f32 - 1.0) * SPACE[1];
 
@@ -136,7 +136,7 @@ fn swatch(ui: &mut egui::Ui, t: &Tokens, name: &str, color: Color32) {
 }
 
 fn swatch_rows(ui: &mut egui::Ui, t: &Tokens, items: &[(&str, Color32)]) {
-    for row in items.chunks(9) {
+    for row in items.chunks(SWATCHES_PER_ROW) {
         ui.horizontal(|ui| {
             for (name, color) in row {
                 swatch(ui, t, name, *color);
@@ -254,7 +254,7 @@ pub fn type_scale(ui: &mut egui::Ui, state: &GalleryState) {
     }
     ui.add_space(8.0);
     ui.label(fonts::section_caption("General").color(t.muted));
-    ui.label(fonts::caption("Section caption: 11, 600, uppercase").color(t.muted));
+    ui.label(fonts::caption(pcbcraft_text::t!("ui_kit.gallery.section_caption")).color(t.muted));
 }
 
 /// A fixed-size, vertically centred cell, so columns line up whatever is inside.
@@ -467,7 +467,7 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
         t.theme
     )));
     ui.add_space(8.0);
-    ui.label(fonts::caption("Segmented control").color(t.muted));
+    ui.label(fonts::caption(pcbcraft_text::t!("ui_kit.gallery.segmented_control")).color(t.muted));
     ui.horizontal(|ui| {
         segmented::segmented(
             ui,
@@ -505,7 +505,7 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
         ui.memory_mut(|m| m.request_focus(id));
     }
     ui.add_space(16.0);
-    ui.label(fonts::caption("Tab nav (40), aside tabs (40), sheet tabs (36)").color(t.muted));
+    ui.label(fonts::caption(pcbcraft_text::t!("ui_kit.gallery.tab_nav_sizes")).color(t.muted));
     let nav = [
         TabItem::new("Files", "Project files"),
         TabItem::new("Schematic", "Draw the circuit"),
@@ -574,7 +574,10 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
     ui.add_space(16.0);
     ui.horizontal_top(|ui| {
         column(ui, 360.0, |ui| {
-            ui.label(fonts::caption("Panel header (36)").color(t.muted));
+            ui.label(
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.panel_header_size"))
+                    .color(t.muted),
+            );
             panel_header::panel_header(ui, "Layers", |ui| {
                 button::icon_button(
                     ui,
@@ -586,7 +589,10 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
                 );
             });
             ui.add_space(24.0);
-            ui.label(fonts::caption("Status items (24)").color(t.muted));
+            ui.label(
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.status_items_size"))
+                    .color(t.muted),
+            );
             ui.horizontal(|ui| {
                 status_item::status_item(
                     ui,
@@ -640,7 +646,7 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
                             .color(t.text),
                     );
                     ui.label(
-                        fonts::caption("Change the corner style in the Layout tool bar.")
+                        fonts::caption(pcbcraft_text::t!("ui_kit.gallery.corner_style_hint"))
                             .color(t.muted),
                     );
                 },
@@ -679,7 +685,8 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
     ui.horizontal_top(|ui| {
         column(ui, 340.0, |ui| {
             ui.label(
-                fonts::caption("Properties panel: form rows (aside, 104 label)").color(t.muted),
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.properties_form_rows"))
+                    .color(t.muted),
             );
             egui::Frame::new()
                 .fill(t.panel)
@@ -764,7 +771,7 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
                 });
             ui.add_space(16.0);
             ui.label(
-                fonts::caption("Page form row (200 label), with hint and error").color(t.muted),
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.page_form_row")).color(t.muted),
             );
             egui::Frame::new()
                 .fill(t.panel)
@@ -817,7 +824,9 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
         });
         ui.add_space(24.0);
         column(ui, 340.0, |ui| {
-            ui.label(fonts::caption("Layers tree rows (28)").color(t.muted));
+            ui.label(
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.layers_tree_rows")).color(t.muted),
+            );
             egui::Frame::new().fill(t.panel).show(ui, |ui| {
                 let c = CanvasColors::for_dark(t.is_dark());
                 let sample = [
@@ -887,7 +896,7 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
                 }
             });
             ui.add_space(16.0);
-            ui.label(fonts::caption("List rows (36)").color(t.muted));
+            ui.label(fonts::caption(pcbcraft_text::t!("ui_kit.gallery.list_rows")).color(t.muted));
             egui::Frame::new().fill(t.panel).show(ui, |ui| {
                 for (i, (name, meta)) in [
                     ("J1", "5V input"),
@@ -909,7 +918,9 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
         });
         ui.add_space(24.0);
         column(ui, 560.0, |ui| {
-            ui.label(fonts::caption("Finding rows (48, selected, compact 36)").color(t.muted));
+            ui.label(
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.finding_rows")).color(t.muted),
+            );
             egui::Frame::new().fill(t.panel).show(ui, |ui| {
                 let base = Finding {
                     severity: Severity::Warning,
@@ -1361,6 +1372,118 @@ mod tests {
             if tints < 3 {
                 return Err(format!(
                     "the rows page (dark={dark}) should paint three copper row tints, saw {tints}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The gallery source above this test module.
+    ///
+    /// Why: a source check that also read the tests would match its own search strings.
+    fn gallery_code() -> Result<&'static str, String> {
+        include_str!("gallery.rs")
+            .split_once("#[cfg(test)]")
+            .map(|(code, _)| code)
+            .ok_or_else(|| "gallery.rs should have a test module after its code".to_owned())
+    }
+
+    /// Row splitting in `swatch_rows` follows `SWATCHES_PER_ROW`, not a bare chunk size.
+    #[test]
+    fn swatch_rows_chunks_by_swatches_per_row() -> Result<(), String> {
+        let src = gallery_code()?;
+        if !src.contains("items.chunks(SWATCHES_PER_ROW)") {
+            return Err("swatch_rows must call items.chunks(SWATCHES_PER_ROW)".into());
+        }
+        if src.contains("chunks(9)") {
+            return Err("swatch_rows must not call items.chunks(9)".into());
+        }
+        Ok(())
+    }
+
+    /// Swatch row layout in this file does not duplicate the per-row count as another constant.
+    #[test]
+    fn swatch_layout_has_no_duplicate_per_row_literal() -> Result<(), String> {
+        let src = gallery_code()?;
+        let mut per_row_literals = 0usize;
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("const SWATCHES_PER_ROW") {
+                per_row_literals += 1;
+            }
+            if trimmed.contains(".chunks(")
+                && !trimmed.contains("SWATCHES_PER_ROW")
+                && trimmed.chars().any(|c| c.is_ascii_digit())
+            {
+                return Err(format!(
+                    "swatch chunk size must use SWATCHES_PER_ROW, not: {trimmed}"
+                ));
+            }
+        }
+        if per_row_literals != 1 {
+            return Err(format!(
+                "expected exactly one SWATCHES_PER_ROW constant, saw {per_row_literals}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The swatch page still lays out full rows of colour tiles at the current per-row count.
+    #[test]
+    fn the_swatches_page_lays_out_full_rows_matching_min_width() -> Result<(), String> {
+        const TILE_W: f32 = 96.0;
+        const TILE_H: f32 = 40.0;
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            let state = GalleryState::new(dark);
+            theme::apply(&ctx, &state.tokens);
+            crate::fonts::install(&ctx);
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(SWATCH_ROW_MIN_WIDTH, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| swatches(ui, &state),
+            );
+            out.textures_delta.clear();
+            let mut rows: std::collections::BTreeMap<i32, usize> =
+                std::collections::BTreeMap::new();
+            for s in &out.shapes {
+                let egui::Shape::Rect(r) = &s.shape else {
+                    continue;
+                };
+                // Tints are translucent tiles; only the tile outlines have no fill at all.
+                if r.fill == Color32::TRANSPARENT {
+                    continue;
+                }
+                if (r.rect.width() - TILE_W).abs() > 0.5 || (r.rect.height() - TILE_H).abs() > 0.5 {
+                    continue;
+                }
+                let key = (r.rect.top() * 2.0).round() as i32;
+                *rows.entry(key).or_default() += 1;
+            }
+            let counts: Vec<usize> = rows.values().copied().collect();
+            let tiles: usize = counts.iter().sum();
+            if tiles != 34 {
+                return Err(format!(
+                    "the swatch page (dark={dark}) should paint 34 colour tiles, saw {tiles}"
+                ));
+            }
+            for count in &counts {
+                if *count > SWATCHES_PER_ROW {
+                    return Err(format!(
+                        "the swatch page (dark={dark}) paints {count} tiles on one row, \
+                         but SWATCHES_PER_ROW is {SWATCHES_PER_ROW}"
+                    ));
+                }
+            }
+            if counts.iter().filter(|c| **c == SWATCHES_PER_ROW).count() < 2 {
+                return Err(format!(
+                    "the swatch page (dark={dark}) should paint at least two full rows \
+                     of {SWATCHES_PER_ROW} tiles at the minimum width"
                 ));
             }
         }

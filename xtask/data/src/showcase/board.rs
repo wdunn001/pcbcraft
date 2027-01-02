@@ -206,7 +206,8 @@ pub fn attempt_verbose(g: &mut Gen, steps: Vec<(&str, Value)>, label: &str) -> b
     true
 }
 
-pub const SIGNAL: f64 = 0.2;
+/// Top-layer stub width for two-pad chip parts; 0.34 mm balances a solid pour return against a signal track.
+pub const SIGNAL: f64 = 0.34;
 pub const VIA: f64 = 0.45;
 pub const DRILL: f64 = 0.2;
 /// The narrowest slot between two pieces of one net that can still be etched.

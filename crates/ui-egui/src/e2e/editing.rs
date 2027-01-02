@@ -609,3 +609,45 @@ fn a_newcomer_aligns_two_parts_from_the_canvas_menu() -> Result<(), String> {
 
     Ok(())
 }
+
+/// After a refused route, a batch move that commits clears the red canvas note
+/// and replaces the status line, same as a single command that works.
+#[test]
+fn a_newcomer_clears_a_canvas_refusal_after_a_successful_batch_move() -> Result<(), String> {
+    let mut app = sample();
+    app.tab = Tab::Pcb;
+    app.run(
+        "track.route",
+        json!({"from":{"footprint":10,"pad":"1"},
+               "to":{"x":-500.0,"y":-500.0},
+               "layer":"F.Cu","mode":"octilinear"}),
+    );
+    let refusal = app
+        .canvas_refusal
+        .clone()
+        .ok_or("a refused route leaves its reason for the canvas")?;
+    assert_eq!(
+        app.message, refusal,
+        "the status bar and the canvas note agree"
+    );
+    let (part, _) = two_parts(&app)?;
+    app.set_selection(vec![part]);
+    let revision = app.revision;
+    app.move_selection(1.0, 0.0);
+    assert!(
+        app.revision > revision,
+        "the nudge batch should commit: {}",
+        app.message
+    );
+    assert!(
+        app.canvas_refusal.is_none(),
+        "success clears the canvas note: {:?}",
+        app.canvas_refusal
+    );
+    assert_ne!(
+        app.message, refusal,
+        "the status line shows the move, not the old refusal: {}",
+        app.message
+    );
+    Ok(())
+}

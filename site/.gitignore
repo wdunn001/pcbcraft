@@ -1,5 +1,6 @@
 node_modules/
 dist/
 dist-status-fixture/
+dist-badge-fixture/
 .astro/
 src/data/releases.json

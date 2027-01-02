@@ -12,6 +12,9 @@
       "StandardPricing": [
         {"BreakQuantity": 1, "UnitPrice": 0.1, "Currency": "USD"},
         {"BreakQuantity": 100, "UnitPrice": 0.02, "Currency": "USD"}
+      ],
+      "ProductVariations": [
+        {"DigiKeyProductNumber": "311-10KLCT-ND"}
       ]
     }
   ]

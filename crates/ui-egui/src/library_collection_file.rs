@@ -11,7 +11,8 @@
 //! # Dependencies
 //! - crates/ui-egui/src/path_chooser.rs (desktop choice)
 //! - crates/ui-egui/src/webfs.rs (browser picker and download through the project host)
-//! - crates/engine/src/authoring.rs for `library.load` takes a path or the file text
+//! - crates/engine/src/authoring.rs
+//! - `library.load` takes a path or the file text
 //!
 //! # Do not
 //! - Read or write a file here; the engine and the host do.

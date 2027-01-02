@@ -8,7 +8,8 @@
 //! - Nothing is placed until Place is pressed.
 //! - A pin order has no default. A shape whose pins differ between makers
 //!   needs the person's tick before it is placed.
-//! - Placing runs `library.place_online` once, so one undo takes it back.
+//! - Placing runs `library.place_online`; ticked support parts use another command
+//!   merged into the same undo step on success.
 //! - Installed and open libraries are read on a worker.
 //! - A library definition is preselected only when the match is certain; a
 //!   choice the person made is never replaced by a later answer.
@@ -36,7 +37,7 @@ use pcbcraft_library::distributor_place::{
 use pcbcraft_library::open_library::{FOOTPRINT_SKU_PREFIX, OpenLibrarySource};
 use pcbcraft_library::part_draft::DraftedPart;
 use pcbcraft_library::part_match::{
-    Found, Ranked, Ranking, Wanted, bundled, found_in, generated_footprint_confident,
+    Found, Ranking, Wanted, bundled, found_in, generated_footprint_confident,
 };
 use pcbcraft_library::shared_parts::{ReviewState, SharedPart};
 use pcbcraft_library::sources::PartResult;
@@ -46,8 +47,6 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 type Reply = Receiver<Result<Value, String>>;
-/// Library and name pairs, as the open library's worker sends them.
-type Names = Vec<(String, String)>;
 
 /// Width of the dialog in points.
 const WIDTH: f32 = 520.0;
@@ -116,7 +115,7 @@ pub(crate) struct Draft {
     included: Found,
     /// What installed libraries hold, once the worker has answered.
     installed_found: Found,
-    /// Names in the open library that fit, once listed.
+    /// Open-library symbol and footprint rankings, once listed.
     pub(crate) online: Option<(Ranking, Ranking)>,
     online_search: Option<Reply>,
     asks: u32,
@@ -269,7 +268,8 @@ impl Draft {
     }
 
     /// Offer a part made from the datasheet, picked for both the symbol and the footprint.
-    fn use_drafted(&mut self, made: DraftedPart) {
+    fn use_drafted(&mut self, mut made: DraftedPart) {
+        made.reconcile_record_height();
         self.circuit = Offer::new(made.part.circuit.as_ref());
         self.drafted = Some(made);
         self.symbol = SymbolPick::Drafted;
@@ -570,6 +570,7 @@ impl App {
         at: Point,
         sheet: Option<Id>,
     ) {
+        self.clear_part_service_pick();
         let mut draft = Box::new(Draft::new(part, target, at, sheet));
         draft.project_found = found_in(
             &draft.wanted,
@@ -645,19 +646,8 @@ impl App {
         if let Some(rx) = &draft.online_search {
             match rx.try_recv() {
                 Ok(Ok(value)) => {
-                    let ranked: (Names, Names) = serde_json::from_value(value).unwrap_or_default();
-                    let ranking = |names: Vec<(String, String)>| Ranking {
-                        candidates: names
-                            .into_iter()
-                            .map(|(library, name)| Ranked {
-                                library,
-                                name,
-                                score: 0,
-                            })
-                            .collect(),
-                        confident: false,
-                    };
-                    draft.online = Some((ranking(ranked.0), ranking(ranked.1)));
+                    let online = open_search_take(value).unwrap_or_default();
+                    draft.online = Some(online);
                     draft.online_search = None;
                 }
                 Ok(Err(why)) if why.contains("still answering") && draft.asks < MAX_ASKS => {
@@ -873,6 +863,9 @@ impl App {
             Outcome::Cancel => keep = false,
             Outcome::Open => {}
         }
+        if !keep {
+            self.clear_part_service_pick();
+        }
         if keep {
             match (pressed, &own) {
                 (Row::Make, _) => self.part_draft_open(ctx, &draft.part),
@@ -950,6 +943,7 @@ impl App {
         if !fields.is_empty() {
             params["fields"] = json!(fields);
         }
+        let revision_before = self.revision;
         let before = self.project.components.len();
         self.run("library.place_online", params);
         if self.project.components.len() == before {
@@ -966,10 +960,16 @@ impl App {
             let mut around = 0;
             let mut trouble = None;
             if let Some(params) = circuit {
-                let before = self.project.components.len();
+                let before_support = self.project.components.len();
                 self.run("library.add_circuit", params);
-                around = self.project.components.len().saturating_sub(before);
+                around = self.project.components.len().saturating_sub(before_support);
                 trouble = (around == 0).then(|| self.message.clone());
+                if around > 0
+                    && let Ok(mut session) = self.session.lock()
+                {
+                    let count = session.revision.saturating_sub(revision_before) as usize;
+                    session.squash_last_undo(count);
+                }
             }
             self.selected = Some(id);
             self.selected_unit = 1;
@@ -1155,10 +1155,21 @@ impl App {
             &t!("library.place.footprint.tip"),
         );
         if draft.footprint == FootPick::Make {
-            make_footprint(ui, &mut draft.wizard);
+            make_footprint(ui, &mut draft.wizard, self.project.unit.as_str());
         }
         self.distributor_place_open_rows(ui, draft);
-        crate::part_service_ui::links(ui, &draft.part.mpn, muted);
+        let catalogue = pcbcraft_library::lcsc_drawings::catalogue_page_for_row(
+            &draft.part.source,
+            &draft.part.sku,
+            &draft.part.product_url,
+        );
+        crate::part_service_ui::links(
+            ui,
+            &draft.part.mpn,
+            muted,
+            &mut self.dock.part_service_pick,
+            catalogue.as_deref(),
+        );
         let mut find = false;
         ui.horizontal(|ui| {
             let field = ui
@@ -1370,17 +1381,21 @@ fn draft_row(ui: &mut egui::Ui, own: bool) -> Row {
     pressed
 }
 
+/// JSON the open-library worker sends to the UI thread.
+fn open_search_reply(symbols: Ranking, footprints: Ranking) -> Result<Value, String> {
+    serde_json::to_value((symbols, footprints)).map_err(|e| e.to_string())
+}
+
+/// Read rankings from a worker reply.
+fn open_search_take(value: Value) -> Option<(Ranking, Ranking)> {
+    serde_json::from_value(value).ok()
+}
+
 /// List the open library's matching names off the frame.
 fn search_open(ctx: &egui::Context, source: Arc<OpenLibrarySource>, wanted: Wanted) -> Reply {
     spawn_read(ctx, move || {
         let (symbols, footprints) = source.match_part(&wanted).map_err(|e| e.to_string())?;
-        let pairs = |r: Ranking| {
-            r.candidates
-                .into_iter()
-                .map(|c| (c.library, c.name))
-                .collect::<Vec<_>>()
-        };
-        serde_json::to_value((pairs(symbols), pairs(footprints))).map_err(|e| e.to_string())
+        open_search_reply(symbols, footprints)
     })
 }
 
@@ -1402,7 +1417,7 @@ fn choose<T: Clone + PartialEq>(
 }
 
 /// The numbers a footprint is made from, and why they do not work yet.
-fn make_footprint(ui: &mut egui::Ui, w: &mut Wizard) {
+fn make_footprint(ui: &mut egui::Ui, w: &mut Wizard, project_unit: &str) {
     let families: Vec<(&str, String)> = FAMILIES
         .iter()
         .map(|(id, label)| (*id, (*label).to_owned()))
@@ -1418,12 +1433,10 @@ fn make_footprint(ui: &mut egui::Ui, w: &mut Wizard) {
     ui.horizontal_wrapped(|ui| {
         let number = |ui: &mut egui::Ui, label: String, value: &mut f64| {
             ui.label(&label);
-            ui.add(
-                egui::DragValue::new(value)
-                    .speed(0.05)
-                    .range(0.0..=200.0)
-                    .suffix(" mm"),
-            )
+            crate::number_entry::length_mm_drag(ui, value, project_unit, 3, |d| {
+                d.speed(pcbcraft_text::length_mm_to_project(0.05, project_unit))
+                    .range(pcbcraft_text::length_mm_range(0.0, 200.0, project_unit))
+            })
             .named(&label)
             .on_hover_text(t!("library.place.number.tip"));
         };
@@ -1438,5 +1451,42 @@ fn make_footprint(ui: &mut egui::Ui, w: &mut Wizard) {
     });
     if let Err(why) = w.build() {
         ui.add(egui::Label::new(crate::fonts::caption(why)).wrap());
+    }
+}
+
+#[cfg(test)]
+mod open_search_wire {
+    use super::{open_search_reply, open_search_take};
+    use pcbcraft_library::part_match::{CONFIDENT, Ranking, Wanted, rank_symbols};
+
+    #[test]
+    fn worker_reply_keeps_scores_and_confidence() -> Result<(), String> {
+        let wanted = Wanted {
+            mpn: "STM32F103C8T6".into(),
+            package: None,
+            shape: None,
+        };
+        let symbols = rank_symbols(&wanted, [("MCU_ST_STM32F1", "STM32F103C8T6")]);
+        let footprints = Ranking::default();
+        let top = symbols
+            .candidates
+            .first()
+            .ok_or("expected a symbol candidate")?;
+        if top.score < CONFIDENT {
+            return Err("the symbol should rank as a confident match".into());
+        }
+        if !symbols.confident {
+            return Err("confidence should be set before the wire".into());
+        }
+        let value = open_search_reply(symbols.clone(), footprints.clone())?;
+        let (back_symbols, back_footprints) =
+            open_search_take(value).ok_or_else(|| "reply did not decode".to_owned())?;
+        if back_symbols != symbols {
+            return Err("symbol ranking changed across the wire".into());
+        }
+        if back_footprints != footprints {
+            return Err("footprint ranking changed across the wire".into());
+        }
+        Ok(())
     }
 }

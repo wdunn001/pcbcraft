@@ -1082,6 +1082,13 @@ fn diff_project_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, ne
     push_object0_field(changes, "probes", "probes", &old.probes, &new.probes);
     push_object0_field(
         changes,
+        "programming_recovery",
+        "programming recovery",
+        &old.programming_recovery,
+        &new.programming_recovery,
+    );
+    push_object0_field(
+        changes,
         "pin_matrix",
         "pin matrix",
         &old.pin_matrix,
@@ -1101,6 +1108,13 @@ fn diff_project_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, ne
         "decoupling",
         &old.decoupling,
         &new.decoupling,
+    );
+    push_object0_field(
+        changes,
+        "eye_diagram",
+        "eye diagram",
+        &old.eye_diagram,
+        &new.eye_diagram,
     );
     push_object0_field(
         changes,
@@ -1943,6 +1957,7 @@ mod tests {
             points: vec![Point::default(), Point::new(1.0, 0.0)],
             width: 0.1,
             text: String::new(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: String::new(),
         });

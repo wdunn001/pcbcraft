@@ -174,12 +174,14 @@ The commands the engine accepts. The command line and the assistant server use t
 | `drawing_frame.set` | Record the project drawing frame: enable flag, page size, zone labels, logo text and title-block field rows | `enabled` (optional), `fields` (optional), `logo_text` (optional), `page_size` (optional), `show_zones` (optional) |
 | `drill.chart` | Report the board's drilled holes grouped by size: every drilled via and through-hole pad counted per round diameter or oval width and height, with the board thickness |  |
 | `dxf.import` | Import a DXF drawing from disk as board graphics (lines, arcs, circles, polylines and text); with use_outline a closed Edge polyline also traces the board outline and the whole drawing shifts to the first quadrant | `path` (optional), `text` (optional), `use_outline` (optional) |
+| `emc.risks` | Ranked EMC risks from layout estimates and fast-net checks; changes nothing in the project |  |
 | `enclosure.import` | Import an enclosure STEP file for its bounding box and named datums, optionally with a glTF or OBJ mesh path for the picture; one undo step | `mesh_path` (optional), `path`, `transform` (optional) |
 | `enclosure.remove` | Remove the imported enclosure and the datums it created |  |
 | `enclosure.set_transform` | Set the row-major 4x4 transform applied to the enclosure body in millimetres | `transform` |
 | `enclosure.show` | Read the enclosure reference record and any scan notice from the last import |  |
 | `erc.matrix_reset` | Restore the default pin-type connection matrix, clearing every override |  |
 | `erc.matrix_set` | Set one cell of the pin-type connection matrix used by ERC | `level`, `type_a`, `type_b` |
+| `eye.set_settings` | Set which differential pair and bit rate the Eye diagram page uses; give diff_pair_id, bit_rate_hz, or both | `bit_rate_hz` (optional), `diff_pair_id` (optional) |
 | `file.attach` | Attach a text file to the project (licence note, datasheet excerpt); attaching an existing name replaces its contents, at most 32 files of 256 KiB each | `data`, `name` |
 | `file.attach_binary` | Attach a PNG picture to the project as base64 text, given either as data or as the path of a file on disk; attaching an existing name replaces it. PNG only, at most 4096 pixels per side, about 2 MiB, no animation and no 16-bit depth; at most 8 binary files | `data` (optional), `name`, `path` (optional) |
 | `file.remove` | Detach an attached text file by name | `name` |
@@ -206,7 +208,7 @@ The commands the engine accepts. The command line and the assistant server use t
 | `graphic.move` | Translate an existing schematic or board graphic by a delta | `delta`, `id` |
 | `graphic.rotate` | Rotate an existing schematic or board graphic in 90-degree steps about its centre or a given pivot | `around` (optional), `degrees`, `id` |
 | `graphic.scale` | Scale a graphic about an anchor point by a factor from 0.01 to 100; the stroke width follows the factor unless keep_width is set | `around` (optional), `factor`, `id`, `keep_width` (optional) |
-| `graphic.set` | Change an existing graphic's layer, stroke width or radius, or its text; omitted fields stay as they were | `id`, `layer` (optional), `text` (optional), `width` (optional) |
+| `graphic.set` | Change an existing graphic's layer, stroke width or radius, its text or its board fabrication sublayer; omitted fields stay as they were | `id`, `layer` (optional), `rotation` (optional), `sublayer` (optional), `text` (optional), `width` (optional) |
 | `graphic.set_point` | Move one vertex of an existing graphic to a new position | `id`, `index`, `position` |
 | `graphic.set_points` | Replace the corners of a drawn polygon in one step; it may not cross itself | `id`, `points` |
 | `graphic.to_track` | Convert a drawn line or polyline into copper tracks, one segment per vertex pair, on a chosen net and layer; the graphic is replaced by the copper, and the width follows the stroke unless given | `id`, `layer` (optional), `net`, `width` (optional) |
@@ -234,6 +236,7 @@ The commands the engine accepts. The command line and the assistant server use t
 | `layout.report` | Read-only layout report for a scope: part positions and boxes, nearest-neighbour gaps, alignment rows and columns, per-net half-perimeter, ratsnest length and unrouted connection count with totals, parts off the board and overlapping parts. Deterministic JSON; changes nothing | `scope` |
 | `layout.rules_for` | Read which anchor-and-satellite placement rule applies to a placed component, with the anchor part and distance limit when one exists. Changes nothing | `component` |
 | `library.add_circuit` | Add the support parts the datasheet circuit of a placed part asks for, sized from the given inputs and connected to its pins; parts that are already there are kept | `component`, `inputs` (optional), `parts` (optional), `resize` (optional) |
+| `library.builtin.place` | Generate an embedded cited part and place it in one undoable step with its symbol and footprint | `notice` (optional), `package_id` (optional), `part_id`, `position`, `reference` (optional), `sheet` (optional), `target`, `value` (optional) |
 | `library.companion.open_project` | Open a companion CAD project file with the desktop CAD app configured on this machine; optional design_path resolves relative companion paths against the saved design folder | `design_path` (optional), `path` |
 | `library.export` | Write project-library symbols to one symbol library file or footprints to a folder or single footprint file on disk without changing the design | `kind`, `names`, `path` |
 | `library.footprint.adopt` | Copy a placed component's embedded footprint into the project library under a chosen name as one undoable step, so a package that arrived on a part becomes editable and reusable; adopting the same name again replaces that library entry | `id`, `name` |
@@ -445,6 +448,9 @@ The commands the engine accepts. The command line and the assistant server use t
 | `profile.datasheet_list` | List highlights, notes and bookmarks the user stored for one datasheet, keyed by document hash; read only on the design | `document_hash` |
 | `profile.datasheet_remove` | Remove one stored datasheet mark by id; keyed by document hash | `document_hash`, `entry_id` |
 | `profile.datasheet_upsert` | Add or replace one highlight, note or bookmark on a datasheet in the user profile, keyed by document hash; never leaves this computer | `document_hash`, `entry` |
+| `programming.detail` | List boot pins, loading interfaces and the recovery note for the firmware microcontroller | `component` |
+| `programming.recovery.clear` | Clear the recovery note on a microcontroller | `component` |
+| `programming.recovery.set` | Record how to recover the microcontroller after a failed firmware update | `component`, `note` |
 | `project.clear_meta` | Remove one project metadata entry by key | `key` |
 | `project.compliance.set` | Choose compliance rule sets, organisation role and target markets for this design | `org_role` (optional), `rule_sets` (optional), `target_markets` (optional) |
 | `project.export_archive` | Write the whole design, including its attached text files, to a self-contained archive file that a colleague can open without any other project files | `path` |
@@ -474,6 +480,7 @@ The commands the engine accepts. The command line and the assistant server use t
 | `rules.class_pair_set` | Require a minimum clearance between two net classes, stricter than either class alone | `class_a`, `class_b`, `clearance` |
 | `rules.crosstalk_limits` | Set the limits of the parallel crosstalk and electrically long checks: the gap between parallel tracks in trace widths (default 3) and the share of the rise-time edge length above which a run is long (default one sixth); give one or both | `edge_fraction` (optional), `gap_widths` (optional) |
 | `rules.decoupling_set` | Set how close a capacitor must be to an integrated circuit power pin, for the whole project or for the power nets of one net class, and the capacitor value findings suggest; give at least one of max_distance_mm and suggested_value | `class` (optional), `max_distance_mm` (optional), `suggested_value` (optional) |
+| `rules.decoupling_table` | List every decoupling capacitor with its IC power pin, copper distance, limit and ground return gap, sorted longest loop first; loop length is supply distance plus ground return when both apply. Changes nothing |  |
 | `rules.esd_max_distance_mm` | Set the maximum board distance in millimetres from a connector signal pad to a protection device pad on the same net | `max_mm` |
 | `rules.exclude` | Silence one check code for particular design objects; a finding drops when every object it names is excluded | `code`, `ids` |
 | `rules.exclude_region` | Silence one check code inside a rectangle; a finding drops when every object it names sits within the region | `code`, `height`, `width`, `x`, `y` |
