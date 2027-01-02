@@ -487,26 +487,13 @@ mod tests {
 
     fn swd_loading_fixture() -> Result<Project, String> {
         let mut project = firmware_fixture()?;
-        project.components[0].pins.push(Pin {
-            number: "PA13".into(),
-            name: "PA13".into(),
-            offset: Point::default(),
-            net: Some(20),
-            electrical_type: "bidirectional".into(),
-            direction: None,
-            unit: 1,
-            appearances: Default::default(),
-        });
-        project.components[0].pins.push(Pin {
-            number: "PA14".into(),
-            name: "PA14".into(),
-            offset: Point::default(),
-            net: Some(21),
-            electrical_type: "bidirectional".into(),
-            direction: None,
-            unit: 1,
-            appearances: Default::default(),
-        });
+        for pin in &mut project.components[0].pins {
+            if pin.number == "PA13" {
+                pin.net = Some(20);
+            } else if pin.number == "PA14" {
+                pin.net = Some(21);
+            }
+        }
         project.nets.push(Net {
             id: 20,
             name: "SWDIO_MCU".into(),
