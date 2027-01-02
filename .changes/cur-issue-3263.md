@@ -4,5 +4,5 @@ area: engine
 issues: [3263]
 user_visible: false
 docs: [crates/engine/src/snapmaker.rs]
-summary: Engine Snapmaker mill paths are tested against the shared io helpers for tool, spindle and profile.
+summary: Snapmaker artifact commands use drill_mill_tool directly; execute output is checked against io-built reference files for isolation, drill and outline.
 ---

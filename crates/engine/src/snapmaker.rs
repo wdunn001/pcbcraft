@@ -144,15 +144,6 @@ fn mill_tool_for_artifact(
     resolve_mill_tool(profile, tool_id, params)
 }
 
-/// Spindle RPM for drill and outline on a Snapmaker mill, using shared helpers in `crates/io`.
-fn mill_drill_spindle_rpm(
-    profile: &MachineProfile,
-    resolved: &ResolvedMillTool,
-    settings: &SnapmakerSettings,
-) -> Result<u32, String> {
-    Ok(drill_mill_tool(profile, resolved, 1, Some(settings))?.spindle_rpm)
-}
-
 /// Drill or outline tool row for a Snapmaker mill artifact, using shared helpers in `crates/io`.
 fn mill_drill_tool_for_artifact(
     profile: &MachineProfile,
@@ -160,13 +151,7 @@ fn mill_drill_tool_for_artifact(
     number: u8,
     settings: &SnapmakerSettings,
 ) -> Result<DrillMillTool, String> {
-    Ok(DrillMillTool {
-        number,
-        diameter_mm: resolved.diameter_mm,
-        spindle_rpm: mill_drill_spindle_rpm(profile, resolved, settings)?,
-        cut_feed_mm_min: resolved.feed_mm_min,
-        plunge_feed_mm_min: resolved.plunge_mm_min,
-    })
+    drill_mill_tool(profile, resolved, number, Some(settings))
 }
 
 /// Drill and outline writer profile for a Snapmaker mill, using shared helpers in `crates/io`.
@@ -315,6 +300,10 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pcbcraft_io::{
+        CamMirrorAxis, DrillOptions, DrillOrder, IsolationOptions, OutlineCompensation,
+        OutlineOptions, Tool, ToolChange, snapmaker_cnc_profile, snapmaker_files, spindle_percent,
+    };
 
     fn session_with_track() -> Result<Session, Error> {
         let mut s = Session::default();
@@ -373,85 +362,243 @@ mod tests {
         Ok((profile, settings, params))
     }
 
-    fn mill_tool_selection_differs(
-        engine: &ResolvedMillTool,
-        reference: &ResolvedMillTool,
-    ) -> bool {
-        engine != reference
+    fn mill_execute_params() -> Value {
+        json!({
+            "profile_id": A350T,
+            "tool_id": "iso-0.2",
+            "feed_mm_min": 1200.0,
+            "plunge_mm_min": 300.0,
+            "spindle_percent": 75.0,
+        })
     }
 
-    #[test]
-    fn mill_behavior_matches_io_shared_helpers_for_tool_selection() -> Result<(), Error> {
-        let (profile, _, params) = a350t_mill_fixture()?;
-        let id = params["tool_id"]
-            .as_str()
-            .ok_or_else(|| Error::Invalid("tool_id".into()))?;
-        let engine = mill_tool_for_artifact(&profile, id, &params).map_err(Error::Invalid)?;
-        let reference =
-            pcbcraft_io::resolve_mill_tool(&profile, id, &params).map_err(Error::Invalid)?;
-        if mill_tool_selection_differs(&engine, &reference) {
-            return Err(Error::Invalid(
-                "engine mill tool selection must match shared io helpers".into(),
-            ));
+    fn session_with_drill_hole() -> Result<Session, Error> {
+        let mut s = session_with_track()?;
+        s.execute(
+            "board.hole_place",
+            json!({"position": {"x": 10.0, "y": 10.0}, "diameter": 0.8}),
+            None,
+        )?;
+        Ok(s)
+    }
+
+    fn files_from_execute(out: &Value) -> Result<Vec<(String, String)>, Error> {
+        let files = out["result"]["files"]
+            .as_array()
+            .ok_or_else(|| Error::Invalid("no files array".into()))?;
+        let mut list = Vec::with_capacity(files.len());
+        for item in files {
+            let name = item["name"]
+                .as_str()
+                .ok_or_else(|| Error::Invalid("file missing name".into()))?
+                .to_string();
+            let body = item["body"]
+                .as_str()
+                .ok_or_else(|| Error::Invalid("file missing body".into()))?
+                .to_string();
+            list.push((name, body));
         }
-        Ok(())
+        list.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(list)
+    }
+
+    fn io_reference_isolation_files(
+        p: &Project,
+        params: &Value,
+    ) -> Result<Vec<(String, String)>, String> {
+        let id = text(params, "profile_id")?;
+        let profile = pcbcraft_io::resolve_machine_profile(&p.machine_profiles, &[], id)
+            .map_err(|_| format!("no machine profile named {id}"))?;
+        let quick = params
+            .get("quick_swap")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let settings = pcbcraft_io::snapmaker_settings(&profile, quick)?;
+        let resolved = resolve_mill_tool(&profile, text(params, "tool_id")?, params)?;
+        let depth = positive_number(params, "depth_mm")?
+            .ok_or_else(|| "depth_mm must be greater than zero".to_string())?;
+        let side = match params.get("side").and_then(Value::as_str) {
+            Some("top") => Side::Top,
+            Some("bottom") => Side::Bottom,
+            _ => return Err("side must be top or bottom".into()),
+        };
+        let passes = params.get("passes").and_then(Value::as_u64).unwrap_or(1);
+        let overlap = params
+            .get("overlap_pct")
+            .and_then(Value::as_u64)
+            .unwrap_or(50);
+        let percent = spindle_percent(
+            Spindle::Percent(resolved.spindle_percent.round().clamp(0.0, 255.0) as u8),
+            &settings,
+        )?;
+        let opts = IsolationOptions {
+            side,
+            tool: Tool {
+                diameter_mm: resolved.diameter_mm,
+                feed_mm_min: resolved.feed_mm_min,
+                plunge_mm_min: resolved.plunge_mm_min,
+                depth_mm: depth,
+                passes: passes as u8,
+                spindle: Spindle::Percent(percent),
+            },
+            overlap_pct: overlap.min(255) as u8,
+            rubout: None,
+            mirror_axis: CamMirrorAxis::Y,
+            alignment_holes: false,
+        };
+        let out = pcbcraft_io::isolation_gcode(p, &opts, &snapmaker_cnc_profile(&settings))?;
+        snapmaker_files(out.files, &settings)
+    }
+
+    fn io_reference_outline_files(
+        p: &Project,
+        params: &Value,
+    ) -> Result<Vec<(String, String)>, String> {
+        let id = text(params, "profile_id")?;
+        let profile = pcbcraft_io::resolve_machine_profile(&p.machine_profiles, &[], id)
+            .map_err(|_| format!("no machine profile named {id}"))?;
+        let quick = params
+            .get("quick_swap")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let settings = pcbcraft_io::snapmaker_settings(&profile, quick)?;
+        let resolved = resolve_mill_tool(&profile, text(params, "tool_id")?, params)?;
+        let pass = positive_number(params, "pass_depth_mm")?.unwrap_or(0.5);
+        spindle_percent(
+            Spindle::Percent(resolved.spindle_percent.round().clamp(0.0, 255.0) as u8),
+            &settings,
+        )?;
+        let tabs = outline_tabs(params)?;
+        let options = OutlineOptions {
+            tool: drill_mill_tool(&profile, &resolved, 1, Some(&settings))?,
+            pass_depth_mm: pass,
+            tabs: Tabs {
+                count: tabs as u8,
+                width_mm: 3.0,
+                height_mm: 0.6_f64.min(p.board.thickness),
+            },
+            compensation: OutlineCompensation::Outside,
+            cutouts: false,
+        };
+        let text =
+            pcbcraft_io::outline_gcode(p, &options, &snapmaker_drill_cam_profile(&settings))?;
+        snapmaker_files(vec![("board-outline.nc".into(), text)], &settings)
+    }
+
+    fn io_reference_drill_files(
+        p: &Project,
+        params: &Value,
+    ) -> Result<Vec<(String, String)>, String> {
+        let id = text(params, "profile_id")?;
+        let profile = pcbcraft_io::resolve_machine_profile(&p.machine_profiles, &[], id)
+            .map_err(|_| format!("no machine profile named {id}"))?;
+        let quick = params
+            .get("quick_swap")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let settings = pcbcraft_io::snapmaker_settings(&profile, quick)?;
+        let ids = params
+            .get("tool_ids")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty() && a.len() <= 16)
+            .ok_or_else(|| "tool_ids must list 1 to 16 drill bits".to_string())?;
+        let mut tools = Vec::new();
+        for (i, tool_id) in ids.iter().enumerate() {
+            let tool_id = tool_id
+                .as_str()
+                .ok_or_else(|| "tool_ids must be names".to_string())?;
+            let resolved = resolve_mill_tool(&profile, tool_id, params)?;
+            spindle_percent(
+                Spindle::Percent(resolved.spindle_percent.round().clamp(0.0, 255.0) as u8),
+                &settings,
+            )?;
+            tools.push(drill_mill_tool(
+                &profile,
+                &resolved,
+                (i + 1) as u8,
+                Some(&settings),
+            )?);
+        }
+        let options = DrillOptions {
+            tools,
+            peck_mm: None,
+            order: DrillOrder::Nearest,
+            alignment_holes: vec![],
+            tool_change: ToolChange::NewFile,
+        };
+        let files = pcbcraft_io::drill_gcode(p, &options, &snapmaker_drill_cam_profile(&settings))?;
+        snapmaker_files(files, &settings)
+    }
+
+    fn assert_snapmaker_files_match(
+        engine: &[(String, String)],
+        reference: &[(String, String)],
+        label: &str,
+    ) -> Result<(), Error> {
+        if engine == reference {
+            return Ok(());
+        }
+        Err(Error::Invalid(format!(
+            "cam.{label} output must match io-built reference ({} vs {} file(s))",
+            engine.len(),
+            reference.len()
+        )))
     }
 
     #[test]
-    fn mill_behavior_matches_io_shared_helpers_for_spindle_speed() -> Result<(), Error> {
+    fn mill_drill_tool_for_artifact_matches_io_drill_mill_tool() -> Result<(), Error> {
         let (profile, settings, params) = a350t_mill_fixture()?;
         let id = params["tool_id"]
             .as_str()
             .ok_or_else(|| Error::Invalid("tool_id".into()))?;
-        let resolved = mill_tool_for_artifact(&profile, id, &params).map_err(Error::Invalid)?;
-        let engine_rpm =
-            mill_drill_spindle_rpm(&profile, &resolved, &settings).map_err(Error::Invalid)?;
-        let reference_rpm = pcbcraft_io::drill_mill_tool(&profile, &resolved, 1, Some(&settings))
-            .map_err(Error::Invalid)?
-            .spindle_rpm;
-        if engine_rpm != reference_rpm {
-            return Err(Error::Invalid(format!(
-                "engine spindle rpm {engine_rpm} must match io helper rpm {reference_rpm}"
-            )));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn mill_behavior_matches_io_shared_helpers_for_mill_profile() -> Result<(), Error> {
-        let (_, settings, _) = a350t_mill_fixture()?;
-        let engine = mill_snapmaker_drill_cam_profile(&settings);
-        let reference = snapmaker_drill_cam_profile(&settings);
+        let resolved = resolve_mill_tool(&profile, id, &params).map_err(Error::Invalid)?;
+        let engine = mill_drill_tool_for_artifact(&profile, &resolved, 1, &settings)
+            .map_err(Error::Invalid)?;
+        let reference =
+            drill_mill_tool(&profile, &resolved, 1, Some(&settings)).map_err(Error::Invalid)?;
         if engine != reference {
             return Err(Error::Invalid(
-                "engine mill profile must match shared io snapmaker_drill_cam_profile".into(),
+                "engine drill tool row must match shared io drill_mill_tool".into(),
             ));
         }
         Ok(())
     }
 
     #[test]
-    fn renamed_or_inline_engine_copy_with_different_behavior_fails_check() -> Result<(), Error> {
-        let (profile, _, params) = a350t_mill_fixture()?;
-        let id = params["tool_id"]
-            .as_str()
-            .ok_or_else(|| Error::Invalid("tool_id".into()))?;
+    fn cam_snapmaker_isolation_execute_matches_io_reference() -> Result<(), Error> {
+        let s = session_with_track()?;
+        let mut params = mill_execute_params();
+        params["side"] = json!("top");
+        params["depth_mm"] = json!(0.08);
+        let out = s.execute("cam.snapmaker_isolation", params.clone(), None)?;
+        let engine = files_from_execute(&out)?;
         let reference =
-            pcbcraft_io::resolve_mill_tool(&profile, id, &params).map_err(Error::Invalid)?;
-        let mut rogue = reference.clone();
-        rogue.feed_mm_min += 1.0;
-        if !mill_tool_selection_differs(&rogue, &reference) {
-            return Err(Error::Invalid(
-                "behavior check must catch changed mill tool feed".into(),
-            ));
-        }
-        let engine = mill_tool_for_artifact(&profile, id, &params).map_err(Error::Invalid)?;
-        if mill_tool_selection_differs(&engine, &reference) {
-            return Err(Error::Invalid(
-                "engine path must stay aligned with shared io helpers".into(),
-            ));
-        }
-        Ok(())
+            io_reference_isolation_files(&s.project, &params).map_err(Error::Invalid)?;
+        assert_snapmaker_files_match(&engine, &reference, "snapmaker_isolation")
+    }
+
+    #[test]
+    fn cam_snapmaker_outline_execute_matches_io_reference() -> Result<(), Error> {
+        let s = session_with_track()?;
+        let params = mill_execute_params();
+        let out = s.execute("cam.snapmaker_outline", params.clone(), None)?;
+        let engine = files_from_execute(&out)?;
+        let reference = io_reference_outline_files(&s.project, &params).map_err(Error::Invalid)?;
+        assert_snapmaker_files_match(&engine, &reference, "snapmaker_outline")
+    }
+
+    #[test]
+    fn cam_snapmaker_drill_execute_matches_io_reference() -> Result<(), Error> {
+        let s = session_with_drill_hole()?;
+        let mut params = mill_execute_params();
+        params.as_object_mut().map(|o| {
+            o.remove("tool_id");
+            o.insert("tool_ids".into(), json!(["drill-0.8"]));
+        });
+        let out = s.execute("cam.snapmaker_drill", params.clone(), None)?;
+        let engine = files_from_execute(&out)?;
+        let reference = io_reference_drill_files(&s.project, &params).map_err(Error::Invalid)?;
+        assert_snapmaker_files_match(&engine, &reference, "snapmaker_drill")
     }
 
     #[test]
