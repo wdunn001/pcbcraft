@@ -668,23 +668,40 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
             continue;
         };
         for layer in shape.layers {
-            result.push(Copper {
+            let zone = pcbcraft_doc::CopperZone {
                 id: shape.id,
                 net: shape.net,
-                start: first,
-                end: first,
-                radius: 0.0,
-                contact_radius: 0.0,
-                conservative: false,
-                outline: Some(shape.outline.clone()),
-                outline_error: 0.0,
                 layer,
-                pad: false,
-                clearance: None,
-                bridge: None,
-                hole: None,
+                outline: shape.outline.clone(),
                 cutouts: vec![],
-            });
+                filled: true,
+                kind: None,
+                preserved: Default::default(),
+                pour: None,
+            };
+            let pieces = match zone_pieces(project, &zone) {
+                Ok(pieces) => pieces,
+                Err(_) => vec![(shape.outline.clone(), vec![], first)],
+            };
+            for (outline, cutouts, anchor) in pieces {
+                result.push(Copper {
+                    id: shape.id,
+                    net: shape.net,
+                    start: anchor,
+                    end: anchor,
+                    radius: 0.0,
+                    contact_radius: 0.0,
+                    conservative: false,
+                    outline: Some(outline),
+                    outline_error: 0.0,
+                    layer,
+                    pad: false,
+                    clearance: None,
+                    bridge: None,
+                    hole: None,
+                    cutouts,
+                });
+            }
         }
     }
     result
@@ -989,13 +1006,17 @@ fn touching(a: &Copper, b: &Copper) -> bool {
         && !b.hole.as_ref().is_some_and(|hole| hole_contains(hole, a))
 }
 pub(crate) fn gap(a: &Copper, b: &Copper) -> f64 {
-    // A pour with knockouts is measured to its edges, so copper standing in a
-    // knockout is as far away as the knockout keeps it.
-    if let (Some(outline), false) = (&a.outline, a.cutouts.is_empty()) {
-        return pour_gap(outline, a, b);
+    // Poured copper is measured to its real edges and any knockouts inside them,
+    // not to a corner anchor or to the zone outline alone.
+    if let Some(outline) = &a.outline {
+        if !a.pad {
+            return pour_gap(outline, a, b);
+        }
     }
-    if let (Some(outline), false) = (&b.outline, b.cutouts.is_empty()) {
-        return pour_gap(outline, b, a);
+    if let Some(outline) = &b.outline {
+        if !b.pad {
+            return pour_gap(outline, b, a);
+        }
     }
     match (&a.outline, &b.outline) {
         (Some(a_points), Some(b_points)) => {
