@@ -176,7 +176,9 @@ fn generated_tantalum_cases_a_through_d_are_covered() -> Result<(), String> {
     assert_eq!(TANTALUM_CASES.len(), tantalum_case_nominals().len());
     for (case, _, _, cx, pl, pw, _) in tantalum_case_nominals() {
         if !TANTALUM_CASES.contains(&case) {
-            return Err(format!("nominal table includes case {case} missing from TANTALUM_CASES"));
+            return Err(format!(
+                "nominal table includes case {case} missing from TANTALUM_CASES"
+            ));
         }
         let part = generate_tantalum(2.2e-6, "10 V", case, POLAR_CAP_PINOUTS[0].id)?;
         assert_pad_nominal(&part.footprint, cx, pl, pw)?;
@@ -193,9 +195,7 @@ fn wrong_case_body_size_fails_pad_nominal_check() -> Result<(), String> {
         .ok_or("missing case B in nominal table")?;
     let (_, _, _, cx, pl, pw, _) = b_nominals;
     if assert_pad_nominal(&part.footprint, cx, pl, pw).is_ok() {
-        return Err(
-            "case A footprint must not match case B pad centres and sizes".to_string(),
-        );
+        return Err("case A footprint must not match case B pad centres and sizes".to_string());
     }
     Ok(())
 }
