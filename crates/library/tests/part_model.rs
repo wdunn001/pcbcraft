@@ -191,6 +191,8 @@ fn partmodel_fixtures_are_hand_authored_or_licence_allowed_in_repo() {
 }
 
 const MINIMAL_BODY: &str = "<OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>";
+/// Opening tags in [`MINIMAL_BODY`] below the innermost wrapper `<w>`.
+const MINIMAL_BODY_ELEMENT_DEPTH: usize = 2;
 
 fn wrap_depth(depth: usize, inner: &str) -> String {
     let open = "<w>".repeat(depth);
@@ -213,9 +215,15 @@ fn read_part_model_returns_result_or_error_for_very_deep_nesting() {
 
 #[test]
 fn depth_limit_comes_from_library_max_element_depth() -> Result<(), Boxed> {
-    let at_limit = wrap_depth(MAX_ELEMENT_DEPTH, MINIMAL_BODY);
+    // `wrap_depth` adds `<PartModel>` and `inner` adds further open tags on the way down.
+    let max_wrapper_depth = MAX_ELEMENT_DEPTH.saturating_sub(1 + MINIMAL_BODY_ELEMENT_DEPTH);
+    assert!(
+        max_wrapper_depth > 0,
+        "MINIMAL_BODY nests deeper than MAX_ELEMENT_DEPTH allows"
+    );
+    let at_limit = wrap_depth(max_wrapper_depth, MINIMAL_BODY);
     read_part_model(&at_limit)?;
-    let over = wrap_depth(MAX_ELEMENT_DEPTH + 1, MINIMAL_BODY);
+    let over = wrap_depth(max_wrapper_depth + 1, MINIMAL_BODY);
     match read_part_model(&over) {
         Err(Error::Limit("element nesting depth")) => Ok(()),
         other => Err(format!("expected element depth limit, got {other:?}").into()),
