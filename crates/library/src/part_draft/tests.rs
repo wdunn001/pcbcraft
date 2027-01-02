@@ -424,6 +424,22 @@ fn empty_object_in_prose_before_filled_package_form_is_read() -> Outcome {
     Ok(())
 }
 
+const LAND_ONLY_PACKAGE_FORM: &str = r#"{"land": {"span_x": {"nom": 2.6, "page": 41}, "pad_length": {"nom": 1.1, "page": 41}, "pad_width": {"nom": 0.6, "page": 41}}}"#;
+
+#[test]
+fn package_answer_with_only_land_after_empty_object_is_read() -> Outcome {
+    let mut draft = blank(&read(INA180)?);
+    let reply = format!("{{}}\n{LAND_ONLY_PACKAGE_FORM}");
+    take_reply(Topic::Package, &reply, &[41], &mut draft).map_err(|e| e.to_string())?;
+    for (field, nom) in [(F::LandSpanX, 2.6), (F::PadLength, 1.1), (F::PadWidth, 0.6)] {
+        let fact = draft.field(field);
+        assert_eq!(fact.value, Some(Span::exact(nom)), "{field:?}");
+        assert_eq!(fact.page, Some(41), "{field:?}");
+    }
+    assert!(draft.field(F::BodyX).value.is_none());
+    Ok(())
+}
+
 #[test]
 fn empty_object_in_prose_before_filled_circuit_form_is_read() -> Outcome {
     let wanted = read(INA180)?;
