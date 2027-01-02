@@ -89,6 +89,29 @@ fn a_newcomer_finds_the_l_key_and_shift_arrows_in_the_shortcuts() -> Result<(), 
 }
 
 #[test]
+fn a_newcomer_with_single_key_shortcuts_off_does_not_see_l_in_the_shortcuts() -> Result<(), String>
+{
+    let mut app = sample();
+    app.preferences.single_key_shortcuts = false;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let rows = shortcut_rows_from_dialog(&ctx, &mut app)?;
+    assert!(
+        !rows
+            .iter()
+            .any(|(k, a)| { k == "L" && a == "Switch the route layer between front and back" }),
+        "the shortcuts list should omit L when single-key shortcuts are off"
+    );
+    assert!(
+        rows.iter().any(|(k, a)| {
+            k == "Shift+arrows" && a == "Move the keyboard cursor ten grid steps"
+        }),
+        "the shortcuts list should still name Shift+arrows when single-key shortcuts are off"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_rebinds_rotate_to_another_key() -> Result<(), String> {
     let session =
         pcbcraft_mcp::shared(pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?);
