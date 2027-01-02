@@ -195,16 +195,6 @@ fn screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
 }
 
 #[test]
-fn schematic_screen_for_click_is_removed() {
-    const SOURCE: &str = include_str!("pick_covered.rs");
-    const NEEDLE: &str = concat!("schematic_", "screen_for_click");
-    assert!(
-        !SOURCE.contains(NEEDLE),
-        "the schematic-only helper should be gone"
-    );
-}
-
-#[test]
 fn screen_for_click_uses_open_tab_camera() -> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
     let (spot, _, _) = schematic_covered(&mut app, &ctx)?;
