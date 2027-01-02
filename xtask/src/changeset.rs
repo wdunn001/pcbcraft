@@ -1689,6 +1689,65 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    const CUR_FIX_MAIN_52862407045_SLUG: &str = "cur-fix-main-52862407045";
+    const CUR_FIX_MAIN_52862407045_CHANGESET: &str = ".changes/cur-fix-main-52862407045.md";
+
+    #[test]
+    fn hides_or_removes_cur_fix_main_note_when_no_user_visible_change() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_FIX_MAIN_52862407045_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_FIX_MAIN_52862407045_SLUG, &text)
+            .map_err(|e| format!("parse fix main 52862407045 changeset: {e}"))?;
+        if c.user_visible {
+            return Err(
+                "fix main 52862407045 must not be user visible; the dock already kept both rows (issue #3036)".into(),
+            );
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        if lower.contains("pick a distributor row again") {
+            return Err(
+                "fix main 52862407045 summary must not claim a new pick again affordance (issue #3036)".into(),
+            );
+        }
+        let pr = files(&[
+            CUR_FIX_MAIN_52862407045_CHANGESET,
+            "crates/ui-egui/src/library_rank.rs",
+            "xtask/src/changeset.rs",
+        ]);
+        let read = |p: &str| (p == CUR_FIX_MAIN_52862407045_CHANGESET).then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("fix main 52862407045 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
+    const CUR_ISSUE_2375_SLUG: &str = "cur-issue-2375";
+
+    #[test]
+    fn keeps_one_note_without_repeating_cur_issue_2375_when_change_is_real() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path_2375 = find_changeset_file(&root, CUR_ISSUE_2375_SLUG)?;
+        let text_2375 = std::fs::read_to_string(&path_2375)
+            .map_err(|e| format!("read {}: {e}", path_2375.display()))?;
+        let c_2375 = parse(CUR_ISSUE_2375_SLUG, &text_2375)
+            .map_err(|e| format!("parse issue 2375 changeset: {e}"))?;
+        if !c_2375.user_visible {
+            return Err("issue 2375 keeps the user-visible card note (issue #3036)".into());
+        }
+        let path_fix = find_changeset_file(&root, CUR_FIX_MAIN_52862407045_SLUG)?;
+        let text_fix = std::fs::read_to_string(&path_fix)
+            .map_err(|e| format!("read {}: {e}", path_fix.display()))?;
+        let c_fix = parse(CUR_FIX_MAIN_52862407045_SLUG, &text_fix)
+            .map_err(|e| format!("parse fix main 52862407045 changeset: {e}"))?;
+        if c_fix.user_visible {
+            return Err(
+                "fix main 52862407045 must not repeat the distributor card note from issue 2375 (issue #3036)".into(),
+            );
+        }
+        Ok(())
+    }
+
     const CUR_ISSUE_3255_SLUG: &str = "cur-issue-3255";
     const CUR_ISSUE_3255_CHANGESET: &str = ".changes/cur-issue-3255.md";
     const CUR_ISSUE_3255_NA_DOCS: &str = "behaviour fix in part draft JSON selection only";
