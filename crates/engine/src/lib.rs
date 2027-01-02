@@ -50642,8 +50642,8 @@ mod tests {
         via_rivet: &str,
         rivet: pcbcraft_doc::ViaRivet,
     ) -> Result<Value, Error> {
-        let mut profile =
-            pcbcraft_io::blank_machine("laser_galvo", id, "Laser with rivets").map_err(Error::Invalid)?;
+        let mut profile = pcbcraft_io::blank_machine("laser_galvo", id, "Laser with rivets")
+            .map_err(Error::Invalid)?;
         profile.laser.via_rivet = Some(via_rivet.into());
         profile.laser.rivet = vec![rivet];
         profile.validate().map_err(Error::Invalid)?;
@@ -50753,11 +50753,7 @@ mod tests {
             json!({"class": class, "via_diameter": 0.35}),
             None,
         )?;
-        s.execute(
-            "netclass.assign",
-            json!({"net": net, "class": class}),
-            None,
-        )?;
+        s.execute("netclass.assign", json!({"net": net, "class": class}), None)?;
         s.execute(
             "via.place",
             json!({
