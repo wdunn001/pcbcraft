@@ -4612,45 +4612,107 @@ mod footprint_preview_corner {
 }
 
 #[cfg(test)]
-mod part_record_filter_tests {
-    use super::part_record_matches_search;
+mod dock_test_stub_part {
+    //! Builds minimal library `Part` values for `library_dock` unit tests.
+
     use pcbcraft_library::{
         FootprintSource, MpnSource, PackageFamily, PackageKey, Part, Verification,
     };
 
-    fn stub_part(
-        id: u64,
-        mpn: &str,
-        manufacturer: &str,
-        symbol: &str,
-        footprint: &str,
-        category: &str,
-    ) -> Part {
+    /// Fields the two dock test modules may set; defaults match `ranked_record_tests`.
+    pub(crate) struct StubPartFields {
+        pub id: u64,
+        pub mpn: String,
+        pub manufacturer: String,
+        pub category: String,
+        pub symbol: String,
+        pub footprint: String,
+        pub package_key: PackageKey,
+    }
+
+    impl StubPartFields {
+        pub(crate) fn for_ranked(id: u64, mpn: &str, manufacturer: &str, category: &str) -> Self {
+            Self {
+                id,
+                mpn: mpn.to_owned(),
+                manufacturer: manufacturer.to_owned(),
+                category: category.to_owned(),
+                symbol: "U".to_owned(),
+                footprint: "LQFP-64".to_owned(),
+                package_key: lqfp64_package_key(),
+            }
+        }
+
+        pub(crate) fn for_filter(
+            id: u64,
+            mpn: &str,
+            manufacturer: &str,
+            symbol: &str,
+            footprint: &str,
+            category: &str,
+        ) -> Self {
+            Self {
+                id,
+                mpn: mpn.to_owned(),
+                manufacturer: manufacturer.to_owned(),
+                category: category.to_owned(),
+                symbol: symbol.to_owned(),
+                footprint: footprint.to_owned(),
+                package_key: soic8_package_key(),
+            }
+        }
+
+        pub(crate) fn package_key(mut self, key: PackageKey) -> Self {
+            self.package_key = key;
+            self
+        }
+    }
+
+    fn soic8_package_key() -> PackageKey {
+        PackageKey {
+            family: PackageFamily::GullWing,
+            pin_count: 8,
+            pitch_mm: 1.0,
+            body_length_mm: 3.0,
+            body_width_mm: 3.0,
+            lead_span_mm: 3.0,
+            exposed_pad_mm: 0.0,
+            height_mm: 0.0,
+            courtyard_half_x: None,
+            courtyard_half_y: None,
+        }
+    }
+
+    fn lqfp64_package_key() -> PackageKey {
+        PackageKey {
+            family: PackageFamily::GullWing,
+            pin_count: 64,
+            pitch_mm: 0.5,
+            body_length_mm: 10.0,
+            body_width_mm: 10.0,
+            lead_span_mm: 10.0,
+            exposed_pad_mm: 0.0,
+            height_mm: 0.0,
+            courtyard_half_x: None,
+            courtyard_half_y: None,
+        }
+    }
+
+    pub(crate) fn build_stub_part(fields: StubPartFields) -> Part {
         Part {
-            id,
-            manufacturer: manufacturer.to_owned(),
-            mpn: mpn.to_owned(),
-            base_mpn: mpn.to_owned(),
+            id: fields.id,
+            manufacturer: fields.manufacturer,
+            mpn: fields.mpn.clone(),
+            base_mpn: fields.mpn,
             orderables: vec![],
             family: None,
-            category: category.to_owned(),
+            category: fields.category,
             lifecycle: String::new(),
             msl: None,
             datasheet: None,
-            symbol: symbol.to_owned(),
-            footprint: footprint.to_owned(),
-            package_key: PackageKey {
-                family: PackageFamily::GullWing,
-                pin_count: 8,
-                pitch_mm: 1.0,
-                body_length_mm: 3.0,
-                body_width_mm: 3.0,
-                lead_span_mm: 3.0,
-                exposed_pad_mm: 0.0,
-                height_mm: 0.0,
-                courtyard_half_x: None,
-                courtyard_half_y: None,
-            },
+            symbol: fields.symbol,
+            footprint: fields.footprint,
+            package_key: fields.package_key,
             footprint_source: FootprintSource::Generated,
             model3d: None,
             pins: vec![],
@@ -4666,15 +4728,97 @@ mod part_record_filter_tests {
     }
 
     #[test]
+    fn one_shared_stub_part_helper_builds_part() {
+        let part = build_stub_part(StubPartFields::for_ranked(
+            1,
+            "NE555",
+            "Texas Instruments",
+            "timer",
+        ));
+        assert_eq!(part.id, 1);
+        assert_eq!(part.mpn, "NE555");
+        assert_eq!(part.package_key.pin_count, 64);
+    }
+
+    #[test]
+    fn part_record_filter_and_ranked_record_tests_still_pass() {
+        use super::{Card, Entry, part_record_matches_search, ranked};
+
+        let filter_part = build_stub_part(
+            StubPartFields::for_filter(
+                7,
+                "QX-77",
+                "North Pole Labs",
+                "Q",
+                "PKG-0402",
+                "ferroelectric",
+            )
+            .package_key(lqfp64_package_key()),
+        );
+        assert_eq!(filter_part.package_key.pin_count, 64);
+        assert!(part_record_matches_search("ferroelectric", &filter_part));
+
+        let parts = vec![
+            build_stub_part(StubPartFields::for_ranked(
+                1,
+                "NE555",
+                "Texas Instruments",
+                "timer",
+            )),
+            build_stub_part(StubPartFields::for_ranked(
+                2,
+                "STM32F103R8",
+                "STMicroelectronics",
+                "microcontroller",
+            )),
+        ];
+        let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
+        let ordered = ranked("STM32F103R8", cards, &parts);
+        assert_eq!(
+            match &ordered[0] {
+                Entry::Part(Card::Record(id)) => *id,
+                _ => 0,
+            },
+            2
+        );
+    }
+}
+
+#[cfg(test)]
+mod part_record_filter_tests {
+    use super::dock_test_stub_part::{StubPartFields, build_stub_part};
+    use super::part_record_matches_search;
+    use pcbcraft_library::Part;
+
+    /// Filter used before `ranked`; omits category to prove the live filter needs it.
+    fn part_record_matches_search_without_category(query: &str, part: &Part) -> bool {
+        query.is_empty()
+            || super::finds(query, &part.mpn)
+            || super::finds(query, &part.manufacturer)
+            || super::finds(query, &part.symbol)
+            || super::finds(query, &part.footprint)
+    }
+
+    #[test]
+    fn part_record_filter_tests_use_shared_stub_and_set_fields() {
+        let part = build_stub_part(StubPartFields::for_filter(
+            1, "ABC", "Maker", "R", "R_0805", "resistor",
+        ));
+        assert_eq!(part.symbol, "R");
+        assert_eq!(part.footprint, "R_0805");
+        assert_eq!(part.package_key.pin_count, 8);
+    }
+
+    #[test]
     fn typed_search_matches_part_records_by_category_through_dock_filter() {
-        let part = stub_part(
+        let part = build_stub_part(StubPartFields::for_filter(
             7,
             "QX-77",
             "North Pole Labs",
             "Q",
             "PKG-0402",
             "ferroelectric",
-        );
+        ));
         let query = "ferroelectric";
         assert!(
             !super::finds(query, &part.mpn)
@@ -4686,8 +4830,25 @@ mod part_record_filter_tests {
     }
 
     #[test]
+    fn typed_search_by_category_fails_without_category_in_filter() {
+        let part = build_stub_part(StubPartFields::for_filter(
+            8,
+            "QX-88",
+            "South Pole Labs",
+            "Q",
+            "PKG-0603",
+            "piezoelectric",
+        ));
+        let query = "piezoelectric";
+        assert!(part_record_matches_search(query, &part));
+        assert!(!part_record_matches_search_without_category(query, &part));
+    }
+
+    #[test]
     fn typed_search_still_matches_part_records_by_mpn_symbol_and_footprint() {
-        let part = stub_part(9, "ABC-123", "Maker", "U", "SOIC-8", "misc");
+        let part = build_stub_part(StubPartFields::for_filter(
+            9, "ABC-123", "Maker", "U", "SOIC-8", "misc",
+        ));
         assert!(part_record_matches_search("abc-123", &part));
         assert!(part_record_matches_search("maker", &part));
         assert!(part_record_matches_search("soic", &part));
@@ -4697,49 +4858,20 @@ mod part_record_filter_tests {
 
 #[cfg(test)]
 mod ranked_record_tests {
+    use super::dock_test_stub_part::{StubPartFields, build_stub_part};
     use super::{Card, Entry, PartResult, ranked};
-    use pcbcraft_library::{
-        FootprintSource, MpnSource, PackageFamily, PackageKey, Part, Verification,
-    };
 
-    fn stub_part(id: u64, mpn: &str, manufacturer: &str, category: &str) -> Part {
-        Part {
-            id,
-            manufacturer: manufacturer.to_owned(),
-            mpn: mpn.to_owned(),
-            base_mpn: mpn.to_owned(),
-            orderables: vec![],
-            family: None,
-            category: category.to_owned(),
-            lifecycle: String::new(),
-            msl: None,
-            datasheet: None,
-            symbol: "U".to_owned(),
-            footprint: "LQFP-64".to_owned(),
-            package_key: PackageKey {
-                family: PackageFamily::GullWing,
-                pin_count: 64,
-                pitch_mm: 0.5,
-                body_length_mm: 10.0,
-                body_width_mm: 10.0,
-                lead_span_mm: 10.0,
-                exposed_pad_mm: 0.0,
-                height_mm: 0.0,
-                courtyard_half_x: None,
-                courtyard_half_y: None,
-            },
-            footprint_source: FootprintSource::Generated,
-            model3d: None,
-            pins: vec![],
-            limits: Default::default(),
-            requirements: vec![],
-            layout_notes: vec![],
-            circuit: None,
-            verification: Verification::default(),
-            mpn_source: MpnSource::Library,
-            attribution: vec![],
-            import_warnings: vec![],
-        }
+    #[test]
+    fn ranked_record_tests_use_shared_stub_and_set_fields() {
+        let part = build_stub_part(StubPartFields::for_ranked(
+            3,
+            "LM358",
+            "Analog Devices",
+            "op_amp",
+        ));
+        assert_eq!(part.footprint, "LQFP-64");
+        assert_eq!(part.package_key.pin_count, 64);
+        assert_eq!(part.symbol, "U");
     }
 
     fn record_id(entry: &Entry) -> Option<u64> {
@@ -4752,8 +4884,18 @@ mod ranked_record_tests {
     #[test]
     fn typed_search_puts_the_exact_part_number_record_first() {
         let parts = vec![
-            stub_part(1, "NE555", "Texas Instruments", "timer"),
-            stub_part(2, "STM32F103R8", "STMicroelectronics", "microcontroller"),
+            build_stub_part(StubPartFields::for_ranked(
+                1,
+                "NE555",
+                "Texas Instruments",
+                "timer",
+            )),
+            build_stub_part(StubPartFields::for_ranked(
+                2,
+                "STM32F103R8",
+                "STMicroelectronics",
+                "microcontroller",
+            )),
         ];
         let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
         let ordered = ranked("STM32F103R8", cards, &parts);
@@ -4763,8 +4905,15 @@ mod ranked_record_tests {
     #[test]
     fn typed_search_matches_part_records_by_category_description() {
         let parts = vec![
-            stub_part(1, "PART-A", "WidgetCo", "resistor"),
-            stub_part(2, "PART-B", "Acme Semiconductors", "microcontroller"),
+            build_stub_part(StubPartFields::for_ranked(
+                1, "PART-A", "WidgetCo", "resistor",
+            )),
+            build_stub_part(StubPartFields::for_ranked(
+                2,
+                "PART-B",
+                "Acme Semiconductors",
+                "microcontroller",
+            )),
         ];
         let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
         let ordered = ranked("microcontroller", cards, &parts);
@@ -4774,8 +4923,15 @@ mod ranked_record_tests {
     #[test]
     fn typed_search_ranks_part_records_by_maker() {
         let parts = vec![
-            stub_part(1, "PART-A", "WidgetCo", "resistor"),
-            stub_part(2, "PART-B", "Acme Semiconductors", "microcontroller"),
+            build_stub_part(StubPartFields::for_ranked(
+                1, "PART-A", "WidgetCo", "resistor",
+            )),
+            build_stub_part(StubPartFields::for_ranked(
+                2,
+                "PART-B",
+                "Acme Semiconductors",
+                "microcontroller",
+            )),
         ];
         let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
         let ordered = ranked("acme", cards, &parts);
@@ -4784,7 +4940,12 @@ mod ranked_record_tests {
 
     #[test]
     fn a_part_record_does_not_hide_the_distributor_card_of_the_same_part() {
-        let parts = vec![stub_part(1, "NE555", "Texas Instruments", "timer")];
+        let parts = vec![build_stub_part(StubPartFields::for_ranked(
+            1,
+            "NE555",
+            "Texas Instruments",
+            "timer",
+        ))];
         let offer = PartResult {
             source: "Shop".to_owned(),
             mpn: "NE555".to_owned(),
