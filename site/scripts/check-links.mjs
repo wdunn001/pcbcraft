@@ -106,7 +106,7 @@ export function distRelExists(distDir, rel) {
   return false;
 }
 
-const LINK_ATTR_RE = /\s(?:href|src)="([^"#?]*)(?:[#?][^"]*)?"/g;
+const LINK_ATTR_RE = /\s(?:href|src)=(["'])([^"'#?]*)(?:[#?][^\1]*)?\1/g;
 
 /** Index of the `>` that closes an HTML open tag, ignoring `>` inside quoted attribute values. */
 function indexOfOpenTagEnd(s, tagStart) {
@@ -187,7 +187,7 @@ export function collectLinkProblems(distDir, basePath) {
     const html = htmlForLinkScan(readFileSync(file, 'utf8'));
     const pagePath = distFileToPagePath(file, distDir, basePath);
     for (const m of html.matchAll(LINK_ATTR_RE)) {
-      const link = m[1];
+      const link = m[2];
       if (shouldSkipLinkTarget(link)) continue;
       let sitePath;
       let rel;
@@ -408,6 +408,94 @@ test('broken_href_inside_code_element_is_still_reported', () => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.equal(problems.length, 1);
       assert.match(problems[0], /missing-inside-code\//);
+    },
+  );
+});
+
+test('broken_single_quoted_href_is_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), "<a href='/missing/'>bad</a>");
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /\/missing\//);
+    },
+  );
+});
+
+test('broken_single_quoted_src_is_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), "<img src='/missing.png'>");
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /\/missing\.png/);
+    },
+  );
+});
+
+test('valid_single_quoted_href_with_query_or_fragment_passes', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'target'), { recursive: true });
+      writeFileSync(join(distDir, 'target', 'index.html'), '<p>ok</p>');
+      writeFileSync(
+        join(distDir, 'index.html'),
+        "<a href='/target/?q=1'>q</a> <a href='/target/#frag'>f</a>",
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('valid_single_quoted_src_with_query_or_fragment_passes', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'ok.js'), '');
+      writeFileSync(join(distDir, 'index.html'), "<script src='/ok.js?v=1'></script>");
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('single_quoted_href_in_inline_code_is_ignored', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        "<p><code>example href='/missing-in-code/'</code></p>",
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('single_quoted_src_in_script_body_is_ignored', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), "<script>const x = \"src='/missing-in-body.js'\";</script>");
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
     },
   );
 });
