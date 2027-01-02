@@ -4742,16 +4742,20 @@ mod dock_test_stub_part {
 
     #[test]
     fn part_record_filter_and_ranked_record_tests_still_pass() {
-        use super::{Card, Entry, PartResult, part_record_matches_search, ranked};
+        use super::{Card, Entry, part_record_matches_search, ranked};
 
-        let filter_part = build_stub_part(StubPartFields::for_filter(
-            7,
-            "QX-77",
-            "North Pole Labs",
-            "Q",
-            "PKG-0402",
-            "ferroelectric",
-        ));
+        let filter_part = build_stub_part(
+            StubPartFields::for_filter(
+                7,
+                "QX-77",
+                "North Pole Labs",
+                "Q",
+                "PKG-0402",
+                "ferroelectric",
+            )
+            .package_key(lqfp64_package_key()),
+        );
+        assert_eq!(filter_part.package_key.pin_count, 64);
         assert!(part_record_matches_search("ferroelectric", &filter_part));
 
         let parts = vec![
