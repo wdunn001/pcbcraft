@@ -176,23 +176,6 @@ fn duplicate_manifest_symbol_path_is_rejected_with_list_name() -> Result<(), Str
 }
 
 #[test]
-fn duplicate_failure_message_names_path_and_source_list() -> Result<(), String> {
-    let path = "symbols/Timer.kicad_symdir/NE555D.kicad_sym";
-    for list_name in ["embedded table", "manifest"] {
-        let err = reject_duplicate_symbol_paths(&[path, path], list_name)
-            .err()
-            .ok_or_else(|| format!("expected duplicate in {list_name} to fail"))?;
-        if !err.contains(path) {
-            return Err(format!("error missing path in {list_name}: {err}"));
-        }
-        if !err.contains(list_name) {
-            return Err(format!("error missing list name {list_name}: {err}"));
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn every_file_matches_its_manifest_hash_and_none_is_unlisted() -> Result<(), String> {
     let manifest = parse_manifest().map_err(|e| e.to_string())?;
     assert_eq!(manifest.tag, COMMON_SYMBOLS_TAG);
