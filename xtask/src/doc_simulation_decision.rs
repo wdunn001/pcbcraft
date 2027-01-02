@@ -229,12 +229,21 @@ mod tests {
          pinned copy under `vendor/dune-core` #1161\n"
     }
 
+    /// Section 5 and 9 stubs so `check_text` on synthetic ADRs matches the post-#3485 rules.
+    fn sample_sections_five_and_nine() -> &'static str {
+        "## 5. Diodes\n\nSuperseded by section 10.\n\n\
+         ## 9. Plan\n\n\
+         3. nonlinear diodes through the section 10 engine (section 5 fallbacks replaced, not planned).\n\n"
+    }
+
     fn sample_adr_with_section_ten(section_ten_body: &str) -> String {
         format!(
             "## 1. Decision\n\nSuperseded by section 10.\n\n\
+             {}\n\
              ## 7. Out of version one\n\nSuperseded by section 10.\n\n\
              no longer holds\n\
-             ## 10. The engine\n\n{section_ten_body}"
+             ## 10. The engine\n\n{section_ten_body}",
+            sample_sections_five_and_nine()
         )
     }
 
@@ -469,9 +478,11 @@ mod tests {
         format!(
             "## 1. Decision\n\n{section_one}\n\n\
              ## 2. Method\n\n\
+             {}\n\
              ## 7. Out of version one\n\n{section_seven_body}\n\n\
              ## 8. Licence notes\n\nno longer holds\n\n\
              ## 10. The engine\n\n{}",
+            sample_sections_five_and_nine(),
             sample_section_ten_pins()
         )
     }
