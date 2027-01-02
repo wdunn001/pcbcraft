@@ -1,7 +1,7 @@
 //! Content checks for simulation decision choices in docs/adr-0001-simulation.md.
 //!
 //! # Rules
-//! - Checks are pure over file text; `check` is the only place that reads the repo root.
+//! - Checks are pure over file text; disk reads go only through `check_with`.
 //! - Each #1121 choice is matched only inside section 10, with phrases long enough to avoid false passes.
 //! - The section 8 update and the `Still open in #1121` guard use the full file.
 //!
@@ -15,20 +15,17 @@ use std::path::Path;
 
 const ADR: &str = "docs/adr-0001-simulation.md";
 
-/// Repo-relative paths that `check` reads. Every `read` in `check` must use one of these.
-fn check_read_rel_paths() -> &'static [&'static str] {
-    &[ADR]
-}
-
 /// Validates that #1121 records all six simulation decisions in the ADR.
 pub fn check(root: &Path) -> Result<(), String> {
-    let &[rel] = check_read_rel_paths() else {
-        return Err(format!(
-            "check_read_rel_paths must list exactly one path (got {})",
-            check_read_rel_paths().len()
-        ));
-    };
-    let text = read(root, rel)?;
+    let mut read_disk = |rel: &str| read(root, rel);
+    check_with(&mut read_disk)
+}
+
+/// Same validation as [`check`], with all file reads routed through `read_file`.
+pub fn check_with(
+    read_file: &mut impl FnMut(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    let text = read_file(ADR)?;
     let errors = check_text(&text);
     if errors.is_empty() {
         Ok(())
@@ -212,25 +209,51 @@ mod tests {
         }
     }
 
+    /// Repo-relative paths `check_with` reads, in invocation order.
+    fn paths_read_during_check(root: &Path) -> Result<Vec<String>, String> {
+        let mut paths = Vec::new();
+        let mut recording = |rel: &str| {
+            paths.push(rel.to_string());
+            read(root, rel)
+        };
+        if let Err(err) = check_with(&mut recording)
+            && paths.is_empty()
+        {
+            return Err(err);
+        }
+        Ok(paths)
+    }
+
     #[test]
     fn file_header_lists_only_paths_the_check_reads() -> Result<(), String> {
-        dependency_paths_match_read_paths(&header_dependency_paths(), check_read_rel_paths())
+        let root = crate::root()?;
+        let paths = paths_read_during_check(&root)?;
+        if paths.is_empty() {
+            return Err("check must read at least one path".to_string());
+        }
+        let read_refs: Vec<&str> = paths.iter().map(|p| p.as_str()).collect();
+        dependency_paths_match_read_paths(&header_dependency_paths(), &read_refs)
     }
 
     #[test]
     fn expected_paths_come_from_what_check_reads() -> Result<(), String> {
-        let disk_reads = check_read_rel_paths();
-        if disk_reads.is_empty() {
-            return Err("check_read_rel_paths must not be empty".to_string());
+        let root = crate::root()?;
+        let paths = paths_read_during_check(&root)?;
+        if paths.is_empty() {
+            return Err("check must read at least one path".to_string());
         }
-        dependency_paths_match_read_paths(&header_dependency_paths(), disk_reads)
+        let read_refs: Vec<&str> = paths.iter().map(|p| p.as_str()).collect();
+        dependency_paths_match_read_paths(&header_dependency_paths(), &read_refs)
     }
 
     #[test]
     fn new_read_without_header_entry_fails() -> Result<(), String> {
+        let root = crate::root()?;
         let listed = header_dependency_paths();
-        let extra = [ADR, "docs/adr-0002-transient-simulation.md"];
-        if dependency_paths_match_read_paths(&listed, &extra).is_err() {
+        let mut paths = paths_read_during_check(&root)?;
+        paths.push("docs/doc-standard.md".to_string());
+        let read_refs: Vec<&str> = paths.iter().map(|p| p.as_str()).collect();
+        if dependency_paths_match_read_paths(&listed, &read_refs).is_err() {
             Ok(())
         } else {
             Err("expected failure when check reads a path missing from the header".to_string())
@@ -239,9 +262,12 @@ mod tests {
 
     #[test]
     fn header_lists_file_check_does_not_read_fails() -> Result<(), String> {
+        let root = crate::root()?;
         let mut listed = header_dependency_paths();
         listed.push("docs/doc-standard.md".to_string());
-        if dependency_paths_match_read_paths(&listed, check_read_rel_paths()).is_err() {
+        let paths = paths_read_during_check(&root)?;
+        let read_refs: Vec<&str> = paths.iter().map(|p| p.as_str()).collect();
+        if dependency_paths_match_read_paths(&listed, &read_refs).is_err() {
             Ok(())
         } else {
             Err("expected failure when the header lists a path check does not read".to_string())
@@ -250,7 +276,10 @@ mod tests {
 
     #[test]
     fn header_and_check_reads_match_passes() -> Result<(), String> {
-        dependency_paths_match_read_paths(&header_dependency_paths(), check_read_rel_paths())
+        let root = crate::root()?;
+        let paths = paths_read_during_check(&root)?;
+        let read_refs: Vec<&str> = paths.iter().map(|p| p.as_str()).collect();
+        dependency_paths_match_read_paths(&header_dependency_paths(), &read_refs)
     }
 
     fn sample_section_ten_pins() -> &'static str {
