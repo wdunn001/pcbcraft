@@ -598,37 +598,15 @@ mod land_expect_tests {
         land
     }
 
+    /// Fails when `expected_land_numbers` and `expected_land` disagree on pitch or pads.
+    /// It does not catch two separate copies that still match.
     #[test]
-    fn each_drawing_defines_expected_numbers_in_one_place() -> Result<(), String> {
-        for &(drawing, style, basis) in land_recipes() {
-            let land = probe_land(style, basis);
-            expected_land_numbers(drawing, &land)?;
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn land_table_and_footprint_checks_share_one_definition() -> Result<(), String> {
+    fn land_table_and_footprint_drift_guard() -> Result<(), String> {
         for &(drawing, style, basis) in land_recipes() {
             let land = probe_land(style, basis);
             let nums = expected_land_numbers(drawing, &land)?;
             let matching = land_from_numbers(nums, style, basis);
             expected_land(drawing, &matching)?;
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn adding_a_drawing_requires_numbers_only_once() -> Result<(), String> {
-        let count = land_recipes().len();
-        if count != 7 {
-            return Err(format!("land recipe table has {count} rows, expected 7"));
-        }
-        for &(drawing, style, basis) in land_recipes() {
-            let land = probe_land(style, basis);
-            if expected_land_numbers(drawing, &land).is_err() {
-                return Err(format!("recipe row for {drawing} does not resolve"));
-            }
         }
         Ok(())
     }
