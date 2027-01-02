@@ -2512,8 +2512,9 @@ mod generate_tests {
 
     #[test]
     fn loose_work_area_guard_rejects_swapped_or_operands() -> Result<(), String> {
-        let swapped = r#"message.contains("outside") || message.contains("work area")"#;
-        if !snapmaker_work_area_source_has_loose_or_assertion(swapped) {
+        let contains = ".contains";
+        let swapped = format!(r#"message{contains}("outside") || message{contains}("work area")"#);
+        if !snapmaker_work_area_source_has_loose_or_assertion(&swapped) {
             return Err("guard must catch swapped OR operands".into());
         }
         Ok(())
@@ -2521,8 +2522,9 @@ mod generate_tests {
 
     #[test]
     fn loose_work_area_guard_rejects_line_wrapped_or_operands() -> Result<(), String> {
-        let wrapped = "err.contains(\"work area\")\n    || err.contains(\"outside\")";
-        if !snapmaker_work_area_source_has_loose_or_assertion(wrapped) {
+        let contains = ".contains";
+        let wrapped = format!("err{contains}(\"work area\")\n    || err{contains}(\"outside\")");
+        if !snapmaker_work_area_source_has_loose_or_assertion(&wrapped) {
             return Err("guard must catch line wrapped OR operands".into());
         }
         Ok(())
