@@ -706,7 +706,7 @@ test('malformed_percent_sequence_reports_problem_without_crashing', () => {
   );
 });
 
-test('missing_docs_index_card_target_fails_npm_run_test_links_and_names_page_and_link', () => {
+test('missing_docs_index_card_target_reports_page_and_link', () => {
   withLinkFixture(
     (distDir) => {
       mkdirSync(join(distDir, 'docs'), { recursive: true });
