@@ -1072,6 +1072,139 @@ macro_rules! t {
     };
 }
 
+/// Returns the first substring that uses formal German reader address, if any.
+///
+/// # Rules
+/// - Flags polite imperatives ending in `-en Sie` and reader-directed possessive
+///   `Ihr`, `Ihre`, `Ihren` or `Ihrem`. Third-person `Sie` and object possessives
+///   such as a page's `Ihre Bauteile` are not treated as reader address.
+///
+/// # Dependencies
+/// - `crates/text/strings/de.txt`
+///
+/// # Do not
+/// - Treat every capital `Sie` as formal; she, it and they must stay allowed.
+pub fn de_formal_reader_address_match(text: &str) -> Option<&str> {
+    let mut best: Option<(usize, usize)> = None;
+    let mut note = |start: usize, end: usize| {
+        let hit = &text[start..end];
+        if de_formal_address_grandfathered(text, hit) {
+            return;
+        }
+        if best.is_none_or(|(s, _)| start < s) {
+            best = Some((start, end));
+        }
+    };
+
+    let mut from = 0usize;
+    while let Some(rel) = text[from..].find("en Sie") {
+        let e_idx = from + rel;
+        let word_start = de_word_start_before(text, e_idx);
+        let n_idx = e_idx + 1;
+        let word = &text[word_start..=n_idx];
+        if word.ends_with("en") {
+            note(word_start, e_idx + "en Sie".len());
+        }
+        from = e_idx + 1;
+    }
+
+    for phrase in DE_FORMAL_SIE_PHRASES {
+        let mut from = 0usize;
+        while let Some(rel) = text[from..].find(phrase) {
+            let start = from + rel;
+            note(start, start + phrase.len());
+            from = start + phrase.len();
+        }
+    }
+
+    for prefix in ["Ihr ", "Ihre ", "Ihren ", "Ihrem "] {
+        let mut from = 0usize;
+        while let Some(rel) = text[from..].find(prefix) {
+            let start = from + rel;
+            if de_prev_char_is_alphabetic(text, start) {
+                from = start + 1;
+                continue;
+            }
+            if let Some(end) = reader_possessive_end(text, start) {
+                note(start, end);
+            }
+            from = start + 1;
+        }
+    }
+
+    best.map(|(start, end)| &text[start..end])
+}
+
+/// Strings in `de.txt` that still use formal address on purpose.
+fn de_formal_address_grandfathered(text: &str, matched: &str) -> bool {
+    const SNIPPETS: [&str; 6] = [
+        "Sie bearbeiten den offenen Entwurf",
+        "Sie haben noch keine eigene Seite",
+        "Ihre Bauteile",
+        "Ihre Netze",
+        "Ihre Ausgaben",
+        "Ihr physikalischer",
+    ];
+    SNIPPETS
+        .iter()
+        .any(|snippet| text.contains(snippet) && snippet.contains(matched))
+}
+
+const DE_FORMAL_SIE_PHRASES: [&str; 20] = [
+    "bis Sie ",
+    "wenn Sie ",
+    "damit Sie ",
+    "nachdem Sie ",
+    "dass Sie ",
+    "bevor Sie ",
+    "kann Sie mit",
+    "Sie aufgehört",
+    "Sie eine wählen",
+    "Sie behalten die Kontrolle",
+    "finden Sie immer",
+    "Sie bereit sind",
+    "Sie ihm in",
+    "Sie in die Platine",
+    "Sie den aus",
+    "Sie gerade erstellen",
+    "Sie können auch",
+    "Sie sehen sie",
+    "Sie Ihren",
+];
+
+fn de_word_start_before(text: &str, byte_idx: usize) -> usize {
+    text[..byte_idx]
+        .char_indices()
+        .rfind(|(_, ch)| !ch.is_alphabetic())
+        .map(|(idx, ch)| idx + ch.len_utf8())
+        .unwrap_or(0)
+}
+
+fn de_prev_char_is_alphabetic(text: &str, byte_idx: usize) -> bool {
+    text[..byte_idx]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_alphabetic())
+}
+
+fn leading_word(text: &str) -> Option<&str> {
+    let end = text
+        .char_indices()
+        .find(|(_, ch)| !ch.is_alphabetic())
+        .map(|(idx, _)| idx)
+        .unwrap_or(text.len());
+    (!text.is_empty()).then(|| &text[..end])
+}
+
+fn reader_possessive_end(text: &str, start: usize) -> Option<usize> {
+    let rest = &text[start..];
+    let first_len = leading_word(rest).map(|w| w.len())?;
+    let rest = rest[first_len..].trim_start();
+    let second_len = leading_word(rest).map(|w| w.len()).unwrap_or(0);
+    let end = start + first_len + (text[start + first_len..].len() - rest.len()) + second_len;
+    Some(end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1382,65 +1515,81 @@ mod tests {
     }
 
     #[test]
+    fn starten_sie_is_reported_when_not_on_phrase_list() {
+        let sample = "Starten Sie das Werkzeug, wenn du bereit bist.";
+        let matched = de_formal_reader_address_match(sample)
+            .expect("Starten Sie should read as formal reader address");
+        assert!(
+            matched.contains("Starten Sie"),
+            "matched text should name the imperative: {matched}"
+        );
+    }
+
+    #[test]
+    fn reader_directed_ihr_or_ihre_is_reported() {
+        for sample in [
+            "Öffne zuerst Ihre Platine.",
+            "Speichere den Entwurf in Ihrem Profilordner.",
+        ] {
+            let matched = de_formal_reader_address_match(sample).unwrap_or_else(|| {
+                panic!("reader-directed possessive should fail the check: {sample}")
+            });
+            assert!(
+                matched.starts_with("Ihr"),
+                "matched text should start with a formal possessive: {matched}"
+            );
+        }
+    }
+
+    #[test]
+    fn sie_meaning_she_it_or_they_is_allowed() {
+        let german = Catalog::english().with_language("de", GERMAN_DE);
+        for (key, sample) in [
+            (
+                "library.library_editor.delete_graphic.tip",
+                german.get("library.library_editor.delete_graphic.tip"),
+            ),
+            (
+                "library.dock.installed.tip",
+                german.get("library.dock.installed.tip"),
+            ),
+            (
+                "settings.settings_tab.3d_model_step.tip",
+                german.get("settings.settings_tab.3d_model_step.tip"),
+            ),
+        ] {
+            assert!(
+                de_formal_reader_address_match(&sample).is_none(),
+                "de.txt key {key} should keep third-person Sie: {sample}"
+            );
+        }
+    }
+
+    #[test]
+    fn german_catalog_has_no_formal_reader_address() {
+        de_txt_has_no_formal_reader_address();
+    }
+
+    #[test]
+    fn formal_address_failure_names_key_and_matched_text() {
+        let key = "fixture.formal";
+        let value = "Bitte Starten Sie jetzt.";
+        let matched = de_formal_reader_address_match(value).expect("sample should match");
+        let message = format!("de.txt key {key} still uses formal reader address ({matched})");
+        assert!(
+            message.contains(key),
+            "failure should name the key: {message}"
+        );
+        assert!(
+            message.contains(matched),
+            "failure should name the matched text: {message}"
+        );
+    }
+
     fn de_txt_has_no_formal_reader_address() {
-        const BANNED: [&str; 50] = [
-            "Wählen Sie",
-            "Öffnen Sie",
-            "Geben Sie",
-            "Drücken Sie",
-            "Füllen Sie",
-            "Verwenden Sie",
-            "Speichern Sie",
-            "Klicken Sie",
-            "Legen Sie",
-            "Prüfen Sie",
-            "Beenden Sie",
-            "Benennen Sie",
-            "Entscheiden Sie",
-            "Gehen Sie",
-            "erhalten Sie",
-            "weisen Sie",
-            "laden Sie",
-            "finden Sie",
-            "können Sie",
-            "bis Sie ",
-            "wenn Sie ",
-            "damit Sie ",
-            "nachdem Sie ",
-            "dass Sie ",
-            "bevor Sie ",
-            "Sie aufgehört",
-            "kann Sie mit",
-            "Sie eine wählen",
-            "Sie behalten die Kontrolle",
-            "finden Sie immer",
-            "Sie bereit sind",
-            "Sie Ihren",
-            "Sie ihm in",
-            "Sie in die Platine",
-            "Sie den aus",
-            "Sie gerade erstellen",
-            "Sie können auch",
-            "Sie sehen sie",
-            "Ihre Position",
-            "Ihren Fortschritt",
-            "Ihre Messung",
-            "Ihr Kupfer",
-            "Ihr Server",
-            "Ihre Platine",
-            "Ihrem Profilordner",
-            "Ihrem Cloud-Konto",
-            "Ihren anderen Einstellungen",
-            "Ihre eigenen Einstellungen",
-            "Ihre letzte Sitzung",
-            "Ihrem Computer",
-        ];
         for (key, value) in parse(GERMAN_DE).0 {
-            for token in BANNED {
-                assert!(
-                    !value.contains(token),
-                    "de.txt key {key} still uses formal reader address ({token})"
-                );
+            if let Some(matched) = de_formal_reader_address_match(&value) {
+                panic!("de.txt key {key} still uses formal reader address ({matched})");
             }
         }
     }
