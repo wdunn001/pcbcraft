@@ -680,8 +680,8 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
                 pour: None,
             };
             let pieces = match zone_pieces(project, &zone) {
-                Ok(pieces) => pieces,
-                Err(_) => vec![(shape.outline.clone(), vec![], first)],
+                Ok(pieces) if !pieces.is_empty() => pieces,
+                _ => continue,
             };
             for (outline, cutouts, anchor) in pieces {
                 result.push(Copper {
@@ -1067,18 +1067,21 @@ fn in_ring(point: Point, ring: &[Point]) -> bool {
 /// negative or zero when they meet.
 fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
     let on_copper =
-        |p: Point| in_ring(p, outline) && !pour.cutouts.iter().any(|hole| in_ring(p, hole));
+        |p: Point| region_point_distance(outline, &pour.cutouts, p) - pour.outline_error <= 1e-6;
     let rings = || std::iter::once(outline).chain(pour.cutouts.iter().map(Vec::as_slice));
     // Copper that starts inside a knockout can only meet the pour at the edge of
     // that knockout, so the other rings need no measuring. Copper that reaches
     // out of the knockout crosses that same edge.
     let (start, end) = copper_segment(other);
-    let first = match &other.outline {
-        Some(points) => points.first().copied(),
-        None => Some(start),
+    let middle = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
+    let track_samples = match &other.outline {
+        Some(points) => points.iter().copied().collect::<Vec<_>>(),
+        None => vec![start, middle, end],
     };
-    let around = first
-        .and_then(|p| pour.cutouts.iter().find(|hole| in_ring(p, hole)))
+    let around = pour
+        .cutouts
+        .iter()
+        .find(|hole| track_samples.iter().any(|p| inside(*p, hole)))
         .map(Vec::as_slice);
     let near = || {
         around
@@ -1101,18 +1104,12 @@ fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
         })
     };
     let Some(points) = &other.outline else {
-        let middle = Point::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
-        let met = around.is_none() && [start, middle, end].into_iter().any(on_copper);
-        let centre = if met {
-            0.0
-        } else {
-            nearest(start, end, f64::INFINITY)
-        };
+        let centre = nearest(start, end, f64::INFINITY);
         return centre - other.radius - pour.outline_error;
     };
     let errors = pour.outline_error + other.outline_error;
     let on_other =
-        |p: Point| in_ring(p, points) && !other.cutouts.iter().any(|hole| in_ring(p, hole));
+        |p: Point| region_point_distance(points, &other.cutouts, p) - other.outline_error <= 1e-6;
     if points.iter().any(|p| on_copper(*p)) || near().flatten().any(|p| on_other(*p)) {
         return -errors;
     }
