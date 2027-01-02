@@ -20,7 +20,9 @@
 
 use crate::theme::{self, SHEET_TAB_HEIGHT, Tokens};
 use crate::ui_kit::gallery::{GalleryState, Page, tabs};
-use crate::ui_kit::segmented::{Segment, TRACK_HEIGHT, group_id, segmented};
+use crate::ui_kit::segmented::{
+    Segment, SegmentedStyle, TRACK_HEIGHT, group_id, segmented, segmented_styled,
+};
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
 use crate::ui_kit::testing::{context, frame, key};
 use egui::accesskit::Role;
@@ -633,24 +635,36 @@ fn lookalike_raised_rect_does_not_inflate_selection_count() -> Result<(), String
     Ok(())
 }
 
-/// One missing demo plus a lookalike must not satisfy the gallery check.
+/// One demo without a painted selection plus a lookalike must not satisfy the gallery check.
 #[test]
 fn missing_demo_selection_fails_even_with_lookalike_on_screen() -> Result<(), String> {
+    const NO_CORNER_SELECTION: usize = GALLERY_CORNERS.len();
     let t = Tokens::for_dark(true);
     let ctx = context(true);
-    let mut seg = [0usize, 0, 1];
+    let mut seg = [0usize, 0, NO_CORNER_SELECTION];
     let out = frame(&ctx, vec![], |ui| {
         ui.horizontal(|ui| {
             segmented(ui, "seg-side", &mut seg[0], &GALLERY_SIDE);
             ui.add_space(16.0);
             segmented(ui, "seg-units", &mut seg[1], &GALLERY_UNITS);
+            ui.add_space(16.0);
+            segmented_styled(
+                ui,
+                "seg-corners",
+                &mut seg[2],
+                &GALLERY_CORNERS,
+                SegmentedStyle {
+                    none_selected: Some(NO_CORNER_SELECTION),
+                    ..SegmentedStyle::default()
+                },
+            );
         });
         paint_segmented_track_lookalike(ui, &t, Pos2::new(0.0, 48.0));
     });
     assert_eq!(
         segmented_gallery_demo_selection_count(&out, &t),
         2,
-        "only the two drawn gallery demos should count"
+        "only demos with a visible copper selection should count"
     );
     assert!(
         !all_segmented_gallery_demos_have_track_and_selection(&out, &t),
