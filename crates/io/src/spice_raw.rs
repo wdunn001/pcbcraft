@@ -123,9 +123,30 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
+/// Line prefixes that mark the start of the next plot when scanning file tail.
+const NEXT_PLOT_HEADER_PREFIXES: &[&str] = &["Title:", "Plotname:", "Date:"];
+
+/// True when `line` begins a next-plot header at column zero.
+fn line_starts_next_plot_header(line: &str) -> bool {
+    NEXT_PLOT_HEADER_PREFIXES
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+}
+
+/// True when leading whitespace precedes a next-plot header on the same line.
+fn line_is_indented_next_plot_header(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed.len() < line.len()
+        && NEXT_PLOT_HEADER_PREFIXES
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+}
+
 fn binary_tail_is_next_plot_header(tail: &[u8]) -> bool {
     let tail = tail.trim_ascii_start();
-    tail.starts_with(b"Title:") || tail.starts_with(b"Plotname:") || tail.starts_with(b"Date:")
+    NEXT_PLOT_HEADER_PREFIXES
+        .iter()
+        .any(|prefix| tail.starts_with(prefix.as_bytes()))
 }
 
 fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String> {
@@ -189,10 +210,13 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
                 variables.push(parse_variable_line(line, expected)?);
             }
             HeaderMode::ValuesTail => {
-                if line.starts_with("Title:")
-                    || line.starts_with("Plotname:")
-                    || line.starts_with("Date:")
-                {
+                if line_is_indented_next_plot_header(line) {
+                    return Err(format!(
+                        "the Values section has an indented plot header line: {}",
+                        quoted_offending_line(line)
+                    ));
+                }
+                if line_starts_next_plot_header(line) {
                     break;
                 }
                 let block = values_block.get_or_insert_with(String::new);
@@ -470,6 +494,53 @@ fn read_f64_le(bytes: &[u8], offset: &mut usize) -> Result<f64, String> {
         return Err("a binary value is not finite".to_string());
     }
     Ok(v)
+}
+
+#[cfg(test)]
+mod plot_header_prefix_tests {
+    use super::*;
+
+    fn count_literal(hay: &str, needle: &str) -> usize {
+        hay.match_indices(needle).count()
+    }
+
+    /// Guards issue #2757: next-plot detection must not reintroduce duplicated prefix literals.
+    #[test]
+    fn production_source_lists_each_next_plot_header_prefix_once() -> Result<(), String> {
+        let source = include_str!("spice_raw.rs");
+        let production = source.split("\n#[cfg(test)]").next().unwrap_or(source);
+        let checks = [
+            ("Title:", 1usize),
+            ("Date:", 1),
+            // Doc comment, shared list, and preamble `Plotname:` field parser.
+            ("Plotname:", 3),
+        ];
+        for (needle, want) in checks {
+            let got = count_literal(production, needle);
+            if got != want {
+                return Err(format!(
+                    "expected {needle} to appear {want} time(s) in production source, found {got}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn existing_spice_raw_tests_still_pass() -> Result<(), String> {
+        let ascii = b"Title: t\nPlotname: First\nFlags: real\nNo. Variables: 1\nNo. Points: 1\nVariables:\n\t0\ttime\ttime\nValues:\n0\t0.0\nTitle: second\nPlotname: Second\n";
+        let plot = read_spice_raw(ascii)?;
+        if plot.plot_name != "First" {
+            return Err(format!(
+                "expected plot name First but read {}",
+                plot.plot_name
+            ));
+        }
+        if plot.point_count() != 1 {
+            return Err("the first plot should still have one point".to_string());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
