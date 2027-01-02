@@ -2518,16 +2518,10 @@ mod tests {
     }
 
     #[test]
-    fn missing_submit_sheet_text_doc_block_returns_exactly_one_error() {
+    fn missing_submit_sheet_text_doc_block_reports_one_error_and_not_found_message() {
         let body = "|//! Sheet text placement.\n|pub(crate) fn place_sheet_text() {}\n";
         let bad = submit_sheet_text_dependency_note_problems(SHEET_TEXT_TOOL_RS, &fx(body));
         assert_eq!(bad.len(), 1);
-    }
-
-    #[test]
-    fn missing_submit_sheet_text_doc_block_error_says_not_found() {
-        let body = "|//! Sheet text placement.\n|pub(crate) fn place_sheet_text() {}\n";
-        let bad = submit_sheet_text_dependency_note_problems(SHEET_TEXT_TOOL_RS, &fx(body));
         assert!(bad[0].contains("submit_sheet_text doc block not found"));
     }
 
