@@ -349,7 +349,8 @@ fn a_newcomer_is_warned_when_one_pad_joins_a_ground_pour_through_thermal_relief(
         .tracks
         .push(thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
     p.validate().map_err(|e| e.to_string())?;
-    let hits = imbalance_hits(&drc(&p));
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
     assert_eq!(
         hits.len(),
         1,
@@ -395,7 +396,8 @@ fn a_newcomer_is_warned_when_relief_spoke_credit_crosses_the_warning_ratio() -> 
         ..thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y))
     });
     p.validate().map_err(|e| e.to_string())?;
-    let hits = imbalance_hits(&drc(&p));
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
     assert_eq!(
         hits.len(),
         1,
