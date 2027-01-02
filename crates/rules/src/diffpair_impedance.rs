@@ -630,9 +630,9 @@ mod tests {
                 }],
             });
         };
-        pad_at(&mut p, 1, 11, Point::new(0.0, 10.0));
-        pad_at(&mut p, 2, 12, Point::new(10.0, 10.0));
-        pad_at(&mut p, 3, 13, Point::new(20.0, 10.0));
+        pad_at(&mut p, 20, 11, Point::new(0.0, 10.0));
+        pad_at(&mut p, 21, 12, Point::new(10.0, 10.0));
+        pad_at(&mut p, 22, 13, Point::new(20.0, 10.0));
         for (id, a, b) in [
             (100, (0.0, 10.0), (9.8, 10.0)),
             (101, (10.2, 10.0), (20.0, 10.0)),
