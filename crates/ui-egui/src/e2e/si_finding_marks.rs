@@ -1,5 +1,6 @@
 //! Stories for signal-integrity overlay marks on the layout canvas.
 
+use super::super::bottom_sheet::SheetTab;
 use super::super::finding_set::{Loudness, Row};
 use super::super::*;
 use super::support::*;
@@ -10,6 +11,8 @@ use pcbcraft_rules::FindingMarkers;
 const GAP_MM: [f64; 2] = [12.0, 20.0];
 const STITCH_MM: [f64; 2] = [22.0, 18.0];
 const PARALLEL_MM: [[f64; 2]; 2] = [[10.0, 15.0], [25.0, 15.0]];
+const RETURN_PATH_MESSAGE: &str = "return path gap for test near (12.0, 20.0) mm";
+const PARALLEL_RUN_MESSAGE: &str = "parallel run for test";
 
 fn screen(app: &App, mm: [f64; 2]) -> egui::Pos2 {
     app.pcb.screen(Point::new(mm[0], mm[1]), app.canvas_rect)
@@ -182,13 +185,12 @@ fn mini_board() -> Result<(egui::Context, App, Id, Id), String> {
     Ok((ctx, app, via, track))
 }
 
-fn focus_return_path(app: &mut App, via: Id) -> Result<(), String> {
-    let message = "return path gap for test near (12.0, 20.0) mm";
+fn seed_return_path_checks(app: &mut App, via: Id) {
     app.checks = json!({
         "drc": [{
             "code": "return_path",
             "severity": "warning",
-            "message": message,
+            "message": RETURN_PATH_MESSAGE,
             "objects": [via],
             "markers": {
                 "gap_mm": GAP_MM,
@@ -196,10 +198,14 @@ fn focus_return_path(app: &mut App, via: Id) -> Result<(), String> {
             }
         }]
     });
+}
+
+fn focus_return_path(app: &mut App, via: Id) -> Result<(), String> {
+    seed_return_path_checks(app, via);
     let row = Row {
         key: "drc",
         code: "return_path".into(),
-        message: message.into(),
+        message: RETURN_PATH_MESSAGE.into(),
         objects: vec![via],
         loudness: Loudness::Warning,
         footprint: None,
@@ -219,21 +225,24 @@ fn focus_return_path(app: &mut App, via: Id) -> Result<(), String> {
     Ok(())
 }
 
-fn focus_parallel_run(app: &mut App, track: Id) -> Result<(), String> {
-    let message = "parallel run for test";
+fn seed_parallel_run_checks(app: &mut App, track: Id) {
     app.checks = json!({
         "drc": [{
             "code": "parallel_crosstalk",
             "severity": "warning",
-            "message": message,
+            "message": PARALLEL_RUN_MESSAGE,
             "objects": [track],
             "markers": {"parallel_mm": PARALLEL_MM}
         }]
     });
+}
+
+fn focus_parallel_run(app: &mut App, track: Id) -> Result<(), String> {
+    seed_parallel_run_checks(app, track);
     let row = Row {
         key: "drc",
         code: "parallel_crosstalk".into(),
-        message: message.into(),
+        message: PARALLEL_RUN_MESSAGE.into(),
         objects: vec![track],
         loudness: Loudness::Warning,
         footprint: None,
@@ -282,6 +291,53 @@ fn a_newcomer_sees_gap_stitch_and_parallel_run_marks_on_the_layout_canvas() -> R
     assert!(
         parallel_bracket_painted(&app, &output),
         "the layout canvas should paint the parallel-run bracket along {:?}",
+        PARALLEL_MM
+    );
+    Ok(())
+}
+
+fn settle(ctx: &egui::Context, app: &mut App) {
+    for _ in 0..3 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+}
+
+/// Clicks signal-integrity findings in the checks sheet and sees their marks on the layout canvas.
+#[test]
+fn a_newcomer_clicks_signal_integrity_findings_in_the_sheet_and_sees_board_marks()
+-> Result<(), String> {
+    let (ctx, mut app, via, track) = mini_board()?;
+    seed_return_path_checks(&mut app, via);
+    app.open_sheet(SheetTab::Findings);
+    settle(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, RETURN_PATH_MESSAGE)?;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        gap_cross_painted(&app, &output),
+        "after clicking the return-path row, the layout canvas should paint the gap cross at {:?}",
+        GAP_MM
+    );
+    assert!(
+        canvas_contains_text(&output, &app, "Gap"),
+        "the gap mark should label itself on the layout canvas after a sheet click"
+    );
+    assert!(
+        stitch_ring_painted(&app, &output),
+        "after clicking the return-path row, the layout canvas should paint the stitch ring at {:?}",
+        STITCH_MM
+    );
+    assert!(
+        canvas_contains_text(&output, &app, "Stitch via"),
+        "the stitch mark should label itself on the layout canvas after a sheet click"
+    );
+
+    seed_parallel_run_checks(&mut app, track);
+    settle(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, PARALLEL_RUN_MESSAGE)?;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        parallel_bracket_painted(&app, &output),
+        "after clicking the parallel-run row, the layout canvas should paint the bracket along {:?}",
         PARALLEL_MM
     );
     Ok(())
