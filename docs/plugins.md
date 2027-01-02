@@ -8,16 +8,25 @@ groups files for distribution.
 
 ## Default plugins (compiled in Rust)
 
-Shipped exchange code registers at startup as a workspace crate that implements
-[`ExportPlugin`](../crates/plugin-sdk/src/lib.rs) and optionally
-[`ImportPlugin`](../crates/plugin-sdk/src/lib.rs). An export reads the open
-project and returns named files as bytes. An import reads bytes plus a project
-snapshot and returns either proposed engine commands or read-only result rows;
-it never mutates the document. The engine applies an allowed proposed change
-set as one undo step and applies nothing when any command is refused.
-[`check_export_plugin`](../crates/plugin-sdk/src/contract.rs) and
-[`check_import_plugin`](../crates/plugin-sdk/src/contract.rs) run the shared
-contract tests. Part packs implement [`CadSource`](../crates/library/src/cad.rs);
+Optional workspace crates implement [`ExportPlugin`](../crates/plugin-sdk/src/lib.rs)
+when the engine is built with a matching Cargo feature. Today
+[`pcbcraft-plugin-firmware-target`](../crates/plugin-firmware-target/src/lib.rs)
+wires firmware target export commands behind `plugin-firmware-target`. An export
+reads the open project and returns named files as bytes.
+[`check_export_plugin`](../crates/plugin-sdk/src/contract.rs) runs the shared
+export contract tests.
+
+[`ImportPlugin`](../crates/plugin-sdk/src/lib.rs) is the trait for compiled
+importers: bytes plus a project snapshot become proposed engine commands or
+read-only result rows. No compiled import plugin ships yet and the engine does
+not register import kinds. [`check_import_plugin`](../crates/plugin-sdk/src/contract.rs)
+is the shared contract test authors run in crate tests;
+[`plugin_import`](../crates/engine/src/plugin_import.rs) applies only an allow
+listed command batch when a future registration wires a plugin in. An import
+never mutates the document; the engine applies an allowed proposed change set as
+one undo step and applies nothing when any command is refused.
+
+Part packs implement [`CadSource`](../crates/library/src/cad.rs);
 [`check_cad_source_contract`](../crates/library/src/cad.rs) checks licence,
 attribution and fetch for a listed entry.
 
