@@ -608,21 +608,206 @@ fn session_routes_fixture(resolution: &str, network_body: &str) -> String {
     format!("(session (routes (resolution {resolution}) (network_out (net GND {network_body}))))")
 }
 
+fn session_routes_network(resolution: &str, network_out: &str) -> String {
+    format!("(session (routes (resolution {resolution}) (network_out {network_out})))")
+}
+
+fn byte_label(len: usize) -> String {
+    "a".repeat(len)
+}
+
+const SESSION_LAYER_NAME_ERR: &str =
+    "invalid library file: session layer name must be 1 to 64 bytes";
+const SESSION_VIA_NAME_ERR: &str = "invalid library file: session via name must be 1 to 128 bytes";
+const SESSION_NET_NAME_ERR: &str = "invalid library file: session net name must be 1 to 128 bytes";
+const SESSION_RESOLUTION_ERR: &str = "invalid library file: resolution value is out of bounds";
+
+fn session_route_refusal_message(session: &str) -> Result<String, Box<dyn std::error::Error>> {
+    match read_session_routes(session.as_bytes()) {
+        Ok(_) => Err("expected refusal".into()),
+        Err(err) => Ok(err.to_string()),
+    }
+}
+
+#[test]
+fn layer_name_at_64_bytes_is_accepted() -> Result<(), Box<dyn std::error::Error>> {
+    let layer = byte_label(64);
+    let session =
+        session_routes_fixture("um 1000", &format!("(wire (path {layer} 1000 0 0 1000 0))"));
+    assert_eq!(
+        read_session_routes(session.as_bytes())?.wires[0].layer,
+        layer
+    );
+    Ok(())
+}
+
+#[test]
+fn layer_name_at_65_bytes_is_refused_with_message() -> Result<(), Box<dyn std::error::Error>> {
+    let layer = byte_label(65);
+    let session =
+        session_routes_fixture("um 1000", &format!("(wire (path {layer} 1000 0 0 1000 0))"));
+    assert_eq!(
+        session_route_refusal_message(&session)?,
+        SESSION_LAYER_NAME_ERR
+    );
+    Ok(())
+}
+
+#[test]
+fn via_name_at_128_bytes_is_accepted() -> Result<(), Box<dyn std::error::Error>> {
+    let name = byte_label(128);
+    let session = session_routes_fixture("um 1000", &format!("(via {name} 0 0)"));
+    assert_eq!(read_session_routes(session.as_bytes())?.vias[0].name, name);
+    Ok(())
+}
+
+#[test]
+fn via_name_at_129_bytes_is_refused_with_message() -> Result<(), Box<dyn std::error::Error>> {
+    let name = byte_label(129);
+    let session = session_routes_fixture("um 1000", &format!("(via {name} 0 0)"));
+    assert_eq!(
+        session_route_refusal_message(&session)?,
+        SESSION_VIA_NAME_ERR
+    );
+    Ok(())
+}
+
+#[test]
+fn net_block_name_at_128_bytes_is_accepted() -> Result<(), Box<dyn std::error::Error>> {
+    let net = byte_label(128);
+    let session = session_routes_network(
+        "um 1000",
+        &format!("(net {net} (wire (path TOP 1000 0 0 1000 0)))"),
+    );
+    assert_eq!(read_session_routes(session.as_bytes())?.wires[0].net, net);
+    Ok(())
+}
+
+#[test]
+fn net_block_name_at_129_bytes_is_refused_with_message() -> Result<(), Box<dyn std::error::Error>> {
+    let net = byte_label(129);
+    let session = session_routes_network(
+        "um 1000",
+        &format!("(net {net} (wire (path TOP 1000 0 0 1000 0)))"),
+    );
+    assert_eq!(
+        session_route_refusal_message(&session)?,
+        SESSION_NET_NAME_ERR
+    );
+    Ok(())
+}
+
+#[test]
+fn wire_net_field_at_128_bytes_is_accepted() -> Result<(), Box<dyn std::error::Error>> {
+    let net = byte_label(128);
+    let session = session_routes_network(
+        "um 1000",
+        &format!("(net GND (wire (net {net}) (path TOP 1000 0 0 1000 0)))"),
+    );
+    assert_eq!(read_session_routes(session.as_bytes())?.wires[0].net, net);
+    Ok(())
+}
+
+#[test]
+fn wire_net_field_at_129_bytes_is_refused_with_message() -> Result<(), Box<dyn std::error::Error>> {
+    let net = byte_label(129);
+    let session = session_routes_network(
+        "um 1000",
+        &format!("(net GND (wire (net {net}) (path TOP 1000 0 0 1000 0)))"),
+    );
+    assert_eq!(
+        session_route_refusal_message(&session)?,
+        SESSION_NET_NAME_ERR
+    );
+    Ok(())
+}
+
+#[test]
+fn via_net_field_at_128_bytes_is_accepted() -> Result<(), Box<dyn std::error::Error>> {
+    let net = byte_label(128);
+    let session = session_routes_network("um 1000", &format!("(net GND (via V1 0 0 (net {net})))"));
+    assert_eq!(read_session_routes(session.as_bytes())?.vias[0].net, net);
+    Ok(())
+}
+
+#[test]
+fn via_net_field_at_129_bytes_is_refused_with_message() -> Result<(), Box<dyn std::error::Error>> {
+    let net = byte_label(129);
+    let session = session_routes_network("um 1000", &format!("(net GND (via V1 0 0 (net {net})))"));
+    assert_eq!(
+        session_route_refusal_message(&session)?,
+        SESSION_NET_NAME_ERR
+    );
+    Ok(())
+}
+
+#[test]
+fn resolution_at_1000000000_is_accepted() -> Result<(), Box<dyn std::error::Error>> {
+    let session = session_routes_fixture("um 1000000000", "(wire (path TOP 1000 0 0 1000 0))");
+    assert_eq!(read_session_routes(session.as_bytes())?.wires.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn resolution_zero_is_refused_with_message() -> Result<(), Box<dyn std::error::Error>> {
+    let session = session_routes_fixture("um 0", "(wire (path TOP 1000 0 0 1000 0))");
+    assert_eq!(
+        session_route_refusal_message(&session)?,
+        SESSION_RESOLUTION_ERR
+    );
+    Ok(())
+}
+
+#[test]
+fn resolution_negative_is_refused_with_message() -> Result<(), Box<dyn std::error::Error>> {
+    let session = session_routes_fixture("um -1", "(wire (path TOP 1000 0 0 1000 0))");
+    assert_eq!(
+        session_route_refusal_message(&session)?,
+        SESSION_RESOLUTION_ERR
+    );
+    Ok(())
+}
+
+#[test]
+fn resolution_above_1000000000_is_refused_with_message() -> Result<(), Box<dyn std::error::Error>> {
+    let session = session_routes_fixture("um 1000000001", "(wire (path TOP 1000 0 0 1000 0))");
+    assert_eq!(
+        session_route_refusal_message(&session)?,
+        SESSION_RESOLUTION_ERR
+    );
+    Ok(())
+}
+
 #[test]
 fn session_routes_honour_mm_inch_mil_and_cm_resolution() -> Result<(), Box<dyn std::error::Error>> {
-    let cases: [(&str, &str, f64); 4] = [
-        ("mm 1000", "TOP 1000 1500 0 0 0", 1.5),
-        ("inch 1000", "TOP 1000 1000 0 0 0", 25.4),
-        ("mil 1000", "TOP 1000 1000 0 0 0", 0.0254),
-        ("cm 1000", "TOP 1000 1000 0 0 0", 10.0),
+    let cases: [(&str, &str, f64, f64, f64); 4] = [
+        ("mm 1000", "TOP 1000 1500 2000 3000 4000", 1.5, 2.0, 1.0),
+        ("inch 1000", "TOP 500 1000 2000 3000 4000", 25.4, 50.8, 12.7),
+        (
+            "mil 1000",
+            "TOP 1000 1000 2000 3000 4000",
+            0.0254,
+            0.0508,
+            0.0254,
+        ),
+        ("cm 1000", "TOP 1000 1000 2000 3000 4000", 10.0, 20.0, 10.0),
     ];
-    for (resolution, path, expected_x) in cases {
+    for (resolution, path, expected_x, expected_y, expected_width_mm) in cases {
         let session = session_routes_fixture(resolution, &format!("(wire (path {path}))"));
         let routes = read_session_routes(session.as_bytes())?;
         assert_eq!(routes.wires.len(), 1);
+        let wire = &routes.wires[0];
         assert!(
-            (routes.wires[0].points[0].x - expected_x).abs() < 1e-6,
+            (wire.points[0].x - expected_x).abs() < 1e-6,
             "resolution {resolution} should read x as {expected_x}"
+        );
+        assert!(
+            (wire.points[0].y - expected_y).abs() < 1e-6,
+            "resolution {resolution} should read y as {expected_y}"
+        );
+        assert!(
+            (wire.width_mm - expected_width_mm).abs() < 1e-6,
+            "resolution {resolution} should read width_mm as {expected_width_mm}"
         );
     }
     assert!(
