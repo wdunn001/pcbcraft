@@ -148,10 +148,10 @@ fn board_with_uneven_copper(def: FootprintDefinition) -> Result<Project, String>
         .footprints
         .iter()
         .find(|f| f.id == FP)
-        .and_then(|f| {
+        .map(|f| {
             let a = f.pad_world_position(&f.pads[0]);
             let b = f.pad_world_position(&f.pads[1]);
-            Some((a, b))
+            (a, b)
         })
         .ok_or("footprint missing")?;
     p.board.zones.push(CopperZone {
