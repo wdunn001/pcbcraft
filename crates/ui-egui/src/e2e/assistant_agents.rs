@@ -207,9 +207,17 @@ type Heard = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
 impl PlayedAgent {
     fn new(prompts: Vec<Vec<Event>>, sessions: Vec<Vec<Event>>) -> (Self, Heard) {
+        Self::with_images(true, prompts, sessions)
+    }
+
+    fn with_images(
+        images: bool,
+        prompts: Vec<Vec<Event>>,
+        sessions: Vec<Vec<Event>>,
+    ) -> (Self, Heard) {
         let heard = Heard::default();
         let agent = Self {
-            events: vec![agent_ready()],
+            events: vec![agent_ready(images)],
             prompts: prompts.into(),
             sessions: sessions.into(),
             heard: std::sync::Arc::clone(&heard),
@@ -218,10 +226,10 @@ impl PlayedAgent {
     }
 }
 
-fn agent_ready() -> Event {
+fn agent_ready(images: bool) -> Event {
     Event::Ready {
         agent: "played".into(),
-        images: true,
+        images,
     }
 }
 
@@ -308,7 +316,7 @@ fn a_newcomer_signs_in_to_her_agent_and_her_message_goes_out() -> Result<(), Str
             }],
         },
     ];
-    let (agent, lines) = PlayedAgent::new(vec![needs_sign_in], vec![vec![agent_ready()]]);
+    let (agent, lines) = PlayedAgent::new(vec![needs_sign_in], vec![vec![agent_ready(true)]]);
     let ctx = egui::Context::default();
     let mut app = with_agent(&ctx, agent);
     say(&ctx, &mut app, "add a fuse")?;
@@ -347,6 +355,50 @@ fn a_newcomer_sends_a_picture_of_the_board_to_an_agent_that_reads_pictures() -> 
     app.assistant.attach = true;
     say(&ctx, &mut app, "what is this")?;
     assert_eq!(heard(&lines)?, ["what is this [picture]"]);
+    Ok(())
+}
+
+const PICTURE_LEFT_OUT: &str =
+    "The picture was left out: this connection is not set to take pictures.";
+
+#[test]
+fn a_newcomer_attaching_the_view_sends_text_only_when_her_agent_takes_no_pictures()
+-> Result<(), String> {
+    let (agent, lines) = PlayedAgent::with_images(false, vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    app.assistant.attach = true;
+    say(&ctx, &mut app, "what is this")?;
+    assert_eq!(
+        heard(&lines)?,
+        ["what is this"],
+        "no picture part goes to the agent"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_why_the_board_picture_was_left_out_for_an_agent_that_takes_no_pictures()
+-> Result<(), String> {
+    let (agent, lines) = PlayedAgent::with_images(false, vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    app.assistant.attach = true;
+    say(&ctx, &mut app, "what is this")?;
+    assert_eq!(heard(&lines)?, ["what is this"]);
+    assert!(
+        app.assistant.transcript.items.iter().any(|item| {
+            matches!(
+                item,
+                pcbcraft_assistant::Item::Note {
+                    text,
+                    error: false
+                } if text == PICTURE_LEFT_OUT
+            )
+        }),
+        "the conversation names why the picture was omitted"
+    );
+    assert!(paints_text(&ctx, &mut app, PICTURE_LEFT_OUT)?);
     Ok(())
 }
 
@@ -615,7 +667,7 @@ fn a_newcomer_picks_a_model_and_a_mode_and_a_new_chat_keeps_the_model() -> Resul
                     ("plan".into(), "Plan only".into()),
                 ],
             },
-            agent_ready(),
+            agent_ready(true),
         ]
     };
     let (mut agent, lines) = PlayedAgent::new(vec![], vec![session()]);
