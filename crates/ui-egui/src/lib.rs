@@ -467,37 +467,11 @@ type StackShape = (
     &'static [(&'static str, &'static str, f64)],
 );
 /// One line, in plain words, describing a figure drawn on a machine layer.
+///
+/// # Dependencies
+/// - `crates/doc/src/lib.rs` [`pcbcraft_doc::ArtShape::tree_label`]
 fn art_shape_text(shape: &pcbcraft_doc::ArtShape) -> String {
-    match shape {
-        pcbcraft_doc::ArtShape::Line { start, end } => format!(
-            "Line at {}, {} to {}, {}",
-            start.x.round(),
-            start.y.round(),
-            end.x.round(),
-            end.y.round()
-        ),
-        pcbcraft_doc::ArtShape::Rect {
-            x,
-            y,
-            width,
-            height,
-            ..
-        } => format!(
-            "Box at {}, {} · {width:.2} × {height:.2} mm",
-            x.round(),
-            y.round()
-        ),
-        pcbcraft_doc::ArtShape::Circle { center, radius } => format!(
-            "Circle at {}, {} · {:.2} mm across",
-            center.x.round(),
-            center.y.round(),
-            radius * 2.0
-        ),
-        pcbcraft_doc::ArtShape::Poly { points } => {
-            format!("Outline through {} points", points.len())
-        }
-        pcbcraft_doc::ArtShape::Text { text, .. } => format!("Prints “{text}”"),
-    }
+    shape.tree_label()
 }
 
 /// Plain words for a check code: the catalog line `check.<code>` when it exists, else the code with underscores turned into a sentence.

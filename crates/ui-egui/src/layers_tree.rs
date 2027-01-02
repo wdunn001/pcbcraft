@@ -5393,4 +5393,101 @@ mod tests {
             );
         }
     }
+
+    fn sample_art_shapes() -> [pcbcraft_doc::ArtShape; 5] {
+        use pcbcraft_doc::ArtShape;
+        use pcbcraft_geom::Point;
+        [
+            ArtShape::Line {
+                start: Point::new(1.0, 2.0),
+                end: Point::new(3.0, 4.0),
+            },
+            ArtShape::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 5.0,
+                rotate: 0.0,
+            },
+            ArtShape::Circle {
+                center: Point::new(1.0, 2.0),
+                radius: 1.25,
+            },
+            ArtShape::Poly {
+                points: vec![
+                    Point::new(0.0, 0.0),
+                    Point::new(1.0, 0.0),
+                    Point::new(0.0, 1.0),
+                ],
+            },
+            ArtShape::Text {
+                at: Point::default(),
+                text: "REV A".into(),
+                size: 1.0,
+                rotate: 0.0,
+            },
+        ]
+    }
+
+    #[test]
+    fn art_shape_row_labels_use_string_tables_in_english() -> Result<(), String> {
+        use pcbcraft_geom::Point;
+        use pcbcraft_text::{Catalog, activate, lookup};
+        use std::sync::Arc;
+
+        activate(&Arc::new(Catalog::for_language("en")));
+        let shapes = sample_art_shapes();
+        let labels: Vec<String> = shapes.iter().map(crate::art_shape_text).collect();
+        let want = [
+            lookup("tree.graphic.line", &[("from", "1, 2"), ("to", "3, 4")]),
+            lookup(
+                "tree.graphic.box",
+                &[("anchor", "0, 0"), ("width", "10.00"), ("height", "5.00")],
+            ),
+            lookup(
+                "tree.graphic.circle",
+                &[("anchor", "1, 2"), ("diameter", "2.50")],
+            ),
+            lookup("tree.graphic.outline_points", &[("n", "3")]),
+            lookup("tree.graphic.text", &[("word", "REV A")]),
+        ];
+        if labels != want {
+            return Err(format!("expected {want:?}, got {labels:?}"));
+        }
+        let poly_few = pcbcraft_doc::ArtShape::Poly {
+            points: vec![Point::new(0.0, 0.0)],
+        };
+        let few = crate::art_shape_text(&poly_few);
+        let want_few = lookup("tree.graphic.outline_points", &[("n", "1")]);
+        if few != want_few {
+            return Err(format!(
+                "one-point outline: expected {want_few:?}, got {few:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn art_shape_row_labels_avoid_english_hard_coding_in_spanish() -> Result<(), String> {
+        use pcbcraft_text::{Catalog, activate};
+        use std::sync::Arc;
+
+        activate(&Arc::new(Catalog::for_language("es")));
+        let english_markers = [
+            "Line at",
+            "Box at",
+            "Circle at",
+            "Outline through",
+            "Prints",
+        ];
+        for shape in sample_art_shapes() {
+            let label = crate::art_shape_text(&shape);
+            for marker in english_markers {
+                if label.contains(marker) {
+                    return Err(format!("Spanish label still contains {marker:?}: {label}"));
+                }
+            }
+        }
+        Ok(())
+    }
 }
