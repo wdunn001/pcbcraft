@@ -21,6 +21,16 @@ contract tests. Part packs implement [`CadSource`](../crates/library/src/cad.rs)
 [`check_cad_source_contract`](../crates/library/src/cad.rs) checks licence,
 attribution and fetch for a listed entry.
 
+### Import contract sample bytes
+
+Each [`PluginImportKind`](../crates/plugin-sdk/src/lib.rs) on an import plugin
+must set non-empty `contract_valid` and `contract_truncated` byte fixtures.
+[`check_import_plugin`](../crates/plugin-sdk/src/contract.rs) fails when either
+slice is empty. The valid bytes must import successfully and give the same
+outcome on a second import with the same bytes. The truncated bytes must return
+an import error. Harness tests live in
+`crates/plugin-sdk/tests/import_contract.rs`.
+
 ## What a plugin can add
 
 | Kind | Schema 1 | Notes |
