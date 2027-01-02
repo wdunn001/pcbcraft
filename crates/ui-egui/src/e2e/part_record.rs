@@ -668,3 +668,50 @@ fn a_newcomer_hovers_the_verification_pill_without_the_pick_tooltip() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_hovers_the_verified_pill_on_a_part_record_card() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-VERIFIED", false, "TestMfg")?;
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.run("part.verify", json!({"id": part_id}));
+    app.refresh();
+    assert!(
+        app.project
+            .library
+            .parts
+            .iter()
+            .find(|p| p.id == part_id)
+            .is_some_and(|p| p.verification.verified),
+        "part.verify should mark the record verified: {}",
+        app.message
+    );
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    show_tooltips_immediately(&ctx);
+    settled(&ctx, &mut app);
+    const MPN: &str = "TEST-SOIC8-VERIFIED";
+    assert!(
+        paints_text(&ctx, &mut app, MPN)?,
+        "the library lists the verified part record as a card"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Verified")?,
+        "the library card carries the verified badge"
+    );
+    let verified_tip = t!("part.record.verified.tip");
+    let unverified_tip = t!("part.record.unverified.tip");
+    let pill_at = leftmost_painted_text_center_filtered(&ctx, &mut app, "Verified", |c| {
+        c.x > 120.0 && c.x < 720.0
+    })?
+    .ok_or("the library card should paint the Verified pill")?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, pill_at, &verified_tip)?,
+        "hovering the verified pill shows the verified tooltip"
+    );
+    assert!(
+        !paints_while_hovering(&ctx, &mut app, pill_at, &unverified_tip)?,
+        "hovering the verified pill must not paint the unverified tooltip"
+    );
+    Ok(())
+}
