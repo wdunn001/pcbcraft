@@ -661,7 +661,6 @@ mod stencil_tests {
     }
 
     #[test]
-    #[test]
     fn paste_gerber_bytes_match_across_two_clock_values() -> Result<(), String> {
         let p = back_smd_fixture()?;
         let opts = StencilOptions {
