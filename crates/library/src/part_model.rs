@@ -502,7 +502,7 @@ fn pin_tables<'a, 'i>(
         let mut seen: BTreeSet<&str> = BTreeSet::new();
         let mut repeat_pin_notes_listed = 0usize;
         let mut repeat_pin_notes_omitted = 0usize;
-        let mut repeat_pin_noted: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut repeat_pin_noted: BTreeSet<(String, String)> = BTreeSet::new();
         for map in children(holder, "TerminalMap") {
             let kind = kinds.of(map);
             // Older files wrap each pair in a Map element.
@@ -521,11 +521,14 @@ fn pin_tables<'a, 'i>(
                     }
                     if seen.insert(pin) {
                         numbers.push(pin.to_owned());
-                    } else if repeat_pin_noted.contains(&(pin, terminal.as_str())) {
+                    } else if repeat_pin_noted
+                        .iter()
+                        .any(|(p, t)| p.as_str() == pin && t.as_str() == terminal.as_str())
+                    {
                         continue;
                     } else if repeat_pin_notes_listed < MAX_REPEAT_PIN_NOTES {
                         let note = repeat_pin_note(package_id, pin, &terminal);
-                        repeat_pin_noted.insert((pin, terminal.as_str()));
+                        repeat_pin_noted.insert((pin.to_owned(), terminal.clone()));
                         if missing.contains(&note) {
                             continue;
                         }
