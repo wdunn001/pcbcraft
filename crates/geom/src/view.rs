@@ -100,14 +100,19 @@ mod tests {
         Ok(())
     }
 
+    fn board_view_screen_lifts_positive_world_y_source() -> Result<&'static str, String> {
+        let start = VIEW_RS
+            .find("fn board_view_screen_lifts_positive_world_y()")
+            .ok_or("board_view_screen_lifts_positive_world_y missing".to_string())?;
+        Ok(&VIEW_RS[start..])
+    }
+
     #[test]
     fn board_view_screen_lifts_positive_world_y_message_not_screen_mm() -> Result<(), String> {
-        let production = VIEW_RS
-            .split("#[cfg(test)]")
-            .next()
-            .ok_or("view.rs production section missing".to_string())?;
-        if production.contains("screen mm") {
-            return Err("view.rs must not contain the phrase screen mm".into());
+        let section = board_view_screen_lifts_positive_world_y_source()?;
+        const NEEDLE: &str = concat!("screen ", "mm");
+        if section.contains(NEEDLE) {
+            return Err("assertion message must not use screen mm for the delta units".into());
         }
         Ok(())
     }
