@@ -11,7 +11,10 @@ use pcbcraft_doc::{
     ZonePour, component_template,
 };
 use pcbcraft_geom::Point;
-use pcbcraft_library::{FootprintDefinition, FootprintPad, read_footprint};
+use pcbcraft_library::{
+    FootprintDefinition, FootprintPad, LandPatternDensity, LandPatternParams, generate_footprint,
+    read_footprint,
+};
 use pcbcraft_rules::{Finding, drc};
 
 const CODE: &str = "thermal_imbalance";
@@ -123,17 +126,25 @@ fn imbalance_hits(findings: &[Finding]) -> Vec<&Finding> {
     findings.iter().filter(|f| f.code == CODE).collect()
 }
 
-fn ipc_1206_pad(number: &str, x: f64) -> FootprintPad {
+fn generated_1206_footprint() -> Result<FootprintDefinition, String> {
+    let mut p = LandPatternParams::default();
+    p.body_length = 3.2;
+    p.body_width = 1.6;
+    p.name = "R_1206_3216Metric_gen".into();
+    generate_footprint("chip_2terminal", LandPatternDensity::Nominal, &p)
+}
+
+fn rectangular_smd_pad(number: &str, x: f64, w: f64, h: f64) -> FootprintPad {
     FootprintPad {
         number: number.into(),
-        shape: "roundrect".into(),
+        shape: "rect".into(),
         pad_type: "smd".into(),
         position: Point::new(x, 0.0),
         rotation: 0.0,
-        size: Point::new(1.15, 1.75),
+        size: Point::new(w, h),
         layers: vec!["F.Cu".into(), "F.Mask".into()],
         drill: None,
-        roundrect_ratio: Some(0.25),
+        roundrect_ratio: None,
         chamfer: None,
         polygon: vec![],
         raw_source: String::new(),
@@ -196,11 +207,28 @@ fn realistic_0805_lands_with_uneven_copper_warn() -> Result<(), String> {
 
 #[test]
 fn realistic_1206_lands_with_uneven_copper_warn() -> Result<(), String> {
+    let def = generated_1206_footprint()?;
+    let p = board_with_uneven_copper(def)?;
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
+    assert_eq!(
+        hits.len(),
+        1,
+        "generated 1206 lands should warn when one pad sits in a pour: {hits:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn long_pad_across_body_with_uneven_copper_warns() -> Result<(), String> {
     let def = FootprintDefinition {
-        name: "R_1206_3216Metric".into(),
+        name: "R_chip_long_across".into(),
         description: String::new(),
         keywords: String::new(),
-        pads: vec![ipc_1206_pad("1", -1.0375), ipc_1206_pad("2", 1.0375)],
+        pads: vec![
+            rectangular_smd_pad("1", -1.0, 1.2, 1.4),
+            rectangular_smd_pad("2", 1.0, 1.2, 1.4),
+        ],
         graphics: vec![],
         model: None,
         rules: None,
@@ -216,7 +244,7 @@ fn realistic_1206_lands_with_uneven_copper_warn() -> Result<(), String> {
     assert_eq!(
         hits.len(),
         1,
-        "IPC style 1206 lands should warn when one pad sits in a pour: {hits:?}"
+        "pads long across the body still warn on uneven copper when the projected span fits: {hits:?}"
     );
     Ok(())
 }

@@ -2,7 +2,7 @@
 //!
 //! # Rules
 //! - Only surface footprints with exactly two pads, both surface mount, on the
-//!   part side. Body span along pads must stay within a 1206-sized envelope.
+//!   part side. Pad-line span must stay within the 1206-class land envelope (includes pad overhang).
 //! - Per pad, on its copper layer: sum track widths that touch the pad, plus
 //!   solid pour credit or thermal spoke width when poured copper covers the pad.
 //! - One warning when the heavier connection is several times the lighter one.
@@ -20,8 +20,8 @@ use super::{Finding, FindingMarkers, copper, touching};
 use pcbcraft_doc::{Footprint, Layer, Pad, Project, ZoneConnect};
 use pcbcraft_geom::Point;
 
-/// Longest chip body edge treated as a small part (1206 class), in millimetres.
-const SMALL_CHIP_MAX_MM: f64 = 3.25;
+/// Pad-line span limit for two-pad 1206-class chips; nominal generated 3.2 mm body lands reach about 4.56 mm.
+const SMALL_CHIP_MAX_MM: f64 = 4.6;
 /// Width ratio between pad connections that raises a warning.
 const CONNECTION_RATIO: f64 = 5.0;
 
@@ -294,23 +294,23 @@ mod tests {
             "projected span should treat the part as small: {}",
             body_span_mm(&narrow_axis)
         );
-        let realistic_1206 = two_pad_footprint([
-            smd_board_pad("1", -1.0375, 1.15, 1.75),
-            smd_board_pad("2", 1.0375, 1.15, 1.75),
+        let generated_1206 = two_pad_footprint([
+            smd_board_pad("1", -1.46, 1.64, 1.792),
+            smd_board_pad("2", 1.46, 1.64, 1.792),
         ]);
-        let span_1206 = body_span_mm(&realistic_1206);
+        let span_1206 = body_span_mm(&generated_1206);
         assert!(
-            span_1206 <= 3.25,
-            "IPC style 1206 lands along the pad axis should fit the 1206 envelope: {span_1206}"
+            span_1206 <= super::SMALL_CHIP_MAX_MM,
+            "generated 1206 lands along the pad axis should fit the small envelope: {span_1206}"
         );
-        let (_, h) = pad_size_mm(&realistic_1206.pads[0]);
-        let old_style = realistic_1206
-            .pad_world_position(&realistic_1206.pads[0])
-            .distance(realistic_1206.pad_world_position(&realistic_1206.pads[1]))
-            + h;
+        let (w, h) = pad_size_mm(&generated_1206.pads[0]);
+        let old_style = generated_1206
+            .pad_world_position(&generated_1206.pads[0])
+            .distance(generated_1206.pad_world_position(&generated_1206.pads[1]))
+            + w.max(h);
         assert!(
-            old_style > 3.25,
-            "longest pad side over-counts typical 1206 lands: {old_style}"
+            old_style > super::SMALL_CHIP_MAX_MM,
+            "longest pad side over-counts generated 1206 lands: {old_style}"
         );
     }
 }
