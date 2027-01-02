@@ -3,8 +3,8 @@
 //! # Rules
 //! - Read-only: `sim.dc` never changes the project or revision.
 //! - Components need a `sim.model` field (`R`, `V`, `I`, `C`, `L`, `ignore`; `C` is open and `L` is a short at DC).
-//! - Values come from `sim.value` when set, otherwise from `value`. Inductors without a
-//!   readable inductance still stamp for DC because they are shorts at DC.
+//! - Values come from `sim.value` when set, otherwise from `value`. At DC an inductor with a zero
+//!   value such as `0R`, no value, or unreadable inductance still stamps because it is a short.
 //! - A modelled part has pins 1 and 2, or names two of its pins in `sim.pins`.
 //! - DC refuses an inductor with both pins on one net, and parallel inductors or ferrites modelled as `L` as a loop.
 //!

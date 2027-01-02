@@ -3,7 +3,8 @@
 //! # Rules
 //! - Parts need `sim.model` (`R`, `V`, `I`, `C`, `L`; `L` is a short at DC; `C` is open at DC and omitted; `D` and `ignore` are skipped).
 //! - Values use `sim.value` or `value`. SPICE export needs a parse for every stamped part;
-//!   [`build_schematic_netlist_for_dc`] allows unreadable inductance because DC treats `L` as a short.
+//!   [`build_schematic_netlist_for_dc`] accepts a zero value such as `0R`, no value, or unreadable
+//!   inductance; DC still treats the inductor as a short.
 //! - A modelled part has pins 1 and 2, or two pin numbers in `sim.pins`.
 //! - Ground is the net in `sim.ground`, or a net named `GND` or `0`.
 //! - DC refuses an inductor with both pins on one net, and parallel inductors or ferrites modelled as `L` as a loop.
