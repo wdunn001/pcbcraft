@@ -1563,14 +1563,10 @@ summary: The library layout change file now ends with a newline.
         }
         let pr = files(&[
             CUR_FIX_MAIN_52862407045_CHANGESET,
-            ".changes/cur-issue-3036.md",
+            "crates/ui-egui/src/library_rank.rs",
             "xtask/src/changeset.rs",
         ]);
-        let read = |p: &str| match p {
-            CUR_FIX_MAIN_52862407045_CHANGESET => Some(text.clone()),
-            ".changes/cur-issue-3036.md" => std::fs::read_to_string(root.join(p)).ok(),
-            _ => None,
-        };
+        let read = |p: &str| (p == CUR_FIX_MAIN_52862407045_CHANGESET).then(|| text.clone());
         check(&pr, &[], &read)
             .map_err(|e| format!("fix main 52862407045 changeset should pass check: {e}"))?;
         Ok(())
