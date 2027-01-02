@@ -61,7 +61,7 @@ fn a_newcomer_edits_a_silkscreen_shape_from_the_tree_and_properties() -> Result<
         .graphics
         .iter()
         .find(|g| g.id == line)
-        .map(|g| g.tree_label())
+        .map(|g| g.tree_label(app.project.unit.as_str()))
         .ok_or("tree label")?;
     assert!(
         paints_text(&ctx, &mut app, &label)?,

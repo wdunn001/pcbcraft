@@ -4,7 +4,7 @@ use pcbcraft_doc::{
 };
 use pcbcraft_geom::Point;
 use pcbcraft_library::FootprintPad;
-use pcbcraft_text::{Catalog, activate, lookup, lookup_known};
+use pcbcraft_text::{Catalog, activate, format_length_mm, lookup, lookup_known};
 use std::sync::Arc;
 
 type T = Result<(), String>;
@@ -90,13 +90,13 @@ fn sample_line_graphic() -> Graphic {
 fn graphic_tree_label_names_shapes_in_plain_words() {
     activate(&Arc::new(Catalog::for_language("en")));
     let line = sample_line_graphic();
-    assert_eq!(line.tree_label(), "Line 10, 20 to 30, 40");
+    assert_eq!(line.tree_label("mm"), "Line 10, 20 to 30, 40");
     let note = Graphic {
         shape: "text".into(),
         text: "REV A".into(),
         ..line.clone()
     };
-    assert_eq!(note.tree_label(), "Text “REV A”");
+    assert_eq!(note.tree_label("mm"), "Text “REV A”");
 }
 
 #[test]
@@ -119,21 +119,26 @@ fn drawn_shape_type_names_come_from_string_tables() {
         );
     }
     let base = sample_line_graphic();
-    let line = base.tree_label();
+    let line = base.tree_label("mm");
     assert_eq!(
         line,
         lookup("tree.graphic.line", &[("from", "10, 20"), ("to", "30, 40")])
     );
+    let unit = "mm";
     let box_shape = Graphic {
         shape: "rect".into(),
         points: vec![Point::new(0.0, 0.0), Point::new(10.0, 5.0)],
         ..base.clone()
     };
     assert_eq!(
-        box_shape.tree_label(),
+        box_shape.tree_label(unit),
         lookup(
             "tree.graphic.box",
-            &[("anchor", "0, 0"), ("width", "10.00"), ("height", "5.00")]
+            &[
+                ("anchor", "0, 0"),
+                ("width", &format_length_mm(10.0, unit)),
+                ("height", &format_length_mm(5.0, unit)),
+            ]
         )
     );
     let circle = Graphic {
@@ -143,10 +148,13 @@ fn drawn_shape_type_names_come_from_string_tables() {
         ..base.clone()
     };
     assert_eq!(
-        circle.tree_label(),
+        circle.tree_label(unit),
         lookup(
             "tree.graphic.circle",
-            &[("anchor", "1, 2"), ("diameter", "2.50")]
+            &[
+                ("anchor", "1, 2"),
+                ("diameter", &format_length_mm(2.5, unit)),
+            ]
         )
     );
     let arc = Graphic {
@@ -159,7 +167,7 @@ fn drawn_shape_type_names_come_from_string_tables() {
         ..base.clone()
     };
     assert_eq!(
-        arc.tree_label(),
+        arc.tree_label("mm"),
         lookup("tree.graphic.arc", &[("from", "0, 0"), ("to", "2, 0")])
     );
     let outline = Graphic {
@@ -172,11 +180,118 @@ fn drawn_shape_type_names_come_from_string_tables() {
         ..base
     };
     assert_eq!(
-        outline.tree_label(),
+        outline.tree_label(unit),
         lookup(
             "tree.graphic.outline",
-            &[("anchor", "0, 0"), ("width", "4.00"), ("height", "3.00")]
+            &[
+                ("anchor", "0, 0"),
+                ("width", &format_length_mm(4.0, unit)),
+                ("height", &format_length_mm(3.0, unit)),
+            ]
         )
+    );
+}
+
+#[test]
+fn box_and_circle_sizes_use_decimal_comma_for_comma_language() {
+    activate(&Arc::new(Catalog::for_language("de")));
+    let base = sample_line_graphic();
+    let box_shape = Graphic {
+        shape: "rect".into(),
+        points: vec![Point::new(0.0, 0.0), Point::new(10.5, 5.25)],
+        ..base.clone()
+    };
+    let box_label = box_shape.tree_label("mm");
+    assert!(
+        box_label.contains("10,5 mm") && box_label.contains("5,25 mm"),
+        "box label should use a decimal comma: {box_label}"
+    );
+    let circle = Graphic {
+        shape: "circle".into(),
+        points: vec![Point::new(0.0, 0.0)],
+        width: 1.25,
+        ..base
+    };
+    let circle_label = circle.tree_label("mm");
+    assert!(
+        circle_label.contains("2,5 mm"),
+        "circle label should use a decimal comma: {circle_label}"
+    );
+}
+
+#[test]
+fn outline_sizes_use_decimal_comma_for_comma_language() {
+    activate(&Arc::new(Catalog::for_language("de")));
+    let base = sample_line_graphic();
+    let outline = Graphic {
+        shape: "polygon".into(),
+        points: vec![
+            Point::new(0.0, 0.0),
+            Point::new(4.5, 0.0),
+            Point::new(0.0, 3.25),
+        ],
+        ..base
+    };
+    let label = outline.tree_label("mm");
+    assert!(
+        label.contains("4,5 mm") && label.contains("3,25 mm"),
+        "outline label should use a decimal comma: {label}"
+    );
+}
+
+#[test]
+fn layer_tree_box_sizes_show_mil_when_project_length_unit_is_mil() {
+    activate(&Arc::new(Catalog::for_language("en")));
+    let base = sample_line_graphic();
+    let box_shape = Graphic {
+        shape: "rect".into(),
+        points: vec![Point::new(0.0, 0.0), Point::new(25.4, 12.7)],
+        ..base
+    };
+    let label = box_shape.tree_label("mil");
+    let width = format_length_mm(25.4, "mil");
+    let height = format_length_mm(12.7, "mil");
+    assert!(
+        label.contains(&width) && label.contains(&height),
+        "box sizes should be in mil: {label}"
+    );
+    assert!(
+        !label.contains(" mm"),
+        "box label should not use mm: {label}"
+    );
+}
+
+#[test]
+fn layer_tree_circle_and_outline_sizes_show_inch_when_project_length_unit_is_inch() {
+    activate(&Arc::new(Catalog::for_language("en")));
+    let base = sample_line_graphic();
+    let circle = Graphic {
+        shape: "circle".into(),
+        points: vec![Point::new(0.0, 0.0)],
+        width: 12.7,
+        ..base.clone()
+    };
+    let circle_label = circle.tree_label("inch");
+    let diameter = format_length_mm(25.4, "inch");
+    assert!(
+        circle_label.contains(&diameter),
+        "circle diameter should be in inches: {circle_label}"
+    );
+    let outline = Graphic {
+        shape: "polygon".into(),
+        points: vec![
+            Point::new(0.0, 0.0),
+            Point::new(25.4, 0.0),
+            Point::new(0.0, 12.7),
+        ],
+        ..base
+    };
+    let outline_label = outline.tree_label("inch");
+    let width = format_length_mm(25.4, "inch");
+    let height = format_length_mm(12.7, "inch");
+    assert!(
+        outline_label.contains(&width) && outline_label.contains(&height),
+        "outline sizes should be in inches: {outline_label}"
     );
 }
 
@@ -184,9 +299,9 @@ fn drawn_shape_type_names_come_from_string_tables() {
 fn tree_label_uses_chosen_language_for_shape_name() {
     let graphic = sample_line_graphic();
     activate(&Arc::new(Catalog::for_language("en")));
-    let english = graphic.tree_label();
+    let english = graphic.tree_label("mm");
     activate(&Arc::new(Catalog::for_language("es")));
-    let spanish = graphic.tree_label();
+    let spanish = graphic.tree_label("mm");
     assert_ne!(english, spanish);
     assert!(spanish.starts_with("Línea"), "Spanish name: {spanish}");
     assert!(!spanish.starts_with("Line"), "Spanish name: {spanish}");

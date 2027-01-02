@@ -868,7 +868,10 @@ impl Catalog {
         let max_places = length_max_fraction_digits(kind);
         let rounded = round_length_for_display(value, max_places);
         let min_fraction = length_min_fraction_digits(kind, rounded);
-        let body = trim_fraction_zeros(format!("{rounded:.max_places$}"), min_fraction);
+        let body = localize_machine_decimal(
+            self.number_tag(),
+            &trim_fraction_zeros(format!("{rounded:.max_places$}"), min_fraction),
+        );
         format!("{body} {}", self.get(key))
     }
 
@@ -931,6 +934,16 @@ fn trim_fraction_zeros(mut text: String, min_fraction: usize) -> String {
         }
     }
     text
+}
+
+/// Swap the machine decimal point for the language's decimal marker.
+fn localize_machine_decimal(tag: &str, machine: &str) -> String {
+    let marker = numbers::style(tag).decimal;
+    if marker == '.' {
+        machine.to_string()
+    } else {
+        machine.replace('.', &marker.to_string())
+    }
 }
 
 thread_local! {
@@ -2210,6 +2223,13 @@ mod tests {
         assert!((length_project_to_mm(ten_mil, "mil") - 0.254).abs() < 1e-9);
         let suffix = length_unit_suffix("mil");
         assert!(suffix.ends_with("mil"));
+    }
+
+    #[test]
+    fn format_length_uses_decimal_comma_for_german() {
+        let c = Catalog::for_language("de");
+        assert_eq!(c.format_length(2.5, "mm"), "2,5 mm");
+        assert_eq!(c.format_length(0.127, "mm"), "0,127 mm");
     }
 
     #[test]

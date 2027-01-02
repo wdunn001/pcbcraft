@@ -1543,9 +1543,14 @@ impl Graphic {
 
     /// Short plain label for a tree row or picker, enough to tell shapes apart.
     ///
+    /// `unit` is the project length setting (`mm`, `mil` or `inch`). Size fields
+    /// use [`pcbcraft_text::format_length_mm`] so they follow the active
+    /// language and unit.
+    ///
     /// # Dependencies
-    /// [`pcbcraft_text::lookup`], catalog keys `tree.graphic.*`.
-    pub fn tree_label(&self) -> String {
+    /// [`pcbcraft_text::lookup`], [`pcbcraft_text::format_length_mm`],
+    /// catalog keys `tree.graphic.*`.
+    pub fn tree_label(&self, unit: &str) -> String {
         if self.shape == "text" {
             let word = if self.text.is_empty() {
                 pcbcraft_text::lookup("tree.graphic.empty_word", &[])
@@ -1571,8 +1576,8 @@ impl Graphic {
                     "tree.graphic.box",
                     &[
                         ("anchor", &Self::tree_point(a)),
-                        ("width", &Self::tree_mm(width)),
-                        ("height", &Self::tree_mm(height)),
+                        ("width", &pcbcraft_text::format_length_mm(width, unit)),
+                        ("height", &pcbcraft_text::format_length_mm(height, unit)),
                     ],
                 )
             }
@@ -1582,7 +1587,10 @@ impl Graphic {
                     "tree.graphic.circle",
                     &[
                         ("anchor", &Self::tree_point(c)),
-                        ("diameter", &Self::tree_mm(self.width * 2.0)),
+                        (
+                            "diameter",
+                            &pcbcraft_text::format_length_mm(self.width * 2.0, unit),
+                        ),
                     ],
                 )
             }
@@ -1611,8 +1619,14 @@ impl Graphic {
                     "tree.graphic.outline",
                     &[
                         ("anchor", &Self::tree_point(anchor)),
-                        ("width", &Self::tree_mm(max_x - min_x)),
-                        ("height", &Self::tree_mm(max_y - min_y)),
+                        (
+                            "width",
+                            &pcbcraft_text::format_length_mm(max_x - min_x, unit),
+                        ),
+                        (
+                            "height",
+                            &pcbcraft_text::format_length_mm(max_y - min_y, unit),
+                        ),
                     ],
                 )
             }
@@ -1626,10 +1640,6 @@ impl Graphic {
 
     fn tree_point(p: &Point) -> String {
         format!("{}, {}", p.x.round(), p.y.round())
-    }
-
-    fn tree_mm(value: f64) -> String {
-        format!("{value:.2}")
     }
 }
 /// Centre and radius of the unique circle through three points, or none when the
