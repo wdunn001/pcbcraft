@@ -8,7 +8,7 @@
 
 use pcbcraft_doc::{
     CopperZone, Footprint, Layer, LibraryFootprint, Net, Pad, Project, Track, ZoneConnect,
-    ZonePour, component_template,
+    ZonePour, component_template, zone_fill,
 };
 use pcbcraft_geom::Point;
 use pcbcraft_library::{FootprintDefinition, FootprintPad};
@@ -253,6 +253,119 @@ fn a_newcomer_gets_no_warning_on_a_large_part() -> Result<(), String> {
     assert!(
         imbalance_hits(&drc(&p)).is_empty(),
         "large two-pad parts are outside the small-chip envelope"
+    );
+    Ok(())
+}
+
+#[test]
+fn relief_zone(mut project: Project) -> Result<Project, String> {
+    project.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(ZonePour::default()),
+        preserved: Default::default(),
+    });
+    project.validate().map_err(|e| e.to_string())?;
+    Ok(project)
+}
+
+fn pad1_centre(at: Point) -> Point {
+    Point::new(at.x - 0.75, at.y)
+}
+
+#[test]
+fn relief_credit_counts_only_spokes_that_reach_the_pour() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let p = relief_zone(chip_board(def, "R1", at)?)?;
+    let zone = p.board.zones.first().ok_or("no zone")?;
+    let fill = zone_fill(&p, zone)?;
+    assert_eq!(
+        fill.relief_spokes_at(pad1_centre(at)),
+        4,
+        "default relief in open pour keeps four spokes"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pad_with_blocked_spokes_gets_less_credit() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(20.0, 20.0);
+    let mut p = relief_zone(chip_board(def, "R1", at)?)?;
+    let pad1 = pad1_centre(at);
+    let zone = p.board.zones.first_mut().ok_or("no zone")?;
+    let full = zone_fill(&p, zone)?.relief_spokes_at(pad1);
+    zone.cutouts.push(square(pad1.x + 0.3, 5.0, 35.0, 35.0));
+    zone.cutouts
+        .push(square(5.0, pad1.y + 0.3, pad1.x + 0.3, 35.0));
+    p.validate().map_err(|e| e.to_string())?;
+    let blocked = zone_fill(&p, zone)?.relief_spokes_at(pad1);
+    assert_eq!(full, 4, "open pour should keep four spokes before cutouts");
+    assert!(
+        blocked < full,
+        "cutouts beside pad1 should drop spoke credit ({blocked} vs {full})"
+    );
+    Ok(())
+}
+
+#[test]
+fn default_relief_opposite_0_2_mm_track_warning_matches_expectation() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let mut p = relief_zone(chip_board(def, "R1", at)?)?;
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board
+        .tracks
+        .push(thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "default relief opposite a 0.2 mm track should stay quiet"
     );
     Ok(())
 }
