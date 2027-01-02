@@ -3,6 +3,89 @@ use pcbcraft_library::{GeneratedBuiltinPart, LandBasis, LandPattern, LandStyle, 
 
 pub const TOL: f64 = 0.001;
 
+/// Expected pitch, span, and pad sizes for one cited drawing recipe. Add new drawings here only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LandNumbers {
+    pitch_mm: f64,
+    span_mm: f64,
+    pad_width_mm: f64,
+    pad_length_mm: f64,
+}
+
+/// Microchip C04-018B / C04-007B / C04-070B 300 mil PDIP land table.
+const LAND_PDIP_300: LandNumbers = LandNumbers {
+    pitch_mm: 2.54,
+    span_mm: 7.62,
+    pad_width_mm: 1.6,
+    pad_length_mm: 1.6,
+};
+const LAND_PDIP_300_DRILL_MM: f64 = 0.8;
+const LAND_PDIP_300_LEAD_DIA_MAX_MM: f64 = 0.51;
+
+/// Microchip C04-051B or C04-052B wide SOIC outline inputs for derived gull-wing land.
+const LAND_WIDE_SOIC_E_MM: f64 = 10.30;
+const LAND_WIDE_SOIC_L_MAX_MM: f64 = 1.27;
+const LAND_WIDE_SOIC_PITCH_MM: f64 = 1.27;
+
+fn land_wide_soic_numbers() -> LandNumbers {
+    let (span_mm, pad_width_mm, pad_length_mm) = derived_gull_wing_land(
+        LAND_WIDE_SOIC_E_MM,
+        LAND_WIDE_SOIC_L_MAX_MM,
+        LAND_WIDE_SOIC_PITCH_MM,
+    );
+    LandNumbers {
+        pitch_mm: LAND_WIDE_SOIC_PITCH_MM,
+        span_mm,
+        pad_width_mm,
+        pad_length_mm,
+    }
+}
+
+/// TI NDE0003B TO-220 land table.
+const LAND_NDE_TO220: LandNumbers = LandNumbers {
+    pitch_mm: 2.54,
+    span_mm: 0.0,
+    pad_width_mm: 1.7,
+    pad_length_mm: 1.7,
+};
+const LAND_NDE_TO220_DRILL_MM: f64 = 1.2;
+const LAND_NDE_TO220_LEAD_WIDTH_MAX_MM: f64 = 1.02;
+
+/// Microchip C04-2057A narrow SOIC land pattern.
+const LAND_MAKER_C04_2057A: LandNumbers = LandNumbers {
+    pitch_mm: 1.27,
+    span_mm: 5.4,
+    pad_width_mm: 0.6,
+    pad_length_mm: 1.55,
+};
+
+/// TI KCS0003B TO-220 land table.
+const LAND_MAKER_KCS_TO220: LandNumbers = LandNumbers {
+    pitch_mm: 2.54,
+    span_mm: 0.0,
+    pad_width_mm: 1.7,
+    pad_length_mm: 1.7,
+};
+const LAND_MAKER_KCS_TO220_DRILL_MM: f64 = 1.2;
+
+/// TI DCY0004A SOT-223 land table (tab sizes checked separately).
+const LAND_MAKER_DCY_SOT223: LandNumbers = LandNumbers {
+    pitch_mm: 2.3,
+    span_mm: 5.8,
+    pad_width_mm: 0.95,
+    pad_length_mm: 2.15,
+};
+const LAND_MAKER_DCY_SOT223_TAB_WIDTH_MM: f64 = 3.25;
+const LAND_MAKER_DCY_SOT223_TAB_LENGTH_MM: f64 = 2.15;
+
+/// AP2112 SOT-25 suggested pad layout.
+const LAND_MAKER_AP2112_SOT25: LandNumbers = LandNumbers {
+    pitch_mm: 0.95,
+    span_mm: 2.4,
+    pad_width_mm: 0.55,
+    pad_length_mm: 0.8,
+};
+
 /// Minimum drill clearance over the widest lead on the cited outline drawing.
 const DRILL_OVER_LEAD_MM: f64 = 0.15;
 
@@ -67,22 +150,18 @@ fn assert_land_table(
 /// Microchip C04-018B / C04-007B / C04-070B 300 mil PDIP: row pitch 2.54 mm, span 7.62 mm, lead b max 0.51 mm.
 fn assert_derived_pdip_300(drawing: &str, outline: &str, land: &LandPattern) -> Result<(), String> {
     require_drawing(drawing, outline)?;
-    const ROW_PITCH_MM: f64 = 2.54;
-    const ROW_SPAN_MM: f64 = 7.62;
-    const PAD_MM: f64 = 1.6;
-    const DRILL_MM: f64 = 0.8;
-    const LEAD_DIA_MAX_MM: f64 = 0.51;
+    let nums = LAND_PDIP_300;
     assert_land_table(
         land,
-        ROW_PITCH_MM,
-        ROW_SPAN_MM,
-        PAD_MM,
-        PAD_MM,
-        Some(DRILL_MM),
+        nums.pitch_mm,
+        nums.span_mm,
+        nums.pad_width_mm,
+        nums.pad_length_mm,
+        Some(LAND_PDIP_300_DRILL_MM),
     )?;
-    if land.drill_mm < LEAD_DIA_MAX_MM + DRILL_OVER_LEAD_MM {
+    if land.drill_mm < LAND_PDIP_300_LEAD_DIA_MAX_MM + DRILL_OVER_LEAD_MM {
         return Err(format!(
-            "drill {drill} mm does not clear C04 lead b max {LEAD_DIA_MAX_MM} mm",
+            "drill {drill} mm does not clear C04 lead b max {LAND_PDIP_300_LEAD_DIA_MAX_MM} mm",
             drill = land.drill_mm
         ));
     }
@@ -92,14 +171,18 @@ fn assert_derived_pdip_300(drawing: &str, outline: &str, land: &LandPattern) -> 
 /// TI NDE0003B TO-220 outline: pin pitch 2.54 mm, tab lead width max 1.02 mm.
 fn assert_derived_nde_to220(drawing: &str, land: &LandPattern) -> Result<(), String> {
     require_drawing(drawing, "NDE0003B")?;
-    const PITCH_MM: f64 = 2.54;
-    const PAD_MM: f64 = 1.7;
-    const DRILL_MM: f64 = 1.2;
-    const LEAD_WIDTH_MAX_MM: f64 = 1.02;
-    assert_land_table(land, PITCH_MM, 0.0, PAD_MM, PAD_MM, Some(DRILL_MM))?;
-    if land.drill_mm < LEAD_WIDTH_MAX_MM + DRILL_OVER_LEAD_MM {
+    let nums = LAND_NDE_TO220;
+    assert_land_table(
+        land,
+        nums.pitch_mm,
+        nums.span_mm,
+        nums.pad_width_mm,
+        nums.pad_length_mm,
+        Some(LAND_NDE_TO220_DRILL_MM),
+    )?;
+    if land.drill_mm < LAND_NDE_TO220_LEAD_WIDTH_MAX_MM + DRILL_OVER_LEAD_MM {
         return Err(format!(
-            "drill {drill} mm does not clear NDE lead width max {LEAD_WIDTH_MAX_MM} mm",
+            "drill {drill} mm does not clear NDE lead width max {LAND_NDE_TO220_LEAD_WIDTH_MAX_MM} mm",
             drill = land.drill_mm
         ));
     }
@@ -113,23 +196,43 @@ fn assert_derived_wide_soic(
     land: &LandPattern,
 ) -> Result<(), String> {
     require_drawing(drawing, outline)?;
-    const E_MM: f64 = 10.30;
-    const L_MAX_MM: f64 = 1.27;
-    const PITCH_MM: f64 = 1.27;
-    let (span, width, length) = derived_gull_wing_land(E_MM, L_MAX_MM, PITCH_MM);
-    assert_land_table(land, PITCH_MM, span, width, length, None)
+    let nums = land_wide_soic_numbers();
+    assert_land_table(
+        land,
+        nums.pitch_mm,
+        nums.span_mm,
+        nums.pad_width_mm,
+        nums.pad_length_mm,
+        None,
+    )
 }
 
 /// Microchip C04-2057A narrow SOIC land pattern (companion to C04-057B outline).
 fn assert_maker_c04_2057a(drawing: &str, land: &LandPattern) -> Result<(), String> {
     require_drawing(drawing, "C04-2057A")?;
-    assert_land_table(land, 1.27, 5.4, 0.6, 1.55, None)
+    let nums = LAND_MAKER_C04_2057A;
+    assert_land_table(
+        land,
+        nums.pitch_mm,
+        nums.span_mm,
+        nums.pad_width_mm,
+        nums.pad_length_mm,
+        None,
+    )
 }
 
 /// TI KCS0003B board layout 4222214/B.
 fn assert_maker_kcs_to220(drawing: &str, land: &LandPattern) -> Result<(), String> {
     require_drawing(drawing, "KCS0003B")?;
-    assert_land_table(land, 2.54, 0.0, 1.7, 1.7, Some(1.2))
+    let nums = LAND_MAKER_KCS_TO220;
+    assert_land_table(
+        land,
+        nums.pitch_mm,
+        nums.span_mm,
+        nums.pad_width_mm,
+        nums.pad_length_mm,
+        Some(LAND_MAKER_KCS_TO220_DRILL_MM),
+    )
 }
 
 /// TI DCY0004A board layout 4214843/C.
@@ -139,12 +242,21 @@ fn assert_maker_dcy_sot223(drawing: &str, land: &LandPattern) -> Result<(), Stri
             "package drawing must cite DCY0004A or 4214843, got {drawing}"
         ));
     }
-    near(land.pitch_mm, 2.3, "pitch_mm")?;
-    near(land.span_mm, 5.8, "span_mm")?;
-    near(land.pad_width_mm, 0.95, "pad_width_mm")?;
-    near(land.pad_length_mm, 2.15, "pad_length_mm")?;
-    near(land.tab_width_mm, 3.25, "tab_width_mm")?;
-    near(land.tab_length_mm, 2.15, "tab_length_mm")
+    let nums = LAND_MAKER_DCY_SOT223;
+    near(land.pitch_mm, nums.pitch_mm, "pitch_mm")?;
+    near(land.span_mm, nums.span_mm, "span_mm")?;
+    near(land.pad_width_mm, nums.pad_width_mm, "pad_width_mm")?;
+    near(land.pad_length_mm, nums.pad_length_mm, "pad_length_mm")?;
+    near(
+        land.tab_width_mm,
+        LAND_MAKER_DCY_SOT223_TAB_WIDTH_MM,
+        "tab_width_mm",
+    )?;
+    near(
+        land.tab_length_mm,
+        LAND_MAKER_DCY_SOT223_TAB_LENGTH_MM,
+        "tab_length_mm",
+    )
 }
 
 /// AP2112 SOT-25 suggested pad layout, datasheet page 14.
@@ -154,7 +266,49 @@ fn assert_maker_ap2112_sot25(drawing: &str, land: &LandPattern) -> Result<(), St
             "package drawing must cite SOT25 layout, got {drawing}"
         ));
     }
-    assert_land_table(land, 0.95, 2.4, 0.55, 0.8, None)
+    let nums = LAND_MAKER_AP2112_SOT25;
+    assert_land_table(
+        land,
+        nums.pitch_mm,
+        nums.span_mm,
+        nums.pad_width_mm,
+        nums.pad_length_mm,
+        None,
+    )
+}
+
+fn expected_land_numbers(drawing: &str, land: &LandPattern) -> Result<LandNumbers, String> {
+    match land.basis {
+        LandBasis::Derived => match land.style {
+            LandStyle::Dip
+                if drawing_cites(drawing, "C04-018B")
+                    || drawing_cites(drawing, "C04-007B")
+                    || drawing_cites(drawing, "C04-070B") =>
+            {
+                Ok(LAND_PDIP_300)
+            }
+            LandStyle::Dual
+                if drawing_cites(drawing, "C04-051B") || drawing_cites(drawing, "C04-052B") =>
+            {
+                Ok(land_wide_soic_numbers())
+            }
+            LandStyle::Single if drawing_cites(drawing, "NDE0003B") => Ok(LAND_NDE_TO220),
+            _ => Err(format!(
+                "cannot read land numbers for style {:?} and drawing {drawing}",
+                land.style
+            )),
+        },
+        LandBasis::Maker => match land.style {
+            LandStyle::Dual if drawing_cites(drawing, "C04-2057A") => Ok(LAND_MAKER_C04_2057A),
+            LandStyle::Single if drawing_cites(drawing, "KCS0003B") => Ok(LAND_MAKER_KCS_TO220),
+            LandStyle::Sot223 => Ok(LAND_MAKER_DCY_SOT223),
+            LandStyle::Sot25 => Ok(LAND_MAKER_AP2112_SOT25),
+            _ => Err(format!(
+                "cannot read land numbers for style {:?} and drawing {drawing}",
+                land.style
+            )),
+        },
+    }
 }
 
 fn expected_land(drawing: &str, land: &LandPattern) -> Result<(), String> {
@@ -364,33 +518,6 @@ fn assert_footprint_matches_land(
     }
 }
 
-/// Land dimensions read from the drawing named in the package row.
-fn land_numbers_from_drawing(
-    drawing: &str,
-    land: &LandPattern,
-) -> Result<(f64, f64, f64, f64), String> {
-    match land.basis {
-        LandBasis::Derived => match land.style {
-            LandStyle::Dip => Ok((2.54, 7.62, 1.6, 1.6)),
-            LandStyle::Dual
-                if drawing_cites(drawing, "C04-051B") || drawing_cites(drawing, "C04-052B") =>
-            {
-                let (span, width, length) = derived_gull_wing_land(10.30, 1.27, 1.27);
-                Ok((1.27, span, width, length))
-            }
-            LandStyle::Single if drawing_cites(drawing, "NDE0003B") => Ok((2.54, 0.0, 1.7, 1.7)),
-            _ => Err(format!("cannot read land numbers for drawing {drawing}")),
-        },
-        LandBasis::Maker => match land.style {
-            LandStyle::Dual if drawing_cites(drawing, "C04-2057A") => Ok((1.27, 5.4, 0.6, 1.55)),
-            LandStyle::Single if drawing_cites(drawing, "KCS0003B") => Ok((2.54, 0.0, 1.7, 1.7)),
-            LandStyle::Sot223 => Ok((2.3, 5.8, 0.95, 2.15)),
-            LandStyle::Sot25 => Ok((0.95, 2.4, 0.55, 0.8)),
-            _ => Err(format!("cannot read land numbers for drawing {drawing}")),
-        },
-    }
-}
-
 /// Check land table values and generated pad geometry against the cited package drawing.
 pub fn assert_land_matches_drawing(
     part_id: &str,
@@ -402,6 +529,85 @@ pub fn assert_land_matches_drawing(
         return Err(format!("{part_id} {} must cite a package drawing", pkg.id));
     }
     expected_land(drawing, &pkg.land)?;
-    let (pitch, span, pad_w, pad_l) = land_numbers_from_drawing(drawing, &pkg.land)?;
-    assert_footprint_matches_land(part, pkg, pitch, span, pad_w, pad_l)
+    let nums = expected_land_numbers(drawing, &pkg.land)?;
+    assert_footprint_matches_land(
+        part,
+        pkg,
+        nums.pitch_mm,
+        nums.span_mm,
+        nums.pad_width_mm,
+        nums.pad_length_mm,
+    )
+}
+
+#[cfg(test)]
+mod land_expect_tests {
+    use super::*;
+
+    fn probe_land(style: LandStyle, basis: LandBasis) -> LandPattern {
+        LandPattern {
+            style,
+            pitch_mm: 0.0,
+            span_mm: 0.0,
+            pad_width_mm: 0.0,
+            pad_length_mm: 0.0,
+            drill_mm: 0.0,
+            tab_width_mm: 0.0,
+            tab_length_mm: 0.0,
+            tab_x_mm: 0.0,
+            tab_y_mm: 0.0,
+            thermal_size_mm: 0.0,
+            module_left: 0,
+            module_bottom: 0,
+            module_right: 0,
+            module_bottom_row_y_mm: 0.0,
+            basis,
+            pad: Vec::new(),
+            hole: Vec::new(),
+        }
+    }
+
+    fn land_recipes() -> &'static [(&'static str, LandStyle, LandBasis)] {
+        &[
+            ("C04-018B", LandStyle::Dip, LandBasis::Derived),
+            ("C04-051B", LandStyle::Dual, LandBasis::Derived),
+            ("NDE0003B", LandStyle::Single, LandBasis::Derived),
+            ("C04-2057A", LandStyle::Dual, LandBasis::Maker),
+            ("KCS0003B", LandStyle::Single, LandBasis::Maker),
+            ("DCY0004A", LandStyle::Sot223, LandBasis::Maker),
+            ("SOT25 layout", LandStyle::Sot25, LandBasis::Maker),
+        ]
+    }
+
+    fn land_from_numbers(nums: LandNumbers, style: LandStyle, basis: LandBasis) -> LandPattern {
+        let mut land = probe_land(style, basis);
+        land.pitch_mm = nums.pitch_mm;
+        land.span_mm = nums.span_mm;
+        land.pad_width_mm = nums.pad_width_mm;
+        land.pad_length_mm = nums.pad_length_mm;
+        land.drill_mm = match (basis, style) {
+            (LandBasis::Derived, LandStyle::Dip) => LAND_PDIP_300_DRILL_MM,
+            (LandBasis::Derived, LandStyle::Single) => LAND_NDE_TO220_DRILL_MM,
+            (LandBasis::Maker, LandStyle::Single) => LAND_MAKER_KCS_TO220_DRILL_MM,
+            _ => 0.0,
+        };
+        if style == LandStyle::Sot223 {
+            land.tab_width_mm = LAND_MAKER_DCY_SOT223_TAB_WIDTH_MM;
+            land.tab_length_mm = LAND_MAKER_DCY_SOT223_TAB_LENGTH_MM;
+        }
+        land
+    }
+
+    /// Fails when `expected_land_numbers` and `expected_land` disagree on pitch or pads.
+    /// It does not catch two separate copies that still match.
+    #[test]
+    fn land_table_and_footprint_drift_guard() -> Result<(), String> {
+        for &(drawing, style, basis) in land_recipes() {
+            let land = probe_land(style, basis);
+            let nums = expected_land_numbers(drawing, &land)?;
+            let matching = land_from_numbers(nums, style, basis);
+            expected_land(drawing, &matching)?;
+        }
+        Ok(())
+    }
 }
