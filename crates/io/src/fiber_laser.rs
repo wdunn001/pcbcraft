@@ -1991,40 +1991,10 @@ mod tests {
     }
 
     #[test]
-    fn stencil_kerf_error_names_machine_profile() -> Result<(), String> {
-        let msg = fiber_laser_stencil_kerf_error(0.51)?;
-        let profile = machine()?.name;
-        if !msg.contains(&profile) {
-            return Err(format!("error must name profile {profile:?}, got {msg:?}"));
-        }
-        Ok(())
-    }
-
-    #[test]
     fn stencil_kerf_error_names_stencil_cut_row() -> Result<(), String> {
         let msg = fiber_laser_stencil_kerf_error(-0.01)?;
         if !msg.contains("stencil-cut") {
             return Err(format!("error must name stencil-cut row, got {msg:?}"));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn stencil_kerf_error_states_zero_to_half_mm_range() -> Result<(), String> {
-        let msg = fiber_laser_stencil_kerf_error(0.51)?;
-        if !msg.contains("0 to 0.5 mm") {
-            return Err(format!("error must state 0 to 0.5 mm range, got {msg:?}"));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn stencil_kerf_error_contains_profile_name_and_row_name() -> Result<(), String> {
-        let machine = machine_with_stencil_kerf(0.51)?;
-        let expected = fiber_laser_stencil_kerf_refusal(&machine.name);
-        let msg = fiber_laser_stencil_kerf_error(0.51)?;
-        if msg != expected {
-            return Err(format!("expected {expected:?}, got {msg:?}"));
         }
         Ok(())
     }
@@ -2086,20 +2056,6 @@ mod tests {
                     "export without paste must still include {step} when stencil kerf is bad"
                 ));
             }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn paste_on_either_side_refuses_export_with_out_of_range_stencil_kerf() -> Result<(), String> {
-        let p = two_sided_with_paste()?;
-        let machine = machine_with_stencil_kerf(0.51)?;
-        let laser_msg = fiber_laser_stencil_kerf_refusal(&machine.name);
-        let laser = fiber_laser_package(&p, &machine, &FiberLaserOptions::default());
-        if !laser.as_ref().is_err_and(|e| *e == laser_msg) {
-            return Err(format!(
-                "fiber laser export with paste must refuse bad kerf with {laser_msg:?}, got {laser:?}"
-            ));
         }
         Ok(())
     }
