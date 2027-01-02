@@ -541,9 +541,10 @@ mod scene_coverage_tests {
 
     #[test]
     fn a_fully_generated_reference_page_has_no_scene_directives() {
-        let page = format!("---\ntitle: Menus\n---\n{GENERATED_MARKER}\n\n| {{ui:menu.file}} |");
+        let page =
+            format!("---\ntitle: Menus\n---\n{GENERATED_MARKER}\n\n| {{{{ui:menu.file}}}} |");
         let covered = page_text_for_scene_coverage(&page);
-        assert!(!covered.contains("{{ui:"));
+        assert!(!covered.contains("menu.file"));
     }
 }
 
