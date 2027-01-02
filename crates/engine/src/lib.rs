@@ -35233,6 +35233,144 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn null_for_one_omitted_part_field_clears_only_that_field() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option","first_value":"DNP","risk":"wrong colour"}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":null}),
+            None,
+        )?;
+        let note = s.project.variants[0]
+            .omitted_parts
+            .get(&r1)
+            .ok_or_else(missing)?;
+        if note.reason.is_some() {
+            return Err(Error::Invalid(
+                "reason should clear when null is sent".into(),
+            ));
+        }
+        if note.first_value.as_deref() != Some("DNP") {
+            return Err(Error::Invalid(
+                "first value should stay when only reason is cleared".into(),
+            ));
+        }
+        if note.risk.as_deref() != Some("wrong colour") {
+            return Err(Error::Invalid(
+                "risk should stay when only reason is cleared".into(),
+            ));
+        }
+        Ok(())
+    }
+    #[test]
+    fn whitespace_only_for_one_omitted_part_field_clears_only_that_field() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option","first_value":"DNP","risk":"wrong colour"}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"risk":"   \t"}),
+            None,
+        )?;
+        let note = s.project.variants[0]
+            .omitted_parts
+            .get(&r1)
+            .ok_or_else(missing)?;
+        if note.reason.as_deref() != Some("panel LED option") {
+            return Err(Error::Invalid(
+                "reason should stay when only risk is cleared".into(),
+            ));
+        }
+        if note.first_value.as_deref() != Some("DNP") {
+            return Err(Error::Invalid(
+                "first value should stay when only risk is cleared".into(),
+            ));
+        }
+        if note.risk.is_some() {
+            return Err(Error::Invalid(
+                "risk should clear when a whitespace-only string is sent".into(),
+            ));
+        }
+        Ok(())
+    }
+    #[test]
+    fn clearing_every_omitted_part_field_with_null_or_blank_removes_the_record() -> Result<(), Error>
+    {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option"}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"first_value":"DNP"}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"risk":"wrong colour"}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":null}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"first_value":"  "}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"risk":null}),
+            None,
+        )?;
+        assert!(
+            !s.project.variants[0].omitted_parts.contains_key(&r1),
+            "clearing every field removes the omitted-part record"
+        );
+        Ok(())
+    }
+    #[test]
     fn variant_omitted_part_notes_reach_the_grouped_bill() -> Result<(), Error> {
         let mut s = Session::default();
         let r1 = s
