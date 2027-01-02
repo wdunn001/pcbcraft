@@ -206,10 +206,38 @@ fn is_user_surface(path: &str) -> bool {
         || path.starts_with("site/")
 }
 
+/// True when this file is the pull request's own note for fixing another unreleased one.
+fn corrects_existing_release_note(set: &Changeset) -> bool {
+    set.docs_reason.as_deref().is_some_and(|reason| {
+        reason
+            .to_ascii_lowercase()
+            .contains("corrects an existing release note")
+    })
+}
+
+/// Lists changed changeset paths and parses each file through `read`.
+fn parsed_changesets(
+    sets: &[&String],
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<(&String, Changeset)>, String> {
+    sets.iter()
+        .map(|path| {
+            let slug = path
+                .trim_start_matches(".changes/")
+                .trim_end_matches(".md")
+                .to_string();
+            let text = read(path).ok_or_else(|| format!("{path} cannot be read"))?;
+            let set = parse(&slug, &text).map_err(|e| format!("{path}: {e}"))?;
+            Ok((*path, set))
+        })
+        .collect()
+}
+
 /// Checks a pull request. `files` are the changed paths; `read` returns a file's text.
 ///
 /// # Rules
-/// - Exactly one changeset; docs needed when user visible or on a user surface.
+/// - One changeset, or two when one says it corrects an existing release note.
+/// - Docs needed when user visible or on a user surface.
 /// - `doc_comments` are Rust files whose diff adds `//!` or `///` lines; outside
 ///   crates/ui-egui they count as documentation, so agents need no separate prose.
 /// - Quality of the comments is `cargo xtask docs check`'s job, not this one's.
@@ -222,27 +250,36 @@ pub fn check(
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
     let sets: Vec<&String> = files.iter().filter(|f| is_changeset_path(f)).collect();
-    if sets.len() != 1 {
-        return Err(if sets.is_empty() {
-            "this pull request has no changeset: add one file under .changes/".into()
-        } else {
-            format!(
-                "this pull request changes {} changesets ({}); it must have exactly one",
-                sets.len(),
+    if sets.is_empty() {
+        return Err("this pull request has no changeset: add one file under .changes/".into());
+    }
+    let parsed = parsed_changesets(&sets, read)?;
+    let (path, set) = match parsed.len() {
+        1 => &parsed[0],
+        2 => parsed
+            .iter()
+            .find(|(_, set)| corrects_existing_release_note(set))
+            .ok_or_else(|| {
+                format!(
+                    "this pull request changes {} changesets ({}); it must have exactly one, \
+                     or one that says it corrects an existing release note",
+                    sets.len(),
+                    sets.iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?,
+        n => {
+            return Err(format!(
+                "this pull request changes {n} changesets ({}); it must have exactly one",
                 sets.iter()
                     .map(|s| s.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
-            )
-        });
-    }
-    let path = sets[0];
-    let slug = path
-        .trim_start_matches(".changes/")
-        .trim_end_matches(".md")
-        .to_string();
-    let text = read(path).ok_or_else(|| format!("{path} cannot be read"))?;
-    let set = parse(&slug, &text).map_err(|e| format!("{path}: {e}"))?;
+            ));
+        }
+    };
     let changed_docs: Vec<&String> = files
         .iter()
         .filter(|f| {
@@ -657,6 +694,21 @@ mod tests {
         assert!(check(&files(&[".changes/a.md", "docs/ci.md"]), &[], &r).is_ok());
         let readme = files(&[".changes/README.md", ".changes/a.md", "docs/ci.md"]);
         assert!(check(&readme, &[], &r).is_ok());
+        let amended = "---\ntype: feature\narea: layout\nissues: [1]\nuser_visible: true\ndocs: [docs/ci.md]\nsummary: Routed pairs seed the channel until you store your own.\n---\n";
+        let correction = "---\ntype: docs\narea: layout\nissues: [2]\nuser_visible: false\ndocs: n/a: corrects an existing release note summary only\nsummary: The release note now matches the shipped page behaviour.\n---\n";
+        let read_two = |p: &str| match p {
+            ".changes/a.md" => Some(correction.to_string()),
+            ".changes/b.md" => Some(amended.to_string()),
+            _ => None,
+        };
+        assert!(
+            check(
+                &files(&[".changes/a.md", ".changes/b.md", "xtask/src/changeset.rs"]),
+                &[],
+                &read_two
+            )
+            .is_ok()
+        );
     }
 
     #[test]
