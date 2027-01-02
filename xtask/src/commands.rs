@@ -44,6 +44,7 @@ pub const DISPATCHED: &[&str] = &[
     "strings",
     "test",
     "test-standards",
+    "third-party-licenses",
     "time-limits",
     "tooltips",
     "wasm",

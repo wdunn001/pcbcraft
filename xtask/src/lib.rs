@@ -21,6 +21,7 @@
 //! - xtask/src/a11y.rs
 //! - xtask/src/commands.rs
 //! - xtask/src/test_partition.rs
+//! - xtask/src/third_party_licenses.rs
 //! - xtask/src/e2e_budget.rs
 //! - xtask/src/time_limits.rs
 //! - xtask/src/main.rs
@@ -55,6 +56,7 @@ mod status_refresh_doc;
 mod status_schema;
 mod test_partition;
 mod test_standards;
+mod third_party_licenses;
 mod time_limits;
 mod tooltips;
 mod wcag_doc;
@@ -85,6 +87,7 @@ pub(crate) const USAGE: &str = "usage: cargo xtask <command>
   docs check   documentation standard: paths, trait implementation lists, AGENTS.md, missing-docs ratchet
   guide-check  user guide: ui directives, shots, prose, links, coverage ratchet; --write-reference regenerates reference pages
   deny         cargo-deny licenses, advisories, bans and sources
+  third-party-licenses  check | write: THIRD-PARTY-LICENSES.txt vs Cargo.lock, or regenerate from metadata
   msrv         check the workspace with the declared rust-version toolchain
   bless-parity regenerate the reference-project parity goldens
   strings      extract | check: list text catalog keys, or fail on a bad catalog
@@ -983,6 +986,7 @@ fn docs() -> Result<(), String> {
 
 /// Runs cargo-deny for licenses, advisories, bans and sources.
 fn deny() -> Result<(), String> {
+    third_party_licenses::check(&root()?)?;
     if !has_cargo_subcommand("deny") {
         return Err("cargo-deny is not installed: cargo install --locked cargo-deny".into());
     }
@@ -1512,6 +1516,9 @@ pub fn run() -> Result<(), String> {
         "guide-check" => guide_check::run(args.get(1..).unwrap_or(&[]))?,
         "tooltips" => tooltips::run(args.get(1..).unwrap_or(&[]))?,
         "deny" => deny()?,
+        "third-party-licenses" => {
+            third_party_licenses::run(&root()?, args.get(1..).unwrap_or(&[]))?;
+        }
         "msrv" => msrv()?,
         "strings" => strings(args.get(1).map(String::as_str))?,
         "showcase" => data_task("showcase")?,
