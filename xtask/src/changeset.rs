@@ -1056,7 +1056,35 @@ summary: The library layout change file now ends with a newline.
     }
 
     const MAIN_GUIDE_REFRESH_SLUG: &str = "cur-fix-main-52618517694";
-    const MAIN_GUIDE_REFRESH_SUMMARY: &str = "Command and checks references cover interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
+    const MAIN_GUIDE_REFRESH_COMMANDS_DOC: &str = "docs/guide/en/reference/commands.md";
+    const MAIN_GUIDE_REFRESH_CHECKS_DOC: &str = "docs/guide/en/reference/checks.md";
+    const MAIN_GUIDE_REFRESH_SUMMARY_REWORDED: &str = "The command and checks reference pages document interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
+
+    /// Docs list and summary rules for the main guide refresh changeset (issue #1781).
+    fn assert_main_guide_refresh_reference_docs(c: &Changeset) -> Result<(), String> {
+        let expected = vec![
+            MAIN_GUIDE_REFRESH_COMMANDS_DOC.to_string(),
+            MAIN_GUIDE_REFRESH_CHECKS_DOC.to_string(),
+        ];
+        if c.docs != expected {
+            return Err(format!(
+                "expected docs [{MAIN_GUIDE_REFRESH_COMMANDS_DOC}, {MAIN_GUIDE_REFRESH_CHECKS_DOC}], got {:?}",
+                c.docs
+            ));
+        }
+        if c.summary.to_ascii_lowercase().contains("again") {
+            return Err("main guide refresh summary must not say again (issue #1781)".into());
+        }
+        Ok(())
+    }
+
+    fn load_main_guide_refresh_changeset(root: &Path) -> Result<Changeset, String> {
+        let path = find_changeset_file(root, MAIN_GUIDE_REFRESH_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(MAIN_GUIDE_REFRESH_SLUG, &text)
+            .map_err(|e| format!("parse main guide refresh changeset: {e}"))
+    }
 
     const PLUGIN_EXPORT_SLUG: &str = "cur-issue-1181";
     const PLUGIN_EXPORT_TOOLTIP_SLUG: &str = "cur-issue-2715";
@@ -1241,27 +1269,36 @@ summary: The library layout change file now ends with a newline.
     fn cur_issue_1781_main_guide_refresh_changeset_lists_both_reference_docs() -> Result<(), String>
     {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let path = find_changeset_file(&root, MAIN_GUIDE_REFRESH_SLUG)?;
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        let c = parse(MAIN_GUIDE_REFRESH_SLUG, &text)
-            .map_err(|e| format!("parse main guide refresh changeset: {e}"))?;
-        let cmds = "docs/guide/en/reference/commands.md";
-        let checks = "docs/guide/en/reference/checks.md";
-        if c.docs != vec![cmds.to_string(), checks.to_string()] {
-            return Err(format!(
-                "expected docs [{cmds}, {checks}], got {:?}",
-                c.docs
-            ));
+        let c = load_main_guide_refresh_changeset(&root)?;
+        assert_main_guide_refresh_reference_docs(&c)
+    }
+
+    #[test]
+    fn reworded_summary_without_again_still_passes() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut c = load_main_guide_refresh_changeset(&root)?;
+        c.summary = MAIN_GUIDE_REFRESH_SUMMARY_REWORDED.to_string();
+        assert_main_guide_refresh_reference_docs(&c)
+    }
+
+    #[test]
+    fn summary_containing_again_fails() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut c = load_main_guide_refresh_changeset(&root)?;
+        c.summary = "Command and checks references again list the same topics.".into();
+        if assert_main_guide_refresh_reference_docs(&c).is_ok() {
+            return Err("summary with again must fail (issue #3225)".into());
         }
-        if c.summary != MAIN_GUIDE_REFRESH_SUMMARY {
-            return Err(format!(
-                "expected summary {MAIN_GUIDE_REFRESH_SUMMARY:?}, got {:?}",
-                c.summary
-            ));
-        }
-        if c.summary.to_ascii_lowercase().contains("again") {
-            return Err("main guide refresh summary must not say again (issue #1781)".into());
+        Ok(())
+    }
+
+    #[test]
+    fn wrong_docs_list_still_fails() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut c = load_main_guide_refresh_changeset(&root)?;
+        c.docs = vec![MAIN_GUIDE_REFRESH_COMMANDS_DOC.to_string()];
+        if assert_main_guide_refresh_reference_docs(&c).is_ok() {
+            return Err("wrong docs list must fail (issue #3225)".into());
         }
         Ok(())
     }
