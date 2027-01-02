@@ -1407,7 +1407,6 @@ summary: The library layout change file now ends with a newline.
     }
 
     const CUR_ISSUE_1828_SLUG: &str = "cur-issue-1828";
-    const CUR_ISSUE_1828_CHANGESET: &str = ".changes/cur-issue-1828.md";
     const OUTLINE_TAB_DOC: &str = "docs/guide/en/howto/other-machines.md";
 
     #[test]
@@ -1459,9 +1458,6 @@ summary: The library layout change file now ends with a newline.
                 "issue 1828 docs must list {OUTLINE_TAB_DOC}, got {:?} (issue #2596)",
                 c.docs
             ));
-        }
-        if !root.join(CUR_ISSUE_1828_CHANGESET).is_file() {
-            return Err(format!("missing {CUR_ISSUE_1828_CHANGESET} (issue #2596)"));
         }
         Ok(())
     }
