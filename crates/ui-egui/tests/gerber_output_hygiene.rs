@@ -86,6 +86,7 @@ fn e2e_stories_that_export_without_make_dir() -> Result<Vec<String>, String> {
                 continue;
             }
             let sets_folder = chunk.contains("app.make_dir")
+                || chunk.contains("add_plots(")
                 || chunk.contains("board(")
                 || chunk.contains("manufacture_app(")
                 || chunk.contains("browser_app(")
@@ -164,8 +165,8 @@ fn gerber_export_writes_to_a_temporary_directory_not_ui_egui_outputs() -> Result
     let bare_exports = e2e_stories_that_export_without_make_dir()?;
     if !bare_exports.is_empty() {
         return Err(format!(
-            "e2e stories that export must set app.make_dir or use board(), manufacture_app(), \
-             browser_app(), or the project-settings folder field; missing in: {}",
+            "e2e stories that export must set app.make_dir or use add_plots(), board(), \
+             manufacture_app(), browser_app(), or the project-settings folder field; missing in: {}",
             bare_exports.join(", ")
         ));
     }
