@@ -1621,4 +1621,57 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("issue 1381 changeset should pass check: {e}"))?;
         Ok(())
     }
+
+    const CUR_ISSUE_2069_SLUG: &str = "cur-issue-2069";
+    const CUR_ISSUE_2069_SUMMARY: &str = "Refactor of plot viewer layout stories to share one tempfile helper; cleanup on a failed run is unchanged.";
+
+    #[test]
+    fn the_summary_describes_a_helper_refactor_of_plot_viewer_layout_stories() -> Result<(), String>
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2069_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2069_SLUG, &text)
+            .map_err(|e| format!("parse issue 2069 changeset: {e}"))?;
+        if c.summary != CUR_ISSUE_2069_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2069_SUMMARY:?}, got {:?} (issue #3523)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["refactor", "plot viewer layout stories", "tempfile helper"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 2069 summary must describe a helper refactor of plot viewer layout stories ({needle:?}, issue #3523)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_summary_does_not_say_failed_runs_left_temp_folders_behind() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2069_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2069_SLUG, &text)
+            .map_err(|e| format!("parse issue 2069 changeset: {e}"))?;
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in [
+            "do not leave",
+            "folders behind",
+            "stopped failed",
+            "failed runs do not",
+        ] {
+            if lower.contains(needle) {
+                return Err(format!(
+                    "issue 2069 summary must not imply failed runs left temp folders behind ({needle:?}, issue #3523)"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
