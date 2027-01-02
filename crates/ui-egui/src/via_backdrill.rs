@@ -110,14 +110,14 @@ impl App {
                 .named(&t!("a11y.back_drill_must_not_cut"))
                 .on_hover_text(t!("via_backdrill.keep.tip"));
         });
-        let unit = self.project.unit.as_str();
+        let unit = self.project.unit.clone();
         let (mut stub, mut dia) = (spec.max_stub, spec.diameter);
         let mut changed = false;
         ui.horizontal(|ui| {
             ui.label(t!("via_backdrill.stub"));
-            changed |= crate::number_entry::length_mm_drag(ui, &mut stub, unit, 3, |d| {
-                d.range(pcbcraft_text::length_mm_range(0.0, 20.0, unit))
-                    .speed(pcbcraft_text::length_mm_to_project(0.01, unit))
+            changed |= crate::number_entry::length_mm_drag(ui, &mut stub, unit.as_str(), 3, |d| {
+                d.range(pcbcraft_text::length_mm_range(0.0, 20.0, unit.as_str()))
+                    .speed(pcbcraft_text::length_mm_to_project(0.01, unit.as_str()))
             })
             .named(&t!("a11y.back_drill_longest_stub"))
             .on_hover_text(t!("via_backdrill.stub.tip"))
@@ -125,9 +125,9 @@ impl App {
         });
         ui.horizontal(|ui| {
             ui.label(t!("via_backdrill.size"));
-            changed |= crate::number_entry::length_mm_drag(ui, &mut dia, unit, 3, |d| {
-                d.range(pcbcraft_text::length_mm_range(0.05, 20.0, unit))
-                    .speed(pcbcraft_text::length_mm_to_project(0.01, unit))
+            changed |= crate::number_entry::length_mm_drag(ui, &mut dia, unit.as_str(), 3, |d| {
+                d.range(pcbcraft_text::length_mm_range(0.05, 20.0, unit.as_str()))
+                    .speed(pcbcraft_text::length_mm_to_project(0.01, unit.as_str()))
             })
             .named(&t!("a11y.back_drill_diameter"))
             .on_hover_text(t!("via_backdrill.size.tip"))
@@ -145,7 +145,8 @@ impl App {
         }
         if let Some(mm) = self.project.backdrill_stub(&via, &spec) {
             let over = mm > spec.max_stub + 1e-9;
-            let text = egui::RichText::new(t!("via_backdrill.left", mm = format!("{mm:.3}")));
+            let length = pcbcraft_text::format_length_mm(mm, unit.as_str());
+            let text = egui::RichText::new(t!("via_backdrill.left", length = length.as_str()));
             ui.label(if over {
                 text.color(ui.visuals().warn_fg_color)
             } else {
