@@ -431,7 +431,7 @@ board.footer.the_last_measurement_press_esc.tip = La última medición. Pulsa Es
 board.footer.x_y_mm = {x}, {y} mm
 board.footer.x_y_mm.tip = Dónde apunta el ratón en la placa, en milímetros.
 board.footer.key_cursor_xy_mm = Cursor {x}, {y} mm
-board.footer.key_cursor_xy_mm.tip = Dónde apunta el cursor del teclado en la placa, en milímetros.
+board.footer.key_cursor_xy_mm.tip = Dónde apunta el cursor del teclado en la placa, en milímetros. Mayús+flechas lo mueven diez pasos de cuadrícula cada vez.
 board.footer.zoom_pct = {zoom_pct}%
 board.footer.zoom_pct.tip = Cuánto está ampliado el dibujo. Usa la rueda para cambiarlo.
 board.footer.zoom_level = Nivel de zoom
@@ -1789,6 +1789,9 @@ shortcut.keys.middle_drag = Arrastre con botón central
 shortcut.keys.space_drag = Arrastre manteniendo Espacio
 shortcut.zoom_the_view = Zoom de la vista
 shortcut.keys.scroll = Rueda
+shortcut.switch_the_route_layer_between = Cambiar la capa de ruta entre frontal y trasera
+shortcut.keys.shift_arrows = Mayús+flechas
+shortcut.move_the_keyboard_cursor_ten = Mover el cursor del teclado diez pasos de cuadrícula
 
 command.unmapped.tip = Este control ejecuta un comando del motor.
 

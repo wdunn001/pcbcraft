@@ -286,7 +286,7 @@ board.footer.the_last_measurement_press_esc.tip = La dernière mesure. Appuyez s
 board.footer.x_y_mm = {x}, {y} mm
 board.footer.x_y_mm.tip = Où la souris pointe sur la carte, en millimètres.
 board.footer.key_cursor_xy_mm = Curseur {x}, {y} mm
-board.footer.key_cursor_xy_mm.tip = Où pointe le curseur clavier sur la carte, en millimètres.
+board.footer.key_cursor_xy_mm.tip = Où pointe le curseur clavier sur la carte, en millimètres. Maj+flèches le déplacent de dix pas de grille à la fois.
 board.footer.zoom_pct = {zoom_pct} %
 board.footer.zoom_pct.tip = Le niveau de zoom du dessin. Faites défiler pour le changer.
 board.footer.zoom_level = Niveau de zoom
@@ -1291,6 +1291,9 @@ shortcut.pan_the_view = Déplacer la vue
 shortcut.keys.middle_drag = Clic du milieu maintenu
 shortcut.zoom_the_view = Zoomer la vue
 shortcut.keys.scroll = Molette
+shortcut.switch_the_route_layer_between = Changer la couche de routage entre dessus et dessous
+shortcut.keys.shift_arrows = Maj+flèches
+shortcut.move_the_keyboard_cursor_ten = Déplacer le curseur clavier de dix pas de grille
 
 command.unmapped.tip = Ce contrôle exécute une commande du moteur.
 
