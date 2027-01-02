@@ -2,7 +2,9 @@
 // are the source. This script checks docs-map.json, then writes one Starlight page per mapped
 // page into src/content/docs/docs/<section>/<slug>.md. The user guide, docs/guide/en/, is published
 // by the same run. Those files are generated and ignored by git.
-// Rules: runs before dev, check and build. Links between mapped pages become relative site links.
+// Rules: runs before dev, check and build. Guide, howto and reference lose every markdown file
+// on each run so an older hand-written copy cannot outrank docs/guide/en/. Mapped sections drop
+// only pages marked generated. Links between mapped pages become relative site links.
 // A link to an excluded page goes to its siteLinks page, or becomes plain text. Any other link into the repository points to GitHub.
 // Do not: edit the generated pages. Edit the page under docs/ and run the build again.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, statSync } from 'node:fs';
@@ -17,6 +19,8 @@ const outRoot = join(siteDir, 'src', 'content', 'docs', 'docs');
 const guideDir = join(docsDir, 'guide', 'en');
 // Guide section folder to the folder its pages are published in.
 const GUIDE_SECTIONS = { start: 'guide', howto: 'howto', reference: 'reference' };
+/** Starlight folders that syncGuide fills from docs/guide/en/ only. */
+export const guideOutSections = new Set(Object.values(GUIDE_SECTIONS));
 const REPO_URL = 'https://github.com/wdunn001/pcbcraft';
 const PAGE_EXT = /\.(md|toml)$/;
 
@@ -159,6 +163,19 @@ export function syncGuide() {
   return pages.length;
 }
 
+/** Drops markdown in a synced section before rewrite. Guide trees lose every page, including hand-written leftovers. */
+export function clearSectionMarkdown(sectionDir, section) {
+  for (const name of readdirSync(sectionDir)) {
+    if (!name.endsWith('.md')) continue;
+    const path = join(sectionDir, name);
+    if (guideOutSections.has(section)) {
+      rmSync(path);
+      continue;
+    }
+    if (readFileSync(path, 'utf8').includes('generated: docs/')) rmSync(path);
+  }
+}
+
 /** Writes the generated pages. Throws when the map has problems. */
 export function sync() {
   const map = loadMap();
@@ -168,12 +185,7 @@ export function sync() {
   for (const section of dirs) {
     const dir = join(outRoot, section);
     mkdirSync(dir, { recursive: true });
-    // Remove stale generated pages from an earlier run.
-    for (const name of readdirSync(dir)) {
-      if (name.endsWith('.md') && readFileSync(join(dir, name), 'utf8').includes('generated: docs/')) {
-        rmSync(join(dir, name));
-      }
-    }
+    clearSectionMarkdown(dir, section);
   }
   let order = 10;
   let count = 0;
