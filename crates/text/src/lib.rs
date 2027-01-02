@@ -2207,15 +2207,16 @@ mod tests {
         }
         let english = Catalog::english();
         check_file("en.json", &english.get(KEY))?;
-        for (name, text) in [
+        for (file, text) in [
             ("es.txt", SPANISH_ES),
             ("de.txt", GERMAN_DE),
             ("fr.txt", FRENCH_FR),
             ("ja.txt", JAPANESE_JA),
             ("pt-BR.txt", PORTUGUESE_PT_BR),
         ] {
-            let localized = Catalog::english().with_language(name, text);
-            check_file(name, &localized.get(KEY))?;
+            let tag = file.trim_end_matches(".txt");
+            let localized = Catalog::english().with_language(tag, text);
+            check_file(file, &localized.get(KEY))?;
         }
         Ok(())
     }
