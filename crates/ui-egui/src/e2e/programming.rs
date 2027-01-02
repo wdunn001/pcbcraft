@@ -2,7 +2,7 @@
 use super::super::*;
 use super::pin_map::firmware_project;
 use super::support::*;
-use pcbcraft_doc::{Net, Pin, Project};
+use pcbcraft_doc::{Component, Net, Pin, Project};
 use pcbcraft_geom::Point;
 
 fn firmware_project_with_programming_pins() -> Result<Project, String> {
@@ -55,6 +55,61 @@ fn firmware_project_with_programming_pins() -> Result<Project, String> {
         ..Net::default()
     });
     Ok(project)
+}
+
+fn firmware_project_with_split_swd_loading_pins() -> Result<Project, String> {
+    let mut project = firmware_project_with_programming_pins()?;
+    let mcu = project
+        .components
+        .iter_mut()
+        .find(|c| c.reference == "U1")
+        .ok_or("the project has the microcontroller")?;
+    if let Some(pin) = mcu.pins.iter_mut().find(|p| p.name == "PA14") {
+        pin.net = None;
+    }
+    project.components.push(Component {
+        id: 3,
+        reference: "J1".into(),
+        value: "SWD".into(),
+        kind: "connector".into(),
+        position: Point::default(),
+        rotation: 0.0,
+        pins: vec![Pin {
+            number: "1".into(),
+            name: "1".into(),
+            offset: Point::default(),
+            net: Some(21),
+            electrical_type: "passive".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        }],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![],
+        sheet: 0,
+        compliance: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+        instance: Default::default(),
+        part: None,
+        prototype: Default::default(),
+        sourcing: Default::default(),
+    });
+    Ok(project)
+}
+
+fn properties_visible_texts(ctx: &egui::Context, app: &mut App) -> Vec<String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.pos.x >= PROPERTIES_LEFT => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn install_project(
@@ -125,6 +180,50 @@ fn select_firmware_mcu(app: &mut App, shared: &pcbcraft_mcp::SharedSession) -> R
         .ok_or("the project has the microcontroller")?;
     app.selected = Some(id);
     app.load_properties();
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_reachable_only_on_exposed_loading_pins() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    install_project(
+        &mut app,
+        &shared,
+        firmware_project_with_split_swd_loading_pins()?,
+    )?;
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    scroll_properties_until_text(&ctx, &mut app, "PA14")?;
+    let mut max_reachable = 0;
+    let mut saw_pa13 = false;
+    let mut saw_pa14 = false;
+    for step in 0..120 {
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, if step < 60 { -40.0 } else { 40.0 }),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&ctx, &mut app, vec![wheel], egui::Modifiers::NONE);
+        let visible = properties_visible_texts(&ctx, &mut app);
+        saw_pa13 |= visible.iter().any(|line| line == "PA13");
+        saw_pa14 |= visible.iter().any(|line| line == "PA14");
+        let reachable = visible
+            .iter()
+            .filter(|line| line.as_str() == "reachable")
+            .count();
+        max_reachable = max_reachable.max(reachable);
+    }
+    assert!(saw_pa13, "the exposed SWD pin appears in Properties");
+    assert!(saw_pa14, "the open SWD pin appears in Properties");
+    assert_eq!(
+        max_reachable, 1,
+        "only the netted loading pin is labelled reachable at once"
+    );
     Ok(())
 }
 

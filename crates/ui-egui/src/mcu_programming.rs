@@ -16,7 +16,7 @@ use crate::theme;
 use crate::ui_kit::section::section;
 use pcbcraft_doc::Component;
 use pcbcraft_doc::firmware_design::load_firmware_context;
-use pcbcraft_doc::programming::programming_detail;
+use pcbcraft_doc::programming::{loading_pin_reachable, programming_detail};
 use serde_json::json;
 
 pub(crate) fn mcu_programming_section(app: &mut App, ui: &mut egui::Ui, c: &Component) {
@@ -80,7 +80,7 @@ pub(crate) fn mcu_programming_section(app: &mut App, ui: &mut egui::Ui, c: &Comp
                         ui.horizontal(|ui| {
                             ui.label(fonts::mono(&pin.pin).color(t.text));
                             ui.label(fonts::text(Role::Body, &pin.net).color(t.muted));
-                            if iface.reachable {
+                            if loading_pin_reachable(&app.project, c.id, &pin.pin) {
                                 ui.label(
                                     fonts::caption(t!("props.mcu_programming.reachable"))
                                         .color(t.mask),
