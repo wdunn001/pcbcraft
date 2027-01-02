@@ -1,11 +1,20 @@
 use super::*;
 use egui::{Color32, Pos2, Rect, vec2};
 
-fn silk_label_rects(
+fn pad_number_in_silk_text(text: &str, pad_numbers: &[String]) -> Option<String> {
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    pad_numbers
+        .iter()
+        .find(|n| parts.iter().any(|p| *p == n.as_str()))
+        .cloned()
+}
+
+fn silk_labeled_rects(
     shapes: &[egui::epaint::ClippedShape],
     silk: Color32,
+    pad_numbers: &[String],
     words: &[String],
-) -> Vec<Rect> {
+) -> Vec<(Rect, String)> {
     shapes
         .iter()
         .filter_map(|s| match &s.shape {
@@ -13,9 +22,10 @@ fn silk_label_rects(
                 if t.fallback_color == silk
                     && words
                         .iter()
-                        .any(|w| t.galley.text().split(' ').any(|part| part == w)) =>
+                        .any(|w| t.galley.text().split_whitespace().any(|part| part == w)) =>
             {
-                Some(s.shape.visual_bounding_rect())
+                let pin = pad_number_in_silk_text(t.galley.text(), pad_numbers)?;
+                Some((s.shape.visual_bounding_rect(), pin))
             }
             _ => None,
         })
@@ -23,26 +33,25 @@ fn silk_label_rects(
 }
 
 fn assert_drilled_pad_silk_labels_fit(
-    labels: &[Rect],
-    pads: &[Rect],
-    drills: &[Rect],
+    labels: &[(Rect, String)],
+    pads: &[(String, Rect, Rect)],
     at: &str,
 ) -> Result<(), String> {
-    for label in labels {
-        if !pads.iter().any(|pad| pad.expand(2.0).contains_rect(*label)) {
-            return Err(format!("a label leaves its pad at {at}: {label:?}"));
+    for (label, pin) in labels {
+        let Some((_, pad, drill)) = pads.iter().find(|(number, _, _)| number == pin) else {
+            return Err(format!("no pad for pin {pin} at {at}"));
+        };
+        if !pad.expand(2.0).contains_rect(*label) {
+            return Err(format!("pin {pin} label leaves its pad at {at}: {label:?}"));
         }
-        if !drills
-            .iter()
-            .any(|drill| drill.expand(2.0).contains_rect(*label))
-        {
+        if !drill.expand(2.0).contains_rect(*label) {
             return Err(format!(
-                "a label leaves its drill outline at {at}: {label:?}"
+                "pin {pin} label leaves its drill outline at {at}: {label:?}"
             ));
         }
     }
-    for (i, a) in labels.iter().enumerate() {
-        for b in labels.iter().skip(i + 1) {
+    for (i, (a, _)) in labels.iter().enumerate() {
+        for (b, _) in labels.iter().skip(i + 1) {
             if a.shrink(1.5).intersects(b.shrink(1.5)) {
                 return Err(format!("two labels cover each other at {at}: {a:?} {b:?}"));
             }
@@ -52,39 +61,39 @@ fn assert_drilled_pad_silk_labels_fit(
 }
 
 fn assert_drilled_pad_silk_labels_nonempty(
-    labels: &[Rect],
-    pads: &[Rect],
-    drills: &[Rect],
+    labels: &[(Rect, String)],
+    pads: &[(String, Rect, Rect)],
     at: &str,
 ) -> Result<(), String> {
     if labels.is_empty() {
         return Err(format!("no drilled pad silk label collected at {at}"));
     }
-    assert_drilled_pad_silk_labels_fit(labels, pads, drills, at)
+    assert_drilled_pad_silk_labels_fit(labels, pads, at)
 }
 
-fn footprint_pad_screen_rects(
+fn footprint_pad_screen_geoms(
     footprint: &pcbcraft_doc::Footprint,
     camera: Camera,
     screen: Rect,
-    holes: bool,
-) -> Vec<Rect> {
+) -> Vec<(String, Rect, Rect)> {
     footprint
         .pads
         .iter()
-        .map(|pad| {
-            let mut r = Rect::NOTHING;
-            let pts = if holes {
-                pad.drill_outline_points()
-            } else {
-                pad.outline_points()
-            };
-            for p in pts {
-                r.extend_with(camera.screen(footprint.place(p), screen));
+        .filter_map(|pad| {
+            let mut pad_rect = Rect::NOTHING;
+            for p in pad.outline_points() {
+                pad_rect.extend_with(camera.screen(footprint.place(p), screen));
             }
-            r
+            let mut drill_rect = Rect::NOTHING;
+            for p in pad.drill_outline_points() {
+                drill_rect.extend_with(camera.screen(footprint.place(p), screen));
+            }
+            if pad_rect.is_positive() {
+                Some((pad.number.clone(), pad_rect, drill_rect))
+            } else {
+                None
+            }
         })
-        .filter(|r| r.is_positive())
         .collect()
 }
 
@@ -97,6 +106,10 @@ fn bar(width: f32, height: f32, degrees: f32) -> Vec<Pos2> {
 
 fn words(list: &[&str]) -> Vec<String> {
     list.iter().map(|w| (*w).to_owned()).collect()
+}
+
+fn one_pad_geoms(pad: Rect, drill: Rect) -> Vec<(String, Rect, Rect)> {
+    vec![("1".to_owned(), pad, drill)]
 }
 
 #[test]
@@ -320,6 +333,12 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
         })
         .filter(|s| !s.is_empty())
         .collect();
+    let pad_numbers: Vec<String> = footprint
+        .pads
+        .iter()
+        .map(|p| p.number.clone())
+        .filter(|n| !n.is_empty())
+        .collect();
     let silk = app.art().silk;
     let screen = Rect::from_min_max(Pos2::ZERO, Pos2::new(900.0, 900.0));
     let mut most = 0;
@@ -340,11 +359,10 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
                     });
                 });
                 output.textures_delta.clear();
-                let pads = footprint_pad_screen_rects(&footprint, camera, screen, false);
-                let drills = footprint_pad_screen_rects(&footprint, camera, screen, true);
-                let labels = silk_label_rects(&output.shapes, silk, &strings);
+                let geoms = footprint_pad_screen_geoms(&footprint, camera, screen);
+                let labels = silk_labeled_rects(&output.shapes, silk, &pad_numbers, &strings);
                 let at = format!("zoom {zoom}, {turns} turns, mirrored {mirror}");
-                assert_drilled_pad_silk_labels_fit(&labels, &pads, &drills, &at)?;
+                assert_drilled_pad_silk_labels_fit(&labels, &geoms, &at)?;
                 most = most.max(labels.len());
             }
         }
@@ -357,24 +375,58 @@ fn drilled_pad_footprint_paints_and_collects_silk_labels() -> Result<(), String>
 }
 
 #[test]
-fn drilled_pad_silk_label_fails_when_outside_pad_or_drill_outline() -> Result<(), String> {
+fn each_label_is_matched_to_its_pin_pad() -> Result<(), String> {
+    let pad = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(30.0, 20.0));
+    let drill = Rect::from_min_max(Pos2::new(14.0, 12.0), Pos2::new(26.0, 18.0));
+    let inside = Rect::from_min_max(Pos2::new(16.0, 13.0), Pos2::new(20.0, 17.0));
+    let geoms = one_pad_geoms(pad, drill);
+    assert!(
+        assert_drilled_pad_silk_labels_fit(&[(inside, "1".to_owned())], &geoms, "ok").is_ok(),
+        "a label inside its named pad and drill should pass"
+    );
+    Ok(())
+}
+
+#[test]
+fn label_must_fit_named_pad_and_its_drill() -> Result<(), String> {
     let pad = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(30.0, 20.0));
     let drill = Rect::from_min_max(Pos2::new(14.0, 12.0), Pos2::new(26.0, 18.0));
     let inside = Rect::from_min_max(Pos2::new(16.0, 13.0), Pos2::new(20.0, 17.0));
     let outside_pad = Rect::from_min_max(Pos2::new(31.0, 13.0), Pos2::new(35.0, 17.0));
     let outside_drill = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(13.0, 17.0));
+    let geoms = one_pad_geoms(pad, drill);
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[inside], &[pad], &[drill], "ok").is_ok(),
+        assert_drilled_pad_silk_labels_fit(&[(inside, "1".to_owned())], &geoms, "ok").is_ok(),
         "a label inside pad and drill should pass"
     );
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[outside_pad], &[pad], &[drill], "bad pad").is_err(),
-        "a label outside the pad must fail"
+        assert_drilled_pad_silk_labels_fit(&[(outside_pad, "1".to_owned())], &geoms, "bad pad")
+            .is_err(),
+        "a label outside the named pad must fail"
     );
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[outside_drill], &[pad], &[drill], "bad drill")
+        assert_drilled_pad_silk_labels_fit(&[(outside_drill, "1".to_owned())], &geoms, "bad drill")
             .is_err(),
-        "a label outside the drill must fail"
+        "a label outside the named pad drill must fail"
+    );
+    Ok(())
+}
+
+#[test]
+fn label_on_wrong_pad_and_drill_fails() -> Result<(), String> {
+    let pad1 = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(20.0, 20.0));
+    let drill1 = Rect::from_min_max(Pos2::new(2.0, 2.0), Pos2::new(8.0, 8.0));
+    let pad2 = Rect::from_min_max(Pos2::new(50.0, 0.0), Pos2::new(70.0, 20.0));
+    let drill2 = Rect::from_min_max(Pos2::new(52.0, 2.0), Pos2::new(68.0, 18.0));
+    let on_pad2 = Rect::from_min_max(Pos2::new(55.0, 5.0), Pos2::new(60.0, 10.0));
+    let geoms = vec![
+        ("1".to_owned(), pad1, drill1),
+        ("2".to_owned(), pad2, drill2),
+    ];
+    assert!(
+        assert_drilled_pad_silk_labels_fit(&[(on_pad2, "1".to_owned())], &geoms, "wrong pad")
+            .is_err(),
+        "a label on another pad and drill must fail when tied to pin 1"
     );
     Ok(())
 }
@@ -385,8 +437,14 @@ fn drilled_pad_silk_labels_fail_when_they_cover_each_other() -> Result<(), Strin
     let drill = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(90.0, 90.0));
     let a = Rect::from_min_max(Pos2::new(20.0, 20.0), Pos2::new(50.0, 50.0));
     let b = Rect::from_min_max(Pos2::new(40.0, 40.0), Pos2::new(70.0, 70.0));
+    let geoms = one_pad_geoms(pad, drill);
     assert!(
-        assert_drilled_pad_silk_labels_fit(&[a, b], &[pad], &[drill], "overlap").is_err(),
+        assert_drilled_pad_silk_labels_fit(
+            &[(a, "1".to_owned()), (b, "1".to_owned())],
+            &geoms,
+            "overlap"
+        )
+        .is_err(),
         "two labels on top of each other must fail"
     );
     Ok(())
@@ -396,8 +454,9 @@ fn drilled_pad_silk_labels_fail_when_they_cover_each_other() -> Result<(), Strin
 fn drilled_pad_silk_label_collection_fails_when_none_collected() -> Result<(), String> {
     let pad = Rect::from_min_max(Pos2::ZERO, Pos2::new(10.0, 10.0));
     let drill = Rect::from_min_max(Pos2::new(2.0, 2.0), Pos2::new(8.0, 8.0));
+    let geoms = one_pad_geoms(pad, drill);
     assert!(
-        assert_drilled_pad_silk_labels_nonempty(&[], &[pad], &[drill], "empty").is_err(),
+        assert_drilled_pad_silk_labels_nonempty(&[], &geoms, "empty").is_err(),
         "an empty collection must fail"
     );
     Ok(())
