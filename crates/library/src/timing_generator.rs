@@ -1329,10 +1329,30 @@ mod tests {
     #[test]
     fn plate_test_name_matches_crystal_plate_x_behavior_or_test_is_gone() -> Result<(), String> {
         const SRC: &str = include_str!("timing_generator.rs");
-        if SRC.contains("fn plate_x_is_not_duplicated_between_symbol_and_test") {
-            return Err("misleading plate duplication test name must be removed or renamed".into());
+        const MISLEADING: &str = "plate_x_is_not_duplicated_between_symbol_and_test";
+        const EXPECTED: &str = "hc49_crystal_plate_lines_sit_at_crystal_plate_x";
+        let mut found_expected = false;
+        for line in SRC.lines() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with("fn ") {
+                continue;
+            }
+            let Some(rest) = trimmed.strip_prefix("fn ") else {
+                continue;
+            };
+            let Some(name) = rest.split('(').next() else {
+                continue;
+            };
+            if name == MISLEADING {
+                return Err(
+                    "misleading plate duplication test name must be removed or renamed".into(),
+                );
+            }
+            if name == EXPECTED {
+                found_expected = true;
+            }
         }
-        if !SRC.contains("fn hc49_crystal_plate_lines_sit_at_crystal_plate_x") {
+        if !found_expected {
             return Err("expected HC-49 plate line alignment test".into());
         }
         Ok(())
