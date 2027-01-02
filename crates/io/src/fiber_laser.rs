@@ -2044,8 +2044,9 @@ mod tests {
         fiber_laser_and_stencil_cut_both_refuse_invalid_stencil_kerf(f64::NEG_INFINITY)
     }
 
-    #[test]
-    fn missing_stencil_kerf_fiber_laser_export_uses_zero() -> Result<(), String> {
+    fn top_stencil_opening_width_with_profile_kerf(
+        kerf_offset_mm: Option<f64>,
+    ) -> Result<f64, String> {
         let p = two_sided_with_paste()?;
         let mut machine = machine()?;
         let op = machine
@@ -2054,7 +2055,7 @@ mod tests {
             .iter_mut()
             .find(|op| op.name == "stencil-cut")
             .ok_or("fixture preset has no stencil-cut row")?;
-        op.kerf_offset_mm = None;
+        op.kerf_offset_mm = kerf_offset_mm;
         let package = fiber_laser_package(&p, &machine, &FiberLaserOptions::default())?;
         let stencil_page = pages(&package)?
             .into_iter()
@@ -2064,13 +2065,16 @@ mod tests {
                     .is_some_and(|name| name.contains("Paste stencil, top"))
             })
             .ok_or("no top stencil page")?;
-        let stencil_layer = layer(&stencil_page, "stencil-cut")?;
-        let layer_kerf = stencil_layer["kerf"]
-            .as_f64()
-            .ok_or("stencil-cut layer has no kerf")?;
-        if layer_kerf != 0.0 {
+        first_stencil_shape_width(&stencil_page)
+    }
+
+    #[test]
+    fn missing_stencil_kerf_fiber_laser_export_uses_zero() -> Result<(), String> {
+        let none_width = top_stencil_opening_width_with_profile_kerf(None)?;
+        let zero_width = top_stencil_opening_width_with_profile_kerf(Some(0.0))?;
+        if (none_width - zero_width).abs() > STENCIL_KERF_COMPARE_TOLERANCE_MM {
             return Err(format!(
-                "missing profile kerf must export as 0.0, got {layer_kerf}"
+                "missing kerf must match explicit 0.0 mm opening width; got {none_width} vs {zero_width}"
             ));
         }
         Ok(())
