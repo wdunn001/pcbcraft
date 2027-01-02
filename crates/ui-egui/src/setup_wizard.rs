@@ -47,8 +47,10 @@ pub(super) struct State {
     width: f64,
     height: f64,
     four_layers: bool,
-    /// Layer count when the wizard opened; stack commands run only when this differs.
+    /// Layer count when the wizard opened; used with an explicit layer choice to detect reduction.
     opened_four_layers: bool,
+    /// Set when the user picks two or four layers in the Layers step.
+    layers_user_set: bool,
     preset_index: usize,
     /// Set when the user picks a preset in the Fab preset step.
     preset_user_set: bool,
@@ -102,6 +104,7 @@ impl Default for State {
             height: 40.0,
             four_layers: true,
             opened_four_layers: true,
+            layers_user_set: false,
             preset_index: 0,
             preset_user_set: false,
             default_clearance: 0.2,
@@ -168,6 +171,22 @@ impl State {
         }
     }
 
+    /// Whether Finish should clear and rebuild the stack from the wizard draft.
+    fn should_replace_layer_stack(&self, project: &Project) -> bool {
+        if self.four_layers != self.opened_four_layers {
+            return true;
+        }
+        if !self.layers_user_set {
+            return false;
+        }
+        let copper = project.copper_layer_count();
+        if self.four_layers {
+            copper > 4
+        } else {
+            copper != 2
+        }
+    }
+
     fn board_size_ok(&self) -> Result<(), String> {
         if !self.width.is_finite() || !(5.0..=1000.0).contains(&self.width) {
             return Err(t!("setup.wizard.err.board_width"));
@@ -221,7 +240,7 @@ impl State {
             command: "board.resize".into(),
             params: json!({"width": self.width, "height": self.height}),
         }];
-        if self.four_layers != self.opened_four_layers {
+        if self.should_replace_layer_stack(project) {
             commands.push(Command {
                 command: "board.clear_layer_records".into(),
                 params: json!({}),
@@ -365,6 +384,7 @@ impl App {
                                 .clicked()
                             {
                                 w.four_layers = false;
+                                w.layers_user_set = true;
                             }
                             if ui
                                 .selectable_label(w.four_layers, &four_layers)
@@ -372,6 +392,7 @@ impl App {
                                 .clicked()
                             {
                                 w.four_layers = true;
+                                w.layers_user_set = true;
                             }
                         });
                     }
@@ -628,6 +649,32 @@ mod tests {
             .any(|c| c.command == "board.clear_layer_records")
     }
 
+    fn build_six_copper_session() -> Result<Session, String> {
+        let mut session = Session::default();
+        session
+            .execute("board.clear_layer_records", json!({}), None)
+            .map_err(|e| e.to_string())?;
+        for i in 1..=6u8 {
+            session
+                .execute(
+                    "board.set_layer_record",
+                    json!({"name": format!("L{i}"), "kind": "copper", "thickness": 0.035}),
+                    None,
+                )
+                .map_err(|e| e.to_string())?;
+            if i < 6 {
+                session
+                    .execute(
+                        "board.set_layer_record",
+                        json!({"name": format!("P{i}"), "kind": "prepreg", "thickness": 0.2}),
+                        None,
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(session)
+    }
+
     #[test]
     fn two_layer_board_layers_step_opens_with_two_layers_selected() -> Result<(), String> {
         let project = Project::default();
@@ -711,6 +758,68 @@ mod tests {
             (state.signal_clearance - 0.19).abs() < 1e-12
                 && (state.signal_width - 0.21).abs() < 1e-12,
             "Signal class values should appear in the net classes step"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn six_layer_board_explicit_four_layers_on_finish_yields_four_layer_stack_or_refusal()
+    -> Result<(), String> {
+        let mut session = build_six_copper_session()?;
+        assert_eq!(
+            session.project.copper_layer_count(),
+            6,
+            "the fixture is a six copper layer board"
+        );
+        let mut state = State::open_for_project(&session.project);
+        assert!(
+            state.is_four_layer_draft(),
+            "more than two copper layers opens with four selected"
+        );
+        state.layers_user_set = true;
+        assert!(
+            layer_stack_commands(&state.finish_commands(&session.project)?),
+            "explicit four layers on a six layer board should schedule stack replacement"
+        );
+        run_wizard_finish(&state, &mut session)?;
+        assert_eq!(
+            session.project.copper_layer_count(),
+            4,
+            "finish should reduce the board to four copper layers"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn finish_without_choosing_layer_count_keeps_existing_stack() -> Result<(), String> {
+        let mut session = build_six_copper_session()?;
+        let layers_before = session.project.board.layer_records.clone();
+        let state = State::open_for_project(&session.project);
+        assert!(
+            !layer_stack_commands(&state.finish_commands(&session.project)?),
+            "finish without an explicit layer choice should not replace the stack"
+        );
+        run_wizard_finish(&state, &mut session)?;
+        assert_eq!(
+            session.project.board.layer_records, layers_before,
+            "the recorded stack should stay at six copper layers"
+        );
+        assert_eq!(session.project.copper_layer_count(), 6);
+        Ok(())
+    }
+
+    #[test]
+    fn two_then_four_on_six_layer_board_applies_four_layers_on_finish() -> Result<(), String> {
+        let mut session = build_six_copper_session()?;
+        let mut state = State::open_for_project(&session.project);
+        state.four_layers = false;
+        state.layers_user_set = true;
+        state.four_layers = true;
+        run_wizard_finish(&state, &mut session)?;
+        assert_eq!(
+            session.project.copper_layer_count(),
+            4,
+            "the final four layer choice should win after toggling two then four"
         );
         Ok(())
     }
