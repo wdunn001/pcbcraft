@@ -27,7 +27,7 @@ pub fn write_wave_csv(waves: &WaveSet) -> Result<String, String> {
     if list.is_empty() {
         return Ok("time (s)\n".to_string());
     }
-    let (_, times) = shared_times(list)?;
+    let times = shared_times(list)?;
     let mut out = String::from("time (s)");
     for wave in list {
         out.push(',');
@@ -132,7 +132,7 @@ fn parse_wave_header(cell: &str) -> Result<(String, String), String> {
     Ok((name, unit))
 }
 
-fn shared_times(waves: &[Waveform]) -> Result<(usize, Vec<f64>), String> {
+fn shared_times(waves: &[Waveform]) -> Result<Vec<f64>, String> {
     let first = &waves[0];
     let rows = first.values().len();
     let mut times = Vec::with_capacity(rows);
@@ -156,7 +156,7 @@ fn shared_times(waves: &[Waveform]) -> Result<(usize, Vec<f64>), String> {
             }
         }
     }
-    Ok((rows, times))
+    Ok(times)
 }
 
 fn format_sample(value: f64) -> Result<String, String> {
