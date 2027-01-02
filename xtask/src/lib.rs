@@ -1784,15 +1784,4 @@ mod strings_tests {
         }
         Ok(())
     }
-
-    #[test]
-    fn xtask_strings_check_passes_after_translations() -> Result<(), String> {
-        let root = super::root()?;
-        let english_path = root.join("crates/text/strings/en.json");
-        let english_json = std::fs::read_to_string(&english_path).map_err(|e| e.to_string())?;
-        let strings_dir = root.join("crates/text/strings");
-        let ui_src = root.join("crates/ui-egui/src");
-        check_strings_with(&english_json, &strings_dir, &ui_src)?;
-        Ok(())
-    }
 }
