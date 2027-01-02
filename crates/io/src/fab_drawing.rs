@@ -11,14 +11,31 @@ const FAB_PAGE_W: f64 = 297.0;
 const FAB_PAGE_H: f64 = 210.0;
 const PDF_K: f64 = 72.0 / 25.4;
 const PDF_MAX_OPS: usize = 20_000;
-/// Legend columns across the sheet. Five columns of thirteen rows hold the 64
-/// tools a drill chart allows, and the first two end left of the text sections.
-const LEGEND_COLS: usize = 5;
-/// Text size of a legend row.
+/// Left edge of the right-hand text sections. The outline panel and drill
+/// legend stay left of this column so they never cross into section text.
+const SECTION_X: f64 = 118.0;
+/// Left edge of the drill legend.
+const LEGEND_X: f64 = 10.0;
+/// Top baseline of the drill legend heading, clear below the width dimension.
+const LEGEND_TOP: f64 = 54.0;
+/// Bottom margin of the drill legend.
+const LEGEND_FOOT: f64 = 10.0;
+/// Maximum columns in the drill legend; three columns inside
+/// `LEGEND_X..LEGEND_MAX_X` hold up to the 64 tools a drill chart allows.
+const LEGEND_MAX_COLS: usize = 3;
+/// Maximum text size of a legend row.
 const LEGEND_TEXT: f64 = 2.2;
-/// Row pitch of the legend. A row's text and its symbol are both under 2.3 mm
-/// tall, so this pitch keeps one row clear of the next.
+/// Maximum row pitch of the legend. A row's text and its symbol are both under
+/// 2.3 mm tall at `LEGEND_TEXT`, so this pitch keeps one row clear of the next.
 const LEGEND_ROW_H: f64 = 2.8;
+/// Two-column capacity threshold before switching to three columns in the
+/// drill legend, keeping text at or above PDF's 4 pt (1.411 mm) floor.
+const LEGEND_TWO_COL_MAX: usize = 42;
+/// Minimum row pitch of the drill legend so rows remain legible.
+const LEGEND_MIN_ROW_H: f64 = 1.5;
+/// HP-GL character width factor (`0.62` of font height), used as an upper
+/// bound when sizing legend text to fit a column.
+const TEXT_ADVANCE_FACTOR: f64 = 0.62;
 const MAX_DRILL_MARKS: usize = 50_000;
 /// Left edge of the outline panel. The space beside it holds the height
 /// dimension line and its value, so both stay on the page and off the board.
@@ -28,6 +45,9 @@ const PANEL_X: f64 = 34.0;
 const PANEL_Y: f64 = 72.0;
 /// Panel width, which ends left of the text sections that start at 118 mm.
 const PANEL_W: f64 = 81.0;
+/// Right edge of the drill legend, matching the outline panel so a 3 mm
+/// gutter keeps legend rows clear of `SECTION_X`.
+const LEGEND_MAX_X: f64 = PANEL_X + PANEL_W;
 const PANEL_H: f64 = 95.0;
 /// Distance from the outline to the height line, wide enough for the value
 /// text to sit between the two.
@@ -311,34 +331,75 @@ fn draw_outline_panel(page: &mut impl DrawPage, p: &Project) -> Result<(), Strin
     Ok(())
 }
 
+/// Draws the drill tool symbol legend strictly left of `SECTION_X`.
+///
+/// # Rules
+/// - Keeps all columns inside `LEGEND_X..LEGEND_MAX_X` so multi-column
+///   legends never cross into the right-hand text sections.
+/// - Scales row pitch and text size uniformly when tool counts grow so rows
+///   and columns do not overlap.
 fn draw_drill_legend(page: &mut impl DrawPage, p: &Project) -> Result<(), String> {
     let groups = drill_tool_groups(p)?;
     if groups.is_empty() {
         return Ok(());
     }
-    let legend_top = 54.0;
-    let legend_foot = 12.0;
-    page.text(Point::new(10.0, legend_top), 3.0, INK, "Drill symbols")?;
-    let rows_per_col = ((legend_top - 4.0 - legend_foot) / LEGEND_ROW_H).floor() as usize;
-    let capacity = rows_per_col.saturating_mul(LEGEND_COLS);
-    if groups.len() > capacity {
+    page.text(Point::new(LEGEND_X, LEGEND_TOP), 3.0, INK, "Drill symbols")?;
+    let first_y = LEGEND_TOP - 4.0;
+    let avail_h = first_y - LEGEND_FOOT;
+    let base_rows = (avail_h / LEGEND_ROW_H).floor() as usize;
+    let labels: Vec<String> = groups
+        .iter()
+        .map(|group| {
+            let plated = if group.plated { "plated" } else { "unplated" };
+            format!(
+                "T{} {:.3} mm slot {:.3} mm {plated}",
+                group.number,
+                group.d_um as f64 / 1_000.0,
+                group.span_um as f64 / 1_000.0,
+            )
+        })
+        .collect();
+    let max_chars = labels
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let cols = if groups.len() <= base_rows {
+        1
+    } else if groups.len() <= LEGEND_TWO_COL_MAX {
+        2
+    } else {
+        LEGEND_MAX_COLS
+    };
+    let rows_per_col = groups.len().div_ceil(cols).max(base_rows.min(groups.len()));
+    let row_h = (avail_h / rows_per_col as f64).min(LEGEND_ROW_H);
+    if row_h < LEGEND_MIN_ROW_H {
         return Err("fabrication drawing does not fit on one page".into());
     }
-    let col_w = (FAB_PAGE_W - 20.0) / LEGEND_COLS as f64;
-    for (index, group) in groups.iter().enumerate() {
+    let col_w = (LEGEND_MAX_X - LEGEND_X) / cols as f64;
+    let (symbol_dx, text_dx, gutter) = if cols <= 2 {
+        (4.0, 8.0, 2.0)
+    } else {
+        (2.0, 4.2, 1.5)
+    };
+    let max_text_w = col_w - text_dx - gutter;
+    let width_fit = max_text_w / (TEXT_ADVANCE_FACTOR * max_chars as f64);
+    let text_size = LEGEND_TEXT.min(row_h * 0.79).min(width_fit);
+    let symbol_r = (0.85_f64).min(row_h * 0.31);
+    let text_dy = text_size * (0.6 / LEGEND_TEXT);
+    for (index, (group, label)) in groups.iter().zip(labels.iter()).enumerate() {
         let col = index / rows_per_col;
         let row = index % rows_per_col;
-        let x0 = 10.0 + col as f64 * col_w;
-        let y = legend_top - 4.0 - row as f64 * LEGEND_ROW_H;
-        let plated = if group.plated { "plated" } else { "unplated" };
-        let label = format!(
-            "T{} {:.3} mm slot {:.3} mm {plated}",
-            group.number,
-            group.d_um as f64 / 1_000.0,
-            group.span_um as f64 / 1_000.0,
-        );
-        draw_tool_symbol(page, group.number - 1, Point::new(x0 + 4.0, y), 0.85)?;
-        page.text(Point::new(x0 + 8.0, y - 0.6), LEGEND_TEXT, INK, &label)?;
+        let x0 = LEGEND_X + col as f64 * col_w;
+        let y = first_y - row as f64 * row_h;
+        draw_tool_symbol(
+            page,
+            group.number - 1,
+            Point::new(x0 + symbol_dx, y),
+            symbol_r,
+        )?;
+        page.text(Point::new(x0 + text_dx, y - text_dy), text_size, INK, label)?;
     }
     Ok(())
 }
@@ -625,13 +686,13 @@ fn write_section(
     if y < 14.0 {
         return Err("fabrication drawing does not fit on one page".into());
     }
-    page.text(Point::new(118.0, y), 3.8, INK, heading)?;
+    page.text(Point::new(SECTION_X, y), 3.8, INK, heading)?;
     y -= 4.5;
     for line in lines {
         if y < 12.0 {
             return Err("fabrication drawing does not fit on one page".into());
         }
-        page.text(Point::new(120.0, y), 3.0, INK, &line)?;
+        page.text(Point::new(SECTION_X + 2.0, y), 3.0, INK, &line)?;
         y -= 3.5;
     }
     y -= 2.0;
@@ -1416,6 +1477,118 @@ mod tests {
             chart, file,
             "chart and drill file list the same tool groups"
         );
+        Ok(())
+    }
+
+    fn assert_legend_rows_clear(
+        svg: &str,
+        groups: &[crate::fab_export::DrillToolGroup],
+        tool_count: usize,
+    ) -> Result<(), String> {
+        let mut entries = Vec::with_capacity(groups.len());
+        for group in groups {
+            let plated = if group.plated { "plated" } else { "unplated" };
+            let label = format!(
+                "T{} {:.3} mm slot {:.3} mm {plated}",
+                group.number,
+                group.d_um as f64 / 1_000.0,
+                group.span_um as f64 / 1_000.0,
+            );
+            let (at, size) =
+                svg_text_at(svg, &label).ok_or(format!("missing legend row {label}"))?;
+            let right = at.x + TEXT_ADVANCE_FACTOR * size * label.chars().count() as f64;
+            assert!(
+                at.x >= LEGEND_X && right <= LEGEND_MAX_X && right < SECTION_X,
+                "{tool_count} tools: legend row '{label}' ({}..{right}) stays left of {SECTION_X}",
+                at.x
+            );
+            assert!(
+                at.y >= LEGEND_FOOT && at.y + size < LEGEND_TOP,
+                "{tool_count} tools: legend row '{label}' y={} stays within legend band",
+                at.y
+            );
+            entries.push((at, size, right));
+        }
+        for (i, (a_at, a_size, a_right)) in entries.iter().enumerate() {
+            for (b_at, b_size, b_right) in entries.iter().skip(i + 1) {
+                let x_overlap = a_at.x < *b_right && b_at.x < *a_right;
+                let y_overlap = a_at.y < b_at.y + *b_size && b_at.y < a_at.y + *a_size;
+                assert!(
+                    !(x_overlap && y_overlap),
+                    "{tool_count} tools: legend rows overlap ({a_at:?}..{a_right} vs {b_at:?}..{b_right})"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fab_drawing_drill_legend_keeps_many_tools_clear_of_sections() -> Result<(), String> {
+        let project_with_tools = |tool_count: usize| -> Result<Project, String> {
+            let mut project = Project::default();
+            project.board.width = 60.0;
+            project.board.height = 40.0;
+            project.board.layer_records.push(LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                ..Default::default()
+            });
+            project.meta.insert("revision".into(), "A".into());
+            for i in 0..tool_count {
+                project.board.holes.push(pcbcraft_doc::Hole {
+                    id: (i + 1) as u64,
+                    position: Point::new(5.0 + (i % 10) as f64 * 4.5, 5.0 + (i / 10) as f64 * 4.5),
+                    diameter: 0.30 + i as f64 * 0.05,
+                    end: None,
+                    screw_head_diameter: None,
+                    washer_diameter: None,
+                    standoff_diameter: None,
+                });
+            }
+            project.validate()?;
+            Ok(project)
+        };
+
+        for (tool_count, with_stackup) in [(20usize, true), (30, true), (34, true), (39, false)] {
+            let mut project = project_with_tools(tool_count)?;
+            if !with_stackup {
+                project.board.layer_records.clear();
+            }
+            let svg = fab_drawing_svg(&project)?;
+            let groups = crate::fab_export::drill_tool_groups(&project)?;
+            assert_eq!(groups.len(), tool_count);
+            assert_legend_rows_clear(&svg, &groups, tool_count)?;
+
+            // Right-hand sections remain at SECTION_X or further right.
+            let expected_headings: &[&str] = if with_stackup {
+                &["Layer stackup", "Drill chart", "Revision block"]
+            } else {
+                &["Drill chart", "Revision block"]
+            };
+            for heading in expected_headings {
+                let (at, _) = svg_text_at(&svg, heading)
+                    .ok_or(format!("missing section heading {heading}"))?;
+                assert!(
+                    at.x >= SECTION_X,
+                    "{tool_count} tools: section '{heading}' starts at {} >= {SECTION_X}",
+                    at.x
+                );
+            }
+
+            // All four vector exports succeed with many tools.
+            let _ = fab_drawing_pdf(&project)?;
+            let _ = crate::postscript(&project, "fab")?;
+            let _ = crate::hpgl_plot(&project, "fab")?;
+        }
+
+        // The legend itself also keeps the maximum 64-tool chart inside LEGEND_X..LEGEND_MAX_X.
+        let max_project = project_with_tools(64)?;
+        let mut page = FabSvgPage::new();
+        draw_drill_legend(&mut page, &max_project)?;
+        let svg = page.finish("legend")?;
+        let groups = crate::fab_export::drill_tool_groups(&max_project)?;
+        assert_legend_rows_clear(&svg, &groups, 64)?;
         Ok(())
     }
 }
