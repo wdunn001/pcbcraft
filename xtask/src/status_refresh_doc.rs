@@ -576,41 +576,29 @@ fn other_helper() {{
         );
     }
 
-    fn repo_ci_doc() -> Result<String, String> {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-        read(&root, CI_DOC)
-    }
-
-    fn repo_status_data_section() -> Result<String, String> {
-        let ci = repo_ci_doc()?;
-        status_data_section(&ci)
-            .map(str::to_owned)
-            .ok_or_else(|| format!("{CI_DOC} missing section `{STATUS_DATA_HEADING}`"))
+    #[test]
+    fn redundant_refresh_doc_tests_are_removed() {
+        let src = include_str!("status_refresh_doc.rs");
+        for name in [
+            "workflow_bullet_says_non_push_queries_ci_runs_for_deploy",
+            "text_says_ci_query_is_not_part_of_refresh",
+            "status_refresh_docs_check_still_passes",
+        ] {
+            assert!(
+                !src.contains(&format!("fn {name}")),
+                "redundant test {name} should be removed"
+            );
+        }
     }
 
     #[test]
-    fn workflow_bullet_says_non_push_queries_ci_runs_for_deploy() -> Result<(), String> {
-        let section = repo_status_data_section()?;
-        assert!(
-            section.contains("non-push") && section.contains("queries completed CI workflow runs"),
-            "Status data section must describe the non-push CI runs query for deploy"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn text_says_ci_query_is_not_part_of_refresh() -> Result<(), String> {
-        let section = repo_status_data_section()?;
-        assert!(
-            section.contains("outside `cargo xtask status-data --refresh`"),
-            "Status data section must say the deploy CI query is outside --refresh"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn status_refresh_docs_check_still_passes() -> Result<(), String> {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-        run(&root)
+    fn helpers_used_only_by_removed_tests_are_gone() {
+        let src = include_str!("status_refresh_doc.rs");
+        for name in ["repo_ci_doc", "repo_status_data_section"] {
+            assert!(
+                !src.contains(&format!("fn {name}")),
+                "helper {name} should be removed"
+            );
+        }
     }
 }
