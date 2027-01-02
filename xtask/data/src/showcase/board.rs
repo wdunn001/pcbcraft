@@ -555,7 +555,9 @@ pub fn build(g: &mut Gen) -> Res<()> {
     super::finish::builds(g)?;
     super::finish::manufacture(g)?;
     super::finish::battery_testpoint_ground(g)?;
-    super::finish::decoupling_ground_vias(g)?;
+    if stage == "post_testpoint" {
+        return Ok(());
+    }
     report(g);
     for f in pcbcraft_rules::drc(&g.s.project)
         .iter()

@@ -628,6 +628,29 @@ mod tests {
         .map_err(Clone::clone)
     }
 
+    /// The showcase right after test point ground stitches and the old decoupling
+    /// via pass: built once per process for the decoupling ground via test.
+    fn after_testpoint_ground() -> Result<&'static Project, String> {
+        static CELL: OnceLock<Result<Project, String>> = OnceLock::new();
+        CELL.get_or_init(|| {
+            // This crate has a single integration test, so the stage env is safe here.
+            std::env::set_var("SHOWCASE_STAGE", "post_testpoint");
+            let out = (|| {
+                let mut g = Gen {
+                    s: Session::default(),
+                    comp: BTreeMap::new(),
+                    nets: BTreeMap::new(),
+                };
+                build(&mut g)?;
+                Ok(g.s.project.clone())
+            })();
+            std::env::remove_var("SHOWCASE_STAGE");
+            out
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+    }
+
     fn examples() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -919,6 +942,21 @@ mod tests {
 
     /// A machine follows every cut-out and cut layer, so the sample holds none
     /// that the board does not need.
+    /// Ground pours clear every `decoupling_ground_via` finding before any extra
+    /// ground via pass would run, so that pass added no vias to the sample.
+    fn showcase_ground_pours_clear_decoupling_ground_via() -> Result<(), String> {
+        let findings: Vec<_> = pcbcraft_rules::drc(after_testpoint_ground()?)
+            .iter()
+            .filter(|f| f.code == "decoupling_ground_via")
+            .map(|f| f.message.clone())
+            .collect();
+        assert!(
+            findings.is_empty(),
+            "decoupling ground via findings after pours: {findings:?}"
+        );
+        Ok(())
+    }
+
     fn showcase_has_no_cuts_inside_the_outline() -> Result<(), String> {
         let b = &shared()?.board;
         assert!(b.cutouts.is_empty(), "cut-outs: {:?}", b.cutouts);
@@ -973,6 +1011,7 @@ mod tests {
         showcase_copper_runs_at_multiples_of_45_degrees()?;
         showcase_labels_do_not_overlap()?;
         showcase_has_no_cuts_inside_the_outline()?;
+        showcase_ground_pours_clear_decoupling_ground_via()?;
         Ok(())
     }
 }
