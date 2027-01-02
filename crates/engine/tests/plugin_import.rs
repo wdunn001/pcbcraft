@@ -5,6 +5,7 @@ use pcbcraft_plugin_sdk::{
     ImportOutcome, ImportPlugin, ImportResultItem, PluginImportKind, PluginManifest,
     ProposedChange, check_import_plugin,
 };
+use serde_json::json;
 
 static TEST_MANIFEST: PluginManifest = PluginManifest {
     id: "test-import",
@@ -56,8 +57,8 @@ impl ImportPlugin for TestImportPlugin {
                     params_json: r#"{"name":"GOOD"}"#.into(),
                 },
                 ProposedChange {
-                    command: "not.allowed.command".into(),
-                    params_json: r#"{}"#.into(),
+                    command: "project.rename".into(),
+                    params_json: r#"{"name":"Renamed"}"#.into(),
                 },
             ]));
         }
@@ -112,8 +113,23 @@ fn one_refused_change_applies_nothing() -> Result<(), Error> {
         return Err(Error::Invalid("expected proposed changes".into()));
     };
     let mut session = Session::default();
-    let err = session.apply_plugin_proposed_changes(&changes, None);
-    assert!(err.is_err());
+    let initial_name = session.project.name.clone();
+    let err = match session.apply_plugin_proposed_changes(&changes, None) {
+        Ok(_) => {
+            return Err(Error::Invalid(
+                "disallowed engine command was accepted".into(),
+            ));
+        }
+        Err(err) => err,
+    };
+    assert!(
+        matches!(err, Error::Invalid(ref msg) if msg.contains("is not allowed")),
+        "unexpected error: {err:?}"
+    );
     assert!(session.project.nets.is_empty());
+    assert_eq!(session.project.name, initial_name);
+    // Confirm the refused command is a real engine command that succeeds outside the allow list.
+    session.execute("project.rename", json!({"name": "Renamed"}), None)?;
+    assert_eq!(session.project.name, "Renamed");
     Ok(())
 }
