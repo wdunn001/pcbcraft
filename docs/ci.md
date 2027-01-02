@@ -379,8 +379,10 @@ needs a display (`--sheet PAGE` opens the schematic view at that page).
 Site product images use a different path. After `npm ci` in `site/`, run
 `site/scripts/reshoot.sh` from anywhere. It renders every shot in `site/shots.json`
 headlessly (`render_the_shot_catalog` in the shot harness, `WGPU_BACKEND=vulkan`, default
-output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` to rebuild
-`site/src/assets/screens/` using the crops in `site/src/data/screens.json`. Pass
+output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures --site-only` to
+rebuild `site/src/assets/screens/` using the crops in `site/src/data/screens.json`. The same run
+lists each committed guide PNG in `site/src/assets/screens/MANIFEST.md` with sizes read from disk;
+it does not recut files in `site/src/assets/guide/`. Pass
 `NAME,NAME` to render only those shots. Each shot uses a fresh settings folder and the default
 dark theme.
 

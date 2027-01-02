@@ -9,6 +9,8 @@ import {
   manifestMarkdown,
   manifestPreamble,
 } from './screen-manifest-preamble.mjs';
+import { guideManifestRows } from './guide-manifest-rows.mjs';
+import sharp from 'sharp';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(here, '..');
@@ -102,4 +104,36 @@ test('reshoot_workflow_covers_site_only_shots', () => {
   assert.match(reshoot, /site\/shots\.json/);
   assert.match(reshoot, /render_the_shot_catalog/);
   assert.match(reshoot, /make-screens\.mjs --captures/);
+  assert.match(reshoot, /--site-only/);
+});
+
+test('make_screens_lists_guide_rows_from_committed_png_sizes', async () => {
+  const script = readFileSync(makeScreensPath, 'utf8');
+  assert.match(script, /guideManifestRows/);
+  assert.doesNotMatch(script, /guide-shots\.json/);
+
+  const guideDir = join(siteRoot, 'src', 'assets', 'guide');
+  const expected = await guideManifestRows(guideDir);
+  const text = readFileSync(manifestPath, 'utf8');
+  const rows = manifestTableRows(text);
+  const guideRows = rows.filter((line) => line.includes('| guide/'));
+  assert.deepEqual(guideRows, expected);
+});
+
+test('guide_manifest_rows_match_committed_image_sizes', async () => {
+  const text = readFileSync(manifestPath, 'utf8');
+  const guideRows = manifestTableRows(text).filter((line) => line.includes('| guide/'));
+  const guideDir = join(siteRoot, 'src', 'assets', 'guide');
+  for (const line of guideRows) {
+    const parts = line
+      .split('|')
+      .map((cell) => cell.trim())
+      .filter((cell) => cell.length > 0);
+    const id = parts[0];
+    const size = parts[2];
+    assert.match(id, /^guide\//);
+    const name = id.slice('guide/'.length);
+    const meta = await sharp(join(guideDir, `${name}.png`)).metadata();
+    assert.equal(size, `${meta.width} x ${meta.height}`, id);
+  }
 });
