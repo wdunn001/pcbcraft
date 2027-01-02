@@ -51,7 +51,12 @@ fn mcp_md_dc_limits_say_l_needs_no_readable_inductance() -> Result<(), String> {
 fn adr_simulation_sim_model_value_say_l_dc_and_spice_export() -> Result<(), String> {
     let paragraph = acceptance_fixture_paragraph(ADR_SIMULATION)?;
     if !paragraph.contains("`sim.value`") {
-        return Err("docs/adr-0001-simulation.md sim.model paragraph must mention sim.value".into());
+        return Err(
+            "docs/adr-0001-simulation.md sim.model paragraph must mention sim.value".into(),
+        );
     }
-    assert_l_dc_and_spice_export(paragraph, "docs/adr-0001-simulation.md acceptance fixture section")
+    assert_l_dc_and_spice_export(
+        paragraph,
+        "docs/adr-0001-simulation.md acceptance fixture section",
+    )
 }
