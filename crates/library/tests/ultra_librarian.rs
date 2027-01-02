@@ -12,6 +12,8 @@ const ACCOUNT_ERR: &str =
     "library-tab.md should say downloads need an account in the Ultra Librarian row";
 const PUBLIC_INTERFACE_ERR: &str =
     "library-tab.md should say Ultra Librarian has no public interface in the Ultra Librarian row";
+const SITE_LINK_ERR: &str =
+    "library-tab.md should link to the Ultra Librarian site in the Ultra Librarian row";
 
 fn part_services_section(text: &str) -> Result<&str, String> {
     let after = text
@@ -35,10 +37,7 @@ fn ultra_librarian_row(text: &str) -> Result<&str, String> {
 
 fn assert_ultra_librarian_terms_link_and_interface(row: &str) -> Result<(), String> {
     if !row.contains("app.ultralibrarian.com") {
-        return Err(
-            "library-tab.md should link to the Ultra Librarian site in the Ultra Librarian row"
-                .to_string(),
-        );
+        return Err(SITE_LINK_ERR.to_string());
     }
     let lower = row.to_lowercase();
     if !lower.contains("end user agreement") {
@@ -152,6 +151,21 @@ fn terms_and_interface_documented_fails_when_ultra_librarian_row_is_missing() ->
         .err()
         .ok_or("expected missing row error")?;
     assert_eq!(err, MISSING_ROW_ERR);
+    Ok(())
+}
+
+#[test]
+fn terms_and_interface_documented_fails_when_site_link_removed_from_ultra_librarian_row()
+-> Result<(), String> {
+    let text = "\
+## Part services
+| Ultra Librarian | Search link | shows the end user agreement; downloads need an account. No public interface is documented. \
+";
+    let row = ultra_librarian_row(text)?;
+    let err = assert_ultra_librarian_terms_link_and_interface(row)
+        .err()
+        .ok_or("expected site link error")?;
+    assert_eq!(err, SITE_LINK_ERR);
     Ok(())
 }
 
