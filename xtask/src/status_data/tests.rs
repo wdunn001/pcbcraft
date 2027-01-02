@@ -100,6 +100,21 @@ fn ambiguity_warnings(doc: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Adds an issue whose unknown tag text survives into warnings after scrub and makes [`generate`] refuse output.
+fn push_unpublishable_unknown_tag_issue(snap: &mut Value) {
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({
+            "number": 9005,
+            "title": "unknown tag carries internal path",
+            "url": "https://example.test/9005",
+            "state": "open",
+            "tags_line": "**Tags:** `status:open` `secret:/home/leak`",
+            "migrated_from": null,
+            "depends_line": ""
+        }));
+    }
+}
+
 fn tags(line: &str) -> Tags {
     parse_tags(line).unwrap_or_default()
 }
@@ -462,10 +477,11 @@ fn plain_issue_number_status_document_exists_before_no_ambiguity_warning() -> Re
 }
 
 #[test]
-fn plain_issue_number_fails_when_generate_returns_error() {
-    assert!(status_document_exists(&Value::Null).is_err());
-    assert!(ambiguity_warnings(&Value::Null).is_empty());
-    assert!(make(&snapshot()).is_ok());
+fn plain_issue_number_fails_when_generate_returns_error() -> Result<(), String> {
+    let mut snap = snapshot();
+    push_unpublishable_unknown_tag_issue(&mut snap);
+    assert!(make(&snap).is_err());
+    Ok(())
 }
 
 #[test]
@@ -501,9 +517,7 @@ fn merge_issues_line_status_document_exists_before_no_ambiguity_warning() -> Res
 }
 
 #[test]
-fn merge_issues_line_fails_when_generate_returns_error() {
-    assert!(status_document_exists(&Value::Null).is_err());
-    assert!(ambiguity_warnings(&Value::Null).is_empty());
+fn merge_issues_line_fails_when_generate_returns_error() -> Result<(), String> {
     let mut snap = ambiguity_overlap_snapshot();
     snap["pulls"] = json!([{
         "number": 1,
@@ -513,7 +527,9 @@ fn merge_issues_line_fails_when_generate_returns_error() {
         "merge_sha": "abc",
         "issues_line": "Issues: #782"
     }]);
-    assert!(minimal_generate(&snap).is_ok());
+    push_unpublishable_unknown_tag_issue(&mut snap);
+    assert!(minimal_generate(&snap).is_err());
+    Ok(())
 }
 
 #[test]
