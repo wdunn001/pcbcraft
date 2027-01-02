@@ -203,7 +203,7 @@ fn is_in_comment_or_string_at(src: &str, target: usize) -> bool {
         if i >= target {
             return false;
         }
-        if bytes.get(i) == Some(b'/') && bytes.get(i + 1) == Some(b'/') {
+        if bytes.get(i) == Some(&b'/') && bytes.get(i + 1) == Some(&b'/') {
             let end = src[i..].find('\n').map(|n| i + n).unwrap_or(src.len());
             if target < end {
                 return true;
@@ -211,7 +211,7 @@ fn is_in_comment_or_string_at(src: &str, target: usize) -> bool {
             i = if end < src.len() { end + 1 } else { end };
             continue;
         }
-        if bytes.get(i) == Some(b'/') && bytes.get(i + 1) == Some(b'*') {
+        if bytes.get(i) == Some(&b'/') && bytes.get(i + 1) == Some(&b'*') {
             let close = src[i + 2..]
                 .find("*/")
                 .map(|p| i + 2 + p + 2)
