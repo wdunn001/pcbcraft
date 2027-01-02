@@ -75,9 +75,6 @@ pub(crate) fn found_for(facts: &CardFacts<'_>, result: Option<&PartResult>) -> F
 
 /// Indexes of `found` in display order, repeats removed. An empty `query`
 /// returns every index in the order given.
-///
-/// A saved part record still shows distributor cards that were folded into it
-/// so a person can open the place dialog from the shop row.
 pub(crate) fn order(query: &str, found: Vec<Found>) -> Vec<usize> {
     if query.trim().is_empty() {
         return (0..found.len()).collect();
@@ -86,25 +83,10 @@ pub(crate) fn order(query: &str, found: Vec<Found>) -> Vec<usize> {
         .iter()
         .map(|f| pcbcraft_library::listing_search::stable_id(&f.listing))
         .collect();
-    let distributor: Vec<bool> = found
-        .iter()
-        .map(|f| f.listing.source == ListingSource::Distributor)
-        .collect();
     let mut order = Vec::new();
     for hit in merge(query, 0, found) {
         if let Some(i) = ids.iter().position(|id| *id == hit.id) {
             order.push(i);
-        }
-        if hit.listing.source_id != "part-record" {
-            continue;
-        }
-        for alt in &hit.also_in {
-            let Some(i) = ids.iter().position(|id| id == alt) else {
-                continue;
-            };
-            if distributor[i] {
-                order.push(i);
-            }
         }
     }
     order
@@ -166,7 +148,7 @@ mod tests {
                 source_id: "part-record",
                 source_ref: record_id,
                 mpn,
-                manufacturer: "Texas Instruments",
+                manufacturer: "",
                 description: "",
                 package: "SOT-23-5",
             },
