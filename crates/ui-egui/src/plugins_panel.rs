@@ -36,16 +36,66 @@ fn plugin_export_button_label(single_template: bool, template: &PluginExportTemp
     if single_template {
         return t!("plugins.panel.export");
     }
-    let name = if template.description.is_empty() {
+    t!(
+        "plugins.panel.export_named",
+        name = template_export_name(template)
+    )
+}
+
+fn template_export_name(template: &PluginExportTemplate) -> &str {
+    if template.description.is_empty() {
         template.id.as_str()
     } else {
         template.description.as_str()
-    };
-    t!("plugins.panel.export_named", name = name)
+    }
 }
 
-/// Hover text for one export template; multi-template tips name the output file, not the label.
-fn plugin_export_button_tooltip(single_template: bool, template: &PluginExportTemplate) -> String {
+/// True when the export label would not fit the aside and the button should ellipsize it.
+fn plugin_export_button_label_shortened(ui: &egui::Ui, full: &str) -> bool {
+    let pad = ui.style().spacing.button_padding.x;
+    let room = (ui.available_width() - 2.0 * pad).max(0.0);
+    let font = ui
+        .style()
+        .text_styles
+        .get(&egui::TextStyle::Button)
+        .cloned()
+        .unwrap_or_else(egui::FontId::default);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(full.to_owned(), font.clone(), egui::Color32::PLACEHOLDER);
+    if galley.size().x <= room {
+        return false;
+    }
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(full.to_owned(), font, egui::Color32::PLACEHOLDER);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    ui.painter().layout_job(job).elided
+}
+
+/// Hover text on a disabled export button before approval.
+fn plugin_export_button_disabled_tooltip(
+    template: &PluginExportTemplate,
+    shortened: bool,
+) -> String {
+    if shortened {
+        return format!(
+            "{}\n{}",
+            t!("plugins.panel.export_blocked.tip"),
+            template_export_name(template)
+        );
+    }
+    t!("plugins.panel.export_blocked.tip")
+}
+
+/// Hover text for one export template; a shortened label shows the full template name here.
+fn plugin_export_button_tooltip(
+    single_template: bool,
+    template: &PluginExportTemplate,
+    label_shortened: bool,
+) -> String {
+    if label_shortened {
+        return template_export_name(template).to_owned();
+    }
     if single_template {
         if template.description.is_empty() {
             return t!("plugins.panel.export.tip");
@@ -250,13 +300,24 @@ impl App {
                             let single_template = row.export_templates.len() == 1;
                             for template in &row.export_templates {
                                 let export_enabled = row.approved;
-                                let export_tip =
-                                    plugin_export_button_tooltip(single_template, template);
-                                let label = plugin_export_button_label(single_template, template);
+                                let full_label =
+                                    plugin_export_button_label(single_template, template);
+                                let shortened =
+                                    plugin_export_button_label_shortened(ui, &full_label);
+                                let export_tip = plugin_export_button_tooltip(
+                                    single_template,
+                                    template,
+                                    shortened,
+                                );
+                                let disabled_tip =
+                                    plugin_export_button_disabled_tooltip(template, shortened);
+                                let button = egui::Button::new(&full_label)
+                                    .truncate()
+                                    .min_size(egui::vec2(ui.available_width(), 0.0));
                                 if ui
-                                    .add_enabled(export_enabled, egui::Button::new(label))
+                                    .add_enabled(export_enabled, button)
                                     .on_hover_text(export_tip)
-                                    .on_disabled_hover_text(t!("plugins.panel.export_blocked.tip"))
+                                    .on_disabled_hover_text(disabled_tip)
                                     .clicked()
                                 {
                                     action = Some(PluginAction::Export {
@@ -314,7 +375,7 @@ mod tests {
             output_name: Some("pin-map.csv".into()),
         };
         let label = plugin_export_button_label(false, &template);
-        let tip = plugin_export_button_tooltip(false, &template);
+        let tip = plugin_export_button_tooltip(false, &template, false);
         assert_ne!(
             tip, label,
             "the tooltip must not repeat the button label for multi-template exports"
@@ -334,7 +395,7 @@ mod tests {
             output_name: None,
         };
         let label = plugin_export_button_label(false, &template);
-        let tip = plugin_export_button_tooltip(false, &template);
+        let tip = plugin_export_button_tooltip(false, &template, false);
         assert_ne!(tip, label, "a missing output name must not copy the label");
         assert_eq!(
             tip,
@@ -351,7 +412,7 @@ mod tests {
             output_name: Some("pin-map.tsv".into()),
         };
         let label = plugin_export_button_label(true, &template);
-        let tip = plugin_export_button_tooltip(true, &template);
+        let tip = plugin_export_button_tooltip(true, &template, false);
         assert_eq!(
             label, "Export template",
             "one template keeps the generic label"
@@ -359,6 +420,53 @@ mod tests {
         assert_eq!(
             tip, "Tab-separated pin map for tooling",
             "one template puts the description in the tooltip"
+        );
+    }
+
+    #[test]
+    fn plugin_export_strings_come_from_catalog() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: "Comma-separated pin map for spreadsheets".into(),
+            output_name: Some("pin-map.csv".into()),
+        };
+        let tip = plugin_export_button_tooltip(false, &template, false);
+        assert_eq!(
+            tip,
+            t!("plugins.panel.export_named.tip", file = "pin-map.csv"),
+            "multi-template tips must come from the string catalog"
+        );
+    }
+
+    #[test]
+    fn shortened_multi_template_export_tooltip_shows_full_description() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: "Comma-separated pin map for spreadsheets".into(),
+            output_name: Some("pin-map.csv".into()),
+        };
+        let tip = plugin_export_button_tooltip(false, &template, true);
+        assert_eq!(
+            tip, "Comma-separated pin map for spreadsheets",
+            "a shortened label must put the full template description in the tooltip"
+        );
+    }
+
+    #[test]
+    fn shortened_disabled_export_tooltip_includes_full_description() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: "Comma-separated pin map for spreadsheets".into(),
+            output_name: Some("pin-map.csv".into()),
+        };
+        let tip = plugin_export_button_disabled_tooltip(&template, true);
+        assert!(
+            tip.contains("Comma-separated pin map for spreadsheets"),
+            "a shortened disabled export must still name the full template: {tip}"
+        );
+        assert!(
+            tip.contains(&t!("plugins.panel.export_blocked.tip")),
+            "the disabled tip must still explain approval: {tip}"
         );
     }
 }
