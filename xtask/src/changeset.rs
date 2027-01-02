@@ -1572,15 +1572,15 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
-    const CUR_ISSUE_2375_CHANGESET: &str = ".changes/cur-issue-2375.md";
+    const CUR_ISSUE_2375_SLUG: &str = "cur-issue-2375";
 
     #[test]
     fn keeps_one_note_without_repeating_cur_issue_2375_when_change_is_real() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let path_2375 = root.join(CUR_ISSUE_2375_CHANGESET);
+        let path_2375 = find_changeset_file(&root, CUR_ISSUE_2375_SLUG)?;
         let text_2375 = std::fs::read_to_string(&path_2375)
             .map_err(|e| format!("read {}: {e}", path_2375.display()))?;
-        let c_2375 = parse("cur-issue-2375", &text_2375)
+        let c_2375 = parse(CUR_ISSUE_2375_SLUG, &text_2375)
             .map_err(|e| format!("parse issue 2375 changeset: {e}"))?;
         if !c_2375.user_visible {
             return Err("issue 2375 keeps the user-visible card note (issue #3036)".into());
