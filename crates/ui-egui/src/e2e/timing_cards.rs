@@ -106,6 +106,47 @@ fn assert_crystal_pins_on_symbol(
             .ok_or_else(|| format!("the symbol has logical pin {logical}"))?;
         assert_eq!(
             pin.number, pad,
+            "logical {logical} reaches pad {pad} on the library symbol"
+        );
+    }
+    Ok(())
+}
+
+fn assert_crystal_placed_part(
+    app: &App,
+    mpn: &str,
+    footprint_name: &str,
+    pinout: CrystalPinout,
+) -> Result<(), String> {
+    let placed = app
+        .project
+        .components
+        .iter()
+        .find(|c| {
+            c.library_symbol
+                .as_ref()
+                .is_some_and(|s| s.definition.name == mpn)
+        })
+        .ok_or_else(|| format!("the schematic has a placed part for {mpn}"))?;
+    let linked = placed
+        .library_footprint
+        .as_ref()
+        .ok_or("the placed part has its generated footprint assigned")?;
+    assert_eq!(
+        linked.definition.name, footprint_name,
+        "placement must attach the generated footprint to the part"
+    );
+    for logical in ["X1", "X2", "CASE1", "CASE2"] {
+        let pad = pinout
+            .pad_for_logical(logical)
+            .ok_or_else(|| format!("unknown logical pin {logical}"))?;
+        let pin = placed
+            .pins
+            .iter()
+            .find(|p| p.name == logical)
+            .ok_or_else(|| format!("the placed part has logical pin {logical}"))?;
+        assert_eq!(
+            pin.number, pad,
             "logical {logical} reaches pad {pad} on the placed part"
         );
     }
@@ -155,6 +196,12 @@ fn a_newcomer_makes_a_sixteen_megahertz_crystal_from_its_card_and_places_it_on_t
     settle(&ctx, &mut app);
     assert_eq!(app.project.components.len(), before + 1);
     assert_crystal_pins_on_symbol(&app, &made.mpn, CrystalPinout::CaseOn24)?;
+    assert_crystal_placed_part(
+        &app,
+        &made.mpn,
+        &made.footprint.name,
+        CrystalPinout::CaseOn24,
+    )?;
     undo(&mut app)?;
     assert_eq!(app.project.components.len(), before, "one undo removes it");
     assert!(
@@ -192,6 +239,12 @@ fn a_newcomer_makes_a_sixteen_megahertz_crystal_from_its_card_and_places_it_on_t
         "a second pinout must place without replacing the first symbol"
     );
     assert_crystal_pins_on_symbol(&app, &second.mpn, CrystalPinout::CaseOn13)?;
+    assert_crystal_placed_part(
+        &app,
+        &second.mpn,
+        &second.footprint.name,
+        CrystalPinout::CaseOn13,
+    )?;
     Ok(())
 }
 

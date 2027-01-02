@@ -38,7 +38,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ("library.import_footprint_dir","Read every footprint library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
         ("library.import_symbol_dir","Read every symbol library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor symbol folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
         ("library.import_part","Copy a part's symbol and, when it has one, its footprint into the project library as one undoable step, keeping the licence notice; the symbol is linked to the footprint by name",schema(json!({"symbol":{"type":"object","description":"a symbol definition as library readers emit it"},"footprint":{"type":"object","description":"a footprint definition as library readers emit it"},"notice":{"type":"string","description":"licence or attribution line kept with the project library"}}),&["symbol"])),
-        ("part.place","Import a part if it is not in the project library yet and place it as one undoable step. On the schematic the symbol goes at the position; on the board the footprint goes at the position and the part joins the schematic parked below the drawing, not yet wired",schema(json!({"target":{"type":"string","enum":["schematic","board"]},"position":point_schema(),"name":{"type":"string","description":"a symbol already in the project library"},"kind":{"type":"string","description":"a built-in part kind such as resistor"},"symbol":{"type":"object"},"footprint":{"type":"object"},"notice":{"type":"string"},"reference":{"type":"string"},"value":{"type":"string"},"parameters":{"type":"object","additionalProperties":{"type":"string","maxLength":256},"maxProperties":32,"description":"ratings and other closed fields kept in the library part record"},"sheet":id_schema()}),&["target","position"])),
+        ("part.place","Import a part if it is not in the project library yet and place it as one undoable step. On the schematic the symbol goes at the position; on the board the footprint goes at the position and the part joins the schematic parked below the drawing, not yet wired; when the symbol links to a project-library footprint, pad numbers must match the symbol pins or the command fails and changes nothing",schema(json!({"target":{"type":"string","enum":["schematic","board"]},"position":point_schema(),"name":{"type":"string","description":"a symbol already in the project library"},"kind":{"type":"string","description":"a built-in part kind such as resistor"},"symbol":{"type":"object"},"footprint":{"type":"object"},"notice":{"type":"string"},"reference":{"type":"string"},"value":{"type":"string"},"parameters":{"type":"object","additionalProperties":{"type":"string","maxLength":256},"maxProperties":32,"description":"ratings and other closed fields kept in the library part record"},"sheet":id_schema()}),&["target","position"])),
         ("library.builtin.place","Generate an embedded cited part and place it in one undoable step with its symbol and footprint",schema(json!({"part_id":{"type":"string","minLength":1,"maxLength":64,"description":"catalog id such as lm7805"},"package_id":{"type":"string","description":"package variant id or canonical package key; default is the first package"},"target":{"type":"string","enum":["schematic","board"]},"position":point_schema(),"notice":{"type":"string"},"reference":{"type":"string"},"value":{"type":"string"},"sheet":id_schema()}),&["part_id","target","position"])),
         ("component.place_custom","Place a symbol from the editable project library, optionally turned to a starting rotation",schema(json!({"name":{"type":"string"},"position":point_schema(),"reference":{"type":"string"},"value":{"type":"string"},"rotation":{"type":"number","description":"starting rotation in degrees"},"sheet":id_schema()}),&["name","position"])),
         ("footprint.assign_custom","Assign a project-library footprint whose pad numbers match the component pins",schema(json!({"id":id_schema(),"name":{"type":"string"}}),&["id","name"])),
@@ -1329,6 +1329,9 @@ struct LibraryExportParams {
 }
 
 /// Runs `part.place` with validated parameters.
+///
+/// # Rules
+/// - When the symbol links to a project-library footprint, pad numbers must match component pins or the command fails.
 fn place_part(p: &mut Project, next: &mut Id, a: PlacePartParams) -> Result<Value, Error> {
     if a.target != "schematic" && a.target != "board" {
         return Err(Error::Invalid("target must be schematic or board".into()));
@@ -1398,9 +1401,11 @@ fn place_part(p: &mut Project, next: &mut Id, a: PlacePartParams) -> Result<Valu
         put_on_sheet(&placed, p, a.sheet)?;
         if let Some(footprint) = footprint
             && let Some(c) = p.components.iter_mut().find(|c| c.id == id)
+            && assign_to(c, "project".into(), &footprint).is_none()
         {
-            // A part whose pins and pads disagree stays without a library footprint.
-            let _ = assign_to(c, "project".into(), &footprint);
+            return Err(Error::Invalid(
+                "footprint pad numbers must match all physical symbol pins exactly".into(),
+            ));
         }
         id
     };
