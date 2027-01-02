@@ -1027,21 +1027,16 @@ mod tests {
             "the curve marker beside a straight side should be hittable"
         );
         app.cutout_ui.picked = Some((shape.id, CutoutHandle::Curve(side)));
-        let before = app
-            .project
-            .board
-            .cutouts
-            .first()
-            .ok_or("a cut-out")?
-            .clone();
         let ctx = egui::Context::default();
         press_arrow(&ctx, egui::Key::ArrowRight);
         app.shape_keys(&ctx);
         let after = app.project.board.cutouts.first().ok_or("a cut-out")?;
-        assert_ne!(
-            after.extent(),
-            before.extent(),
-            "arrow nudge should move the cut-out when a curve marker is picked: {}",
+        let (lo, hi) = after.extent();
+        let gap =
+            (lo.x - 10.0).abs() + (lo.y - 10.0).abs() + (hi.x - 30.5).abs() + (hi.y - 22.0).abs();
+        assert!(
+            gap < 1e-6,
+            "one grid step on the right side when a curve marker is picked: ({lo:?}, {hi:?}); {}",
             app.message
         );
         Ok(())
