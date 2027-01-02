@@ -44,10 +44,11 @@ fn adding_a_page_does_not_run_the_copper_checks_again() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         let start = pcbcraft_clock::instant_now();
         let again = s.checks();
-        let took = start.elapsed().as_secs_f64() * 1000.0;
-        assert!(
-            took < 400.0,
-            "the checks after adding a page took {took:.0} ms; they took seconds when every pour was made again"
+        // They took seconds when every pour was made again.
+        pcbcraft_clock::time_limit(
+            "the checks after adding a page",
+            start.elapsed(),
+            std::time::Duration::from_millis(400),
         );
         assert_eq!(
             without_revision(again),

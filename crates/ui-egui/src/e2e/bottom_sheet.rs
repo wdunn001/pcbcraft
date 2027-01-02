@@ -499,8 +499,11 @@ fn a_newcomer_opens_the_make_folder_without_freezing_the_window() -> Result<(), 
     settle(&ctx, &mut app);
     let start = pcbcraft_clock::instant_now();
     authoring::tests::tap(&ctx, &mut app, "Open folder")?;
-    let ms = start.elapsed().as_secs_f64() * 1000.0;
-    assert!(ms < 2000.0, "Open folder took {ms:.0} ms on the UI thread");
+    pcbcraft_clock::time_limit(
+        "Open folder on the UI thread",
+        start.elapsed(),
+        std::time::Duration::from_secs(2),
+    );
     settle(&ctx, &mut app);
     assert!(
         app.message.contains("Opened the make folder"),

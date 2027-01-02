@@ -295,6 +295,15 @@ jobs:
             sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
           fi
       - run: cargo xtask test --without-stories
+      - name: Upload the slow test steps
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slow-unit
+          path: target/slow/slow.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
       - name: Upload the list of tests that ran
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -648,6 +657,44 @@ jobs:
       - name: Job summary
         if: ${{ always() && needs.changes.outputs.stories != 'false' }}
         uses: ./.github/actions/job-summary
+
+  # The hard time limits of the tests. A slow runner must not fail good code, so the test
+  # jobs only warn, and this job is not part of CI result and does not fail the run. Not on
+  # pull requests, where any failed check holds a merge back.
+  time-limits:
+    name: Time limits
+    needs: [changes, unit, e2e-shard]
+    if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' && github.event_name != 'pull_request' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Note the start time
+        run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: slow-unit
+          path: target/slow-logs/unit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-shard-*
+          path: target/slow-logs/e2e
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: xtask
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo xtask time-limits
+      - name: Job summary
+        if: ${{ always() }}
+        uses: ./.github/actions/job-summary
+        with:
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
 
   # The marketing site and user guide (Astro). Runs when site/, docs/ or this workflow changes,
   # once the pull request is no longer a draft.

@@ -97,9 +97,7 @@ change and can undo it.
 - A request without the token is refused with error `-32001` and runs nothing.
 - `open`, `save`, `new_design` and `sample_design` are answered by the window itself, so its title
   and file follow. The other tools also work while the window is minimised.
-- `screenshot` with `view: "window"` returns a PNG of the window as the person sees it, at most 2000
-  pixels on its longer side. A minimised window, or a session with no window, gets an error that
-  says so; `schematic` and `pcb` draw the design without a window.
+- `screenshot` with `view: "window"` returns a PNG of the window as the person sees it; `schematic` and `pcb` draw the design without a window. Window PNGs are at most 2000 pixels on the longer side. A minimised window, or a session with no window, gets an error that says so.
 - With several windows, the one that turned the setting on last is used.
 - With no window, the tools work on a private design. Once that design has edits the session stays
   on it. Once a session has used a window and the window goes away, calls fail and say why, until a
@@ -158,7 +156,7 @@ How the server measures against the specification, and the test list, are in
 3. `list_commands`: inspect schemas and millimetre/degree units.
 4. `execute` or `batch`: supply `expected_revision` when coordinating concurrent edits. Preview and export commands that only read the design (for example `gerber.files` with no directory, `netlist.export`, `components.table.export`, `laser_job.package`, and `bom.export`) do not change the revision or undo history.
 5. `checks`: inspect scope, findings and object IDs; initial checks are not full ERC/DRC.
-6. `screenshot`: obtain a PNG design preview of `schematic` or `pcb`.
+6. `screenshot`: obtain a PNG of `window`, `schematic` or `pcb`.
 7. `save` / `export`: use server-host paths. WSL paths differ from Windows paths.
 
 Every engine command is also a directly callable MCP tool, such as `component.add`
@@ -180,8 +178,9 @@ Atomic batch example:
 The entire batch is one undo step. Failure leaves document, revision and history
 unchanged. New/open/sample replacements are undoable. IDs are not recycled after undo.
 
-`screenshot` renders a headless design preview; it does not capture desktop chrome.
-To capture the actual UI, use the desktop's `--capture /absolute/path.png` option.
+`screenshot` with `schematic` or `pcb` renders a headless design preview without a window.
+`view: "window"` returns a PNG of the open window as the person sees it; the window must not be minimised.
+The desktop `--capture /absolute/path.png` option is another way to save a UI image from the CLI.
 
 ## Library workflow
 
