@@ -1,7 +1,10 @@
 //! Shared land-pattern checks for built-in part integration tests.
-use pcbcraft_library::{GeneratedBuiltinPart, LandBasis, LandPattern, LandStyle, PackageVariant};
+#[path = "builtin_land_match_pad.rs"]
+mod pad;
 
-pub const TOL: f64 = 0.001;
+pub use pad::{TOL, assert_at, assert_size};
+
+use pcbcraft_library::{GeneratedBuiltinPart, LandBasis, LandPattern, LandStyle, PackageVariant};
 
 /// Minimum drill clearance over the widest lead on the cited outline drawing.
 const DRILL_OVER_LEAD_MM: f64 = 0.15;
@@ -219,45 +222,6 @@ fn dual_row_pad(pin: usize, pin_count: usize, pitch: f64, span: f64) -> Result<(
         (-column, off)
     };
     Ok((y, x))
-}
-
-pub fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
-    let pad = part
-        .footprint
-        .pads
-        .iter()
-        .find(|p| p.number == number)
-        .ok_or_else(|| format!("no pad {number}"))?;
-    let got = pad.position;
-    if (got.x - x).abs() >= TOL || (got.y - y).abs() >= TOL {
-        return Err(format!(
-            "{} pad {number} at ({}, {}), wanted ({x}, {y})",
-            part.footprint.name, got.x, got.y
-        ));
-    }
-    Ok(())
-}
-
-pub fn assert_size(
-    part: &GeneratedBuiltinPart,
-    number: &str,
-    x: f64,
-    y: f64,
-) -> Result<(), String> {
-    let pad = part
-        .footprint
-        .pads
-        .iter()
-        .find(|p| p.number == number)
-        .ok_or_else(|| format!("no pad {number}"))?;
-    let got = pad.size;
-    if (got.x - x).abs() >= TOL || (got.y - y).abs() >= TOL {
-        return Err(format!(
-            "{} pad {number} size ({}, {}), wanted ({x}, {y})",
-            part.footprint.name, got.x, got.y
-        ));
-    }
-    Ok(())
 }
 
 fn assert_dual_row_footprint(

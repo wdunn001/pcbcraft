@@ -1,8 +1,8 @@
 //! Pad mismatch helpers return errors instead of panicking.
-#[path = "support/builtin_land_match.rs"]
-mod builtin_land_match;
+#[path = "support/builtin_land_match_pad.rs"]
+mod builtin_land_match_pad;
 
-use builtin_land_match::{assert_at, assert_size};
+use builtin_land_match_pad::{assert_at, assert_size};
 use pcbcraft_library::{PackageVariant, generate_builtin_part, load_builtin};
 
 fn land_check_context(id: &str, pkg: &PackageVariant, inner: String) -> String {
