@@ -106,7 +106,8 @@ export function distRelExists(distDir, rel) {
   return false;
 }
 
-const LINK_ATTR_RE = /\s(?:href|src)=(["'])([^"'#?]*)(?:[#?][^\1]*)?\1/g;
+const LINK_ATTR_RE =
+  /\s(?:href|src)="([^"#?]*)(?:[#?][^"]*)?"|\s(?:href|src)='([^'#?]*)(?:[#?][^']*)?'/g;
 
 /** Index of the `>` that closes an HTML open tag, ignoring `>` inside quoted attribute values. */
 function indexOfOpenTagEnd(s, tagStart) {
@@ -187,7 +188,7 @@ export function collectLinkProblems(distDir, basePath) {
     const html = htmlForLinkScan(readFileSync(file, 'utf8'));
     const pagePath = distFileToPagePath(file, distDir, basePath);
     for (const m of html.matchAll(LINK_ATTR_RE)) {
-      const link = m[2];
+      const link = m[1] ?? m[2];
       if (shouldSkipLinkTarget(link)) continue;
       let sitePath;
       let rel;
@@ -467,6 +468,54 @@ test('valid_single_quoted_src_with_query_or_fragment_passes', () => {
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('broken_link_after_double_quoted_fragment_is_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        '<a href="#top">top</a> <a href="/missing/">bad</a>',
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /\/missing\//);
+    },
+  );
+});
+
+test('broken_link_after_single_quoted_fragment_is_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(distDir, 'index.html'),
+        "<a href='#top'>top</a> <a href='/missing/'>bad</a>",
+      );
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /\/missing\//);
+    },
+  );
+});
+
+test('broken_double_quoted_href_with_apostrophe_is_reported', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(join(distDir, 'index.html'), '<a href="bob\'s.html">x</a>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /bob's\.html/);
     },
   );
 });
