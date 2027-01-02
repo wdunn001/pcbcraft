@@ -1136,19 +1136,54 @@ mod tests {
 
     #[test]
     fn a_list_marker_does_not_count_toward_the_word_limit() {
-        let words: String = (0..20)
-            .map(|n| format!("w{n}"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let words = sample_words(20);
         let line = format!("1. {words}.");
         let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
         assert!(errors.is_empty(), "{errors:?}");
-        let long: String = (0..21)
-            .map(|n| format!("w{n}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let over = format!("- {long}.");
-        let errors = sentence_length_errors(&format!("{over}\n"), "x.md");
+    }
+
+    #[test]
+    fn a_dash_bullet_line_with_exactly_twenty_words_passes() {
+        let words = sample_words(20);
+        let line = format!("- {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn an_asterisk_bullet_line_with_exactly_twenty_words_passes() {
+        let words = sample_words(20);
+        let line = format!("* {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn a_plus_bullet_line_with_exactly_twenty_words_passes() {
+        let words = sample_words(20);
+        let line = format!("+ {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn dash_bullet_word_limit_fails_if_marker_is_counted() {
+        let words = sample_words(21);
+        let line = format!("- {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn asterisk_bullet_word_limit_fails_if_marker_is_counted() {
+        let words = sample_words(21);
+        let line = format!("* {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn plus_bullet_word_limit_fails_if_marker_is_counted() {
+        let words = sample_words(21);
+        let line = format!("+ {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
         assert!(errors.iter().any(|m| m.contains("sentence has")));
     }
 
