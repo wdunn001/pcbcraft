@@ -3,7 +3,8 @@
 //! Context: issue #1349. Rows come from `rules.decoupling_table`, read once per revision.
 //!
 //! Local rules: a row click selects the capacitor on the board. Loop length is supply
-//! copper plus ground return gap when both numbers are known.
+//! copper plus ground return gap when both numbers are known. When the body exceeds
+//! `DECOUPLING_TABLE_MAX_BODY_ROWS`, it scrolls vertically so the finding list below stays reachable.
 //!
 //! # Dependencies
 //! - crates/engine command `rules.decoupling_table`
@@ -24,6 +25,13 @@ use serde_json::Value;
 const PART_MIN: f32 = 80.0;
 /// Widths in points of the columns Pin, Cap, Distance, Limit, Return and Loop.
 const FIXED: [f32; 6] = [70.0, 70.0, 80.0, 70.0, 80.0, 70.0];
+/// Body rows shown before the table scrolls vertically; extra rows stay reachable inside.
+pub(crate) const DECOUPLING_TABLE_MAX_BODY_ROWS: usize = 5;
+
+/// Max height in points of the decoupling table body before it scrolls vertically.
+pub(crate) fn decoupling_table_body_max_height() -> f32 {
+    table::ROW_HEIGHT * DECOUPLING_TABLE_MAX_BODY_ROWS as f32
+}
 
 #[derive(Clone)]
 struct Row {
@@ -218,76 +226,89 @@ impl App {
                             },
                         ];
                         let mut open: Option<Id> = None;
+                        let body_tallest = decoupling_table_body_max_height();
                         egui::ScrollArea::horizontal()
                             .id_salt("decoupling-cap-table-scroll")
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 ui.set_width(width);
                                 table::head(ui, &columns);
-                                for row in &rows {
-                                    table::row(ui, &columns, |cells| {
-                                        cells.cell(|ui| {
-                                            ui.label(
-                                                fonts::text(fonts::Role::Body, &row.part_reference)
-                                                    .color(tokens.text),
-                                            );
-                                        });
-                                        cells.cell(|ui| {
-                                            ui.label(
-                                                fonts::mono(row.pin_number.clone())
-                                                    .color(tokens.muted),
-                                            );
-                                        });
-                                        cells.cell(|ui| {
-                                            ui.label(
-                                                fonts::strong(&row.capacitor_reference)
-                                                    .color(tokens.text),
-                                            );
-                                        });
-                                        cells.cell(|ui| {
-                                            ui.label(
-                                                fonts::mono(row.distance_text.clone())
-                                                    .color(tokens.text),
-                                            );
-                                        });
-                                        cells.cell(|ui| {
-                                            ui.label(
-                                                fonts::mono(row.limit_text.clone())
-                                                    .color(tokens.muted),
-                                            );
-                                        });
-                                        cells.cell(|ui| {
-                                            ui.label(
-                                                fonts::mono(row.return_text.clone())
-                                                    .color(tokens.text),
-                                            );
-                                        });
-                                        cells.cell(|ui| {
-                                            ui.label(
-                                                fonts::mono(row.loop_text.clone())
-                                                    .color(tokens.text),
-                                            );
-                                        });
-                                        cells.cell(|ui| {
-                                            let name = t!(
-                                                "sheet.decoupling_table.open_named",
-                                                reference = row.capacitor_reference.clone()
-                                            );
-                                            let open_cap = secondary_button(
-                                                ui,
-                                                None,
-                                                &open_label,
-                                                &t!("sheet.decoupling_table.open.tip"),
-                                                Size::Small,
-                                                true,
-                                            );
-                                            crate::a11y::name_control(&open_cap, &name, None);
-                                            if open_cap.named(&name).clicked() {
-                                                open = Some(row.capacitor_id);
-                                            }
-                                        });
+                                egui::ScrollArea::vertical()
+                                    .id_salt("decoupling-cap-table-body")
+                                    .max_height(body_tallest)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_width(width);
+                                        for row in &rows {
+                                            table::row(ui, &columns, |cells| {
+                                                cells.cell(|ui| {
+                                                    ui.label(
+                                                        fonts::text(
+                                                            fonts::Role::Body,
+                                                            &row.part_reference,
+                                                        )
+                                                        .color(tokens.text),
+                                                    );
+                                                });
+                                                cells.cell(|ui| {
+                                                    ui.label(
+                                                        fonts::mono(row.pin_number.clone())
+                                                            .color(tokens.muted),
+                                                    );
+                                                });
+                                                cells.cell(|ui| {
+                                                    ui.label(
+                                                        fonts::strong(&row.capacitor_reference)
+                                                            .color(tokens.text),
+                                                    );
+                                                });
+                                                cells.cell(|ui| {
+                                                    ui.label(
+                                                        fonts::mono(row.distance_text.clone())
+                                                            .color(tokens.text),
+                                                    );
+                                                });
+                                                cells.cell(|ui| {
+                                                    ui.label(
+                                                        fonts::mono(row.limit_text.clone())
+                                                            .color(tokens.muted),
+                                                    );
+                                                });
+                                                cells.cell(|ui| {
+                                                    ui.label(
+                                                        fonts::mono(row.return_text.clone())
+                                                            .color(tokens.text),
+                                                    );
+                                                });
+                                                cells.cell(|ui| {
+                                                    ui.label(
+                                                        fonts::mono(row.loop_text.clone())
+                                                            .color(tokens.text),
+                                                    );
+                                                });
+                                                cells.cell(|ui| {
+                                                    let name = t!(
+                                                        "sheet.decoupling_table.open_named",
+                                                        reference = row.capacitor_reference.clone()
+                                                    );
+                                                    let open_cap = secondary_button(
+                                                        ui,
+                                                        None,
+                                                        &open_label,
+                                                        &t!("sheet.decoupling_table.open.tip"),
+                                                        Size::Small,
+                                                        true,
+                                                    );
+                                                    crate::a11y::name_control(
+                                                        &open_cap, &name, None,
+                                                    );
+                                                    if open_cap.named(&name).clicked() {
+                                                        open = Some(row.capacitor_id);
+                                                    }
+                                                });
+                                            });
+                                        }
                                     });
-                                }
                             });
                         if let Some(id) = open {
                             self.change_tab(Tab::Pcb);
@@ -297,5 +318,19 @@ impl App {
             })
             .header_response
             .on_hover_text(tip);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_kit::table::ROW_HEIGHT;
+
+    #[test]
+    fn decoupling_table_body_max_height_matches_the_visible_row_cap() {
+        assert_eq!(
+            decoupling_table_body_max_height(),
+            ROW_HEIGHT * DECOUPLING_TABLE_MAX_BODY_ROWS as f32
+        );
     }
 }

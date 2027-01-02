@@ -1475,6 +1475,120 @@ fn app_with_a_decoupled_pin() -> Result<(App, Id), String> {
     Ok((app, c9))
 }
 
+/// Sample board with one decoupled pin plus many capacitors on the same supply net.
+fn app_with_many_decoupling_rows_and_a_finding() -> Result<(App, String, String), String> {
+    let (mut app, _) = app_with_a_decoupled_pin()?;
+    let vcc = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "VCC")
+        .map(|n| n.id)
+        .ok_or("VCC")?;
+    let gnd = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "GND")
+        .map(|n| n.id)
+        .ok_or("GND")?;
+    let r1 = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "R1")
+        .map(|c| c.id)
+        .ok_or("R1")?;
+    let d1 = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "D1")
+        .map(|c| c.id)
+        .ok_or("D1")?;
+    let mut last_reference = String::new();
+    for n in 10..30 {
+        let reference = format!("C{n}");
+        let added = app
+            .session
+            .lock()
+            .map_err(|e| e.to_string())?
+            .execute(
+                "component.add",
+                json!({
+                    "kind": "capacitor",
+                    "reference": reference,
+                    "value": "100n",
+                    "position": {"x": 40, "y": 30}
+                }),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        app.refresh();
+        let cid = added["result"]["id"].as_u64().ok_or("capacitor id")?;
+        for params in [
+            json!({"net": vcc, "from": {"component": r1, "pin": "1"}, "to": {"component": cid, "pin": "1"}}),
+            json!({"net": gnd, "from": {"component": d1, "pin": "2"}, "to": {"component": cid, "pin": "2"}}),
+        ] {
+            app.session
+                .lock()
+                .map_err(|e| e.to_string())?
+                .execute("wire.connect", params, None)
+                .map_err(|e| e.to_string())?;
+            app.refresh();
+        }
+        last_reference = reference;
+    }
+    app.session
+        .lock()
+        .map_err(|e| e.to_string())?
+        .execute("board.sync", json!({}), None)
+        .map_err(|e| e.to_string())?;
+    app.refresh();
+    let row_count = app
+        .session
+        .lock()
+        .map_err(|e| e.to_string())?
+        .query("rules.decoupling_table", json!({}), None)
+        .map_err(|e| e.to_string())?
+        .get("result")
+        .and_then(|r| r.get("rows"))
+        .and_then(Value::as_array)
+        .map(|rows| rows.len())
+        .unwrap_or(0);
+    assert!(
+        row_count >= 10,
+        "the design needs many decoupling rows, not {row_count}"
+    );
+    let finding = ["erc", "drc"]
+        .iter()
+        .find_map(|key| {
+            app.checks
+                .get(*key)
+                .and_then(Value::as_array)
+                .and_then(|list| list.first())
+                .and_then(|row| row.get("message"))
+                .and_then(Value::as_str)
+        })
+        .map(str::to_owned)
+        .ok_or("the board should list at least one finding")?;
+    Ok((app, finding, last_reference))
+}
+
+/// True when `needle` is painted and not clipped away this frame.
+fn text_fully_visible(output: &egui::FullOutput, needle: &str) -> bool {
+    output.shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            text.galley.text().contains(needle)
+                && shape
+                    .clip_rect
+                    .contains_rect(text.galley.rect.translate(text.pos.to_vec2()))
+        } else {
+            false
+        }
+    })
+}
+
 /// True when the whole caption of the Loop column is inside the visible part of the table.
 fn shows_the_loop_caption(output: &egui::FullOutput) -> bool {
     output.shapes.iter().any(|shape| match &shape.shape {
@@ -1569,6 +1683,75 @@ fn a_newcomer_scrolls_the_decoupling_table_sideways_in_a_narrow_window() -> Resu
         app.selected,
         Some(c9),
         "Open selects the capacitor in a narrow window too"
+    );
+    Ok(())
+}
+
+/// Many decoupling rows must not push the first finding below the sheet scroll.
+#[test]
+fn many_decoupling_rows_first_finding_without_past_all_rows() -> Result<(), String> {
+    let (mut app, finding, _) = app_with_many_decoupling_rows_and_a_finding()?;
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        text_fully_visible(&output, &finding),
+        "the first finding should be on screen without scrolling past every decoupling row"
+    );
+    Ok(())
+}
+
+/// A newcomer still scrolls within the decoupling table to read every row.
+#[test]
+fn decoupling_table_full_contents_still_readable() -> Result<(), String> {
+    let (mut app, _, last_reference) = app_with_many_decoupling_rows_and_a_finding()?;
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let anchor = leftmost_painted_text_center_filtered(&ctx, &mut app, "5.0 mm", |_| true)?
+        .ok_or("a decoupling row should be on screen")?;
+    let mut saw_last = false;
+    for _ in 0..40 {
+        let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        if text_fully_visible(&output, &last_reference) {
+            saw_last = true;
+            break;
+        }
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -80.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(anchor), wheel],
+            egui::Modifiers::NONE,
+        );
+    }
+    assert!(
+        saw_last,
+        "scrolling inside the decoupling table should reveal {last_reference}"
+    );
+    Ok(())
+}
+
+/// A newcomer opens Findings on a busy decoupling table and still reads the first row.
+#[test]
+fn findings_tab_many_capacitors_and_one_finding() -> Result<(), String> {
+    let (mut app, finding, _) = app_with_many_decoupling_rows_and_a_finding()?;
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    assert!(
+        paints_text(&ctx, &mut app, "Decoupling capacitors")?,
+        "the decoupling table stays open by default"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, &finding)?,
+        "at least one finding stays listed under the table"
     );
     Ok(())
 }
