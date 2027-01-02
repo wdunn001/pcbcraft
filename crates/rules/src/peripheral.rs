@@ -512,6 +512,234 @@ mod tests {
     }
 
     #[test]
+    fn header_behind_series_resistor_is_not_unreachable() -> Result<(), String> {
+        let mut project = fixture_project();
+        project.components[0].pins.push(Pin {
+            number: "PA13".into(),
+            name: "PA13".into(),
+            offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            net: Some(12),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.components[0].pins.push(Pin {
+            number: "PA14".into(),
+            name: "PA14".into(),
+            offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            net: Some(13),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 12,
+            name: "SWDIO_MCU".into(),
+            ..Net::default()
+        });
+        project.nets.push(Net {
+            id: 13,
+            name: "SWCLK_MCU".into(),
+            ..Net::default()
+        });
+        project.components.push(Component {
+            id: 2,
+            reference: "R1".into(),
+            value: "33".into(),
+            kind: "resistor".into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                    net: Some(12),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                    net: Some(14),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        });
+        project.nets.push(Net {
+            id: 14,
+            name: "SWD_HDR".into(),
+            ..Net::default()
+        });
+        project.components.push(Component {
+            id: 3,
+            reference: "J1".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(14),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        });
+        assert!(
+            !peripheral(&project)
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "header behind a series resistor should be reachable"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resistor_to_power_or_ground_does_not_link_unrelated_connectors() -> Result<(), String> {
+        let mut project = fixture_project();
+        project.components[0].pins.push(Pin {
+            number: "PA13".into(),
+            name: "PA13".into(),
+            offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            net: Some(12),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 12,
+            name: "SWDIO_MCU".into(),
+            ..Net::default()
+        });
+        project.components.push(Component {
+            id: 2,
+            reference: "R1".into(),
+            value: "10k".into(),
+            kind: "resistor".into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                    net: Some(12),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                    net: Some(15),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        });
+        project.nets.push(Net {
+            id: 15,
+            name: "GND".into(),
+            ..Net::default()
+        });
+        project.components.push(Component {
+            id: 3,
+            reference: "J2".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(16),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        });
+        project.nets.push(Net {
+            id: 16,
+            name: "OTHER".into(),
+            ..Net::default()
+        });
+        assert!(
+            peripheral(&project)
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "resistor to ground must not make another net's connector count"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn two_gpio_pins_are_not_an_instance_conflict() {
         let mut project = fixture_project();
         project.files[0].data = project.files[0]

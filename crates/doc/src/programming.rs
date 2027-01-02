@@ -3,7 +3,8 @@
 //! # Rules
 //! - Recovery notes apply only to microcontroller kind components.
 //! - At most [`MAX_PROGRAMMING_RECOVERY_NOTES`] notes; one note per component id.
-//! - Loading reachability needs a connector or test point on a net of any loading pin.
+//! - Loading reachability needs a connector or test point on the loading pin net, or one
+//!   hop away through a two pin series resistor (not through a power or ground net).
 //!
 //! # Dependencies
 //! - crates/doc/src/firmware_design.rs (`FirmwareContext`, `load_firmware_context`)
@@ -44,6 +45,40 @@ fn access_point_on_net(project: &Project, net: Id) -> bool {
             || c.kind == "connector_power")
             && c.pins.iter().any(|p| p.net == Some(net))
     })
+}
+
+fn series_resistor_neighbor_nets(project: &Project, net: Id) -> Vec<Id> {
+    let mut neighbors = Vec::new();
+    for component in &project.components {
+        if !kind_matches(&component.kind, "resistor") {
+            continue;
+        }
+        let nets: Vec<Id> = component.pins.iter().filter_map(|pin| pin.net).collect();
+        if nets.len() != 2 || nets[0] == nets[1] {
+            continue;
+        }
+        if nets[0] == net {
+            neighbors.push(nets[1]);
+        } else if nets[1] == net {
+            neighbors.push(nets[0]);
+        }
+    }
+    neighbors
+}
+
+fn loading_pin_net_reachable(project: &Project, net: Id) -> bool {
+    if access_point_on_net(project, net) {
+        return true;
+    }
+    for neighbor in series_resistor_neighbor_nets(project, net) {
+        if Project::is_power_net_name(project.net_name(neighbor)) {
+            continue;
+        }
+        if access_point_on_net(project, neighbor) {
+            return true;
+        }
+    }
+    false
 }
 
 fn pin_net_id(project: &Project, component_id: Id, pin_ref: &str) -> Option<Id> {
@@ -184,7 +219,7 @@ fn loading_interface_line(
         .collect();
     let reachable = pins.iter().any(|row| {
         pin_net_id(project, component_id, &row.pin)
-            .is_some_and(|net| access_point_on_net(project, net))
+            .is_some_and(|net| loading_pin_net_reachable(project, net))
     });
     LoadingInterfaceLine {
         id: iface.id.clone(),
@@ -446,6 +481,225 @@ mod tests {
                 .any(|iface| iface.id == "swd" && iface.pins.len() == 2),
             "loading: {:?}",
             detail.loading
+        );
+        Ok(())
+    }
+
+    fn swd_loading_fixture() -> Result<Project, String> {
+        let mut project = firmware_fixture()?;
+        project.components[0].pins.push(Pin {
+            number: "PA13".into(),
+            name: "PA13".into(),
+            offset: Point::default(),
+            net: Some(20),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.components[0].pins.push(Pin {
+            number: "PA14".into(),
+            name: "PA14".into(),
+            offset: Point::default(),
+            net: Some(21),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 20,
+            name: "SWDIO_MCU".into(),
+            ..Net::default()
+        });
+        project.nets.push(Net {
+            id: 21,
+            name: "SWCLK_MCU".into(),
+            ..Net::default()
+        });
+        Ok(project)
+    }
+
+    #[test]
+    fn loading_pin_reaches_header_through_series_resistor() -> Result<(), String> {
+        let mut project = swd_loading_fixture()?;
+        project.components.push(Component {
+            id: 2,
+            reference: "R1".into(),
+            value: "33".into(),
+            kind: "resistor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::default(),
+                    net: Some(20),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::default(),
+                    net: Some(22),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 22,
+            name: "SWD_HDR".into(),
+            ..Net::default()
+        });
+        project.components.push(Component {
+            id: 3,
+            reference: "J1".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(22),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let detail = programming_detail(&project, 1)?;
+        let swd = detail
+            .loading
+            .iter()
+            .find(|iface| iface.id == "swd")
+            .ok_or("expected swd loading interface")?;
+        assert!(swd.reachable, "SWD should reach the header through R1");
+        assert!(detail.loading_reachable);
+        Ok(())
+    }
+
+    #[test]
+    fn resistor_to_power_or_ground_does_not_link_unrelated_connectors() -> Result<(), String> {
+        let mut project = swd_loading_fixture()?;
+        project.components.push(Component {
+            id: 2,
+            reference: "R1".into(),
+            value: "10k".into(),
+            kind: "resistor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::default(),
+                    net: Some(20),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::default(),
+                    net: Some(30),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 30,
+            name: "GND".into(),
+            ..Net::default()
+        });
+        project.components.push(Component {
+            id: 3,
+            reference: "J2".into(),
+            value: "HDR".into(),
+            kind: "connector".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(31),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 31,
+            name: "UNRELATED".into(),
+            ..Net::default()
+        });
+        let detail = programming_detail(&project, 1)?;
+        assert!(
+            !detail.loading_reachable,
+            "a resistor to ground must not count unrelated connectors"
         );
         Ok(())
     }
