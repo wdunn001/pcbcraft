@@ -275,6 +275,8 @@ pub fn toolpath_gap_findings(
 mod tests {
     use super::*;
 
+    type TimingBoardKnownGap = ([f64; 2], [f64; 2], u32, [f64; 2], [f64; 2], u32, [f64; 2]);
+
     fn seg(from: [f64; 2], to: [f64; 2], id: u32) -> ToolpathSegmentRef {
         ToolpathSegmentRef {
             from,
@@ -440,8 +442,7 @@ mod tests {
     ///
     /// Each entry is two segments on different `path_id`s and the finding centre
     /// the check should report (same formula as `toolpath_gap_findings`).
-    const TIMING_BOARD_KNOWN_GAPS: [([f64; 2], [f64; 2], u32, [f64; 2], [f64; 2], u32, [f64; 2]);
-        3] = [
+    const TIMING_BOARD_KNOWN_GAPS: [TimingBoardKnownGap; 3] = [
         (
             [10.0, 5.0],
             [40.0, 5.0],
