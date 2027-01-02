@@ -42,6 +42,14 @@ pub(crate) struct FileDialogLayoutProbe {
     pub detail_width: f32,
     pub path: Option<egui::Rect>,
     pub primary: Option<egui::Rect>,
+    /// Viewport of the bill preview grid when the export dialog shows one.
+    pub bom_preview_inner: Option<egui::Rect>,
+    /// Content width of that grid from the last frame.
+    pub bom_preview_content_width: f32,
+    /// Header cell for the rightmost column.
+    pub bom_last_header: Option<egui::Rect>,
+    /// True when the preview needs horizontal scrolling and shows a solid scroll bar.
+    pub bom_preview_horizontal_bar: bool,
 }
 
 /// Key for [`FileDialogLayoutProbe`] in egui temp data.
@@ -1578,7 +1586,7 @@ fn detail(
             Ok(table) => {
                 bom_needs_ui(ui, &table, &o);
                 let rows = if narrow { 3 } else { PREVIEW_ROWS };
-                preview_grid_limited(ui, &table, rows);
+                preview_grid_limited(ui, &table, rows, narrow);
             }
             Err(e) => {
                 ui.colored_label(ui.visuals().error_fg_color, e);
@@ -1726,7 +1734,12 @@ fn bom_needs_ui(ui: &mut egui::Ui, table: &bom_export::Table, o: &bom_export::Op
     }
 }
 
-fn preview_grid_limited(ui: &mut egui::Ui, table: &bom_export::Table, row_cap: usize) {
+fn preview_grid_limited(
+    ui: &mut egui::Ui,
+    table: &bom_export::Table,
+    row_cap: usize,
+    narrow: bool,
+) {
     ui.label(egui::RichText::new(t!("file.dialogs.preview")).strong());
     let shown = bom_export::Table {
         headers: table.headers.clone(),
@@ -1739,15 +1752,27 @@ fn preview_grid_limited(ui: &mut egui::Ui, table: &bom_export::Table, row_cap: u
         shown = shown.rows.len().to_string(),
         total = table.rows.len().to_string()
     ));
-    egui::ScrollArea::horizontal()
-        .id_salt("bom-dialog-preview")
-        .show(ui, |ui| {
+    let mut last_header = None;
+    let scoped = ui.scope(|ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        let scroll = egui::ScrollArea::horizontal()
+            .id_salt("bom-dialog-preview")
+            .auto_shrink([false, true]);
+        let scroll = if narrow {
+            scroll.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        } else {
+            scroll
+        };
+        scroll.show(ui, |ui| {
             egui::Grid::new("bom-dialog-grid")
                 .striped(true)
                 .spacing([14.0, 4.0])
                 .show(ui, |ui| {
-                    for h in &shown.headers {
-                        ui.label(egui::RichText::new(h).strong());
+                    for (index, h) in shown.headers.iter().enumerate() {
+                        let cell = ui.label(egui::RichText::new(h).strong());
+                        if index + 1 == shown.headers.len() {
+                            last_header = Some(cell.rect);
+                        }
                     }
                     ui.end_row();
                     for row in &shown.rows {
@@ -1756,8 +1781,25 @@ fn preview_grid_limited(ui: &mut egui::Ui, table: &bom_export::Table, row_cap: u
                         }
                         ui.end_row();
                     }
-                });
-        });
+                })
+        })
+    });
+    let out = scoped.inner;
+    let overflows = out.content_size.x > out.inner_rect.width() + 0.5;
+    // `ScrollAreaOutput::inner_rect` is sized at begin; `scoped.response` is the final
+    // outer rect after vertical auto-shrink. Compare against content height instead.
+    let bar_lane = (scoped.response.rect.height() - out.content_size.y).max(0.0);
+    let horizontal_bar = overflows && bar_lane > 2.0;
+    let preview_viewport = egui::Rect::from_min_size(
+        scoped.response.rect.min,
+        egui::vec2(out.inner_rect.width(), out.content_size.y),
+    );
+    note_probe(ui.ctx(), |p| {
+        p.bom_preview_inner = Some(preview_viewport);
+        p.bom_preview_content_width = out.content_size.x;
+        p.bom_last_header = last_header;
+        p.bom_preview_horizontal_bar = horizontal_bar;
+    });
 }
 
 /// One option of the chosen format, bound to the dialog's value map.

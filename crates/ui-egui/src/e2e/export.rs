@@ -6,6 +6,7 @@
 use super::super::*;
 use super::board::right_click;
 use super::support::*;
+use crate::file_dialogs::{FileDialogLayoutProbe, file_dialog_probe_key};
 use pcbcraft_io::formats::{self, Direction, Scope};
 
 /// The sample board on the Layout tab with a fresh make folder.
@@ -60,6 +61,7 @@ fn in_options_column(ctx: &egui::Context, app: &mut App, label: &str) -> Result<
 }
 
 const SHORT_VIEW: (f32, f32) = (1280.0, 600.0);
+const NARROW_VIEW: (f32, f32) = (320.0, 640.0);
 
 fn settle_short(ctx: &egui::Context, app: &mut App) {
     for _ in 0..4 {
@@ -186,6 +188,110 @@ fn a_newcomer_exports_a_bom_from_the_file_menu() -> Result<(), String> {
     );
     assert!(text.lines().count() > 1, "and at least one part row");
     Ok(())
+}
+
+fn file_dialog_probe(ctx: &egui::Context) -> FileDialogLayoutProbe {
+    ctx.data(|d| d.get_temp(file_dialog_probe_key()))
+        .unwrap_or_default()
+}
+
+/// True when the last preview column is fully visible or a horizontal scroll bar shows.
+fn bom_preview_last_column_ok(probe: &FileDialogLayoutProbe) -> bool {
+    let (Some(last), Some(inner)) = (probe.bom_last_header, probe.bom_preview_inner) else {
+        return false;
+    };
+    if inner.contains_rect(last) {
+        return true;
+    }
+    probe.bom_preview_horizontal_bar
+}
+
+fn settled_bom_export_preview(ctx: &egui::Context, app: &mut App) {
+    for _ in 0..6 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+}
+
+#[test]
+fn a_newcomer_sees_every_bill_column_or_a_scroll_bar_in_the_export_dialog() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let (ctx, mut app) = board(dir.path());
+    REPLAY_SCREEN.with(|cell| cell.set(Some(SHORT_VIEW)));
+    let result = (|| {
+        settle_short(&ctx, &mut app);
+        file_export(&ctx, &mut app, "Bill of materials")?;
+        settled_bom_export_preview(&ctx, &mut app);
+        assert!(
+            paints_text(&ctx, &mut app, "Quantity")?,
+            "the default bill lists a quantity column"
+        );
+        let probe = file_dialog_probe(&ctx);
+        assert!(
+            bom_preview_last_column_ok(&probe),
+            "the last column should be readable or show a horizontal scroll bar: {probe:?}"
+        );
+        Ok(())
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    result
+}
+
+#[test]
+fn a_newcomer_on_a_narrow_window_can_reach_the_last_bill_column() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let (ctx, mut app) = board(dir.path());
+    REPLAY_SCREEN.with(|cell| cell.set(Some(NARROW_VIEW)));
+    let result = (|| {
+        settle_short(&ctx, &mut app);
+        file_export(&ctx, &mut app, "Bill of materials")?;
+        settled_bom_export_preview(&ctx, &mut app);
+        let initial = file_dialog_probe(&ctx);
+        let inner = initial
+            .bom_preview_inner
+            .ok_or("the bill preview should record its viewport at narrow size")?;
+        assert!(
+            initial.bom_preview_content_width > inner.width() + 0.5,
+            "the bill columns should be wider than the preview at narrow size"
+        );
+        assert!(
+            initial.bom_preview_horizontal_bar,
+            "a solid horizontal scroll bar should reserve space under the preview: {initial:?}"
+        );
+        let mut reached = false;
+        for step in 0..160 {
+            let probe = file_dialog_probe(&ctx);
+            let inner = probe
+                .bom_preview_inner
+                .ok_or("the bill preview should record its viewport")?;
+            if let Some(last) = probe.bom_last_header
+                && inner.contains_rect(last)
+            {
+                reached = true;
+                break;
+            }
+            let lane = egui::pos2(inner.left() + 8.0, inner.center().y);
+            let delta = if step < 80 { 48.0 } else { -48.0 };
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(delta, 0.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(lane), wheel],
+                egui::Modifiers::NONE,
+            );
+        }
+        assert!(
+            reached,
+            "scroll the bill preview sideways until the last column is fully visible"
+        );
+        Ok(())
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    result
 }
 
 #[test]
