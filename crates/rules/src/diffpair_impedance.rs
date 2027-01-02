@@ -148,21 +148,23 @@ fn net_link_path_length(project: &Project, net: Id) -> f64 {
     if adj.is_empty() {
         return sum_all;
     }
-    let mut endpoints: Vec<usize> = (0..adj.len()).filter(|i| adj[*i].len() == 1).collect();
-    if endpoints.len() < 2 {
-        let mut pad_nodes: BTreeSet<usize> = BTreeSet::new();
-        for at in pad_pts {
-            if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM)
-                && !adj[i].is_empty()
-            {
-                pad_nodes.insert(i);
-            }
+    let mut pad_nodes: BTreeSet<usize> = BTreeSet::new();
+    for at in pad_pts {
+        if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM)
+            && !adj[i].is_empty()
+        {
+            pad_nodes.insert(i);
         }
-        if pad_nodes.len() < 2 {
+    }
+    let endpoints: Vec<usize> = if pad_nodes.len() >= 2 {
+        pad_nodes.into_iter().collect()
+    } else {
+        let leaves: Vec<usize> = (0..adj.len()).filter(|i| adj[*i].len() == 1).collect();
+        if leaves.len() < 2 {
             return sum_all;
         }
-        endpoints = pad_nodes.into_iter().collect();
-    }
+        leaves
+    };
     let mut longest = 0.0_f64;
     let mut any = false;
     for (i, &from) in endpoints.iter().enumerate() {
@@ -398,10 +400,10 @@ mod tests {
                 }],
             });
         };
-        pad_at(&mut p, 2, 12, 1, Point::new(10.0, 10.0));
-        pad_at(&mut p, 3, 13, 1, Point::new(10.0 + main_mm, 10.0));
-        pad_at(&mut p, 4, 14, 2, Point::new(10.0, 10.4));
-        pad_at(&mut p, 5, 15, 2, Point::new(10.0 + main_mm, 10.4));
+        pad_at(&mut p, 20, 12, 1, Point::new(10.0, 10.0));
+        pad_at(&mut p, 21, 13, 1, Point::new(10.0 + main_mm, 10.0));
+        pad_at(&mut p, 22, 14, 2, Point::new(10.0, 10.4));
+        pad_at(&mut p, 23, 15, 2, Point::new(10.0 + main_mm, 10.4));
         let track = |p: &mut Project, id: Id, net: Id, a: Point, b: Point| {
             p.board.tracks.push(Track {
                 id,
