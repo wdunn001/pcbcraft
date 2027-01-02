@@ -26,8 +26,8 @@ attribution and fetch for a listed entry.
 Each [`PluginImportKind`](../crates/plugin-sdk/src/lib.rs) on an import plugin
 must set non-empty `contract_valid` and `contract_truncated` byte fixtures.
 [`check_import_plugin`](../crates/plugin-sdk/src/contract.rs) fails when either
-slice is empty. The valid bytes must import successfully and give the same
-outcome on a second import with the same bytes. The truncated bytes must return
+slice is empty. The valid bytes must import successfully and give the same outcome on a
+second import with the same bytes. The truncated bytes must return
 an import error. Harness tests live in
 `crates/plugin-sdk/tests/import_contract.rs`.
 
