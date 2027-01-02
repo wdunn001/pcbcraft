@@ -193,11 +193,38 @@ fn partmodel_fixtures_are_hand_authored_or_licence_allowed_in_repo() {
 const MINIMAL_BODY: &str = "<OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>";
 /// Must match `MAX_ELEMENT_DEPTH` in `crates/library/src/part_model.rs`.
 const PART_MODEL_MAX_ELEMENT_DEPTH: usize = 64;
+/// Peak open tags from [`wrap_depth`] are the argument plus three (`PartModel`, body, leaf).
+const WRAP_DEPTH_AT_MAX_ELEMENT_DEPTH: usize = PART_MODEL_MAX_ELEMENT_DEPTH - 3;
 
 fn wrap_depth(depth: usize, inner: &str) -> String {
     let open = "<w>".repeat(depth);
     let close = "</w>".repeat(depth);
     format!("<PartModel>{open}{inner}{close}</PartModel>")
+}
+
+#[test]
+fn reading_at_exactly_max_element_depth_succeeds() -> Result<(), Boxed> {
+    let xml = wrap_depth(WRAP_DEPTH_AT_MAX_ELEMENT_DEPTH, MINIMAL_BODY);
+    let _ = read_part_model(&xml)?;
+    Ok(())
+}
+
+#[test]
+fn reading_one_past_max_element_depth_returns_element_nesting_depth_limit_error()
+-> Result<(), Boxed> {
+    let xml = wrap_depth(WRAP_DEPTH_AT_MAX_ELEMENT_DEPTH + 1, MINIMAL_BODY);
+    match read_part_model(&xml) {
+        Err(Error::Limit("element nesting depth")) => Ok(()),
+        other => Err(format!("expected element depth limit, got {other:?}").into()),
+    }
+}
+
+#[test]
+fn reading_many_self_closing_siblings_at_one_level_succeeds() -> Result<(), Boxed> {
+    let siblings = "<w/>".repeat(PART_MODEL_MAX_ELEMENT_DEPTH + 32);
+    let xml = format!("<PartModel>{siblings}{MINIMAL_BODY}</PartModel>");
+    let _ = read_part_model(&xml)?;
+    Ok(())
 }
 
 #[test]
