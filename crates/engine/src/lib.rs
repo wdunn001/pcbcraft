@@ -10631,7 +10631,13 @@ fn class_via_size(p: &Project, net: Id) -> Result<(f64, f64), Error> {
     let drill = class
         .and_then(|c| c.via_drill)
         .filter(|d| d.is_finite() && *d >= 0.0)
-        .unwrap_or(default_drill);
+        .unwrap_or_else(|| {
+            if default_drill < diameter {
+                default_drill
+            } else {
+                0.0
+            }
+        });
     if drill >= diameter {
         return Err(Error::Invalid(
             "via drill must be smaller than its pad".into(),
@@ -50745,7 +50751,11 @@ mod tests {
         let net = s.execute("net.create", json!({"name":"SIG"}), None)?["result"]["id"]
             .as_u64()
             .ok_or_else(missing)?;
-        let class = s.execute("netclass.create", json!({"name":"tight"}), None)?["result"]["id"]
+        let class = s.execute(
+            "netclass.add",
+            json!({"name":"tight","clearance":0.15,"width":0.2,"nets":[]}),
+            None,
+        )?["result"]["id"]
             .as_u64()
             .ok_or_else(missing)?;
         s.execute(
