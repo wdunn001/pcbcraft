@@ -873,10 +873,14 @@ fn box_body_omission(package: Node<'_, '_>, mm: f64) -> Option<BoxBodyOmission> 
         return Some(BoxBodyOmission::MissingPackageShape);
     };
     let Some(outline) = child(shape, "Rectangle") else {
-        if child(shape, "Circle").is_some() || child(shape, "RoundedRectangle").is_some() {
-            return Some(BoxBodyOmission::NonRectangularOutline);
-        }
-        return Some(BoxBodyOmission::MissingOutline);
+        let has_outline = shape
+            .children()
+            .any(|c| c.tag_name().name() != "ShapeCenter");
+        return Some(if has_outline {
+            BoxBodyOmission::NonRectangularOutline
+        } else {
+            BoxBodyOmission::MissingOutline
+        });
     };
     if number(outline, "Angle").unwrap_or(0.0) != 0.0 {
         return Some(BoxBodyOmission::TurnedOutline);
