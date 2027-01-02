@@ -1521,16 +1521,15 @@ mod tests {
         )
     }
 
-    fn assert_ten_millimetre_pad_ink_span(img: &GrayImage) {
+    fn assert_ten_millimetre_pad_ink_span(img: &GrayImage) -> Result<(), String> {
         let (width, height) = ink_span_pixels(img);
-        assert!(
-            (TEN_MM_PAD_PIXELS_LO..=TEN_MM_PAD_PIXELS_HI).contains(&width),
-            "pad width in pixels was {width}"
-        );
-        assert!(
-            (TEN_MM_PAD_PIXELS_LO..=TEN_MM_PAD_PIXELS_HI).contains(&height),
-            "pad height in pixels was {height}"
-        );
+        if !(TEN_MM_PAD_PIXELS_LO..=TEN_MM_PAD_PIXELS_HI).contains(&width) {
+            return Err(format!("pad width in pixels was {width}"));
+        }
+        if !(TEN_MM_PAD_PIXELS_LO..=TEN_MM_PAD_PIXELS_HI).contains(&height) {
+            return Err(format!("pad height in pixels was {height}"));
+        }
+        Ok(())
     }
 
     #[test]
@@ -1540,23 +1539,25 @@ mod tests {
         let RasterPixels::Grey(img) = raster.pixels else {
             return Err("expected grey".into());
         };
-        assert_ten_millimetre_pad_ink_span(&img);
+        assert_ten_millimetre_pad_ink_span(&img)?;
         Ok(())
     }
 
     #[test]
     fn a_ten_millimetre_pad_at_1000_dpi_wrong_height_fails_raster_assertion() -> Result<(), String>
     {
-        let p = pad_project(5.0)?;
-        let raster = layer_raster(&p, &base_opts(FabLayer::CopperTop))?;
-        let RasterPixels::Grey(img) = raster.pixels else {
-            return Err("expected grey".into());
-        };
-        let (_width, height) = ink_span_pixels(&img);
-        if (TEN_MM_PAD_PIXELS_LO..=TEN_MM_PAD_PIXELS_HI).contains(&height) {
-            return Err(format!(
-                "expected a 5 mm pad height outside {TEN_MM_PAD_PIXELS_LO} to {TEN_MM_PAD_PIXELS_HI} pixels, got {height}"
-            ));
+        const INK_WIDTH: u32 = 394;
+        const INK_HEIGHT: u32 = 197;
+        let mut img = GrayImage::from_pixel(INK_WIDTH + 8, INK_HEIGHT + 8, Luma([255]));
+        for y in 0..INK_HEIGHT {
+            for x in 0..INK_WIDTH {
+                img.put_pixel(x, y, Luma([0]));
+            }
+        }
+        match assert_ten_millimetre_pad_ink_span(&img) {
+            Ok(()) => return Err("expected wrong pad height to fail the ink span check".into()),
+            Err(msg) if msg.contains("height") => {}
+            Err(msg) => return Err(format!("expected a height error, got: {msg}")),
         }
         Ok(())
     }
@@ -2414,7 +2415,7 @@ mod tests {
         let RasterPixels::Grey(img) = raster.pixels else {
             return Err("expected grey".into());
         };
-        assert_ten_millimetre_pad_ink_span(&img);
+        assert_ten_millimetre_pad_ink_span(&img)?;
         let fp = &p.board.footprints[0];
         let pad = &fp.pads[0];
         assert!(
