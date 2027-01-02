@@ -1506,8 +1506,8 @@ fn decoupling_open_accessible_name_at_most_three_words() -> Result<(), String> {
         "the Open accessible name should have at most three words: {label} ({words})"
     );
     assert!(
-        label.contains("C9"),
-        "the Open accessible name should include the capacitor reference: {label}"
+        label.contains("C#"),
+        "the Open accessible name should fold the capacitor reference: {label}"
     );
     Ok(())
 }
@@ -1520,7 +1520,7 @@ fn decoupling_open_tap_by_accessible_name_updated() -> Result<(), String> {
     app.open_sheet(SheetTab::Findings);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.selected = None;
-    tap_id(&ctx, &mut app, "button:Open C9")?;
+    tap_id(&ctx, &mut app, "button:Open C#")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.selected,
@@ -1555,7 +1555,7 @@ fn a_newcomer_reads_the_decoupling_table_and_opens_a_capacitor() -> Result<(), S
         "the Loop column fits inside the table"
     );
     app.selected = None;
-    tap_id(&ctx, &mut app, "button:Open C9")?;
+    tap_id(&ctx, &mut app, "button:Open C#")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(app.tab, Tab::Pcb);
     assert_eq!(
@@ -1603,7 +1603,7 @@ fn a_newcomer_scrolls_the_decoupling_table_sideways_in_a_narrow_window() -> Resu
             "scrolling sideways brings the Loop column into view"
         );
         app.selected = None;
-        tap_id(&ctx, &mut app, "button:Open C9")
+        tap_id(&ctx, &mut app, "button:Open C#")
     })();
     REPLAY_SCREEN.with(|cell| cell.set(None));
     result?;
