@@ -102,7 +102,11 @@ mod tests {
 
     #[test]
     fn board_view_screen_lifts_positive_world_y_message_not_screen_mm() -> Result<(), String> {
-        if VIEW_RS.contains("screen mm") {
+        let production = VIEW_RS
+            .split("#[cfg(test)]")
+            .next()
+            .ok_or("view.rs production section missing".to_string())?;
+        if production.contains("screen mm") {
             return Err("view.rs must not contain the phrase screen mm".into());
         }
         Ok(())
