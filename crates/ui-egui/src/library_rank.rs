@@ -186,7 +186,7 @@ mod tests {
             }
             last_pos = Some(pos);
         }
-        let search_rules = include_str!("../../../library/src/listing_search.rs");
+        let search_rules = include_str!("../../library/src/listing_search.rs");
         let rank_rule = search_rules
             .lines()
             .find(|line| line.contains("Rank by exact MPN"))
