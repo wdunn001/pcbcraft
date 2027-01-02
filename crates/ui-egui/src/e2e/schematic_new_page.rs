@@ -25,10 +25,19 @@ fn ms(start: &pcbcraft_clock::Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
 
-/// The most one step may take, in milliseconds. The tests run unoptimised on busy machines.
+/// The most one step should take. The tests run unoptimised on busy machines.
 /// A loaded CI runner reaches about 2.5 seconds. The freeze this guards against took 9 to 11
 /// seconds even on an idle machine, so this budget still catches it.
-const STEP_BUDGET_MS: f64 = 6000.0;
+const STEP_BUDGET: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Notes a step over [`STEP_BUDGET`].
+fn within_budget(what: &str, ms: f64) {
+    pcbcraft_clock::time_limit(
+        what,
+        std::time::Duration::from_secs_f64(ms / 1000.0),
+        STEP_BUDGET,
+    );
+}
 
 /// Draw `frames` frames and return the longest one, in milliseconds.
 fn slowest_frame(ctx: &egui::Context, app: &mut App, frames: usize) -> f64 {
@@ -51,16 +60,14 @@ fn a_newcomer_adds_five_pages_to_a_big_design_and_the_window_keeps_answering() -
     );
     let known = app.project.sheets.len();
     let warm = slowest_frame(&ctx, &mut app, 3);
-    assert!(warm < STEP_BUDGET_MS, "a quiet frame takes {warm:.0} ms");
+    within_budget("a quiet frame", warm);
     for n in 1..=5 {
         let start = pcbcraft_clock::instant_now();
         tap_id(&ctx, &mut app, "button:Add page")?;
         let click = ms(&start);
         let after = slowest_frame(&ctx, &mut app, 2);
-        assert!(
-            click < STEP_BUDGET_MS && after < STEP_BUDGET_MS,
-            "adding page {n} took {click:.0} ms and the next frame {after:.0} ms"
-        );
+        within_budget(&format!("adding page {n}"), click);
+        within_budget(&format!("the frame after page {n}"), after);
         assert_eq!(
             app.project.sheets.len(),
             known + n,
@@ -145,10 +152,7 @@ fn a_newcomer_places_a_library_part_on_the_new_page_and_not_on_main() -> Result<
         .any(|c| c.id == part.id);
     assert!(!on_main, "the part is not listed on Main");
     slowest = slowest.max(slowest_frame(&ctx, &mut app, 2));
-    assert!(
-        slowest < STEP_BUDGET_MS,
-        "placing the part took a frame of {slowest:.0} ms"
-    );
+    within_budget("a frame while placing the part", slowest);
     Ok(())
 }
 
@@ -167,10 +171,8 @@ fn a_newcomer_places_a_part_by_click_on_a_new_page_of_a_big_design() -> Result<(
     tap_at(&ctx, &mut app, at)?;
     let click = ms(&start);
     let after = slowest_frame(&ctx, &mut app, 2);
-    assert!(
-        click < STEP_BUDGET_MS && after < STEP_BUDGET_MS,
-        "placing took {click:.0} ms and the next frame {after:.0} ms"
-    );
+    within_budget("placing the part", click);
+    within_budget("the frame after placing", after);
     let part = app.project.components.last().ok_or("nothing was placed")?;
     assert_eq!(part.sheet, page, "the part is on the new page");
     Ok(())

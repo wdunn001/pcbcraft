@@ -14,6 +14,7 @@ Pipeline and CI: `pcbcraft-pipeline.mdc`, `docs/ci.md`. Test guide: `CONTRIBUTIN
 - **Round trips.** A new document field gets a save and load test.
 - **Network.** Tests never touch the network. Use recorded fixtures.
 - **Fonts.** A test checks that bundled fonts cover every non-ASCII UI string. Drawing text takes its font from `role_font`.
+- **Time limits.** Never assert on how long something took. Note it with `pcbcraft_clock::time_limit`: it warns, and only the non-blocking Time limits job fails on it (`docs/ci.md`).
 - **Results.** Tests return `Result` and use `?`. The workspace denies `unwrap` and `expect`, tests included. Lint opt-outs are banned.
 - **Names.** Unit tests are sentences, not `test_foo`.
 - **Known flaky tests.** A single failure of the language byte-identity check, the library folder test, or the two frame-budget tests is not yours (fixes in flight). Re-run once, say so in the pull request, and never mask or delete a test to pass.

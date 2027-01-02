@@ -1059,6 +1059,7 @@ summary: The library layout change file now ends with a newline.
     const MAIN_GUIDE_REFRESH_SUMMARY: &str = "Command and checks references cover interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
 
     const PLUGIN_EXPORT_SLUG: &str = "cur-issue-1181";
+    const PLUGIN_EXPORT_TOOLTIP_SLUG: &str = "cur-issue-2715";
     const REDUCED_MOTION_TEST_SLUG: &str = "cur-issue-1295";
 
     #[test]
@@ -1138,6 +1139,29 @@ summary: The library layout change file now ends with a newline.
         if c.issues != [1181] {
             return Err(format!(
                 "plugin export changeset must stay on issue 1181, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn plugin_export_tooltip_change_note_has_area_ui() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PLUGIN_EXPORT_TOOLTIP_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PLUGIN_EXPORT_TOOLTIP_SLUG, &text)
+            .map_err(|e| format!("parse plugin export tooltip changeset: {e}"))?;
+        if c.area != "ui" {
+            return Err(format!(
+                "plugin export tooltip changeset must use area ui, not {:?} (issue #3111)",
+                c.area
+            ));
+        }
+        if c.issues != [2715] {
+            return Err(format!(
+                "plugin export tooltip changeset must stay on issue 2715, not {:?}",
                 c.issues
             ));
         }
