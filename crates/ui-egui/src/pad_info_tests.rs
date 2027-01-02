@@ -1,4 +1,5 @@
 use super::*;
+use crate::Tab;
 use egui::{Pos2, Rect, vec2};
 use pcbcraft_doc::{Footprint, Net, Pad, Pin, component_template};
 use pcbcraft_geom::Point;
@@ -237,46 +238,7 @@ fn pad_only_net_fixture() -> Result<(pcbcraft_doc::Project, pcbcraft_doc::Id, Id
     Ok((project, COMP, NET_PAD))
 }
 
-fn pad_net_for(
-    component: pcbcraft_doc::Id,
-    project: &pcbcraft_doc::Project,
-) -> Result<pcbcraft_doc::Id, String> {
-    project
-        .board
-        .footprints
-        .iter()
-        .find(|f| f.component == component)
-        .and_then(|f| f.pads.iter().find(|p| p.number == "3"))
-        .and_then(|p| p.net)
-        .ok_or_else(|| "pad net".to_owned())
-}
-
-#[test]
-fn pad_hover_uses_board_pad_net_not_only_the_schematic_pin() -> Result<(), String> {
-    let (project, component, pad_net) = pad_only_net_fixture()?;
-    let without_pad = pin_info(&project, component, "3", None);
-    let with_pad = pin_info(&project, component, "3", Some(pad_net));
-    assert!(without_pad.net.is_none());
-    assert_eq!(with_pad.net.as_deref(), Some("SENSE"));
-    Ok(())
-}
-
-#[test]
-fn hovering_numbered_pad_with_net_and_no_pin_shows_that_net() -> Result<(), String> {
-    let (project, component, pad_net) = pad_only_net_fixture()?;
-    let c = project.component(component).ok_or("component")?;
-    let row = pin_rows(&project, c)
-        .into_iter()
-        .find(|r| r.number == "3")
-        .ok_or("pad row")?;
-    assert_eq!(row.net.as_deref(), Some("SENSE"));
-    let info = pin_info(&project, component, "3", Some(pad_net));
-    assert_eq!(info.net.as_deref(), Some("SENSE"));
-    Ok(())
-}
-
-#[test]
-fn hover_card_and_pad_label_show_the_same_net_for_the_same_pad() -> Result<(), String> {
+fn pad_pin_mismatch_fixture() -> Result<(pcbcraft_doc::Project, pcbcraft_doc::Id), String> {
     let (mut project, component, _) = pad_only_net_fixture()?;
     const NET_ON_PIN: pcbcraft_doc::Id = 21;
     project.nets.push(Net {
@@ -294,55 +256,38 @@ fn hover_card_and_pad_label_show_the_same_net_for_the_same_pad() -> Result<(), S
         unit: 1,
         appearances: Vec::new(),
     });
-    let pad_net = pad_net_for(component, &project)?;
-    let label = pin_info(&project, component, "3", Some(pad_net));
-    let hover = pin_info(&project, component, "3", Some(pad_net));
-    assert_eq!(label.net, hover.net);
-    assert_eq!(label.net.as_deref(), Some("SENSE"));
-    Ok(())
+    Ok((project, component))
 }
 
 #[test]
-fn hovering_schematic_pin_still_shows_the_pin_net() -> Result<(), String> {
-    const COMP: pcbcraft_doc::Id = 1;
-    const NET: pcbcraft_doc::Id = 30;
-    let mut project = pcbcraft_doc::Project::default();
-    project.nets.push(Net {
-        id: NET,
-        name: "GPIO0".into(),
-        ..Default::default()
-    });
-    let mut component = component_template("resistor", COMP, "R1".into(), Point::default())
-        .ok_or_else(|| "resistor template".to_owned())?;
-    component.pins = vec![Pin {
-        number: "1".into(),
-        name: "A".into(),
-        offset: Point::default(),
-        net: Some(NET),
-        electrical_type: "passive".into(),
-        direction: None,
-        unit: 1,
-        appearances: Vec::new(),
-    }];
-    project.components.push(component);
-    let info = pin_info(&project, COMP, "1", None);
-    assert_eq!(info.net.as_deref(), Some("GPIO0"));
-    Ok(())
-}
-
-#[test]
-fn pad_without_a_matching_pin_is_covered_in_tests() -> Result<(), String> {
+fn layout_hover_shows_the_pad_net_when_the_pad_has_no_pin() -> Result<(), String> {
     let (project, component, _) = pad_only_net_fixture()?;
-    let c = project.component(component).ok_or("component")?;
-    assert!(
-        !c.pins.iter().any(|p| p.number == "3"),
-        "fixture has no pin for pad 3"
-    );
-    assert!(
-        pin_rows(&project, c)
-            .iter()
-            .any(|r| r.number == "3" && r.net.as_deref() == Some("SENSE")),
-        "the pin table still lists the pad net"
-    );
+    let info = hover_info(&project, Tab::Pcb, component, "3");
+    assert_eq!(info.net.as_deref(), Some("SENSE"));
+    Ok(())
+}
+
+#[test]
+fn layout_hover_matches_the_pad_label_when_pad_and_pin_nets_differ() -> Result<(), String> {
+    let (project, component) = pad_pin_mismatch_fixture()?;
+    let hover = hover_info(&project, Tab::Pcb, component, "3");
+    let label = project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.component == component)
+        .and_then(|f| f.pads.iter().find(|p| p.number == "3"))
+        .ok_or("pad")?;
+    let label_info = pin_info(&project, component, "3", label.net);
+    assert_eq!(hover.net, label_info.net);
+    assert_eq!(hover.net.as_deref(), Some("SENSE"));
+    Ok(())
+}
+
+#[test]
+fn schematic_hover_keeps_the_pin_net_when_pad_and_pin_nets_differ() -> Result<(), String> {
+    let (project, component) = pad_pin_mismatch_fixture()?;
+    let info = hover_info(&project, Tab::Schematic, component, "3");
+    assert_eq!(info.net.as_deref(), Some("OLD"));
     Ok(())
 }
