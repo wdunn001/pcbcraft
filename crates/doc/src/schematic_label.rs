@@ -25,6 +25,7 @@ const CHAR_WIDTH: f64 = 0.6;
 const NET_NAME_MM: f64 = 2.0;
 /// Smallest and largest point sizes drawing text is painted at.
 const MIN_POINTS: f64 = 6.0;
+/// Largest point size used when painting net names.
 const MAX_POINTS: f64 = 48.0;
 
 fn net_name_letter_mm(zoom: f64) -> f64 {
@@ -34,26 +35,37 @@ fn net_name_letter_mm(zoom: f64) -> f64 {
 /// Which corner or edge of the text sits on [`LabelSpot::at`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
+    /// Bottom centre of the text sits on the anchor point.
     CenterBottom,
+    /// Bottom-left corner sits on the anchor point.
     LeftBottom,
+    /// Bottom-right corner sits on the anchor point.
     RightBottom,
+    /// Top centre of the text sits on the anchor point.
     CenterTop,
 }
 
 /// Where a net label is painted: the anchor point, the far end of the text and its alignment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LabelSpot {
+    /// Anchor corner or edge of the painted text.
     pub at: Point,
+    /// Far end of horizontal or vertical text along the pin outward axis.
     pub end: Point,
+    /// Which corner or edge of the text meets [`Self::at`].
     pub anchor: Anchor,
 }
 
 /// Pan, zoom and rotation used to place a label like the schematic canvas.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
+    /// Screen pixels per schematic millimetre.
     pub zoom_px_per_mm: f64,
+    /// Whether the sheet is mirrored like the schematic canvas.
     pub mirror: bool,
+    /// Quarter turns of sheet rotation, from 0 to 3.
     pub turns: u8,
+    /// Whether the sheet is flipped vertically like the schematic canvas.
     pub up: bool,
 }
 

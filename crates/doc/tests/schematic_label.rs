@@ -26,6 +26,7 @@ fn label_on_net(p: &mut Project, net: u64, at: Point) -> Label {
         text: String::new(),
         position: at,
         rotation: 0.0,
+        style: String::new(),
     };
     p.labels.push(l.clone());
     l
@@ -66,19 +67,23 @@ fn audit_rect(name: &str, spot: pcbcraft_doc::schematic_label::LabelSpot) -> (f6
     }
 }
 
-fn place_resistor(p: &mut Project, reference: &str, at: Point, rot: f64) -> Component {
-    let mut c =
-        component_template("resistor", 1, reference.into(), at).map_err(|e| e.to_string())?;
+fn place_resistor(
+    p: &mut Project,
+    reference: &str,
+    at: Point,
+    rot: f64,
+) -> Result<Component, String> {
+    let mut c = component_template("resistor", 1, reference.into(), at).ok_or("template")?;
     c.rotation = rot;
     p.components.push(c.clone());
-    c
+    Ok(c)
 }
 
 #[test]
 fn showcase_audit_pin_label_uses_label_spot_anchor_not_stored_centre() -> T {
     let mut p = Project::default();
     let net = net_id(&mut p, "SIG");
-    let c = place_resistor(&mut p, "R1", Point::new(20.0, 30.0), 0.0);
+    let c = place_resistor(&mut p, "R1", Point::new(20.0, 30.0), 0.0)?;
     let pin_at = c.pin_position("1").ok_or("pin 1")?;
     p.components[0]
         .pins
@@ -122,7 +127,7 @@ fn showcase_audit_pin_label_sideways_and_vertical_axis_cases() -> T {
     let mut p = Project::default();
     let view = showcase_audit_view();
     let h_net = net_id(&mut p, "HORZ");
-    let hres = place_resistor(&mut p, "R1", Point::new(0.0, 0.0), 0.0);
+    let hres = place_resistor(&mut p, "R1", Point::new(0.0, 0.0), 0.0)?;
     let h_pin = hres.pin_position("1").ok_or("pin 1")?;
     p.components[0]
         .pins
@@ -138,7 +143,7 @@ fn showcase_audit_pin_label_sideways_and_vertical_axis_cases() -> T {
     ));
 
     let v_net = net_id(&mut p, "VERT");
-    let vres = place_resistor(&mut p, "R2", Point::new(40.0, 0.0), 90.0);
+    let vres = place_resistor(&mut p, "R2", Point::new(40.0, 0.0), 90.0)?;
     let v_pin = vres.pin_position("1").ok_or("pin 1")?;
     p.components[1]
         .pins
