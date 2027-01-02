@@ -10,6 +10,15 @@ const MOLDED_POLARISED_CAP_FAB_PREFIX: &str = "CAPMP";
 
 const TOL: f64 = 0.01;
 
+fn tantalum_case_nominals() -> [(&'static str, f64, f64, f64, f64, f64, u32); 4] {
+    [
+        ("A", 3.2, 1.6, 1.35, 1.4, 1.35, 180),
+        ("B", 3.5, 2.8, 1.5375, 1.325, 2.35, 210),
+        ("C", 6.0, 3.2, 2.4625, 2.075, 2.35, 280),
+        ("D", 7.3, 4.3, 3.1125, 2.075, 2.55, 310),
+    ]
+}
+
 fn tantalum_params(body_l: f64, body_w: f64) -> LandPatternParams {
     LandPatternParams {
         name: "GEN-TANT-TEST".into(),
@@ -76,13 +85,7 @@ fn assert_pad_nominal(
 
 #[test]
 fn every_tantalum_case_matches_ipc_nominal_pads_and_polarised_cap_fab_text() -> Result<(), String> {
-    let refs: [(&str, f64, f64, f64, f64, f64, u32); 4] = [
-        ("A", 3.2, 1.6, 1.35, 1.4, 1.35, 180),
-        ("B", 3.5, 2.8, 1.5375, 1.325, 2.35, 210),
-        ("C", 6.0, 3.2, 2.4625, 2.075, 2.35, 280),
-        ("D", 7.3, 4.3, 3.1125, 2.075, 2.55, 310),
-    ];
-    for (case, body_l, body_w, cx, pl, pw, height_hundredths) in refs {
+    for (case, body_l, body_w, cx, pl, pw, height_hundredths) in tantalum_case_nominals() {
         let def = generate_footprint(
             "tantalum_molded",
             LandPatternDensity::Nominal,
@@ -148,12 +151,51 @@ fn each_tantalum_case_a_to_d_uses_its_own_height_in_fabrication_text() -> Result
 
 #[test]
 fn generated_tantalum_parts_use_molded_lands_not_resistor_chip() -> Result<(), String> {
-    for case in TANTALUM_CASES {
+    for (case, _, _, cx, pl, pw, _) in tantalum_case_nominals() {
         let part = generate_tantalum(2.2e-6, "10 V", case, POLAR_CAP_PINOUTS[0].id)?;
+        assert_pad_nominal(&part.footprint, cx, pl, pw)?;
         let label = fab_ipc_name(&part.footprint).ok_or_else(|| {
             format!("case {case} missing {MOLDED_POLARISED_CAP_FAB_PREFIX} fab text")
         })?;
         assert!(label.starts_with(MOLDED_POLARISED_CAP_FAB_PREFIX));
+    }
+    Ok(())
+}
+
+#[test]
+fn generated_tantalum_part_footprint_pad_centres_and_sizes_are_checked() -> Result<(), String> {
+    for (case, _, _, cx, pl, pw, _) in tantalum_case_nominals() {
+        let part = generate_tantalum(2.2e-6, "10 V", case, POLAR_CAP_PINOUTS[0].id)?;
+        assert_pad_nominal(&part.footprint, cx, pl, pw)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn generated_tantalum_cases_a_through_d_are_covered() -> Result<(), String> {
+    assert_eq!(TANTALUM_CASES.len(), tantalum_case_nominals().len());
+    for (case, _, _, cx, pl, pw, _) in tantalum_case_nominals() {
+        if !TANTALUM_CASES.contains(&case) {
+            return Err(format!(
+                "nominal table includes case {case} missing from TANTALUM_CASES"
+            ));
+        }
+        let part = generate_tantalum(2.2e-6, "10 V", case, POLAR_CAP_PINOUTS[0].id)?;
+        assert_pad_nominal(&part.footprint, cx, pl, pw)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn wrong_case_body_size_fails_pad_nominal_check() -> Result<(), String> {
+    let part = generate_tantalum(2.2e-6, "10 V", "A", POLAR_CAP_PINOUTS[0].id)?;
+    let b_nominals = tantalum_case_nominals()
+        .into_iter()
+        .find(|(case, ..)| *case == "B")
+        .ok_or("missing case B in nominal table")?;
+    let (_, _, _, cx, pl, pw, _) = b_nominals;
+    if assert_pad_nominal(&part.footprint, cx, pl, pw).is_ok() {
+        return Err("case A footprint must not match case B pad centres and sizes".to_string());
     }
     Ok(())
 }
