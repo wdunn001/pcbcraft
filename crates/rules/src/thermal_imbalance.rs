@@ -28,6 +28,7 @@ const CONNECTION_RATIO: f64 = 5.0;
 
 /// Counts from one thermal imbalance pass, for tests and timing notes.
 pub struct ThermalImbalanceBench {
+    /// DRC findings from the thermal imbalance check.
     pub findings: Vec<Finding>,
     /// How many zones had `zone_fill` run during this pass.
     pub zone_fill_computes: usize,
