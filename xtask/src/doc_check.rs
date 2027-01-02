@@ -2272,16 +2272,20 @@ mod tests {
 
     #[test]
     fn a_newcomer_with_a_missing_path_in_that_list_still_fails_the_check() {
-        let body = "|/// Registry.\n|///\n|/// # Implementations\n\
-            |/// - crates/a/src/good.rs\n|/// - crates/a/src/missing.rs\n|pub fn commands() {}";
-        let text = fx(body);
+        let mut body = String::from("|/// Registry.\n|///\n|/// # Implementations\n");
+        body.push_str("|/// - crates/a/src/good.rs\n");
+        for i in 0..28 {
+            body.push_str(&format!("|/// - crates/a/src/f{i}.rs\n"));
+        }
+        body.push_str("|/// - crates/a/src/missing.rs\n|pub fn commands() {}");
+        let text = fx(&body);
         assert!(long_block_warnings("f.rs", &parse_blocks(&text)).is_empty());
-        let bad = check_paths(
-            "f.rs",
-            &parse_blocks(&text),
-            &exists_in(&["crates/a/src/good.rs"]),
-            &ids(),
-        );
+        let mut known = vec!["crates/a/src/good.rs".to_string()];
+        for i in 0..28 {
+            known.push(format!("crates/a/src/f{i}.rs"));
+        }
+        let exists = |p: &str| known.iter().any(|k| k == p);
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists, &ids());
         assert_eq!(bad.len(), 1);
         assert!(bad[0].contains("crates/a/src/missing.rs"));
     }
