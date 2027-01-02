@@ -28,17 +28,6 @@ fn pulse_edge_seconds(time: f64) -> f64 {
     if time == 0.0 { PULSE_ZERO_EDGE_S } else { time }
 }
 
-/// Rounds to fifteen significant digits so parsed component values keep a stable SPICE form.
-fn spice_round(value: f64) -> f64 {
-    const SIG: i32 = 15;
-    if value == 0.0 {
-        return 0.0;
-    }
-    let exp = value.abs().log10().floor() as i32;
-    let factor = 10_f64.powi(SIG - 1 - exp);
-    (value * factor).round() / factor
-}
-
 /// The period written for a single pulse so the run length does not start a second cycle.
 fn pulse_period_seconds(period: f64, tran_stop: Option<f64>) -> Result<f64, String> {
     if period != 0.0 {
@@ -46,11 +35,7 @@ fn pulse_period_seconds(period: f64, tran_stop: Option<f64>) -> Result<f64, Stri
     }
     let stop =
         tran_stop.ok_or("a pulse with zero period needs a .tran stop time in the same netlist")?;
-    let mut p = stop.next_up();
-    while spice_round(p) <= stop {
-        p = p.next_up();
-    }
-    Ok(p)
+    Ok(stop.next_up())
 }
 
 /// Pulse timings as written on a `PULSE(...)` card.
@@ -141,7 +126,6 @@ pub(crate) fn check_spice_element_names(net: &Netlist) -> Result<(), String> {
 /// # Rules
 /// - SPICE reads scale letters in any case, so `1F` would be a femtofarad; none are written.
 pub fn spice_number(value: f64) -> String {
-    let value = spice_round(value);
     let plain = format!("{value:e}");
     match plain.split_once('e') {
         Some((mantissa, exponent)) => {
