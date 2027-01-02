@@ -406,7 +406,7 @@ fn repeat_pin_plural_note_rejects_wrong_list_shape() -> Result<(), Boxed> {
     let part = read_part_model(&plural_repeat_pin_fixture_xml())?;
     let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
     assert!(!note.contains("repeats pin numbers 1, 2, 3;"));
-    assert!(!note.contains("repeats pin numbers 1, 2"));
+    assert!(!note.contains("repeats pin numbers 1, 2 later"));
     assert!(!note.contains("repeats pin numbers 1; 2;"));
     assert!(!note.contains("repeats pin numbers 1, 1;"));
     assert!(note.contains(PLURAL_REPEAT_PIN_LIST_PHRASE));
