@@ -74,7 +74,8 @@ fn stencil_kerf_acceptable(kerf_mm: f64) -> bool {
     (0.0..=0.5).contains(&kerf_mm) && kerf_mm.is_finite()
 }
 
-/// Refuse kerf values the standalone stencil cut export accepts.
+/// Refuse non-finite kerf values and values outside 0 to 0.5 mm, the range both
+/// fiber laser and stencil cut exports accept.
 pub fn validate_stencil_kerf_mm(kerf_mm: f64) -> Result<(), String> {
     if stencil_kerf_acceptable(kerf_mm) {
         Ok(())
