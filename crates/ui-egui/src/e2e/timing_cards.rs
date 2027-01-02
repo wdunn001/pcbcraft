@@ -83,6 +83,28 @@ fn assert_crystal_pin_map_visible(
     Ok(())
 }
 
+fn assert_hc49_crystal_pins_on_symbol(app: &App, mpn: &str) -> Result<(), String> {
+    let sym = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == mpn)
+        .ok_or("the generated symbol is in the project library")?;
+    for (logical, pad) in [("X1", "1"), ("X2", "2")] {
+        let pin = sym
+            .pins
+            .iter()
+            .find(|p| p.name == logical)
+            .ok_or_else(|| format!("the symbol has logical pin {logical}"))?;
+        assert_eq!(
+            pin.number, pad,
+            "logical {logical} reaches pad {pad} on the placed part"
+        );
+    }
+    Ok(())
+}
+
 fn assert_crystal_pins_on_symbol(
     app: &App,
     mpn: &str,
@@ -298,5 +320,15 @@ fn a_newcomer_makes_an_hc49_crystal_from_its_card_and_checks_the_pin_map() -> Re
         before + 1,
         "the HC-49 crystal was placed on the schematic"
     );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    let embedded = placed
+        .library_symbol
+        .as_ref()
+        .ok_or("the placed part keeps its library symbol")?;
+    assert_eq!(
+        embedded.definition.name, made.mpn,
+        "the placed part carries the HC-49 part number the form showed"
+    );
+    assert_hc49_crystal_pins_on_symbol(&app, &made.mpn)?;
     Ok(())
 }
