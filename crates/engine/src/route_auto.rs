@@ -604,7 +604,7 @@ fn route_connection(
     })
 }
 
-/// Connection indices to re-route after ripping every track on `trial_nets`.
+/// Connection indices to re-route after ripping routed copper on `trial_nets`.
 fn reroute_indices_for_trial(
     routed: &[RoutedConnection],
     trial_nets: &BTreeSet<Id>,
@@ -639,6 +639,7 @@ fn reroute_indices_for_trial(
 ///
 /// # Do not
 /// - Remove tracks listed in `protected_tracks` or vias in `protected_vias`.
+/// - Remove tracks on a trial net that no routed step on that net will replace.
 /// - Run shove trials; improvement walks around fixed copper instead.
 struct ImproveRoutedOpts<'a> {
     protected_tracks: &'a BTreeSet<Id>,
@@ -696,16 +697,10 @@ fn improve_routed(
         let mut trial_nets = BTreeSet::new();
         for step in &routed[start..start + span] {
             trial_nets.insert(step.conn.net);
-            rip_tracks.extend(step.tracks.iter().copied());
-            rip_vias.extend(step.vias.iter().copied());
-        }
-        for t in &p.board.tracks {
-            if trial_nets.contains(&t.net) && !opts.protected_tracks.contains(&t.id) {
-                rip_tracks.insert(t.id);
-            }
         }
         for step in routed.iter() {
             if trial_nets.contains(&step.conn.net) {
+                rip_tracks.extend(step.tracks.iter().copied());
                 rip_vias.extend(step.vias.iter().copied());
             }
         }
@@ -2616,6 +2611,53 @@ mod tests {
                 .map_err(|e| Error::Invalid(e.to_string()))?,
             vias_before,
             "the stitching vias on both nets must survive a kept trial"
+        );
+        assert!(
+            airwires(&s.project).is_empty(),
+            "every connection must be routed after auto"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn improve_with_keep_existing_false_retains_unneeded_track() -> Result<(), Error> {
+        let mut s = detour_auto_route_fixture()?;
+        let n_long = net_named(&s, "N_LONG")?;
+        let stub = s.execute(
+            "track.add",
+            json!({
+                "net":n_long,
+                "start":{"x":4.0,"y":2.0},
+                "end":{"x":9.0,"y":2.0},
+                "width":0.25
+            }),
+            None,
+        )?;
+        let stub_id = stub["result"]["id"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("stub track id".into()))?;
+        let r = s.execute(
+            "route.auto",
+            json!({
+                "scope":"board",
+                "keep_existing":false,
+                "improve":true,
+                "mode":"octilinear",
+                "seed":1,
+                "max_improvement_attempts":128
+            }),
+            None,
+        )?;
+        let kept = r["result"]["improvements_kept"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("improvements_kept missing".into()))?;
+        assert!(
+            kept > 0,
+            "a kept improvement trial is required to show the stub survived improve"
+        );
+        assert!(
+            s.project.board.tracks.iter().any(|t| t.id == stub_id),
+            "the stub must remain after a kept improvement trial with keep_existing false"
         );
         assert!(
             airwires(&s.project).is_empty(),
