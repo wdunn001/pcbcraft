@@ -751,7 +751,7 @@ test('link_check_tests_still_pass_after_refactor', () => {
   );
 });
 
-test('missing_docs_index_card_target_fails_npm_run_test_links_and_names_page_and_link', () => {
+test('missing_docs_index_card_target_reports_page_and_link', () => {
   withLinkFixture(
     (distDir) => {
       mkdirSync(join(distDir, 'docs'), { recursive: true });
