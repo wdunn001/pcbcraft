@@ -773,8 +773,17 @@ pub fn check_pages(g: &Gen, sheets: &[u64], made: &[(u64, usize)]) -> Res<()> {
 /// 1600 x 1000 capture window.
 const PX: f64 = 2.69;
 
+/// Schematic zoom the showcase audit uses: pixels per millimetre on the A4 sheet.
+pub(crate) const AUDIT_VIEW: pcbcraft_doc::schematic_label::View =
+    pcbcraft_doc::schematic_label::View {
+        zoom_px_per_mm: PX,
+        mirror: false,
+        turns: 0,
+        up: false,
+    };
+
 /// A rectangle as x0, y0, x1, y1 in millimetres.
-type Rect = (f64, f64, f64, f64);
+pub(crate) type Rect = (f64, f64, f64, f64);
 
 /// The middle of a rectangle in grid steps, for messages.
 fn spot_text(r: Rect) -> String {
@@ -827,6 +836,61 @@ fn text_box(text: &str, font: f64, x: f64, y: f64, vertical: char) -> Rect {
         't' => (x - w / 2.0, y, x + w / 2.0, y + h),
         _ => (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0),
     }
+}
+
+/// Text box for a net label in the audit, matching canvas anchor rules.
+fn net_label_audit_rect(text: &str, spot: pcbcraft_doc::schematic_label::LabelSpot) -> Rect {
+    pcbcraft_doc::schematic_label::label_audit_rect(text, spot, PX)
+}
+
+/// Net name from a collect text key for a schematic `label` object.
+fn label_collect_net_name(key: &str) -> Option<&str> {
+    key.strip_prefix("label ")?.split(" id ").next()
+}
+
+/// Audit rectangle for one net label on a page. Used by showcase tests.
+#[cfg(test)]
+pub(crate) fn audit_net_label_rect(
+    p: &pcbcraft_doc::Project,
+    page: u64,
+    net_name: &str,
+) -> Option<Rect> {
+    let l = p.labels.iter().find(|l| {
+        l.kind == "label" && p.net_name(l.net) == net_name && p.on_schematic_page(page, l.id)
+    })?;
+    Some(net_label_audit_rect_for_label(p, l))
+}
+
+/// Label rectangle as [`collect`] reports it for one label id.
+#[cfg(test)]
+pub(crate) fn audit_net_label_rect_by_id(
+    p: &pcbcraft_doc::Project,
+    page: u64,
+    label_id: u64,
+) -> Option<Rect> {
+    let l = p.labels.iter().find(|l| l.id == label_id)?;
+    let name = p.net_name(l.net);
+    let key = format!("label {name} id {label_id}");
+    collect(p, page)
+        .texts
+        .into_iter()
+        .find(|(k, _)| k == &key)
+        .map(|(_, r)| r)
+}
+
+#[cfg(test)]
+pub(crate) fn net_label_audit_rect_for_label(
+    p: &pcbcraft_doc::Project,
+    l: &pcbcraft_doc::Label,
+) -> Rect {
+    let name = p.net_name(l.net);
+    let spot = pcbcraft_doc::schematic_label::label_spot(p, l, AUDIT_VIEW);
+    net_label_audit_rect(name, spot)
+}
+
+#[cfg(test)]
+pub(crate) fn legacy_center_above_label_rect(name: &str, l: &pcbcraft_doc::Label) -> Rect {
+    text_box(name, 12.0, l.position.x, l.position.y, 'b')
 }
 
 struct Page {
@@ -959,9 +1023,13 @@ fn collect(p: &pcbcraft_doc::Project, page: u64) -> Page {
         let name = p.net_name(l.net);
         let (x, y) = (l.position.x, l.position.y);
         match l.kind.as_str() {
-            "label" => out
-                .texts
-                .push((format!("label {name}"), text_box(name, 12.0, x, y, 'b'))),
+            "label" => {
+                let spot = pcbcraft_doc::schematic_label::label_spot(p, l, AUDIT_VIEW);
+                out.texts.push((
+                    format!("label {name} id {}", l.id),
+                    net_label_audit_rect(name, spot),
+                ));
+            }
             "power" => {
                 if name.starts_with("GND") {
                     out.symbols.push((
@@ -1253,9 +1321,9 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
                 continue;
             }
             for (nb, b) in &c.symbols {
-                let supply_dup = na.starts_with("label ")
-                    && nb.starts_with("supply symbol ")
-                    && na.strip_prefix("label ") == nb.strip_prefix("supply symbol ");
+                let supply_dup = label_collect_net_name(na)
+                    .zip(nb.strip_prefix("supply symbol "))
+                    .is_some_and(|(label, supply)| label == supply);
                 if hit(tight, *b) && !supply_dup {
                     out.push(at(&format!("{na} overlaps {nb} near {}", spot_text(*a))));
                 }
@@ -1267,8 +1335,8 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
                 }
             }
             for (net, s0, s1) in &c.segments {
-                let names_wire =
-                    *na == format!("label {net}") || *na == format!("{net} wire label");
+                let names_wire = label_collect_net_name(na).is_some_and(|n| n == net.as_str())
+                    || *na == format!("{net} wire label");
                 if cuts((*s0, *s1), tight) && !names_wire {
                     out.push(at(&format!("{na} sits on a wire of {net}")));
                 }
@@ -1330,4 +1398,121 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+#[cfg(test)]
+mod collect_pin_label_audit {
+    use super::{
+        AUDIT_VIEW, collect, legacy_center_above_label_rect, net_label_audit_rect_for_label,
+    };
+    use pcbcraft_doc::{Label, Net, Project, component_template, schematic_label::label_spot};
+    use pcbcraft_geom::Point;
+
+    type T = Result<(), String>;
+
+    fn net_id(p: &mut Project, name: &str) -> u64 {
+        let id = p.nets.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+        p.nets.push(Net {
+            id,
+            name: name.into(),
+            ..Default::default()
+        });
+        id
+    }
+
+    fn label_on_pin(
+        p: &mut Project,
+        reference: &str,
+        at: Point,
+        rot: f64,
+        net_name: &str,
+    ) -> Result<Label, String> {
+        let net = net_id(p, net_name);
+        let id = p.components.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        let mut c =
+            component_template("resistor", id, reference.into(), at).ok_or("resistor template")?;
+        c.rotation = rot;
+        let pin_at = c.pin_position("1").ok_or("pin 1 position")?;
+        p.components.push(c);
+        let idx = p.components.len() - 1;
+        p.components[idx]
+            .pins
+            .iter_mut()
+            .find(|q| q.number == "1")
+            .ok_or("pin 1")?
+            .net = Some(net);
+        let label_id = p.labels.iter().map(|l| l.id).max().unwrap_or(0) + 1;
+        let l = Label {
+            id: label_id,
+            kind: "label".into(),
+            net,
+            text: String::new(),
+            position: pin_at,
+            rotation: 0.0,
+            style: String::new(),
+        };
+        p.labels.push(l.clone());
+        Ok(l)
+    }
+
+    fn rects_close(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+        const EPS: f64 = 1e-4;
+        (a.0 - b.0).abs() < EPS
+            && (a.1 - b.1).abs() < EPS
+            && (a.2 - b.2).abs() < EPS
+            && (a.3 - b.3).abs() < EPS
+    }
+
+    /// [`collect`] must size pin net labels with `label_spot`, not centre-above storage.
+    #[test]
+    fn collect_reports_label_spot_boxes_for_pin_labels() -> T {
+        const NAME: &str = "LONGNET";
+        let mut p = Project::default();
+        let l_side = label_on_pin(&mut p, "R1", Point::new(0.0, 0.0), 0.0, NAME)?;
+        let l_vert = label_on_pin(&mut p, "R2", Point::new(40.0, 0.0), 90.0, NAME)?;
+        let page = 0u64;
+        let c = collect(&p, page);
+        let char_count = NAME.chars().count() as f64;
+
+        for l in [&l_side, &l_vert] {
+            let name = p.net_name(l.net);
+            let key = format!("label {name} id {}", l.id);
+            let from_collect = c
+                .texts
+                .iter()
+                .find(|(k, _)| k == &key)
+                .map(|(_, r)| *r)
+                .ok_or_else(|| format!("collect should list {key}"))?;
+            let expected = net_label_audit_rect_for_label(&p, l);
+            assert!(
+                rects_close(from_collect, expected),
+                "{key} should match label_spot audit box: {from_collect:?} vs {expected:?}"
+            );
+            let legacy = legacy_center_above_label_rect(name, l);
+            assert!(
+                !rects_close(from_collect, legacy),
+                "{key} must not use the off-pin centre-above box"
+            );
+        }
+
+        let v_key = format!("label {NAME} id {}", l_vert.id);
+        let v_rect = c
+            .texts
+            .iter()
+            .find(|(k, _)| k == &v_key)
+            .map(|(_, r)| *r)
+            .ok_or("vertical pin label")?;
+        let v_spot = label_spot(&p, &l_vert, AUDIT_VIEW);
+        let v_w = v_rect.2 - v_rect.0;
+        let along_pin = v_spot.at.distance(v_spot.end);
+        assert!(
+            v_w > along_pin * 2.0,
+            "vertical pin label width in collect should use character count, not along-pin span"
+        );
+        assert!(
+            v_w > char_count * 0.5,
+            "multi-character vertical label should be wider than one letter step in collect"
+        );
+        Ok(())
+    }
 }
