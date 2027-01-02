@@ -571,6 +571,7 @@ mod tests {
         EYE_PANEL_DEFAULT_DIELECTRIC_MM, EYE_PANEL_DEFAULT_PRBS_ORDER,
         EYE_PANEL_DEFAULT_TRACE_WIDTH_MM,
     };
+    use pcbcraft_text::t;
 
     #[test]
     fn default_eye_state_uses_rules_panel_defaults() -> Result<(), String> {
