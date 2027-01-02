@@ -44,7 +44,7 @@ impl App {
 
     /// Centre column for the EMC risks entry.
     pub(super) fn analyze_emc_center(&mut self, ui: &mut egui::Ui) {
-        let risks = self.emc_risks_cached();
+        let risks: Vec<EmcRisk> = self.emc_risks_cached().to_vec();
         if self.analyze.emc_row >= risks.len() {
             self.analyze.emc_row = risks.len().saturating_sub(1);
         }
@@ -94,8 +94,9 @@ impl App {
 
     /// Properties aside for the picked EMC risk row.
     pub(super) fn analyze_emc_properties(&mut self, ui: &mut egui::Ui) {
+        let row = self.analyze.emc_row;
         let risks = self.emc_risks_cached();
-        let Some(risk) = risks.get(self.analyze.emc_row) else {
+        let Some(risk) = risks.get(row) else {
             ui.label(fonts::text(fonts::Role::Body, t!("analyze.emc.empty")));
             return;
         };
