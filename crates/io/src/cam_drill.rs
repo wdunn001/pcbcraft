@@ -7,6 +7,9 @@ const MAX_TOOLS: usize = 64;
 const MAX_HITS: usize = 50_000;
 const LINEARIZE_STEP_MM: f64 = 0.01;
 
+/// Outline writer refusal when a cut path leaves the mill work envelope.
+pub(crate) const OUTLINE_EXCEEDS_MACHINE_WORK_AREA: &str = "outline exceeds the machine work area";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// G-code flavours the drill and outline writers speak. Snapmaker output is produced by running the
 /// result through `snapmaker_finalize`.
@@ -862,7 +865,7 @@ pub fn outline_gcode(
     }
     for path in &paths {
         if !within_work_area(path, profile) {
-            return Err("outline exceeds the machine work area".into());
+            return Err(OUTLINE_EXCEEDS_MACHINE_WORK_AREA.into());
         }
     }
     let tab_z = -(thickness - options.tabs.height_mm);

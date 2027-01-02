@@ -473,6 +473,25 @@ impl Bounds {
     }
 }
 
+/// Substring every Snapmaker finalize axis refusal includes.
+pub(crate) const SNAPMAKER_AXIS_OUTSIDE_PROFILE_WORK_AREA: &str = "work area of profile";
+
+pub(crate) fn snapmaker_axis_outside_profile_work_area_message(
+    name: &str,
+    value: f64,
+    low: f64,
+    high: f64,
+    profile_id: &str,
+    line_no: usize,
+) -> String {
+    format!(
+        "{name} {} mm on line {line_no} is outside the {} to {} mm {SNAPMAKER_AXIS_OUTSIDE_PROFILE_WORK_AREA} {profile_id}",
+        num(value),
+        num(low),
+        num(high),
+    )
+}
+
 fn check_axis(
     name: &str,
     value: f64,
@@ -482,12 +501,13 @@ fn check_axis(
     line_no: usize,
 ) -> Result<(), String> {
     if !value.is_finite() || value < low - 1e-9 || value > high + 1e-9 {
-        return Err(format!(
-            "{name} {} mm on line {line_no} is outside the {} to {} mm work area of profile {}",
-            num(value),
-            num(low),
-            num(high),
-            s.profile_id
+        return Err(snapmaker_axis_outside_profile_work_area_message(
+            name,
+            value,
+            low,
+            high,
+            &s.profile_id,
+            line_no,
         ));
     }
     Ok(())
