@@ -2498,6 +2498,10 @@ mod tests {
             .map_err(|e| e.to_string())?;
         std::fs::write(model_dir.join(unreferenced_name), b"not-copied")
             .map_err(|e| e.to_string())?;
+        let orphan_dir = source_root.path().join("companion-cad").join("orphan");
+        std::fs::create_dir_all(&orphan_dir).map_err(|e| e.to_string())?;
+        std::fs::write(orphan_dir.join(unreferenced_name), b"not-copied")
+            .map_err(|e| e.to_string())?;
         assert!(
             model_dir.join(unreferenced_name).is_file(),
             "unreferenced companion must live beside the referenced model before Save As"
@@ -2525,6 +2529,15 @@ mod tests {
         assert!(
             !sibling_copy.exists(),
             "save as must not copy every file in the referenced model folder"
+        );
+        assert!(
+            !dest_root
+                .path()
+                .join("companion-cad")
+                .join("orphan")
+                .join(unreferenced_name)
+                .exists(),
+            "save as must not copy every file under companion-cad"
         );
         let mut dirs = vec![dest_root.path().to_path_buf()];
         while let Some(dir) = dirs.pop() {
