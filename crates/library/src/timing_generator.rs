@@ -818,7 +818,22 @@ mod tests {
         Ok(lines)
     }
 
+    fn assert_hc49_symbol_includes_pins_x1_and_x2(symbol: &SymbolDefinition) -> Result<(), String> {
+        if symbol.pins.is_empty() {
+            return Err("HC-49 crystal symbol must define pins".into());
+        }
+        for logical in ["X1", "X2"] {
+            symbol
+                .pins
+                .iter()
+                .find(|p| p.name == logical)
+                .ok_or_else(|| format!("pin {logical} missing"))?;
+        }
+        Ok(())
+    }
+
     fn assert_hc49_pin_stems_touch_plate_graphics(symbol: &SymbolDefinition) -> Result<(), String> {
+        assert_hc49_symbol_includes_pins_x1_and_x2(symbol)?;
         let plates = crystal_plate_vertical_lines(symbol)?;
         let (left_x, left_y_min, left_y_max) = plates[0];
         let (right_x, right_y_min, right_y_max) = plates[1];
@@ -1356,7 +1371,47 @@ mod tests {
 
     #[test]
     fn hc49_symbol_pins_touch_the_crystal_plates() -> Result<(), String> {
-        hc49_symbol_pins_touch_the_crystal_plates_passes_with_current_symbol()
+        assert_hc49_pin_stems_touch_plate_graphics(&sample_hc49_crystal_symbol()?)
+    }
+
+    #[test]
+    fn hc49_symbol_pins_fail_when_symbol_has_no_pins() -> Result<(), String> {
+        let mut symbol = sample_hc49_crystal_symbol()?;
+        symbol.pins.clear();
+        if assert_hc49_pin_stems_touch_plate_graphics(&symbol).is_ok() {
+            return Err("HC-49 symbol with no pins should fail pin checks".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hc49_symbol_pins_fail_when_x1_is_missing() -> Result<(), String> {
+        let mut symbol = sample_hc49_crystal_symbol()?;
+        symbol.pins.retain(|p| p.name != "X1");
+        if assert_hc49_pin_stems_touch_plate_graphics(&symbol).is_ok() {
+            return Err("HC-49 symbol without X1 should fail pin checks".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hc49_symbol_pins_fail_when_x2_is_missing() -> Result<(), String> {
+        let mut symbol = sample_hc49_crystal_symbol()?;
+        symbol.pins.retain(|p| p.name != "X2");
+        if assert_hc49_pin_stems_touch_plate_graphics(&symbol).is_ok() {
+            return Err("HC-49 symbol without X2 should fail pin checks".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hc49_symbol_pins_reject_a_pin_with_any_other_name() -> Result<(), String> {
+        let mut symbol = sample_hc49_crystal_symbol()?;
+        symbol.pins[0].name = "CLK".into();
+        if assert_hc49_pin_stems_touch_plate_graphics(&symbol).is_ok() {
+            return Err("HC-49 symbol with a non-crystal pin name should fail".into());
+        }
+        Ok(())
     }
 
     #[test]
