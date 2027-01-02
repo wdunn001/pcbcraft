@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 const SECTION_HEADING: &str = "## Shared part libraries";
-const FIXTURES: &str = "fixtures/pcbcraft_parts";
+const FIXTURES: &str = "tests/fixtures/pcbcraft_parts";
 const DEFAULT_REPO: &str = "https://github.com/wdunn001/pcbcraft-parts";
 const LICENCE_BLOB: &str = "https://github.com/wdunn001/pcbcraft-parts/blob/main/LICENSE";
 
