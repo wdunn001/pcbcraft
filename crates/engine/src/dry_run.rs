@@ -103,6 +103,33 @@ impl Session {
         self.undo.truncate(self.undo.len() - extra);
     }
 
+    /// Run one command as part of the newest undo step instead of adding a step.
+    ///
+    /// Why: merging after the commit is too late when the history is full, because the commit
+    /// has already dropped the oldest step. With no undo step yet this is a plain `execute`.
+    ///
+    /// # Rules
+    /// A refused command leaves the project, the revision and the history untouched.
+    ///
+    /// # Do not
+    /// Call it when the newest step belongs to another edit: one undo would take back both.
+    pub fn execute_into_last_undo(
+        &mut self,
+        id: &str,
+        params: Value,
+        expected: Option<u64>,
+    ) -> Result<Value, Error> {
+        let Some(before) = self.undo.pop_back() else {
+            return self.execute(id, params, expected);
+        };
+        // The popped step leaves room, so a commit here never drops the oldest one.
+        let depth = self.undo.len();
+        let result = self.execute(id, params, expected);
+        self.undo.truncate(depth);
+        self.undo.push_back(before);
+        result
+    }
+
     /// How many undo steps exist now.
     pub fn history_len(&self) -> usize {
         self.undo.len()
@@ -358,6 +385,51 @@ mod tests {
                 .collect::<Vec<_>>(),
             ids
         );
+    }
+
+    #[test]
+    fn merging_into_the_last_step_keeps_the_oldest_steps_of_a_full_history() -> Result<(), Error> {
+        let mut s = Session::default();
+        for n in 0..32 {
+            s.execute("net.create", json!({"name": format!("N{n}")}), None)?;
+        }
+        assert_eq!(s.history_len(), 32, "the history starts full");
+        s.execute("eye.set_settings", json!({"bit_rate_hz": 1.0e8}), None)?;
+        for n in 1..=40 {
+            let rate = 1.0e8 + f64::from(n) * 1.0e7;
+            s.execute_into_last_undo("eye.set_settings", json!({"bit_rate_hz": rate}), None)?;
+        }
+        assert_eq!(s.project.eye_diagram.bit_rate_hz, Some(5.0e8));
+        assert_eq!(s.history_len(), 32, "merged writes drop no step");
+        s.undo()?;
+        assert_eq!(
+            s.project.eye_diagram.bit_rate_hz, None,
+            "one undo takes back every rate"
+        );
+        while s.can_undo() {
+            s.undo()?;
+        }
+        assert_eq!(
+            s.project.nets.len(),
+            1,
+            "only the step displaced by the first rate write is gone"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_merge_leaves_the_last_step_alone() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name": "SIG"}), None)?;
+        let revision = s.revision;
+        assert!(
+            s.execute_into_last_undo("eye.set_settings", json!({"bit_rate_hz": -1.0}), None)
+                .is_err()
+        );
+        assert_eq!((s.revision, s.history_len()), (revision, 1));
+        s.undo()?;
+        assert!(s.project.nets.is_empty(), "undo still takes back the net");
+        Ok(())
     }
 
     #[test]

@@ -4,10 +4,12 @@
 //! estimate from `pcbcraft-rules`; routed differential pairs seed the channel.
 //!
 //! Local rules: every control has a tooltip; pass or fail is always spelled out in
-//! words; method and uncertainty sentences sit beside the measurements.
+//! words; method and uncertainty sentences sit beside the measurements. The bit rate
+//! field writes on each change and merges the run into one undo step.
 //!
 //! # Dependencies
 //! - crates/rules/src/eye_diagram.rs (`eye_estimate`, `eye_design_channel`)
+//! - crates/engine/src/dry_run.rs (`Session::execute_into_last_undo`)
 //! - crates/engine/src/eye.rs (`eye.set_settings`)
 //! - crates/ui-egui/src/analyze/mod.rs (`App`, `State`)
 //! - crates/ui-egui/src/ui_kit/card.rs (`card`)
@@ -62,6 +64,8 @@ pub(crate) struct EyeState {
     loaded_channel: Option<EyeChannelSync>,
     /// Stored bit rate last copied into `bit_rate_mbps`.
     applied_stored_bit_rate_hz: Option<Option<f64>>,
+    /// Design revision after the last bit rate write of the current run; none outside a run.
+    rate_run_revision: Option<u64>,
 }
 
 /// Routed pair geometry the eye page last pulled from the open design.
@@ -102,6 +106,7 @@ impl Default for EyeState {
             source_pair_name: None,
             loaded_channel: None,
             applied_stored_bit_rate_hz: None,
+            rate_run_revision: None,
         }
     }
 }
@@ -144,12 +149,57 @@ fn prbs_labels() -> [String; 4] {
 }
 
 impl App {
-    fn eye_persist_settings(&mut self, diff_pair_id: Option<pcbcraft_doc::Id>, bit_rate_hz: f64) {
-        let mut params = json!({"bit_rate_hz": bit_rate_hz});
-        if let Some(id) = diff_pair_id {
+    /// Write the bit rate to the design when it differs from the stored value.
+    ///
+    /// # Rules
+    /// - The first write of a run is its own undo step; later writes join that step.
+    /// - A write joins only while the design is still at the revision the run left, so an
+    ///   edit or undo made in between is never merged into the rate step.
+    fn eye_apply_bit_rate_change(&mut self) {
+        let hz = self.analyze.eye.bit_rate_mbps * 1.0e6;
+        if !hz.is_finite()
+            || !(pcbcraft_doc::EYE_DIAGRAM_MIN_BIT_RATE_HZ..=EYE_DIAGRAM_MAX_BIT_RATE_HZ)
+                .contains(&hz)
+        {
+            return;
+        }
+        let stored_hz = self
+            .project
+            .eye_diagram
+            .bit_rate_hz
+            .unwrap_or(EYE_PANEL_DEFAULT_BIT_RATE_HZ);
+        if (stored_hz - hz).abs() < 1.0 {
+            return;
+        }
+        let mut params = json!({"bit_rate_hz": hz});
+        if let Some(id) = self.project.eye_diagram.diff_pair_id {
             params["diff_pair_id"] = json!(id);
         }
-        self.run("eye.set_settings", params);
+        if self.analyze.eye.rate_run_revision == Some(self.revision) {
+            self.eye_merge_settings(params);
+        } else {
+            self.run("eye.set_settings", params);
+        }
+        let stored = self.project.eye_diagram.bit_rate_hz == Some(hz);
+        self.analyze.eye.rate_run_revision = stored.then_some(self.revision);
+    }
+
+    /// Write the eye settings into the newest undo step, with the status line `run` shows.
+    fn eye_merge_settings(&mut self, params: serde_json::Value) {
+        let command = "eye.set_settings";
+        let result = self
+            .session
+            .lock()
+            .map_err(|_| t!("dialogs.run.session_unavailable"))
+            .and_then(|mut s| {
+                s.execute_into_last_undo(command, params, Some(self.revision))
+                    .map_err(|e| e.to_string())
+            });
+        self.message = match result {
+            Ok(_) => t!("dialogs.run.command_committed", command = command),
+            Err(e) => e,
+        };
+        self.refresh();
     }
 
     /// Copy stored bit rate and routed pair dimensions from the open project into the page.
@@ -266,28 +316,21 @@ impl App {
                             places: 0,
                             width: 140.0,
                         };
-                        if number_field::number_field(
+                        let rate = number_field::number_field(
                             ui,
                             "eye_rate",
                             &mut self.analyze.eye.bit_rate_mbps,
                             &spec,
                             &t!("analyze.eye.rate"),
                             &t!("analyze.eye.rate.tip"),
-                        )
-                        .changed()
-                        {
+                        );
+                        if rate.changed() {
                             changed = true;
-                            let hz = self.analyze.eye.bit_rate_mbps * 1.0e6;
-                            if hz.is_finite()
-                                && (pcbcraft_doc::EYE_DIAGRAM_MIN_BIT_RATE_HZ
-                                    ..=EYE_DIAGRAM_MAX_BIT_RATE_HZ)
-                                    .contains(&hz)
-                            {
-                                self.eye_persist_settings(
-                                    self.project.eye_diagram.diff_pair_id,
-                                    hz,
-                                );
-                            }
+                            self.eye_apply_bit_rate_change();
+                        }
+                        let rate_focused = ui.memory(|m| m.has_focus(egui::Id::new("eye_rate")));
+                        if !rate_focused {
+                            self.analyze.eye.rate_run_revision = None;
                         }
                     },
                 );
