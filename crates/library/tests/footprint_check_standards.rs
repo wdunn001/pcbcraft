@@ -352,6 +352,65 @@ fn to252_lead_row_and_tab_give_no_order_finding() -> Result<(), String> {
     Ok(())
 }
 
+fn five_lead_tab_three_clockwise() -> FootprintDefinition {
+    bare_footprint(
+        vec![
+            smd_pad("1", -5.04, -3.42),
+            smd_pad("2", -5.04, -1.14),
+            smd_pad("3", 1.26, 0.0),
+            smd_pad("4", -5.04, 1.14),
+            smd_pad("5", -5.04, 3.42),
+        ],
+        vec![],
+    )
+}
+
+fn centre_lead_and_tab_two(tab_before_centre: bool) -> FootprintDefinition {
+    let pin_one = smd_pad("1", -5.04, -2.28);
+    let centre_lead = smd_pad("2", -5.04, 0.0);
+    let tab = smd_pad("2", 1.26, 0.0);
+    let pin_three = smd_pad("3", -5.04, 2.28);
+    let pads = if tab_before_centre {
+        vec![pin_one, tab, centre_lead, pin_three]
+    } else {
+        vec![pin_one, centre_lead, tab, pin_three]
+    };
+    bare_footprint(pads, vec![])
+}
+
+#[test]
+fn five_lead_tab_three_clockwise_has_no_lib_pin_order_clockwise_finding() {
+    assert!(
+        !has_code(
+            &check_footprint(&five_lead_tab_three_clockwise()),
+            "lib_pin_order_clockwise"
+        ),
+        "five leads with interior tab 3 must not warn"
+    );
+}
+
+#[test]
+fn centre_lead_two_before_tab_two_has_no_lib_pin_order_clockwise_finding() {
+    assert!(
+        !has_code(
+            &check_footprint(&centre_lead_and_tab_two(false)),
+            "lib_pin_order_clockwise"
+        ),
+        "centre lead 2 listed before tab 2 must not warn"
+    );
+}
+
+#[test]
+fn tab_two_before_centre_lead_two_has_no_lib_pin_order_clockwise_finding() {
+    assert!(
+        !has_code(
+            &check_footprint(&centre_lead_and_tab_two(true)),
+            "lib_pin_order_clockwise"
+        ),
+        "tab 2 listed before centre lead 2 must not warn"
+    );
+}
+
 #[test]
 fn an_unconfirmed_view_is_listed() {
     let def = bare_footprint(
