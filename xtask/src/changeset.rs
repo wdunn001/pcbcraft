@@ -1256,8 +1256,8 @@ mod tests {
     const CUR_ISSUE_1561_SLUG: &str = "cur-issue-1561";
 
     #[test]
-    fn change_note_says_failing_fab_drawing_at_board_pdf_is_not_replaced_by_board_drawing(
-    ) -> Result<(), String> {
+    fn change_note_says_failing_fab_drawing_at_board_pdf_is_not_replaced_by_board_drawing()
+    -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let path = find_changeset_file(&root, CUR_ISSUE_1561_SLUG)?;
         let text =
