@@ -1786,10 +1786,16 @@ fn preview_grid_limited(
     });
     let out = scoped.inner;
     let overflows = out.content_size.x > out.inner_rect.width() + 0.5;
-    let bar_lane = scoped.response.rect.height() - out.inner_rect.height();
+    // `ScrollAreaOutput::inner_rect` is sized at begin; `scoped.response` is the final
+    // outer rect after vertical auto-shrink. Compare against content height instead.
+    let bar_lane = (scoped.response.rect.height() - out.content_size.y).max(0.0);
     let horizontal_bar = overflows && bar_lane > 2.0;
+    let preview_viewport = egui::Rect::from_min_size(
+        scoped.response.rect.min,
+        egui::vec2(out.inner_rect.width(), out.content_size.y),
+    );
     note_probe(ui.ctx(), |p| {
-        p.bom_preview_inner = Some(out.inner_rect);
+        p.bom_preview_inner = Some(preview_viewport);
         p.bom_preview_content_width = out.content_size.x;
         p.bom_last_header = last_header;
         p.bom_preview_horizontal_bar = horizontal_bar;
