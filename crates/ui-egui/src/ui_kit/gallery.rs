@@ -1216,7 +1216,7 @@ mod tests {
                 ui.label("REST");
                 let off =
                     egui::Rect::from_min_size(egui::pos2(2000.0, 0.0), egui::vec2(80.0, 20.0));
-                ui.allocate_ui_at_rect(off, |ui| ui.label("HOVER"));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(off), |ui| ui.label("HOVER"));
             },
         );
         out.textures_delta.clear();
@@ -1224,7 +1224,7 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) => Some(t.galley.text().as_str()),
+                egui::Shape::Text(t) => Some(t.galley.text()),
                 _ => None,
             })
             .collect::<Vec<_>>()
