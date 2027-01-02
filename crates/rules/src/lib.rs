@@ -8262,6 +8262,53 @@ mod pour_tests {
         assert!(gap(&pour, &pad(7.0, 9.0)) <= 0.0, "a pad over the edge");
     }
 
+    /// Ground pour with a square knockout and a foreign via on signal inside it.
+    fn knockout_pour_board(signal_x: f64) -> Result<Project, String> {
+        let mut p = board();
+        p.board.zones[0].cutouts.push(square(8.0, 8.0, 12.0, 12.0));
+        p.board.vias.push(Via {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: 30,
+            net: 2,
+            position: Point::new(signal_x, 10.0),
+            diameter: 1.0,
+            drill: 0.5,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
+        });
+        p.validate()?;
+        Ok(p)
+    }
+
+    fn pour_to_signal_spacing_findings(p: &Project) -> Vec<Finding> {
+        drc(p)
+            .into_iter()
+            .filter(|f| {
+                (f.code == "clearance" || f.code == "copper_short")
+                    && f.objects.contains(&10)
+                    && f.objects.contains(&30)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn drc_on_a_board_measures_spacing_to_a_pour_around_its_knockouts() -> Result<(), String> {
+        let held = knockout_pour_board(10.0)?;
+        assert!(
+            pour_to_signal_spacing_findings(&held).is_empty(),
+            "foreign copper centred in the knockout should meet clearance"
+        );
+        let tight = knockout_pour_board(11.4)?;
+        assert!(
+            !pour_to_signal_spacing_findings(&tight).is_empty(),
+            "foreign copper closer to the knockout wall should fail clearance"
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_pour_that_clears_a_cutout_has_no_cutout_finding() -> Result<(), String> {
         let mut p = board();
