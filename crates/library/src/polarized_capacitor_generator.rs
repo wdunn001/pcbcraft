@@ -879,8 +879,8 @@ mod tests {
     }
 
     #[test]
-    fn every_tantalum_case_and_offered_pinout_gets_plus_mark_placement_checked(
-    ) -> Result<(), String> {
+    fn every_tantalum_case_and_offered_pinout_gets_plus_mark_placement_checked()
+    -> Result<(), String> {
         for case in TANTALUM_CASES {
             for pinout in offered_pinouts() {
                 let part = generate_tantalum(2.2e-6, "10 V", case, pinout.id)?;
@@ -903,7 +903,9 @@ mod tests {
             _ => true,
         });
         if !plus_mark_hidden_under_body(&footprint) {
-            return Err("a tantalum footprint without a plus mark should fail placement check".into());
+            return Err(
+                "a tantalum footprint without a plus mark should fail placement check".into(),
+            );
         }
         Ok(())
     }
