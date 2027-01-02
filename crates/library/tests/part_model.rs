@@ -214,7 +214,7 @@ fn read_part_model_returns_result_or_error_for_very_deep_nesting() {
 }
 
 #[test]
-fn depth_limit_rejects_over_deep_file_before_parse_when_overflow_observed() -> Result<(), Boxed> {
+fn over_deep_file_is_refused_with_element_nesting_depth_limit() -> Result<(), Boxed> {
     let xml = wrap_depth(PART_MODEL_MAX_ELEMENT_DEPTH + 1, MINIMAL_BODY);
     match read_part_model(&xml) {
         Err(Error::Limit("element nesting depth")) => Ok(()),
