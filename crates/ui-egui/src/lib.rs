@@ -10133,6 +10133,46 @@ mod tests {
     }
 
     #[test]
+    fn a_two_command_batch_shows_batch_committed_in_the_status_line() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.tab = Tab::Pcb;
+        let before = app.project.components.len();
+        let ok = app.run_together(&[
+            pcbcraft_engine::Command {
+                command: "component.add".into(),
+                params: json!({"kind":"resistor","position":{"x":10.0,"y":10.0}}),
+            },
+            pcbcraft_engine::Command {
+                command: "component.add".into(),
+                params: json!({"kind":"resistor","position":{"x":20.0,"y":20.0}}),
+            },
+        ]);
+        assert!(
+            ok,
+            "two valid commands in a batch should commit: {}",
+            app.message
+        );
+        assert!(
+            app.project.components.len() > before + 1,
+            "both parts should land in the project"
+        );
+        let want = t!("dialogs.run.command_committed", command = "batch");
+        assert_eq!(
+            app.message, want,
+            "the status line should name batch, not an individual command"
+        );
+        assert!(
+            !app.message.contains("component.add"),
+            "the status line must not name either command: {}",
+            app.message
+        );
+        Ok(())
+    }
+
+    #[test]
     fn outline_edit_status_line_shows_set_outline_committed() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
         let mut app = App::create(shared, Preferences::default(), None, None);
@@ -11022,13 +11062,15 @@ mod tests {
             );
         }
         let painted = started.elapsed();
-        assert!(
-            checks < Duration::from_secs(20),
-            "the copper checks on ten thousand pads took {checks:?}"
+        pcbcraft_clock::time_limit(
+            "the copper checks on ten thousand pads",
+            checks,
+            Duration::from_secs(20),
         );
-        assert!(
-            painted < Duration::from_secs(20),
-            "five selection frames on ten thousand pads took {painted:?}"
+        pcbcraft_clock::time_limit(
+            "five selection frames on ten thousand pads",
+            painted,
+            Duration::from_secs(20),
         );
         eprintln!("bench: five frames {painted:?}");
         Ok(())

@@ -786,6 +786,27 @@ fn reach_toolbar_button(
 }
 
 #[test]
+fn analyze_toolbar_more_lists_overflow_tool_when_narrow() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    app.analyze.entry = analyze::Entry::Scope;
+    settled_narrow(&ctx, &mut app);
+    let overflow = "Export image";
+    press_narrow(&ctx, &mut app, "More")?;
+    settled_narrow(&ctx, &mut app);
+    assert!(
+        paints_text_in_more_menu_narrow(&ctx, &mut app, overflow)?,
+        "{overflow} lists in More when it does not fit the Analyze row at 320 points"
+    );
+    let bar = analyze_tool_bar(&ctx)?;
+    assert!(
+        !paints_text_in_area_narrow(&ctx, &mut app, overflow, bar)?,
+        "{overflow} must not sit on the toolbar row when it overflowed into More"
+    );
+    Ok(())
+}
+
+#[test]
 fn dismiss_narrow_more_errors_when_more_control_missing() -> Result<(), String> {
     let _tall = TallScope::enter();
     let (ctx, mut app) = analyze_open();

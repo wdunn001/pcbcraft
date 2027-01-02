@@ -20,7 +20,9 @@
 
 use crate::theme::{self, SHEET_TAB_HEIGHT, Tokens};
 use crate::ui_kit::gallery::{GalleryState, Page, tabs};
-use crate::ui_kit::segmented::{Segment, TRACK_HEIGHT, group_id, segmented};
+use crate::ui_kit::segmented::{
+    Segment, SegmentedStyle, TRACK_HEIGHT, group_id, segmented, segmented_styled,
+};
 use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
 use crate::ui_kit::testing::{context, frame, key};
 use egui::accesskit::Role;
@@ -552,13 +554,16 @@ fn a_newcomer_navigates_tabs_with_arrow_keys() -> Result<(), String> {
     Ok(())
 }
 
-/// The gallery check fails when fewer than three segmented demos paint a selection.
+/// The gallery check fails when three segmented demos include one with `none_selected`
+/// that paints no segment, so only two count as having a selection.
 #[test]
 fn segmented_gallery_check_fails_when_a_demo_loses_its_selection() -> Result<(), String> {
+    const NONE: usize = 2;
     let t = Tokens::for_dark(true);
     let ctx = context(true);
     let mut first = 0usize;
     let mut second = 0usize;
+    let mut none_pick = NONE;
     let pair = [
         Segment::text("One", "first option"),
         Segment::text("Two", "second option"),
@@ -566,11 +571,21 @@ fn segmented_gallery_check_fails_when_a_demo_loses_its_selection() -> Result<(),
     let out = frame(&ctx, vec![], |ui| {
         segmented(ui, "short-a", &mut first, &pair);
         segmented(ui, "short-b", &mut second, &pair);
+        segmented_styled(
+            ui,
+            "short-c",
+            &mut none_pick,
+            &pair,
+            SegmentedStyle {
+                none_selected: Some(NONE),
+                ..Default::default()
+            },
+        );
     });
     assert_eq!(
         segmented_gallery_demo_selection_count(&out, &t),
         2,
-        "two controls should count as two demos with selection"
+        "two of three controls should paint a track with a selected segment"
     );
     assert!(
         !all_segmented_gallery_demos_have_track_and_selection(&out, &t),

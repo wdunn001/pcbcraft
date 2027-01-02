@@ -1438,6 +1438,8 @@ mod format_registry_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod http_tests;
 #[cfg(test)]
+mod mcp_guide_tests;
+#[cfg(test)]
 mod protocol_tests;
 #[cfg(test)]
 mod tests {
