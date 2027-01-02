@@ -326,12 +326,12 @@ mod tests {
         lines.join("\n")
     }
 
-    fn fetch_snapshot_covers_documented_paths_doc() -> String {
+    fn fetch_snapshot_covers_documented_paths_doc() -> Result<String, String> {
         let src = include_str!("status_refresh_doc.rs");
         let marker = "pub fn fetch_snapshot_covers_documented_paths";
         let fn_byte = src
             .find(marker)
-            .unwrap_or_else(|| panic!("{marker} not found in module source"));
+            .ok_or_else(|| format!("{marker} not found in module source"))?;
         let before = &src[..fn_byte];
         let mut doc_lines = Vec::new();
         for line in before.lines().rev() {
@@ -346,23 +346,25 @@ mod tests {
             }
         }
         doc_lines.reverse();
-        doc_lines.join("\n")
+        Ok(doc_lines.join("\n"))
     }
 
     #[test]
-    fn comment_says_fetch_snapshot_is_checked_for_each_refresh_path_needles_fragment() {
-        let doc = fetch_snapshot_covers_documented_paths_doc();
+    fn comment_says_fetch_snapshot_is_checked_for_each_refresh_path_needles_fragment()
+    -> Result<(), String> {
+        let doc = fetch_snapshot_covers_documented_paths_doc()?;
         assert!(doc.contains("fetch_snapshot"), "{doc}");
         assert!(doc.contains("REFRESH_PATH_NEEDLES"), "{doc}");
         assert!(
             doc.contains("each") || doc.contains("fragment"),
             "doc should say each needle fragment is checked: {doc}"
         );
+        Ok(())
     }
 
     #[test]
-    fn comment_does_not_say_or_suggest_docs_ci_md_must_list_paths() {
-        let doc = fetch_snapshot_covers_documented_paths_doc();
+    fn comment_does_not_say_or_suggest_docs_ci_md_must_list_paths() -> Result<(), String> {
+        let doc = fetch_snapshot_covers_documented_paths_doc()?;
         let lower = doc.to_ascii_lowercase();
         assert!(
             !lower.contains("doc must list"),
@@ -372,6 +374,7 @@ mod tests {
             !lower.contains("docs/ci.md"),
             "function doc must not tie path checks to the markdown doc: {doc}"
         );
+        Ok(())
     }
 
     #[test]
