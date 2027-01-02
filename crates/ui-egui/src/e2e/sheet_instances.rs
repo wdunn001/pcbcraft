@@ -385,6 +385,7 @@ fn a_newcomer_in_the_browser_is_told_design_blocks_need_the_desktop() -> Result<
         comps_before,
         "save design block must not change the design in the browser"
     );
+    app.message.clear();
     let import_path = "browser-block-import.block.zip";
     authoring::tests::tap(&ctx, &mut app, "File")?;
     authoring::tests::tap(&ctx, &mut app, &t!("menu.file.design_block_insert"))?;
