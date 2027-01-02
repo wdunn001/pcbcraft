@@ -428,13 +428,8 @@ fn library_rotate_moves_curved_keepout_arcs_and_copper_zone_with_pads() -> Resul
         json!({"name":name,"degrees":90}),
         None,
     )?;
-    let edited = s
-        .project
-        .library
-        .footprints
-        .first()
-        .and_then(|f| f.rules.as_ref())
-        .ok_or_else(gone)?;
+    let footprint = s.project.library.footprints.first().ok_or_else(gone)?;
+    let edited = footprint.rules.as_ref().ok_or_else(gone)?;
     let arc_after = edited.keepouts[0]
         .outline_arcs
         .iter()
@@ -448,7 +443,7 @@ fn library_rotate_moves_curved_keepout_arcs_and_copper_zone_with_pads() -> Resul
         zone_before.distance(edited.copper_zones[0].outline[0]) > 1e-3,
         "the copper zone outline turned with the pads"
     );
-    edited
+    footprint
         .validate()
         .map_err(|e| Error::Invalid(e.to_string()))?;
     Ok(())
