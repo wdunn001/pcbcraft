@@ -194,7 +194,7 @@ mod tests {
         let mpn = "INA180A1IDBVR";
         let cards = vec![
             shop("Mouser", mpn, "595-INA180A1IDBVR"),
-            part_record(mpn, "42"),
+            part_record_with_part_manufacturer(mpn, "42"),
         ];
         assert_eq!(
             order(mpn, cards),
@@ -253,10 +253,10 @@ mod tests {
             2,
             "ranked passes an empty manufacturer on the record card"
         );
-        assert_ne!(
+        assert_eq!(
             order(mpn, with_part_mfg).len(),
-            2,
-            "a record with the part maker wrongly keeps both shop cards"
+            3,
+            "folded shop rows must be re-added beside the record"
         );
     }
 }
