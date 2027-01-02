@@ -3274,6 +3274,20 @@ pub mod scan {
         keys
     }
 
+    /// Whether `english_keys` lists `key`, or lists `{key}.one` and `{key}.other`
+    /// for a plural base used with `count` in [`Catalog::format`].
+    pub fn catalog_key_defined(
+        english_keys: &std::collections::BTreeSet<String>,
+        key: &str,
+    ) -> bool {
+        if english_keys.contains(key) {
+            return true;
+        }
+        let one = format!("{key}.one");
+        let other = format!("{key}.other");
+        english_keys.contains(&one) && english_keys.contains(&other)
+    }
+
     /// `t!` keys in ui sources that `english_keys` does not list, and any
     /// user-visible string literal outside the catalog. Stories under `e2e/`
     /// are skipped.
@@ -3287,7 +3301,7 @@ pub mod scan {
                 continue;
             }
             for key in referenced_keys(source) {
-                if !english_keys.contains(&key) {
+                if !catalog_key_defined(english_keys, &key) {
                     out.push(format!("{file}: key `{key}` is not in en.json"));
                 }
             }
@@ -3354,7 +3368,10 @@ mod area_tests {
             let body = scan::fn_body(&text, function)
                 .ok_or_else(|| format!("{file}: no fn {function}"))?;
             for key in scan::referenced_keys(body) {
-                assert!(english.contains(&key), "{file} {function}: key {key}");
+                assert!(
+                    scan::catalog_key_defined(&english, &key),
+                    "{file} {function}: key {key}"
+                );
             }
         }
         Ok(())
@@ -4122,6 +4139,22 @@ fn page(ui: &u8) {
             hits.iter().any(|h| h.contains("Window::new")),
             "expected a window title literal, got {hits:?}"
         );
+    }
+
+    #[test]
+    fn catalog_problems_accepts_plural_base_keys() {
+        let mut english_keys = std::collections::BTreeSet::new();
+        english_keys.insert("analyze.emc.caption.one".into());
+        english_keys.insert("analyze.emc.caption.other".into());
+        let files = vec![(
+            "analyze/emc_risks.rs".into(),
+            r#"let caption = t!("analyze.emc.caption", count = risks.len());"#.into(),
+        )];
+        assert!(scan::catalog_problems(&english_keys, &files).is_empty());
+        assert!(!scan::catalog_key_defined(
+            &english_keys,
+            "analyze.emc.missing"
+        ));
     }
 
     #[test]
