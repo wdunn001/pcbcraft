@@ -6,6 +6,21 @@ pub const TOL: f64 = 0.001;
 /// Minimum drill clearance over the widest lead on the cited outline drawing.
 const DRILL_OVER_LEAD_MM: f64 = 0.15;
 
+/// Rejects a drill diameter that does not clear the widest lead on the outline drawing.
+pub fn assert_drill_clears_lead(
+    drill_mm: f64,
+    lead_max_mm: f64,
+    lead_label: &str,
+) -> Result<(), String> {
+    let need = lead_max_mm + DRILL_OVER_LEAD_MM;
+    if drill_mm < need {
+        return Err(format!(
+            "drill {drill_mm} mm does not clear {lead_label} {lead_max_mm} mm"
+        ));
+    }
+    Ok(())
+}
+
 fn near(got: f64, want: f64, label: &str) -> Result<(), String> {
     if (got - want).abs() >= TOL {
         return Err(format!("{label}: got {got}, wanted {want}"));
@@ -72,20 +87,9 @@ fn assert_derived_pdip_300(drawing: &str, outline: &str, land: &LandPattern) -> 
     const PAD_MM: f64 = 1.6;
     const DRILL_MM: f64 = 0.8;
     const LEAD_DIA_MAX_MM: f64 = 0.51;
-    assert_land_table(
-        land,
-        ROW_PITCH_MM,
-        ROW_SPAN_MM,
-        PAD_MM,
-        PAD_MM,
-        Some(DRILL_MM),
-    )?;
-    if land.drill_mm < LEAD_DIA_MAX_MM + DRILL_OVER_LEAD_MM {
-        return Err(format!(
-            "drill {drill} mm does not clear C04 lead b max {LEAD_DIA_MAX_MM} mm",
-            drill = land.drill_mm
-        ));
-    }
+    assert_land_table(land, ROW_PITCH_MM, ROW_SPAN_MM, PAD_MM, PAD_MM, None)?;
+    assert_drill_clears_lead(land.drill_mm, LEAD_DIA_MAX_MM, "C04 lead b max")?;
+    near(land.drill_mm, DRILL_MM, "drill_mm")?;
     Ok(())
 }
 
@@ -96,13 +100,9 @@ fn assert_derived_nde_to220(drawing: &str, land: &LandPattern) -> Result<(), Str
     const PAD_MM: f64 = 1.7;
     const DRILL_MM: f64 = 1.2;
     const LEAD_WIDTH_MAX_MM: f64 = 1.02;
-    assert_land_table(land, PITCH_MM, 0.0, PAD_MM, PAD_MM, Some(DRILL_MM))?;
-    if land.drill_mm < LEAD_WIDTH_MAX_MM + DRILL_OVER_LEAD_MM {
-        return Err(format!(
-            "drill {drill} mm does not clear NDE lead width max {LEAD_WIDTH_MAX_MM} mm",
-            drill = land.drill_mm
-        ));
-    }
+    assert_land_table(land, PITCH_MM, 0.0, PAD_MM, PAD_MM, None)?;
+    assert_drill_clears_lead(land.drill_mm, LEAD_WIDTH_MAX_MM, "NDE lead width max")?;
+    near(land.drill_mm, DRILL_MM, "drill_mm")?;
     Ok(())
 }
 
