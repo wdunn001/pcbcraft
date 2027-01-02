@@ -478,7 +478,7 @@ fn fan_out_exits_from_pad_center_each_count_toward_width() -> Result<(), String>
     let w = THIN;
     let centre = pad2;
     let len = 5.0;
-    for (id, degrees) in [(31, 0.0), (32, 120.0), (33, 240.0)] {
+    for (id, degrees) in [(31, 0.0_f64), (32, 120.0_f64), (33, 240.0_f64)] {
         let rad = degrees.to_radians();
         let end = Point::new(centre.x + len * rad.cos(), centre.y + len * rad.sin());
         p.board.tracks.push(Track {
@@ -517,8 +517,8 @@ fn single_segment_through_pad_counts_toward_width() -> Result<(), String> {
     p.board.tracks.push(thin_track(
         30,
         2,
-        Point::new(22.0, at.y),
-        Point::new(29.0, at.y),
+        Point::new(pad2.x - 3.75, pad2.y),
+        Point::new(pad2.x + 3.25, pad2.y),
     ));
     p.validate().map_err(|e| e.to_string())?;
     assert_eq!(
