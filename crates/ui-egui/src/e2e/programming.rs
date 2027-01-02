@@ -2,8 +2,10 @@
 use super::super::*;
 use super::pin_map::firmware_project;
 use super::support::*;
-use pcbcraft_doc::{Net, Pin, Project};
+use pcbcraft_doc::{MAX_PROGRAMMING_RECOVERY_NOTE, Net, Pin, Project};
 use pcbcraft_geom::Point;
+
+const OVERLONG_RECOVERY_MARKER: &str = "OVERLONG_RECOVERY_TAIL";
 
 fn firmware_project_with_programming_pins() -> Result<Project, String> {
     let mut project = firmware_project();
@@ -113,6 +115,22 @@ fn type_recovery_note_into_properties(
     Ok(())
 }
 
+fn overlong_recovery_draft() -> String {
+    let pad = MAX_PROGRAMMING_RECOVERY_NOTE + 32;
+    format!("{OVERLONG_RECOVERY_MARKER}{}", "n".repeat(pad))
+}
+
+fn lose_recovery_note_focus_by_tapping_value(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> Result<(), String> {
+    tap_properties(ctx, app, "textinput:Value")?;
+    for _ in 0..4 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    Ok(())
+}
+
 fn select_firmware_mcu(app: &mut App, shared: &pcbcraft_mcp::SharedSession) -> Result<(), String> {
     let id = shared
         .lock()
@@ -214,6 +232,75 @@ fn a_newcomer_stores_a_recovery_note_when_the_value_field_takes_focus() -> Resul
             .programming_recovery_note(1),
         Some(note),
         "the recovery note is stored when focus moves to Value: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn overlong_recovery_note_keeps_typed_text_after_rejected_save() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    install_project(&mut app, &shared, firmware_project_with_programming_pins()?)?;
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let draft = overlong_recovery_draft();
+    let rev_before = app.revision;
+    type_recovery_note_into_properties(&ctx, &mut app, &draft)?;
+    lose_recovery_note_focus_by_tapping_value(&ctx, &mut app)?;
+    assert_eq!(
+        app.revision, rev_before,
+        "an over-long recovery note must not change the design: {}",
+        app.message
+    );
+    assert!(
+        scroll_properties_until_text(&ctx, &mut app, OVERLONG_RECOVERY_MARKER)?,
+        "the over-long recovery draft should stay visible after a refused save"
+    );
+    Ok(())
+}
+
+#[test]
+fn overlong_recovery_note_shows_limit_or_save_failure_reason() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    install_project(&mut app, &shared, firmware_project_with_programming_pins()?)?;
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    type_recovery_note_into_properties(&ctx, &mut app, &overlong_recovery_draft())?;
+    lose_recovery_note_focus_by_tapping_value(&ctx, &mut app)?;
+    assert!(
+        app.message.contains("2048"),
+        "the status line should state the byte limit: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn overlong_recovery_note_is_not_silently_lost_on_focus_loss() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    install_project(&mut app, &shared, firmware_project_with_programming_pins()?)?;
+    let ctx = egui::Context::default();
+    select_firmware_mcu(&mut app, &shared)?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    type_recovery_note_into_properties(&ctx, &mut app, &overlong_recovery_draft())?;
+    lose_recovery_note_focus_by_tapping_value(&ctx, &mut app)?;
+    let still_visible =
+        scroll_properties_until_text(&ctx, &mut app, OVERLONG_RECOVERY_MARKER)?.then_some(());
+    let explained = app.message.contains("2048");
+    assert!(
+        still_visible.is_some() || explained,
+        "losing focus on an over-long note must keep the text or explain the limit, not drop it silently (visible={still_visible:?}, message={})",
         app.message
     );
     Ok(())
