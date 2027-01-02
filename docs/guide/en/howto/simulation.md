@@ -12,7 +12,7 @@ Open the {{ui:menu.view.analyze}} tab. The list on the left holds checks and ana
 
 1. Give each part a simulation model first. There is no form for this yet.
 2. Choose {{ui:menu.help}}, then {{ui:menu.help.commands}}, and run component.field for each part.
-3. Use the key sim.model with R for a resistor or V for a source.
+3. Use the key sim.model on each part you want in the DC netlist. R is a resistor, V is a voltage source, I is a current source, and L is an inductor. At DC, L is treated as a short. C is open at DC and is omitted from the netlist. Parts marked D or ignore are skipped and do not appear in the netlist.
 4. On the {{ui:docks.workbench_tabs.schematic}} tab, click {{ui:toolbar.add}}, then {{ui:analyze.tool.probe}}.
 5. Click a pin, then press Esc.
 6. Open {{ui:menu.view.analyze}}. The {{ui:analyze.scope.probes}} card lists the DC voltage at each probe.
