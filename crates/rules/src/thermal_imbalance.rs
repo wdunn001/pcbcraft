@@ -20,7 +20,7 @@
 //! - Filter by `rule_disabled`; `drc` does that for every code.
 use super::{Finding, FindingMarkers, copper, inside, touching};
 use pcbcraft_doc::{Footprint, Layer, Pad, Project, Track, ZoneConnect};
-use pcbcraft_geom::{Point, point_segment};
+use pcbcraft_geom::{Point, point_segment, segment_distance};
 use std::collections::{HashSet, VecDeque};
 
 /// Longest chip body edge treated as a small part (1206 class), in millimetres.
@@ -63,7 +63,7 @@ pub(crate) fn thermal_imbalance_findings(project: &Project) -> Vec<Finding> {
         } else {
             (w_b, w_a, &pad_b.number, &pad_a.number)
         };
-        if light <= 0.0 || heavy / light < CONNECTION_RATIO {
+        if light <= 0.0 || heavy < light * CONNECTION_RATIO {
             continue;
         }
         result.push(Finding {
@@ -165,7 +165,12 @@ fn segment_crosses_pad_outline(outline: &[Point], track: &Track) -> bool {
         (track.start.x + track.end.x) * 0.5,
         (track.start.y + track.end.y) * 0.5,
     );
-    in_or_on_pad(mid, outline)
+    if in_or_on_pad(mid, outline) {
+        return true;
+    }
+    outline
+        .windows(2)
+        .any(|edge| segment_distance(edge[0], edge[1], track.start, track.end) <= PAD_EDGE_TOUCH_MM)
 }
 
 fn tracks_share_endpoint(a: &Track, b: &Track) -> bool {
@@ -270,17 +275,22 @@ fn track_width_sum(
         .iter()
         .filter(|t| t.layer == layer && t.net == net)
         .collect();
-    let touching: HashSet<u64> = layer_tracks
+    let mut seeds: HashSet<u64> = layer_tracks
         .iter()
         .filter(|t| track_touches_pad(pad_item, t, items))
         .map(|t| t.id)
         .collect();
-    if touching.is_empty() {
+    for t in &layer_tracks {
+        if segment_crosses_pad_outline(&outline, t) {
+            seeds.insert(t.id);
+        }
+    }
+    if seeds.is_empty() {
         return 0.0;
     }
     let mut seen = HashSet::new();
     let mut queue = VecDeque::new();
-    for &seed in &touching {
+    for &seed in &seeds {
         queue.push_back(seed);
     }
     let mut crossing = Vec::new();
