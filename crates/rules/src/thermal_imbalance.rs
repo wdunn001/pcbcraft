@@ -337,19 +337,18 @@ fn pour_width(
         if settings.pad_connect == ZoneConnect::None {
             continue;
         }
-        let fill = pcbcraft_doc::zone_fill(project, zone)?;
-        if !fill.contains(at) {
-            continue;
-        }
         match settings.pad_connect {
-            ZoneConnect::Solid => {
+            ZoneConnect::Solid if inside(at, &zone.outline) => {
                 let (w, h) = pad_size_mm(pad);
                 sum += w.max(h);
             }
             ZoneConnect::Relief => {
-                sum += f64::from(settings.spokes) * settings.spoke_width;
+                let fill = pcbcraft_doc::zone_fill(project, zone)?;
+                if fill.contains(at) {
+                    sum += f64::from(settings.spokes) * settings.spoke_width;
+                }
             }
-            ZoneConnect::None => {}
+            ZoneConnect::Solid | ZoneConnect::None => {}
         }
     }
     Ok(sum)
