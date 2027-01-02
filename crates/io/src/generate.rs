@@ -2509,6 +2509,24 @@ mod generate_tests {
     }
 
     #[test]
+    fn cross_check_outline_matcher_uses_production_isolation_and_drill_refusal_messages()
+    -> Result<(), String> {
+        let isolation = snapmaker_isolation_path_outside_work_area_err()?;
+        if snapmaker_outline_work_area_refusal(&isolation) {
+            return Err(format!(
+                "isolation production refusal must not pass the outline needle: {isolation}"
+            ));
+        }
+        let drill = snapmaker_drill_hole_outside_work_area_err()?;
+        if snapmaker_outline_work_area_refusal(&drill) {
+            return Err(format!(
+                "drill production refusal must not pass the outline needle: {drill}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn changing_a_production_refusal_message_makes_the_other_checks_matcher_cross_test_fail()
     -> Result<(), String> {
         let isolation = snapmaker_isolation_path_outside_work_area_err()?;
