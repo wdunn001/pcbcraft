@@ -2284,9 +2284,7 @@ mod tests {
         let blocks = parse_blocks(&text);
         let warnings = long_block_warnings("f.rs", &blocks);
         assert_eq!(warnings.len(), 1);
-        let n = block_lines_for_length_warning(&blocks[0]);
-        assert!(n > LONG_BLOCK_LINES);
-        assert!(warnings[0].contains(&format!("block has {n} lines")));
+        assert!(warnings[0].contains("block has 20 lines"));
     }
 
     #[test]
@@ -2302,11 +2300,9 @@ mod tests {
         body.push_str("|pub fn commands() {}");
         let text = fx(&body);
         let blocks = parse_blocks(&text);
-        let n = block_lines_for_length_warning(&blocks[0]);
         let warnings = long_block_warnings("f.rs", &blocks);
-        assert!(n > LONG_BLOCK_LINES);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains(&format!("block has {n} lines")));
+        assert!(warnings[0].contains("block has 19 lines"));
 
         let mut short = String::from("|/// Registry.\n|///\n|/// # Implementations\n");
         for i in 0..25 {
