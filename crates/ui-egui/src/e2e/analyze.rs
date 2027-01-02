@@ -1281,7 +1281,7 @@ fn emc_risks_page_uses_cached_list_across_panels() -> Result<(), String> {
         .risks
         .get_mut(row)
         .ok_or("the story board should rank at least one risk")?;
-    risk.message.push_str(" ");
+    risk.message.push(' ');
     risk.message.push_str(CENTRE_MARKER);
     risk.assumption = Some(PROPS_MARKER.to_string());
     for _ in 0..4 {
