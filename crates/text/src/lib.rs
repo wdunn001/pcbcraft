@@ -1102,8 +1102,9 @@ pub fn de_formal_reader_address_match(text: &str) -> Option<&str> {
         let word_start = de_word_start_before(text, e_idx);
         let n_idx = e_idx + 1;
         let word = &text[word_start..=n_idx];
-        if word.ends_with("en") {
-            note(word_start, e_idx + "en Sie".len());
+        let end = e_idx + "en Sie".len();
+        if word.ends_with("en") && de_reader_sie_word_boundary(text, end) {
+            note(word_start, end);
         }
         from = e_idx + 1;
     }
@@ -1171,6 +1172,14 @@ const DE_FORMAL_SIE_PHRASES: [&str; 19] = [
     "Sie sehen sie",
     "Sie Ihren",
 ];
+
+/// True when `end` sits right after a standalone polite `Sie`, not mid-word (`Siebdruck`).
+fn de_reader_sie_word_boundary(text: &str, end: usize) -> bool {
+    text[end..]
+        .chars()
+        .next()
+        .is_none_or(|ch| !ch.is_lowercase())
+}
 
 fn de_word_start_before(text: &str, byte_idx: usize) -> usize {
     text[..byte_idx]
@@ -1561,6 +1570,10 @@ mod tests {
             (
                 "settings.settings_tab.3d_model_step.tip",
                 german.get("settings.settings_tab.3d_model_step.tip"),
+            ),
+            (
+                "board.reference_panel.target.back_silk.tip",
+                german.get("board.reference_panel.target.back_silk.tip"),
             ),
         ] {
             assert!(
