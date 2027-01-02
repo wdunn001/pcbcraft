@@ -766,16 +766,26 @@ mod tests {
         Ok((p, 4, pin_at))
     }
 
-    fn place_two_pin_part(
-        p: &mut Project,
-        kind: &str,
+    struct TwoPinPartPlacement<'a> {
+        kind: &'a str,
         comp_id: Id,
         fp_id: Id,
-        reference: &str,
+        reference: &'a str,
         position: Point,
         net_a: Id,
         net_b: Id,
-    ) -> Result<(), String> {
+    }
+
+    fn place_two_pin_part(p: &mut Project, spec: TwoPinPartPlacement<'_>) -> Result<(), String> {
+        let TwoPinPartPlacement {
+            kind,
+            comp_id,
+            fp_id,
+            reference,
+            position,
+            net_a,
+            net_b,
+        } = spec;
         let mut part =
             component_template(kind, comp_id, reference.into(), position).ok_or("template")?;
         for (pin, net) in part.pins.iter_mut().zip([net_a, net_b]) {
@@ -818,13 +828,15 @@ mod tests {
         let (mut p, cable_net, at) = cable_pin_fixture()?;
         place_two_pin_part(
             &mut p,
-            "capacitor",
-            30,
-            80,
-            "C1",
-            Point::new(52.0, 5.0),
-            cable_net,
-            5,
+            TwoPinPartPlacement {
+                kind: "capacitor",
+                comp_id: 30,
+                fp_id: 80,
+                reference: "C1",
+                position: Point::new(52.0, 5.0),
+                net_a: cable_net,
+                net_b: 5,
+            },
         )?;
         assert!(
             !filter_parts_near_pin(&p, cable_net, at),
@@ -847,13 +859,15 @@ mod tests {
         let (mut p, cable_net, at) = cable_pin_fixture()?;
         place_two_pin_part(
             &mut p,
-            "capacitor",
-            30,
-            80,
-            "C1",
-            Point::new(52.0, 5.0),
-            cable_net,
-            3,
+            TwoPinPartPlacement {
+                kind: "capacitor",
+                comp_id: 30,
+                fp_id: 80,
+                reference: "C1",
+                position: Point::new(52.0, 5.0),
+                net_a: cable_net,
+                net_b: 3,
+            },
         )?;
         assert!(
             filter_parts_near_pin(&p, cable_net, at),
@@ -875,13 +889,15 @@ mod tests {
         let (mut p, cable_net, at) = cable_pin_fixture()?;
         place_two_pin_part(
             &mut p,
-            "inductor",
-            31,
-            81,
-            "L1",
-            Point::new(52.0, 5.0),
-            cable_net,
-            5,
+            TwoPinPartPlacement {
+                kind: "inductor",
+                comp_id: 31,
+                fp_id: 81,
+                reference: "L1",
+                position: Point::new(52.0, 5.0),
+                net_a: cable_net,
+                net_b: 5,
+            },
         )?;
         if let Some(c) = p.components.iter_mut().find(|c| c.id == 31) {
             c.value = "120R@100MHz".into();
