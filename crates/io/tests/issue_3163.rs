@@ -13,10 +13,10 @@ fn test_function_names(src: &str) -> Vec<&str> {
         }
         if pending {
             let trimmed = line.trim();
-            if let Some(rest) = trimmed.strip_prefix("fn ") {
-                if let Some(name) = rest.split('(').next() {
-                    names.push(name);
-                }
+            if let Some(rest) = trimmed.strip_prefix("fn ")
+                && let Some(name) = rest.split('(').next()
+            {
+                names.push(name);
             }
             pending = false;
         }
