@@ -358,9 +358,29 @@ mod commands_for_docs {
         let marker = "pub(super) fn commands_for";
         let start = src.find(marker).ok_or("commands_for not found")?;
         let before = &src[..start];
+        let mut doc_lines_rev: Vec<&str> = Vec::new();
+        for line in before.lines().rev() {
+            if line.trim().is_empty() {
+                if doc_lines_rev.is_empty() {
+                    continue;
+                }
+                break;
+            }
+            if line.trim_start().starts_with("///") {
+                doc_lines_rev.push(line);
+            } else {
+                break;
+            }
+        }
+        if doc_lines_rev.is_empty() {
+            return Err("commands_for doc comment not found".to_string());
+        }
+        let first_doc = doc_lines_rev
+            .last()
+            .ok_or_else(|| "commands_for doc comment not found".to_string())?;
         let doc_start = before
-            .rfind("///")
-            .ok_or("commands_for doc comment not found")?;
+            .rfind(first_doc)
+            .ok_or_else(|| "commands_for doc comment not found".to_string())?;
         Ok(&before[doc_start..])
     }
 
