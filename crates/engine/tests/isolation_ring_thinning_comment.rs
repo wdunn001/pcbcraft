@@ -28,21 +28,15 @@ fn isolation_ring_thinning_comment_omits_segment_limit() -> Result<(), String> {
 #[test]
 fn isolation_ring_thinning_comment_states_current_reason() -> Result<(), String> {
     let block = thinning_comment_block()?;
-    if !block.contains("eighth") || !block.contains("bit") {
+    if block.contains("is enough for") {
         return Err(
-            "the thinning comment must describe spacing as every eighth of the bit width".into(),
+            "the thinning comment must state why points are dropped, not only that spacing is accurate enough".into(),
         );
     }
-    if !block.contains("micron") {
-        return Err("the thinning comment must note preview rings step a few microns".into());
-    }
-    if !block.contains("thousandth") {
+    if !block.contains("number of segments") || !block.contains("pair check") {
         return Err(
-            "the thinning comment must note how little a gap moves on straight runs".into(),
+            "the thinning comment must say thinning cuts segment count for the pair check".into(),
         );
-    }
-    if !block.contains("pair check") {
-        return Err("the thinning comment must mention the pair check".into());
     }
     if !LIB.contains("opts.tool.diameter_mm / 8.0") {
         return Err("keep_every must still use diameter_mm / 8.0 beside the comment".into());
