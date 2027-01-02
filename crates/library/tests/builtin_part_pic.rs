@@ -214,7 +214,7 @@ fn overbar_signals_use_tilde_in_every_package_pin_name_in_part_toml() -> Result<
                 let bare = marked.strip_prefix('~').unwrap_or(marked);
                 assert!(
                     !pin_name_segments(&pin.name).any(|s| s == bare),
-                    "{id} {} pin {} must not spell {bare} without ~",
+                    "{id} {} pin {} must not spell {bare} without ~ in {:?}",
                     pkg.id,
                     pin.number,
                     pin.name
