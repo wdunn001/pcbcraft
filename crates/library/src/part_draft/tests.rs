@@ -397,14 +397,15 @@ fn written_answers_fill_in_four_parts_that_pass_the_checks() -> Outcome {
             wanted.package.family.page,
             wanted.package.pin_count.page,
             wanted.package.sides.page,
-        ] {
-            if let Some(p) = page {
-                assert!(
-                    package_sent.contains(&p),
-                    "{} package question must send page {p}",
-                    wanted.mpn
-                );
-            }
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(
+                package_sent.contains(&page),
+                "{} package question must send page {page}",
+                wanted.mpn
+            );
         }
         take_reply(Topic::Package, package, &package_sent, &mut draft)
             .map_err(|e| e.to_string())?;
