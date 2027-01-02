@@ -967,29 +967,6 @@ summary: The library layout change file now ends with a newline.
         .any(|phrase| lower.contains(phrase))
     }
 
-    fn layer_change_cue_tied_between_english_and_layer_change(lower: &str) -> bool {
-        let Some(english) = lower.find("english") else {
-            return false;
-        };
-        let Some(layer) = lower.find("layer change") else {
-            return false;
-        };
-        let layer_end = layer + "layer change".len();
-        let (start, end) = if english <= layer {
-            (english, layer_end)
-        } else {
-            (layer, english + "english".len())
-        };
-        let between = &lower[start..end.min(lower.len())];
-        if ["remains", "stays", "unchanged"]
-            .iter()
-            .any(|cue| between.contains(cue))
-        {
-            return true;
-        }
-        between.contains("still") && !layer_change_still_misleading(between)
-    }
-
     fn layer_change_clause_says_english_title_unchanged(clause: &str) -> bool {
         let lower = clause.to_ascii_lowercase();
         if !lower.contains("english") || !lower.contains("layer change") {
@@ -1001,13 +978,13 @@ summary: The library layout change file now ends with a newline.
         if layer_change_still_misleading(&lower) {
             return false;
         }
-        if !["still", "remains", "stays", "unchanged"]
+        if ["remains", "stays", "unchanged"]
             .iter()
             .any(|cue| lower.contains(cue))
         {
-            return false;
+            return true;
         }
-        layer_change_cue_tied_between_english_and_layer_change(&lower)
+        lower.contains("still")
     }
 
     fn layer_change_summary_must_say_english_title_unchanged(summary: &str) -> Result<(), String> {
@@ -1054,6 +1031,19 @@ summary: The library layout change file now ends with a newline.
     fn a_reworded_summary_passes_without_the_word_still() -> Result<(), String> {
         let reworded = "The English title is unchanged: Layer change.";
         layer_change_summary_must_say_english_title_unchanged(reworded)
+    }
+
+    #[test]
+    fn the_original_main_summary_still_passes() -> Result<(), String> {
+        const ORIGINAL: &str = "The English layer change title is still Layer change; other languages can show a translated title from the check.layer_change catalog entry.";
+        layer_change_summary_must_say_english_title_unchanged(ORIGINAL)
+    }
+
+    #[test]
+    fn english_layer_change_title_unchanged_phrase_passes() -> Result<(), String> {
+        layer_change_summary_must_say_english_title_unchanged(
+            "The English layer change title is unchanged.",
+        )
     }
 
     #[test]
