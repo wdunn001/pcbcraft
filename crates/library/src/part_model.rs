@@ -9,8 +9,8 @@
 //!   `TerminalStatusType`) and JEP30-P101 v10-0-0 package schema, August 2026. Guideline
 //!   JEP30-P100H section 5.19.2.1.3.3 describes the `Pad-or-HoleStatus` row read here.
 //! - In a `Pad-or-HoleStatus` row, `Missing`, `Deleted` and `Excluded` leave the pad out of the
-//!   recommended land pattern; `Associated` keeps it. Legacy files use `<Associated/>` where the
-//!   current schema uses `AssociatedSelectionID`.
+//!   recommended land pattern; `Associated` keeps it. A terminal that stood on that pad is not
+//!   numbered. Legacy files use `<Associated/>` where the current schema uses `AssociatedSelectionID`.
 //! - Older compliance 1.0.0 and 5.0.0 fixtures were not re-checked against v10-0-0.
 //!
 //! # Dependencies
@@ -1098,6 +1098,51 @@ fn pad_marked_absent(status: Node<'_, '_>) -> Result<bool, String> {
     Ok(absent.unwrap_or(false))
 }
 
+fn terminal_on_pad(terminal_at: Point, pad_at: Point, pad: &FootprintPad) -> bool {
+    let turn = pad.rotation.to_radians();
+    let (dx, dy) = (terminal_at.x - pad_at.x, terminal_at.y - pad_at.y);
+    let along = dx * turn.cos() - dy * turn.sin();
+    let across = dx * turn.sin() + dy * turn.cos();
+    along.abs() <= pad.size.x / 2.0 && across.abs() <= pad.size.y / 2.0
+}
+
+/// Whether a terminal stands on a pad centre the file marks as left out of the land pattern.
+fn terminal_stands_on_omitted_pad(
+    package: Node<'_, '_>,
+    terminal: Node<'_, '_>,
+    mm: f64,
+) -> Result<bool, String> {
+    let Some(center) = child(terminal, "TerminalCenter").and_then(point) else {
+        return Ok(false);
+    };
+    let at = Point::new(center.x * mm, -center.y * mm);
+    let Some(groups) = child(package, "TerminalGroups") else {
+        return Ok(false);
+    };
+    for group in all(groups, "TerminalGroup") {
+        let Some(land) = child(group, "RecommendedPadOrHoleShape") else {
+            continue;
+        };
+        let pad = pad_shape(land, mm)?;
+        let Some(place) = child(land, "Location") else {
+            continue;
+        };
+        for status in children(place, "Pad-or-HoleStatus") {
+            if !pad_marked_absent(status)? {
+                continue;
+            }
+            let Some(centre) = child(status, "Center").and_then(point) else {
+                continue;
+            };
+            let pad_at = Point::new(tidy(centre.x * mm), tidy(-centre.y * mm));
+            if terminal_on_pad(at, pad_at, &pad) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Give each pad the number of the terminal that stands on it.
 fn number_pads(package: Node<'_, '_>, pads: &mut [FootprintPad], mm: f64) -> Result<(), String> {
     for t in all(package, "TerminalDetail") {
@@ -1109,14 +1154,13 @@ fn number_pads(package: Node<'_, '_>, pads: &mut [FootprintPad], mm: f64) -> Res
             return Err("its pad numbers are given by index, which is not read yet.".into());
         };
         let at = Point::new(center.x * mm, -center.y * mm);
-        let mut on = pads.iter_mut().filter(|p| {
-            let turn = p.rotation.to_radians();
-            let (dx, dy) = (at.x - p.position.x, at.y - p.position.y);
-            let along = dx * turn.cos() - dy * turn.sin();
-            let across = dx * turn.sin() + dy * turn.cos();
-            along.abs() <= p.size.x / 2.0 && across.abs() <= p.size.y / 2.0
-        });
+        let mut on = pads
+            .iter_mut()
+            .filter(|p| terminal_on_pad(at, p.position, p));
         let (Some(pad), None) = (on.next(), on.next()) else {
+            if terminal_stands_on_omitted_pad(package, t, mm)? {
+                continue;
+            }
             return Err(format!(
                 "terminal {name} does not stand on one recommended pad."
             ));
