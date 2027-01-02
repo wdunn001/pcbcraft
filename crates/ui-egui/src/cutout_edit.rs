@@ -1097,6 +1097,12 @@ mod preview_tests {
         CutoutKind::Ell,
         CutoutKind::Chamfered,
     ];
+    /// Two clicks for preset tests. The polygon is centred on the first point
+    /// with diameter twice the click distance, so both must leave margin on the
+    /// 60 by 40 mm test board.
+    fn preview_clicks() -> (Point, Point) {
+        (Point::new(22.0, 20.0), Point::new(30.0, 26.0))
+    }
 
     fn board_session() -> Result<Session, String> {
         let mut session = Session::default();
@@ -1182,7 +1188,7 @@ mod preview_tests {
     #[test]
     fn each_two_click_shape_adds_cutout_via_board_cutout_add_with_same_two_points()
     -> Result<(), String> {
-        let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        let (from, to) = preview_clicks();
         for kind in TWO_CLICK_KINDS {
             let params = preset(kind, POLYGON_SIDES, from, to);
             let mut session = board_session()?;
@@ -1200,7 +1206,7 @@ mod preview_tests {
 
     #[test]
     fn preview_coordinates_match_flattened_outline_of_added_cutout() -> Result<(), String> {
-        let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        let (from, to) = preview_clicks();
         for kind in TWO_CLICK_KINDS {
             let (preview, cut) = preview_and_cut_rings(kind, from, to)?;
             rings_match(kind, &preview, &cut)?;
@@ -1210,7 +1216,7 @@ mod preview_tests {
 
     #[test]
     fn wrong_preview_position_or_scale_fails_despite_matching_vertex_count() -> Result<(), String> {
-        let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        let (from, to) = preview_clicks();
         let preview = preview_ring(CutoutKind::Rectangle, POLYGON_SIDES, from, to);
         let shifted: Vec<Point> = preview
             .iter()
@@ -1230,7 +1236,7 @@ mod preview_tests {
 
     #[test]
     fn the_preview_of_each_two_click_shape_is_the_shape_that_is_cut() -> Result<(), String> {
-        let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        let (from, to) = preview_clicks();
         let corners = |kind| preview_ring(kind, POLYGON_SIDES, from, to).len();
         assert_eq!(corners(CutoutKind::Rectangle), 5, "four corners, closed");
         assert_eq!(corners(CutoutKind::Ell), 7, "an L has six corners");
