@@ -33,7 +33,16 @@ pub const REFRESH_PATH_NEEDLES: [&str; 5] = [
     "branches/main",
 ];
 
-/// Fails when the Status data section omits a refresh request kind.
+/// Runs the status refresh documentation check.
+///
+/// # Rules
+/// - `check_all` fails when the Status data section of `docs/ci.md` omits a refresh request kind or required phrase.
+/// - `fetch_snapshot_covers_documented_paths` fails when a `REFRESH_PATH_NEEDLES` fragment is missing from `fetch_snapshot` in `xtask/src/status_data.rs`.
+/// - `fetch_snapshot_requests_are_documented` fails when `fetch_snapshot` uses a request path with no `REFRESH_PATH_NEEDLES` entry.
+///
+/// # Dependencies
+/// - docs/ci.md
+/// - xtask/src/status_data.rs
 pub fn run(root: &Path) -> Result<(), String> {
     let docs = read(root, CI_DOC)?;
     let status_data = read(root, STATUS_DATA_RS)?;
@@ -324,6 +333,72 @@ mod tests {
             }
         }
         lines.join("\n")
+    }
+
+    fn run_doc_text() -> String {
+        let src = include_str!("status_refresh_doc.rs");
+        let marker = "pub fn run(root: &Path)";
+        let Some(idx) = src.find(marker) else {
+            return String::new();
+        };
+        let before = &src[..idx];
+        let mut doc_lines: Vec<&str> = Vec::new();
+        for line in before.lines().rev() {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("///") {
+                let rest = rest.strip_prefix(' ').unwrap_or(rest);
+                doc_lines.push(rest);
+            } else if t.is_empty() {
+                continue;
+            } else {
+                break;
+            }
+        }
+        doc_lines.reverse();
+        doc_lines.join("\n")
+    }
+
+    #[test]
+    fn run_doc_mentions_ci_status_data_section() {
+        let doc = run_doc_text();
+        assert!(!doc.is_empty(), "run doc block missing");
+        assert!(
+            doc.contains("docs/ci.md") && doc.contains("Status data"),
+            "{doc}"
+        );
+        assert!(
+            doc.contains("refresh request kind") || doc.contains("omits a refresh"),
+            "run doc must still describe missing refresh kinds: {doc}"
+        );
+    }
+
+    #[test]
+    fn run_doc_mentions_missing_listed_fragment_fails() {
+        let doc = run_doc_text();
+        assert!(
+            doc.contains("fetch_snapshot_covers_documented_paths")
+                && doc.contains("xtask/src/status_data.rs")
+                && doc.contains("REFRESH_PATH_NEEDLES"),
+            "{doc}"
+        );
+        assert!(
+            doc.contains("missing") || doc.contains("is missing"),
+            "run doc must say a missing fragment fails: {doc}"
+        );
+    }
+
+    #[test]
+    fn run_doc_mentions_undocumented_fetch_snapshot_path_fails() {
+        let doc = run_doc_text();
+        assert!(
+            doc.contains("fetch_snapshot_requests_are_documented"),
+            "run doc must name the undocumented-path check: {doc}"
+        );
+        assert!(
+            (doc.contains("no ") && doc.contains("REFRESH_PATH_NEEDLES"))
+                || doc.contains("no matching"),
+            "run doc must say an unlisted fetch_snapshot path fails: {doc}"
+        );
     }
 
     #[test]
