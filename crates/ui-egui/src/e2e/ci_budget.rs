@@ -5,9 +5,10 @@
 //! - `xtask/src/e2e_budget.rs` reads JUnit reports in the E2E gate against those caps.
 use super::audit::{WalkShard, walk_page_specs};
 
-const WALK_TESTS: [&str; 9] = [
+const WALK_TESTS: [&str; 10] = [
     "e2e::audit::e2e_audit_walk_files",
     "e2e::audit::e2e_audit_walk_schematic",
+    "e2e::audit::e2e_audit_walk_schematic_rest",
     "e2e::audit::e2e_audit_walk_pcb",
     "e2e::audit::e2e_audit_walk_board",
     "e2e::audit::e2e_audit_walk_checks",

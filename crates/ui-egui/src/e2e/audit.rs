@@ -352,6 +352,7 @@ pub(crate) fn analyze_entry(name: &str) -> Option<analyze::Entry> {
 pub(crate) enum WalkShard {
     Files,
     Schematic,
+    SchematicRest,
     Pcb,
     Board,
     Checks,
@@ -362,9 +363,10 @@ pub(crate) enum WalkShard {
 }
 
 impl WalkShard {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Files,
         Self::Schematic,
+        Self::SchematicRest,
         Self::Pcb,
         Self::Board,
         Self::Checks,
@@ -382,7 +384,7 @@ impl WalkShard {
     fn pages(self) -> &'static [(&'static str, Option<&'static str>, Option<Tab>)] {
         match self {
             Self::Files => &[("files", None, Some(Tab::Files))],
-            Self::Schematic => &[("schematic", None, Some(Tab::Schematic))],
+            Self::Schematic | Self::SchematicRest => &[("schematic", None, Some(Tab::Schematic))],
             Self::Pcb => &[("pcb", None, Some(Tab::Pcb))],
             Self::Board => &[
                 ("3d", None, Some(Tab::Board3d)),
@@ -419,6 +421,39 @@ impl WalkShard {
             ],
         }
     }
+
+    /// Which share of enabled named controls on a page this shard hovers for tooltips.
+    pub(crate) fn hover_part(self) -> (u32, u32) {
+        match self {
+            Self::Schematic => (0, 2),
+            Self::SchematicRest => (1, 2),
+            _ => (0, 1),
+        }
+    }
+}
+
+/// Enabled named control ids, sorted and de-duplicated.
+fn distinct_enabled_named_control_ids(controls: &[Control]) -> Vec<String> {
+    let mut ids = BTreeSet::new();
+    for control in controls {
+        if !control.enabled {
+            continue;
+        }
+        let Some(id) = control.id.as_ref() else {
+            continue;
+        };
+        ids.insert(id.clone());
+    }
+    ids.into_iter().collect()
+}
+
+/// Ids this shard hovers: `index % count == part` after de-duplication and sorting.
+fn control_ids_to_hover(ids: &[String], part: u32, count: u32) -> BTreeSet<String> {
+    ids.iter()
+        .enumerate()
+        .filter(|(index, _)| (*index as u32) % count == part)
+        .map(|(_, id)| id.clone())
+        .collect()
 }
 
 pub(crate) fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
@@ -552,6 +587,12 @@ fn walk_shard(path: &Path, shard: WalkShard) -> Result<(), String> {
             }
         }
         let listed = listed_walk_controls(&ctx, &mut app, name)?;
+        let (hover_part, hover_count) = shard.hover_part();
+        let hover_ids = control_ids_to_hover(
+            &distinct_enabled_named_control_ids(&listed),
+            hover_part,
+            hover_count,
+        );
         let mut checked = BTreeSet::new();
         for control in listed {
             if !control.enabled {
@@ -566,6 +607,9 @@ fn walk_shard(path: &Path, shard: WalkShard) -> Result<(), String> {
                 continue;
             };
             painted.entry(id.clone()).or_insert(*name);
+            if !hover_ids.contains(&id) {
+                continue;
+            }
             if !checked.insert(id.clone()) || no_tip.contains_key(&id) {
                 continue;
             }
@@ -641,7 +685,11 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
     let mut seen = BTreeSet::new();
     let mut button_ids = Vec::new();
     let mut problems = Vec::new();
+    let mut painted_pages = BTreeSet::new();
     for (name, arg, tab) in walk_page_specs() {
+        if !painted_pages.insert(name) {
+            continue;
+        }
         let mut app = sample_app(arg);
         if let Some(tab) = tab {
             app.tab = tab;
@@ -722,6 +770,12 @@ fn e2e_audit_walk_files() -> Result<(), String> {
 #[test]
 fn e2e_audit_walk_schematic() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Schematic)
+}
+
+/// Part of `cargo xtask e2e`: Schematic (second hover half). Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_schematic_rest() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::SchematicRest)
 }
 
 /// Part of `cargo xtask e2e`: Layout canvas. Target under 90 s on hosted runners.
@@ -865,6 +919,69 @@ fn the_quick_tooltip_check_never_passes_a_control_the_full_check_fails() -> Resu
         "the quick check should find at least one tooltip on the Files page"
     );
     Ok(())
+}
+
+#[test]
+fn walk_hover_halves_partition_distinct_control_ids_without_overlap() -> Result<(), String> {
+    let controls_paint_order = [
+        sample_walk_control("button:One", true),
+        sample_walk_control("button:Two", true),
+        sample_walk_control("button:One", true),
+        sample_walk_control("button:Three", false),
+        sample_walk_control("button:Four", true),
+    ];
+    let controls_reversed = [
+        sample_walk_control("button:Four", true),
+        sample_walk_control("button:Two", true),
+        sample_walk_control("button:One", true),
+        sample_walk_control("button:Three", false),
+        sample_walk_control("button:One", true),
+    ];
+    let ids_paint = distinct_enabled_named_control_ids(&controls_paint_order);
+    let ids_reversed = distinct_enabled_named_control_ids(&controls_reversed);
+    if ids_paint != ids_reversed {
+        return Err("distinct ids should not depend on paint order".into());
+    }
+    let first = control_ids_to_hover(&ids_paint, 0, 2);
+    let second = control_ids_to_hover(&ids_paint, 1, 2);
+    for (part, label) in [(0, "first"), (1, "second")] {
+        let from_reversed = control_ids_to_hover(&ids_reversed, part, 2);
+        let from_paint = control_ids_to_hover(&ids_paint, part, 2);
+        if from_paint != from_reversed {
+            return Err(format!(
+                "{label} hover half changed with control list order"
+            ));
+        }
+    }
+    let ids = ids_paint;
+    for id in &first {
+        if second.contains(id) {
+            return Err(format!("hover half overlap on {id}"));
+        }
+    }
+    let covered: BTreeSet<_> = first.iter().chain(second.iter()).cloned().collect();
+    let distinct: BTreeSet<_> = ids.iter().cloned().collect();
+    if covered != distinct {
+        return Err("hover halves should cover every distinct enabled named id".into());
+    }
+    let gap = first.len().abs_diff(second.len());
+    if gap > 1 {
+        return Err(format!(
+            "hover half sizes should differ by at most one ({gap})"
+        ));
+    }
+    Ok(())
+}
+
+fn sample_walk_control(id: &str, enabled: bool) -> Control {
+    Control {
+        id: Some(id.to_owned()),
+        kind: "button".to_owned(),
+        widget: egui::Id::NULL,
+        layer: egui::LayerId::background(),
+        rect: Rect::NOTHING,
+        enabled,
+    }
 }
 
 #[test]

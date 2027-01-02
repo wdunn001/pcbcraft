@@ -355,16 +355,17 @@ needs a display (`--sheet PAGE` opens the schematic view at that page).
 Site product images use a different path. After `npm ci` in `site/`, run
 `site/scripts/reshoot.sh` from anywhere. It renders every shot in `site/shots.json`
 headlessly (`render_the_shot_catalog` in the shot harness, `WGPU_BACKEND=vulkan`, default
-output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` with
-`--site-only` to rebuild `site/src/assets/screens/` using the crops in
-`site/src/data/screens.json`. Pass `NAME,NAME` to render only those shots. Each shot uses a
-fresh settings folder and the default dark theme.
+output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` to rebuild
+`site/src/assets/screens/` using the crops in `site/src/data/screens.json`. Pass
+`NAME,NAME` to render only those shots. Each shot uses a fresh settings folder and the default
+dark theme.
 
-User guide images use the same captures and `site/src/data/guide-shots.json`; every
-`source` name there is listed in `site/shots.json`, so `reshoot.sh` output has them all.
-That script runs `make-screens.mjs` with `--site-only`, which skips `site/src/assets/guide/`.
-To refresh the guide crops too, run `node site/scripts/make-screens.mjs --captures DIR`
-without `--site-only` (for example `DIR=target/site-shots` after `reshoot.sh`).
+User guide images come from `docs/shots/guide.scenes`, not from the site shot catalog. The
+`shots::docs` test drives the window, writes PNGs under `site/src/assets/guide/` when
+`PCBCRAFT_DOC_OUT` points there, and checks every control the guide names (same run as CI).
+Refresh them with the command in the header of `guide.scenes`:
+`PCBCRAFT_DOC_OUT=$PWD/site/src/assets/guide cargo test -p pcbcraft-ui-egui --features shots --lib shots::docs`.
+It needs a Vulkan driver but no display.
 
 ## Nightly (`nightly.yml`)
 
