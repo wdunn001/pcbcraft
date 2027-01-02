@@ -418,6 +418,50 @@ fn a_file_that_does_not_parse_is_reported_and_not_changed() -> Done {
     Ok(())
 }
 
+const CURSOR_SETTINGS: &str = ".cursor/mcp.json";
+
+/// Cursor's settings path is a directory so a read fails for a reason other than not found.
+fn cursor_with_unreadable_settings() -> Result<(Home, AgentSetup, Client), Box<dyn Error>> {
+    let home = Home::new(&[".cursor"])?;
+    fs::create_dir_all(home.path(CURSOR_SETTINGS))?;
+    let setup = home.setup(EXE)?;
+    let found = client(&setup, "cursor")?;
+    Ok((home, setup, found))
+}
+
+#[test]
+fn unreadable_settings_path_yields_unreadable_state() -> Done {
+    let (_home, _setup, found) = cursor_with_unreadable_settings()?;
+    assert!(matches!(found.state, State::Unreadable(_)), "{found:?}");
+    Ok(())
+}
+
+#[test]
+fn unreadable_settings_connect_returns_error() -> Done {
+    let (_home, setup, found) = cursor_with_unreadable_settings()?;
+    assert!(setup.apply(&found, Action::Connect, false).is_err());
+    Ok(())
+}
+
+#[test]
+fn unreadable_settings_disconnect_returns_error() -> Done {
+    let (_home, setup, found) = cursor_with_unreadable_settings()?;
+    assert!(setup.apply(&found, Action::Disconnect, false).is_err());
+    Ok(())
+}
+
+#[test]
+fn unreadable_settings_leaves_file_and_skips_backup() -> Done {
+    let (home, setup, found) = cursor_with_unreadable_settings()?;
+    assert!(home.path(CURSOR_SETTINGS).is_dir());
+    for action in [Action::Connect, Action::Disconnect] {
+        assert!(setup.apply(&found, action, false).is_err());
+    }
+    assert!(home.path(CURSOR_SETTINGS).is_dir());
+    assert!(!home.path(".cursor/mcp.json.bak").exists());
+    Ok(())
+}
+
 #[test]
 fn an_atomcode_file_never_gets_a_second_server_list() -> Done {
     for list in ["servers", "mcpServers"] {

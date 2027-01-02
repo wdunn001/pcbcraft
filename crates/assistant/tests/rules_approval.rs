@@ -132,6 +132,115 @@ fn profile_detail(session: &Session, params: Value) -> Result<Vec<String>, Strin
     Ok(detail.lines().map(str::to_string).collect())
 }
 
+/// The approval lines of one rules-related `execute` call.
+fn rules_execute_detail(
+    session: &Session,
+    command: &str,
+    params: Value,
+) -> Result<Vec<String>, String> {
+    let args = json!({"command": command, "params": params});
+    Ok(tool_rules_edit_detail("execute", &args, session)
+        .map(|detail| detail.lines().map(str::to_string).collect())
+        .unwrap_or_default())
+}
+
+fn class_with_max_vias(max_vias: Option<u32>) -> Result<(Session, u64), String> {
+    let mut session = Session::default();
+    let class = session
+        .execute(
+            "netclass.add",
+            json!({"name": "VIA", "clearance": 0.2, "width": 0.25}),
+            None,
+        )
+        .map_err(|e| e.to_string())?["result"]["id"]
+        .as_u64()
+        .ok_or("class id")?;
+    if let Some(limit) = max_vias {
+        session
+            .execute(
+                "netclass.via_rules",
+                json!({"class": class, "max_vias": limit}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    Ok((session, class))
+}
+
+fn max_vias_lines(lines: &[String]) -> Vec<&String> {
+    lines.iter().filter(|l| l.contains("max_vias")).collect()
+}
+
+#[test]
+fn omitting_max_vias_on_limited_class_shows_cleared_limit() -> Result<(), String> {
+    let (session, class) = class_with_max_vias(Some(4))?;
+    let lines = rules_execute_detail(&session, "netclass.via_rules", json!({"class": class}))?;
+    let max_vias = max_vias_lines(&lines);
+    assert_eq!(max_vias.len(), 1, "expected one max_vias line: {lines:#?}");
+    assert!(
+        max_vias[0].contains("4") && max_vias[0].contains("not set"),
+        "clear must name the old limit: {}",
+        max_vias[0]
+    );
+    Ok(())
+}
+
+#[test]
+fn null_max_vias_on_limited_class_shows_cleared_limit() -> Result<(), String> {
+    let (session, class) = class_with_max_vias(Some(4))?;
+    let lines = rules_execute_detail(
+        &session,
+        "netclass.via_rules",
+        json!({"class": class, "max_vias": null}),
+    )?;
+    let max_vias = max_vias_lines(&lines);
+    assert_eq!(max_vias.len(), 1, "expected one max_vias line: {lines:#?}");
+    assert!(
+        max_vias[0].contains("4") && max_vias[0].contains("not set"),
+        "null must clear like omitting: {}",
+        max_vias[0]
+    );
+    Ok(())
+}
+
+#[test]
+fn omitting_max_vias_on_unlimited_class_shows_no_max_vias_line() -> Result<(), String> {
+    let (session, class) = class_with_max_vias(None)?;
+    let lines = rules_execute_detail(&session, "netclass.via_rules", json!({"class": class}))?;
+    assert!(
+        max_vias_lines(&lines).is_empty(),
+        "no limit means no max_vias preview line: {lines:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn null_max_vias_on_unlimited_class_shows_no_max_vias_line() -> Result<(), String> {
+    let (session, class) = class_with_max_vias(None)?;
+    let lines = rules_execute_detail(
+        &session,
+        "netclass.via_rules",
+        json!({"class": class, "max_vias": null}),
+    )?;
+    assert!(
+        max_vias_lines(&lines).is_empty(),
+        "null on an unlimited class is not a change: {lines:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn setting_max_vias_on_unlimited_class_still_previews_the_new_limit() -> Result<(), String> {
+    let (session, class) = class_with_max_vias(None)?;
+    let lines = rules_execute_detail(
+        &session,
+        "netclass.via_rules",
+        json!({"class": class, "max_vias": 4}),
+    )?;
+    has(&lines, &format!("VIA ({class}) max_vias: not set -> 4"));
+    Ok(())
+}
+
 fn has(lines: &[String], line: &str) {
     assert!(
         lines.iter().any(|l| l == line),

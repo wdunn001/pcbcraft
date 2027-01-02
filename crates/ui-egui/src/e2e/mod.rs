@@ -35,6 +35,7 @@ mod collab;
 mod common_pins;
 mod compare;
 mod config_proof;
+pub(in crate::e2e) use config_proof::LIBRARY_EDITOR_STORIES;
 mod connector_series;
 mod context_menus;
 mod copper_layers;

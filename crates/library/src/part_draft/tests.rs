@@ -577,19 +577,19 @@ fn unmatched_braces_near_limit_parse_time() -> Result<std::time::Duration, Strin
 #[test]
 fn unmatched_braces_near_256_kib_finishes_quickly_with_error() -> Outcome {
     let elapsed = unmatched_braces_near_limit_parse_time()?;
-    assert!(
-        elapsed.as_secs() < 2,
-        "parse took {elapsed:?}; quadratic scanning would take many seconds"
-    );
+    // Quadratic scanning would take many seconds.
+    pcbcraft_clock::time_limit("the parse", elapsed, std::time::Duration::from_secs(2));
     Ok(())
 }
 
 #[test]
 fn json_object_in_work_bounded_linear_scan_or_fixed_attempt_cap() -> Outcome {
     let elapsed = unmatched_braces_near_limit_parse_time()?;
-    assert!(
-        elapsed.as_millis() < 1500,
-        "parse took {elapsed:?}; work must stay linear in reply length"
+    // The work must stay linear in the reply length.
+    pcbcraft_clock::time_limit(
+        "the linear scan",
+        elapsed,
+        std::time::Duration::from_millis(1500),
     );
     Ok(())
 }

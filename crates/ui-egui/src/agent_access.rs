@@ -20,6 +20,7 @@
 use crate::App;
 use crate::fonts;
 use crate::theme;
+use crate::ui_kit::button::{Size, secondary_button};
 use crate::ui_kit::card::card;
 use crate::ui_kit::checkbox::checkbox;
 use crate::ui_kit::form_row::{FormWidth, form_row};
@@ -87,12 +88,29 @@ impl App {
                         );
                     },
                 );
+                let failed = matches!(self.agent_access.status(), Status::Failed(_));
                 let (words, colour) = match self.agent_access.status() {
                     Status::Off => (t!("agents.access.off"), t.muted),
                     Status::Listening => (t!("agents.access.on"), t.muted),
                     Status::Failed(why) => (t!("agents.access.failed", why = why), t.red),
                 };
                 ui.add(egui::Label::new(fonts::caption(words).color(colour)).wrap());
+                #[cfg(not(target_arch = "wasm32"))]
+                if failed {
+                    ui.add_space(theme::SPACE[1]);
+                    if secondary_button(
+                        ui,
+                        None,
+                        &t!("agents.access.retry"),
+                        &t!("agents.access.retry.tip"),
+                        Size::Normal,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.retry_agent_channel(ui.ctx());
+                    }
+                }
             },
         );
     }
@@ -299,6 +317,15 @@ mod desktop {
             }
         }
 
+        /// Try once more to open the channel while the switch stays on.
+        pub(crate) fn retry_agent_channel(&mut self, ctx: &egui::Context) {
+            if !self.preferences.let_agents_connect || self.agent_access.error.is_none() {
+                return;
+            }
+            self.agent_access.applied = false;
+            self.follow_agent_setting(ctx);
+        }
+
         fn follow_agent_setting(&mut self, ctx: &egui::Context) {
             let Some(folder) = self.agent_access.folder.clone() else {
                 return;
@@ -379,6 +406,61 @@ mod desktop {
                 "name": self.project.name,
                 "path": if name == "save" || name == "open" { path } else { "" },
             }))
+        }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    mod retry_tests {
+        use super::Status;
+        use crate::App;
+        use crate::Preferences;
+        use crate::e2e_session::{private_config, session_with};
+
+        #[test]
+        fn retry_after_start_failure_reaches_listening_state() -> Result<(), String> {
+            let (config, home) = private_config("agent-retry")?;
+            let control = config.subfolder("control")?;
+            if control.exists() {
+                if control.is_dir() {
+                    std::fs::remove_dir_all(&control).map_err(|e| e.to_string())?;
+                } else {
+                    std::fs::remove_file(&control).map_err(|e| e.to_string())?;
+                }
+            }
+            std::fs::write(&control, "block").map_err(|e| e.to_string())?;
+            let mut app = App::create(
+                session_with(&config),
+                Preferences {
+                    setup_wizard_seen: true,
+                    let_agents_connect: true,
+                    ..Preferences::default()
+                },
+                None,
+                None,
+            )
+            .with_agent_access();
+            let ctx = egui::Context::default();
+            app.agent_access_tick(&ctx);
+            assert!(
+                matches!(app.agent_access.status(), Status::Failed(_)),
+                "start should fail when the control path is not a folder"
+            );
+            assert!(app.agent_access.port().is_none());
+            for _ in 0..5 {
+                app.agent_access_tick(&ctx);
+            }
+            assert!(
+                matches!(app.agent_access.status(), Status::Failed(_)),
+                "the channel should not retry on its own each frame"
+            );
+            std::fs::remove_file(&control).map_err(|e| e.to_string())?;
+            std::fs::create_dir(&control).map_err(|e| e.to_string())?;
+            app.retry_agent_channel(&ctx);
+            assert!(app.agent_access.port().is_some());
+            assert_eq!(app.agent_access.status(), Status::Listening);
+            drop(app);
+            let _ = std::fs::remove_dir_all(&home);
+            Ok(())
         }
     }
 }

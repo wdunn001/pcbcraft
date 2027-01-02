@@ -6,7 +6,8 @@
 //!   cannot be, the footprint still arrives and the notes say the model did not.
 //! - Every note of the readers goes back to the caller with the name of its definition.
 //! - PartModel imports keep unlike geometry under a new name with a note, link symbols to the
-//!   footprint this import stored, and treat identical content as a no-op.
+//!   footprint this import stored, and treat identical content as a no-op when the name matches
+//!   or the library already holds a numbered copy (`name_2`, and so on) of that name.
 //!
 //! # Dependencies
 //! - crates/library/src/schlib.rs
@@ -140,6 +141,23 @@ fn symbol_same_content(stored: &SymbolDefinition, incoming: &SymbolDefinition) -
     stored == &normalized
 }
 
+/// True when `candidate` is `base_2`, `base_3`, or another suffix from [`free_library_name`].
+fn is_numbered_copy_of(base: &str, candidate: &str) -> bool {
+    let Some(tail) = candidate.strip_prefix(base) else {
+        return false;
+    };
+    let Some(num_str) = tail.strip_prefix('_') else {
+        return false;
+    };
+    if num_str.is_empty() || !num_str.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(n) = num_str.parse::<u32>() else {
+        return false;
+    };
+    (2..=99).contains(&n)
+}
+
 fn plan_footprint_import(
     p: &Project,
     footprint: &FootprintDefinition,
@@ -161,12 +179,10 @@ fn plan_footprint_import(
             note: None,
         }),
         Some(_) => {
-            if let Some(existing) = p
-                .library
-                .footprints
-                .iter()
-                .find(|f| footprint_same_content(f, footprint))
-            {
+            if let Some(existing) = p.library.footprints.iter().find(|f| {
+                footprint_same_content(f, footprint)
+                    && is_numbered_copy_of(&footprint.name, &f.name)
+            }) {
                 return Ok(FootprintImportPlan {
                     stored_name: existing.name.clone(),
                     write: false,
@@ -201,12 +217,9 @@ fn plan_symbol_import(p: &Project, symbol: &SymbolDefinition) -> Result<SymbolIm
             note: None,
         }),
         Some(_) => {
-            if let Some(existing) = p
-                .library
-                .symbols
-                .iter()
-                .find(|s| symbol_same_content(s, symbol))
-            {
+            if let Some(existing) = p.library.symbols.iter().find(|s| {
+                symbol_same_content(s, symbol) && is_numbered_copy_of(&symbol.name, &s.name)
+            }) {
                 return Ok(SymbolImportPlan {
                     stored_name: existing.name.clone(),
                     write: false,
@@ -404,6 +417,240 @@ mod tests {
             notes.contains("stored as DR5_2"),
             "expected a rename note, got {notes}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn numbered_copy_of_clashing_name_with_same_content_is_reused_for_symbol() -> Result<(), String>
+    {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let file = read_part_model(FULL).map_err(|e| e.to_string())?;
+        let incoming = file
+            .symbols
+            .first()
+            .ok_or("fixture part model has no symbol")?
+            .clone();
+        let mut decoy = incoming.clone();
+        decoy
+            .pins
+            .get_mut(0)
+            .ok_or("fixture symbol has no pins")?
+            .position
+            .x = 999.0;
+        let mut numbered = incoming.clone();
+        numbered.name = "TEST100_2".to_owned();
+        numbered.value = "TEST100_2".to_owned();
+        let mut s = Session::default();
+        s.project.library.symbols.push(decoy);
+        s.project.library.symbols.push(numbered);
+        let before = s.project.library.symbols.len();
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(s.project.library.symbols.len(), before);
+        let names = out["result"]["names"].as_array().ok_or("names missing")?;
+        assert!(
+            names.iter().all(|n| n != "TEST100" && n != "TEST100_2"),
+            "import must not add another symbol row, got {names:?}"
+        );
+        let linked = s
+            .project
+            .library
+            .symbols
+            .iter()
+            .find(|sym| sym.name == "TEST100_2")
+            .ok_or("numbered copy is missing")?;
+        assert_eq!(linked.footprint.trim(), "DR5");
+        Ok(())
+    }
+
+    #[test]
+    fn unrelated_symbol_with_same_content_still_creates_name_2_and_returns_rename_note()
+    -> Result<(), String> {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let file = read_part_model(FULL).map_err(|e| e.to_string())?;
+        let incoming = file
+            .symbols
+            .first()
+            .ok_or("fixture part model has no symbol")?
+            .clone();
+        let mut decoy = incoming.clone();
+        decoy
+            .pins
+            .get_mut(0)
+            .ok_or("fixture symbol has no pins")?
+            .position
+            .x = 999.0;
+        let mut unrelated = incoming.clone();
+        unrelated.name = "ALT_SYM".to_owned();
+        unrelated.value = "ALT_SYM".to_owned();
+        let mut s = Session::default();
+        s.project.library.symbols.push(decoy);
+        s.project.library.symbols.push(unrelated.clone());
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert!(
+            s.project
+                .library
+                .symbols
+                .iter()
+                .any(|sym| sym.name == "TEST100_2"),
+            "expected TEST100_2 to be added"
+        );
+        let kept = s
+            .project
+            .library
+            .symbols
+            .iter()
+            .find(|sym| sym.name == "ALT_SYM")
+            .ok_or("unrelated symbol is missing")?;
+        assert_eq!(kept, &unrelated);
+        let notes = out["result"]["notes"].to_string();
+        assert!(
+            notes.contains("stored as TEST100_2"),
+            "expected a rename note, got {notes}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn second_import_after_rename_adds_no_new_symbol() -> Result<(), String> {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let file = read_part_model(FULL).map_err(|e| e.to_string())?;
+        let mut decoy = file
+            .symbols
+            .first()
+            .ok_or("fixture part model has no symbol")?
+            .clone();
+        decoy
+            .pins
+            .get_mut(0)
+            .ok_or("fixture symbol has no pins")?
+            .position
+            .x = 999.0;
+        let mut s = Session::default();
+        s.project.library.symbols.push(decoy);
+        s.execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        let symbols = s.project.library.symbols.len();
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(s.project.library.symbols.len(), symbols);
+        assert_eq!(out["result"]["names"], json!([]));
+        Ok(())
+    }
+
+    #[test]
+    fn numbered_copy_of_clashing_name_with_same_content_is_reused_for_footprint()
+    -> Result<(), String> {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let file = read_part_model(FULL).map_err(|e| e.to_string())?;
+        let incoming = file
+            .footprints
+            .first()
+            .ok_or("fixture part model has no footprint")?
+            .clone();
+        let mut decoy = incoming.clone();
+        decoy
+            .pads
+            .get_mut(0)
+            .ok_or("fixture footprint has no pads")?
+            .position
+            .x = 999.0;
+        let mut numbered = incoming.clone();
+        numbered.name = "DR5_2".to_owned();
+        let mut s = Session::default();
+        s.project.library.footprints.push(decoy);
+        s.project.library.footprints.push(numbered);
+        let before = s.project.library.footprints.len();
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(s.project.library.footprints.len(), before);
+        assert!(
+            out["result"]["names"]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|n| n == "TEST100"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unrelated_footprint_with_same_content_still_creates_name_2_and_returns_rename_note()
+    -> Result<(), String> {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let file = read_part_model(FULL).map_err(|e| e.to_string())?;
+        let incoming = file
+            .footprints
+            .first()
+            .ok_or("fixture part model has no footprint")?
+            .clone();
+        let mut decoy = incoming.clone();
+        decoy
+            .pads
+            .get_mut(0)
+            .ok_or("fixture footprint has no pads")?
+            .position
+            .x = 999.0;
+        let mut unrelated = incoming.clone();
+        unrelated.name = "ALT_FOOT".to_owned();
+        let mut s = Session::default();
+        s.project.library.footprints.push(decoy);
+        s.project.library.footprints.push(unrelated.clone());
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert!(
+            s.project
+                .library
+                .footprints
+                .iter()
+                .any(|f| f.name == "DR5_2"),
+            "expected DR5_2 to be added"
+        );
+        let kept = s
+            .project
+            .library
+            .footprints
+            .iter()
+            .find(|f| f.name == "ALT_FOOT")
+            .ok_or("unrelated footprint is missing")?;
+        assert_eq!(kept, &unrelated);
+        let notes = out["result"]["notes"].to_string();
+        assert!(
+            notes.contains("stored as DR5_2"),
+            "expected a rename note, got {notes}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn second_import_after_rename_adds_no_new_footprint() -> Result<(), String> {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let file = read_part_model(FULL).map_err(|e| e.to_string())?;
+        let mut decoy = file
+            .footprints
+            .first()
+            .ok_or("fixture part model has no footprint")?
+            .clone();
+        decoy
+            .pads
+            .get_mut(0)
+            .ok_or("fixture footprint has no pads")?
+            .position
+            .x = 999.0;
+        let mut s = Session::default();
+        s.project.library.footprints.push(decoy);
+        s.execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        let footprints = s.project.library.footprints.len();
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(s.project.library.footprints.len(), footprints);
+        assert_eq!(out["result"]["names"], json!([]));
         Ok(())
     }
 

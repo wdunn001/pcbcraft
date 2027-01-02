@@ -33,6 +33,37 @@ fn start() -> Result<SocketAddr, String> {
     Ok(address)
 }
 
+fn start_with_options(options: HttpOptions) -> Result<SocketAddr, String> {
+    let hub = DocumentHub::new(Session::sample().map_err(|e| e.to_string())?, None)?;
+    let listener = bind_http("127.0.0.1:0")?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let server = Arc::new(Server::new(hub, options));
+    std::thread::spawn(move || serve_server(server, &listener));
+    Ok(address)
+}
+
+fn list_tools_over_http(address: SocketAddr) -> Result<Vec<Value>, String> {
+    let init = authed(
+        address,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}),
+    )?;
+    if init.status != 200 {
+        return Err(format!("initialize: {}", init.body));
+    }
+    let tools = authed(
+        address,
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+    )?;
+    if tools.status != 200 {
+        return Err(format!("tools/list: {}", tools.body));
+    }
+    let tools: Value = serde_json::from_str(&tools.body).map_err(|e| e.to_string())?;
+    tools["result"]["tools"]
+        .as_array()
+        .cloned()
+        .ok_or_else(|| "no tools array".into())
+}
+
 fn send_raw(address: SocketAddr, text: &str) -> Result<Reply, String> {
     let mut stream =
         TcpStream::connect((Ipv4Addr::LOCALHOST, address.port())).map_err(|e| e.to_string())?;
@@ -77,6 +108,45 @@ fn authed(address: SocketAddr, body: &Value) -> Result<Reply, String> {
 }
 
 #[test]
+fn loopback_http_tools_list_matches_mcp_http_default() -> Result<(), String> {
+    let address = start()?;
+    let listed = list_tools_over_http(address)?;
+    let hub = DocumentHub::new(Session::sample().map_err(|e| e.to_string())?, None)?;
+    let expected = ToolSet::Core
+        .answer(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}), |r| {
+            handle_rpc(&hub, r, None, None)
+        })
+        .ok_or("no tools/list reply")?;
+    let expected = expected["result"]["tools"]
+        .as_array()
+        .ok_or("no expected tools")?;
+    assert_eq!(listed.len(), expected.len());
+    for tool in expected {
+        let name = tool["name"].as_str().ok_or("tool without name")?;
+        assert!(
+            listed.iter().any(|t| t["name"] == name),
+            "HTTP list missing {name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn loopback_http_options_can_select_tool_set_all() -> Result<(), String> {
+    let mut options = HttpOptions::loopback(TOKEN);
+    options.tools = ToolSet::All;
+    let address = start_with_options(options)?;
+    let listed = list_tools_over_http(address)?;
+    let catalog = tool_list();
+    let full = catalog["tools"]
+        .as_array()
+        .ok_or("tool_list has no tools")?;
+    assert_eq!(listed.len(), full.len());
+    assert!(listed.len() > 20, "full list is large");
+    Ok(())
+}
+
+#[test]
 fn a_test_client_initializes_lists_tools_and_calls_inspect_design_over_http() -> Result<(), String>
 {
     let address = start()?;
@@ -95,10 +165,17 @@ fn a_test_client_initializes_lists_tools_and_calls_inspect_design_over_http() ->
         &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
     )?;
     let tools: Value = serde_json::from_str(&tools.body).map_err(|e| e.to_string())?;
+    let listed = tools["result"]["tools"]
+        .as_array()
+        .ok_or("tools/list returned no tools array")?;
     assert!(
-        tools["result"]["tools"]
-            .as_array()
-            .is_some_and(|t| t.len() > 20)
+        listed.len() <= 15,
+        "loopback HTTP should list the short tool set, got {}",
+        listed.len()
+    );
+    assert!(
+        listed.iter().any(|t| t["name"] == "find_commands"),
+        "short list includes find_commands"
     );
 
     let call = authed(
