@@ -140,6 +140,18 @@ mod tests {
     }
 
     #[test]
+    fn sample_adr_pins_returns_no_errors() -> Result<(), String> {
+        let errs = check_text(sample_adr_pins());
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected no errors for sample_adr_pins, got {errs:?}"
+            ))
+        }
+    }
+
+    #[test]
     fn each_missing_option_bullet_fails() -> Result<(), String> {
         for (pin, msg) in OPTION_BULLETS {
             let sample = sample_adr_pins().replace(pin, "");
@@ -169,6 +181,31 @@ mod tests {
         } else {
             Err(format!("expected JSON verdict error, got {errs:?}"))
         }
+    }
+
+    #[test]
+    fn rejected_frame_options_marked_chosen_fail() -> Result<(), String> {
+        for (rejected, chosen, expected_msg) in [
+            (
+                "**Binary frames (protobuf or flat buffers).** Rejected.",
+                "**Binary frames (protobuf or flat buffers).** Chosen.",
+                "frame binary protobuf option marked Rejected",
+            ),
+            (
+                "**WebSocket data channels with structured messages.** Rejected.",
+                "**WebSocket data channels with structured messages.** Chosen.",
+                "frame WebSocket data channels option marked Rejected",
+            ),
+        ] {
+            let sample = sample_adr_pins().replace(rejected, chosen);
+            let errs = check_text(&sample);
+            if !errs.iter().any(|e| e.contains(expected_msg)) {
+                return Err(format!(
+                    "expected error containing {expected_msg:?} when swapping {rejected:?}, got {errs:?}"
+                ));
+            }
+        }
+        Ok(())
     }
 
     #[test]
