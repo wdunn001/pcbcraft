@@ -146,6 +146,18 @@ fn add_undirected_edge(
     adj[b].push((a, len));
 }
 
+/// Pad graph nodes that are link ends (one incident edge), not through pads.
+fn link_end_pad_nodes(
+    adj: &[Vec<(usize, f64)>],
+    pad_to_node: &BTreeMap<usize, usize>,
+) -> Vec<usize> {
+    pad_to_node
+        .values()
+        .copied()
+        .filter(|&n| n < adj.len() && adj[n].len() == 1)
+        .collect()
+}
+
 /// Shortest routed length between two nodes in a tiny adjacency list.
 fn graph_distance(adj: &[Vec<(usize, f64)>], from: usize, to: usize) -> Option<f64> {
     if from >= adj.len() || to >= adj.len() {
@@ -247,7 +259,10 @@ fn net_link_path_length(project: &Project, net: Id) -> f64 {
         return sum_all;
     }
     let pad_endpoints: Vec<usize> = pad_to_node.values().copied().collect();
-    let endpoints: Vec<usize> = if pad_endpoints.len() >= 2 {
+    let link_ends = link_end_pad_nodes(&adj, &pad_to_node);
+    let endpoints: Vec<usize> = if link_ends.len() >= 2 {
+        link_ends
+    } else if pad_endpoints.len() >= 2 {
         pad_endpoints
     } else {
         let leaves: Vec<usize> = (0..adj.len()).filter(|i| adj[*i].len() == 1).collect();
@@ -652,6 +667,13 @@ mod tests {
             .find(|t| t.id == 100)
             .ok_or("missing main leg")?;
         first.start = Point::new(10.2, 10.0);
+        let first_n = p
+            .board
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == 102)
+            .ok_or("missing paired leg")?;
+        first_n.start = Point::new(10.2, 10.4);
         p.board.tracks.push(Track {
             id: 202,
             net: 1,
