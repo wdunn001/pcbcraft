@@ -91,7 +91,7 @@ fn node_index(nodes: &mut Vec<Point>, at: Point) -> usize {
 
 fn resolve_node(
     nodes: &mut Vec<Point>,
-    adj: &mut Vec<Vec<(usize, f64)>>,
+    adj: &mut [Vec<(usize, f64)>],
     pad_to_node: &mut BTreeMap<usize, usize>,
     pads: &[NetPad],
     at: Point,
@@ -135,7 +135,7 @@ fn track_body_parameter(point: Point, track: &Track) -> Option<f64> {
 }
 
 fn add_undirected_edge(
-    adj: &mut Vec<Vec<(usize, f64)>>,
+    adj: &mut [Vec<(usize, f64)>],
     node_count: usize,
     a: usize,
     b: usize,
