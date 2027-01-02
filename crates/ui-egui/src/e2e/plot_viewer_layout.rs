@@ -569,6 +569,12 @@ fn a_newcomer_sees_a_larger_plot_on_a_large_window() -> Result<(), String> {
         large.width()
     );
     assert!(
+        large.width() > wide.width(),
+        "the plot canvas should be wider on a large window than on a wide one: large {}, wide {}",
+        large.width(),
+        wide.width()
+    );
+    assert!(
         large.height() > wide.height(),
         "the plot canvas should be taller on a large window than on a wide one: large {}, wide {}",
         large.height(),
