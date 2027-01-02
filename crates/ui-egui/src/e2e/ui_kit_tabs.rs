@@ -598,6 +598,7 @@ fn a_newcomer_sees_panel_header_height_check_fails_on_bad_strip() -> Result<(), 
     const TITLE: &str = "Layers";
     const TITLE_CENTER: f32 = 200.0;
     let ctx = context(true);
+    frame(&ctx, vec![], |_| {});
     let t = Tokens::for_dark(true);
     let rule_y = TITLE_CENTER + SHEET_TAB_HEIGHT * 0.5 - 0.5;
     let correct_caption_bottom = rule_y + 0.5 - GALLERY_CAPTION_TO_STRIP_GAP - SHEET_TAB_HEIGHT;
