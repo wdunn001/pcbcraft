@@ -494,7 +494,7 @@ fn fails_when_any_header_pin_lacks_a_label_despite_extra_silk_lines_elsewhere() 
             let font = egui::FontId::proportional(14.0);
             for word in ["1", "3V3", "TP"] {
                 p.text(
-                    pad1.center,
+                    pad1.center(),
                     egui::Align2::CENTER_CENTER,
                     word,
                     font.clone(),
