@@ -576,6 +576,24 @@ fn other_helper() {{
         );
     }
 
+    #[test]
+    fn brace_in_block_comment_does_not_truncate_fetch_snapshot_body() {
+        let decoy_close = minimal_fetch_snapshot_fixture("/* stray } */", "");
+        assert!(
+            fetch_snapshot_covers_documented_paths(&decoy_close).is_empty(),
+            "decoy close brace in comment must not drop real paths"
+        );
+        let decoy_open = minimal_fetch_snapshot_fixture(
+            "/* stray { */",
+            r#"let _ = format!("repos/{repo}/milestones");"#,
+        );
+        let problems = fetch_snapshot_requests_are_documented(&decoy_open);
+        assert!(
+            problems.iter().any(|p| p.contains("milestones")),
+            "decoy open brace must not pull in paths from other_helper: {problems:?}"
+        );
+    }
+
     fn repo_ci_doc() -> Result<String, String> {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         read(&root, CI_DOC)

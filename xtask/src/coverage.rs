@@ -163,13 +163,15 @@ impl Config {
 
 /// Index of the line holding the `}` that closes the block opened at or after
 /// line `from`, or `None` for an item that ends in `;` before any brace. The
-/// scan skips string literals, character literals and `//` comments.
+/// scan skips string literals, character literals, `//` comments and `/* */`
+/// block comments, including nested block comments that span lines.
 pub fn block_end(lines: &[&str], from: usize) -> Option<usize> {
     let mut depth: i64 = 0;
     let mut opened = false;
     // `Some(n)` inside a string: `n` hashes close a raw string, 0 closes a
     // plain one. A string may run over several lines.
     let mut string: Option<(bool, usize)> = None;
+    let mut block_comment = 0usize;
     for (k, line) in lines.iter().enumerate().skip(from) {
         let chars: Vec<char> = line.chars().collect();
         let mut c = 0;
@@ -184,8 +186,27 @@ pub fn block_end(lines: &[&str], from: usize) -> Option<usize> {
                 c += 1;
                 continue;
             }
+            if block_comment > 0 {
+                if chars[c] == '/' && chars.get(c + 1) == Some(&'*') {
+                    block_comment += 1;
+                    c += 2;
+                    continue;
+                }
+                if chars[c] == '*' && chars.get(c + 1) == Some(&'/') {
+                    block_comment = block_comment.saturating_sub(1);
+                    c += 2;
+                    continue;
+                }
+                c += 1;
+                continue;
+            }
             match chars[c] {
                 '/' if chars.get(c + 1) == Some(&'/') => break,
+                '/' if chars.get(c + 1) == Some(&'*') => {
+                    block_comment = 1;
+                    c += 2;
+                    continue;
+                }
                 '"' => {
                     let hashes = chars[..c].iter().rev().take_while(|h| **h == '#').count();
                     let raw = c > hashes && chars[c - hashes - 1] == 'r';
@@ -745,5 +766,53 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("60.00%"));
         Ok(())
+    }
+
+    #[test]
+    fn closing_brace_inside_block_comment_does_not_end_block_early() {
+        let plain = vec![
+            "fn sample() {",
+            "    let a = 1;",
+            "    let b = 2;",
+            "}",
+            "fn after() {}",
+        ];
+        let with_comment = vec![
+            "fn sample() {",
+            "    /* } */",
+            "    let a = 1;",
+            "    let b = 2;",
+            "}",
+            "fn after() {}",
+        ];
+        assert_eq!(block_end(&plain, 0), block_end(&with_comment, 0));
+        assert_eq!(block_end(&with_comment, 0), Some(4));
+    }
+
+    #[test]
+    fn opening_brace_inside_block_comment_does_not_extend_block_past_real_close() {
+        let lines = vec![
+            "fn sample() {",
+            "    /* { */",
+            "    let a = 1;",
+            "}",
+            "fn after() {}",
+        ];
+        assert_eq!(block_end(&lines, 0), Some(3));
+    }
+
+    #[test]
+    fn multiline_block_comment_braces_do_not_change_block_end() {
+        let lines = vec![
+            "fn sample() {",
+            "    /*",
+            "     * {",
+            "     * }",
+            "     */",
+            "    let a = 1;",
+            "}",
+            "fn after() {}",
+        ];
+        assert_eq!(block_end(&lines, 0), Some(6));
     }
 }
