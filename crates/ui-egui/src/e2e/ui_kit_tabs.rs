@@ -19,6 +19,7 @@
 #![cfg(test)]
 
 use crate::theme::{self, SHEET_TAB_HEIGHT, Tokens};
+use crate::ui_kit::card::{self, CARD_HEADER_HEIGHT};
 use crate::ui_kit::gallery::{GalleryState, Page, tabs};
 use crate::ui_kit::segmented::{
     Segment, SegmentedStyle, TRACK_HEIGHT, group_id, segmented, segmented_styled,
@@ -27,6 +28,10 @@ use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
 use crate::ui_kit::testing::{context, frame, key};
 use egui::accesskit::Role;
 use egui::{Color32, Key, Pos2};
+
+/// Design card header height in px. Stories compare measured geometry to this literal,
+/// not `CARD_HEADER_HEIGHT`, so a wrong production constant still fails the gallery proof.
+const CARD_HEADER_SPEC_PX: f32 = 44.0;
 
 /// The tabs page after two frames, on a screen that holds all of it: egui paints
 /// nothing for a widget that is off the screen.
@@ -287,21 +292,40 @@ fn header_rule_y_in_card(out: &egui::FullOutput, card: egui::Rect, line: Color32
         .min_by(|a, b| a.total_cmp(b))
 }
 
+/// Header height from inside the card border to the bottom of the header rule.
+fn card_panel_header_height_inside_border(out: &egui::FullOutput, t: &Tokens) -> Option<f32> {
+    let title = text_center(out, "Board outline")?;
+    let card_rect = stroked_panel_cards(out, t)
+        .into_iter()
+        .find(|r| r.contains(title) && r.width() > 400.0)?;
+    let rule_y = header_rule_y_in_card(out, card_rect, t.line)?;
+    let inner_top = card_rect.min.y + theme::BORDER;
+    let rule_bottom = rule_y + theme::BORDER * 0.5;
+    Some(rule_bottom - inner_top)
+}
+
 /// Panel card with a 44 px header, matching `card::card`.
 fn has_card_panel_and_header(out: &egui::FullOutput, t: &Tokens) -> bool {
-    let Some(title) = text_center(out, "Board outline") else {
-        return false;
-    };
-    let Some(card) = stroked_panel_cards(out, t)
-        .into_iter()
-        .find(|r| r.contains(title) && r.width() > 400.0)
-    else {
-        return false;
-    };
-    let Some(rule_y) = header_rule_y_in_card(out, card, t.line) else {
-        return false;
-    };
-    rect_height_near(rule_y - card.min.y, 44.0)
+    card_panel_header_height_inside_border(out, t)
+        .is_some_and(|h| rect_height_near(h, CARD_HEADER_SPEC_PX))
+}
+
+/// One card on a wide screen, for header-height probes.
+fn renders_card_header_probe(dark: bool, header_height: f32) -> egui::FullOutput {
+    let ctx = context(dark);
+    frame(&ctx, vec![], |ui| {
+        ui.set_width(520.0);
+        card::card_with_header_height(
+            ui,
+            header_height,
+            "Board outline",
+            Some("60 by 40 mm"),
+            |_| {},
+            |ui| {
+                ui.label("Corners are cut at 45 degrees.");
+            },
+        );
+    })
 }
 
 /// Empty state disc: 40 px on `raised`, above the title.
@@ -434,6 +458,75 @@ fn a_newcomer_sees_panel_header_in_gallery() -> Result<(), String> {
             t.theme,
             SHEET_TAB_HEIGHT,
             strip_bottom - strip_top
+        );
+    }
+    Ok(())
+}
+
+/// Card gallery proofs measure header height inside the border to the rule bottom.
+#[test]
+fn card_gallery_measures_header_inside_border_or_with_tight_tolerance() -> Result<(), String> {
+    for dark in [true, false] {
+        let t = Tokens::for_dark(dark);
+        let out = renders_card_header_probe(dark, CARD_HEADER_HEIGHT);
+        let Some(measured) = card_panel_header_height_inside_border(&out, &t) else {
+            return Err(format!(
+                "theme {:?} did not locate the card header measurement band",
+                t.theme
+            ));
+        };
+        assert!(
+            rect_height_near(measured, CARD_HEADER_SPEC_PX),
+            "theme {:?} header should measure {} px inside the border, found {:?} px",
+            t.theme,
+            CARD_HEADER_SPEC_PX,
+            measured
+        );
+    }
+    Ok(())
+}
+
+/// A header one pixel short must fail the card gallery proof.
+#[test]
+fn card_gallery_fails_when_card_header_height_is_43() -> Result<(), String> {
+    for dark in [true, false] {
+        let t = Tokens::for_dark(dark);
+        let out = renders_card_header_probe(dark, 43.0);
+        assert!(
+            !has_card_panel_and_header(&out, &t),
+            "theme {:?} should reject a 43 px card header",
+            t.theme
+        );
+    }
+    Ok(())
+}
+
+/// A header one pixel tall must fail the card gallery proof.
+#[test]
+fn card_gallery_fails_when_card_header_height_is_45() -> Result<(), String> {
+    for dark in [true, false] {
+        let t = Tokens::for_dark(dark);
+        let out = renders_card_header_probe(dark, 45.0);
+        assert!(
+            !has_card_panel_and_header(&out, &t),
+            "theme {:?} should reject a 45 px card header",
+            t.theme
+        );
+    }
+    Ok(())
+}
+
+/// The card gallery proof passes at the design header height in both themes.
+#[test]
+fn card_gallery_passes_at_44_in_both_themes() -> Result<(), String> {
+    for dark in [true, false] {
+        let t = Tokens::for_dark(dark);
+        let out = renders_card_header_probe(dark, CARD_HEADER_HEIGHT);
+        assert!(
+            has_card_panel_and_header(&out, &t),
+            "theme {:?} should accept a {} px card header",
+            t.theme,
+            CARD_HEADER_SPEC_PX
         );
     }
     Ok(())

@@ -39,7 +39,15 @@ pub fn card<R>(
     actions: impl FnOnce(&mut Ui),
     body: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
-    card_with_margin(ui, title, caption, actions, Margin::symmetric(16, 8), body)
+    card_with_margin(
+        ui,
+        title,
+        caption,
+        actions,
+        Margin::symmetric(16, 8),
+        CARD_HEADER_HEIGHT,
+        body,
+    )
 }
 
 /// A card whose body has no padding. A table or a list runs from edge to edge.
@@ -59,7 +67,36 @@ pub fn card_flush<R>(
     actions: impl FnOnce(&mut Ui),
     body: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
-    card_with_margin(ui, title, caption, actions, Margin::ZERO, body)
+    card_with_margin(
+        ui,
+        title,
+        caption,
+        actions,
+        Margin::ZERO,
+        CARD_HEADER_HEIGHT,
+        body,
+    )
+}
+
+/// Same as [`card`] but with a custom header height. Test-only probe for gallery proofs.
+#[cfg(test)]
+pub(crate) fn card_with_header_height<R>(
+    ui: &mut Ui,
+    header_height: f32,
+    title: &str,
+    caption: Option<&str>,
+    actions: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
+    card_with_margin(
+        ui,
+        title,
+        caption,
+        actions,
+        Margin::symmetric(16, 8),
+        header_height,
+        body,
+    )
 }
 
 fn card_with_margin<R>(
@@ -68,6 +105,7 @@ fn card_with_margin<R>(
     caption: Option<&str>,
     actions: impl FnOnce(&mut Ui),
     margin: Margin,
+    header_height: f32,
     body: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
     let t = theme::tokens(ui.ctx());
@@ -80,7 +118,7 @@ fn card_with_margin<R>(
             let width = ui.available_width();
             ui.spacing_mut().item_spacing.y = 0.0;
             let (rect, response) =
-                ui.allocate_exact_size(Vec2::new(width, CARD_HEADER_HEIGHT), Sense::hover());
+                ui.allocate_exact_size(Vec2::new(width, header_height), Sense::hover());
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
             let inner = rect.shrink2(Vec2::new(16.0, 0.0));
