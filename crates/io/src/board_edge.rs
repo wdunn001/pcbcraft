@@ -197,44 +197,46 @@ struct DxfRawSeg {
     mid: Option<Point>,
 }
 
+/// Chains Edge-layer segments into one closed loop. Valid outlines are a single
+/// cycle: each vertex has degree two, so greedy extension from the first segment
+/// in list order is unique.
 fn chain_raw_segments(raw: &[DxfRawSeg]) -> Result<Vec<DxfRawSeg>, String> {
-    let try_from = |start: usize, flip: bool| -> Option<Vec<DxfRawSeg>> {
-        let mut unused: Vec<usize> = (0..raw.len()).filter(|&i| i != start).collect();
-        let mut first = raw[start].clone();
-        if flip {
-            std::mem::swap(&mut first.a, &mut first.b);
-        }
-        let mut chain = vec![first];
-        while !unused.is_empty() {
-            let tail = chain.last()?.b;
-            let pos = unused
-                .iter()
-                .position(|&i| points_close(raw[i].a, tail) || points_close(raw[i].b, tail))?;
-            let idx = unused.remove(pos);
-            let mut seg = raw[idx].clone();
-            if points_close(seg.b, tail) && !points_close(seg.a, tail) {
-                std::mem::swap(&mut seg.a, &mut seg.b);
-            }
-            if !points_close(seg.a, tail) {
-                return None;
-            }
-            chain.push(seg);
-        }
-        let first = chain.first()?.a;
-        let last = chain.last()?.b;
-        if !points_close(first, last) {
-            return None;
-        }
-        Some(chain)
-    };
-    for start in 0..raw.len() {
-        for flip in [false, true] {
-            if let Some(chain) = try_from(start, flip) {
-                return Ok(chain);
-            }
-        }
+    if raw.is_empty() {
+        return Err("edge segments do not form one closed loop".into());
     }
-    Err("edge segments do not form one closed loop".into())
+    let mut unused: Vec<usize> = (1..raw.len()).collect();
+    let mut chain = vec![raw[0].clone()];
+    while !unused.is_empty() {
+        let tail = chain
+            .last()
+            .ok_or_else(|| "edge segments do not form one closed loop".to_string())?
+            .b;
+        let pos = unused
+            .iter()
+            .position(|&i| points_close(raw[i].a, tail) || points_close(raw[i].b, tail))
+            .ok_or_else(|| "edge segments do not form one closed loop".to_string())?;
+        let idx = unused.remove(pos);
+        let mut seg = raw[idx].clone();
+        if points_close(seg.b, tail) && !points_close(seg.a, tail) {
+            std::mem::swap(&mut seg.a, &mut seg.b);
+        }
+        if !points_close(seg.a, tail) {
+            return Err("edge segments do not form one closed loop".into());
+        }
+        chain.push(seg);
+    }
+    let first = chain
+        .first()
+        .ok_or_else(|| "edge segments do not form one closed loop".to_string())?
+        .a;
+    let last = chain
+        .last()
+        .ok_or_else(|| "edge segments do not form one closed loop".to_string())?
+        .b;
+    if !points_close(first, last) {
+        return Err("edge segments do not form one closed loop".into());
+    }
+    Ok(chain)
 }
 
 /// Counter-clockwise sweep in degrees from `start_deg` to `end_deg`; equal angles count as one full turn.
@@ -422,6 +424,28 @@ mod tests {
         assert!(matches!(imported.0, DxfOutlineSource::Polyline(0)));
         assert_eq!(imported.1.len(), 4);
         assert!(imported.2.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn chain_raw_segments_closes_a_rectangle_from_segment_zero() -> Result<(), String> {
+        let seg = |a: Point, b: Point| DxfRawSeg { a, b, mid: None };
+        let p = Point::new;
+        let raw = vec![
+            seg(p(12.0, 0.0), p(0.0, 0.0)),
+            seg(p(12.0, 0.0), p(12.0, 9.0)),
+            seg(p(12.0, 9.0), p(0.0, 9.0)),
+            seg(p(0.0, 9.0), p(0.0, 0.0)),
+        ];
+        let chained = chain_raw_segments(&raw)?;
+        assert_eq!(chained.len(), 4);
+        assert!(
+            points_close(
+                chained.first().ok_or("empty chain")?.a,
+                chained.last().ok_or("empty chain")?.b
+            ),
+            "chained loop must close"
+        );
         Ok(())
     }
 
