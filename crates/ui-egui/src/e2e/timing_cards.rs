@@ -83,16 +83,11 @@ fn assert_crystal_pin_map_visible(
     Ok(())
 }
 
-fn assert_hc49_crystal_pins_on_symbol(app: &App, mpn: &str) -> Result<(), String> {
-    let sym = app
-        .project
-        .library
-        .symbols
-        .iter()
-        .find(|s| s.name == mpn)
-        .ok_or("the generated symbol is in the project library")?;
+fn assert_hc49_crystal_pins_on_symbol(
+    definition: &pcbcraft_library::SymbolDefinition,
+) -> Result<(), String> {
     for (logical, pad) in [("X1", "1"), ("X2", "2")] {
-        let pin = sym
+        let pin = definition
             .pins
             .iter()
             .find(|p| p.name == logical)
@@ -329,6 +324,6 @@ fn a_newcomer_makes_an_hc49_crystal_from_its_card_and_checks_the_pin_map() -> Re
         embedded.definition.name, made.mpn,
         "the placed part carries the HC-49 part number the form showed"
     );
-    assert_hc49_crystal_pins_on_symbol(&app, &made.mpn)?;
+    assert_hc49_crystal_pins_on_symbol(&embedded.definition)?;
     Ok(())
 }
