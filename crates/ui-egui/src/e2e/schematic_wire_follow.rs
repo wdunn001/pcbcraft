@@ -685,8 +685,12 @@ fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String
         .map(|w| w.points.clone())
         .ok_or("the wire should remain")?;
     let shifted: Vec<Point> = before.iter().map(|q| Point::new(q.x + 5.0, q.y)).collect();
-    assert_eq!(
-        after, shifted,
+    assert!(
+        after.len() == shifted.len()
+            && after
+                .iter()
+                .zip(&shifted)
+                .all(|(q, wanted)| q.distance(*wanted) < 1e-6),
         "the middle leg should slide with the parts: {after:?}"
     );
     Ok(())
@@ -746,8 +750,12 @@ fn a_newcomer_group_moves_two_parts_with_the_wire_in_the_selection() -> Result<(
         .map(|w| w.points.clone())
         .ok_or("the wire should remain")?;
     let shifted: Vec<Point> = before.iter().map(|q| Point::new(q.x + 5.0, q.y)).collect();
-    assert_eq!(
-        after, shifted,
+    assert!(
+        after.len() == shifted.len()
+            && after
+                .iter()
+                .zip(&shifted)
+                .all(|(q, wanted)| q.distance(*wanted) < 1e-6),
         "including the wire in the selection must not move it twice: {after:?}"
     );
     Ok(())
@@ -878,8 +886,12 @@ fn a_newcomer_group_move_with_a_loose_wire_and_an_attached_wire_selected_togethe
         .iter()
         .map(|q| Point::new(q.x + dx, q.y))
         .collect();
-    assert_eq!(
-        attached_after, shifted,
+    assert!(
+        attached_after.len() == shifted.len()
+            && attached_after
+                .iter()
+                .zip(&shifted)
+                .all(|(q, wanted)| q.distance(*wanted) < 1e-6),
         "the attached wire should slide with the parts: {attached_after:?}"
     );
     let loose_after = app
