@@ -90,8 +90,13 @@ pub struct ApiConfig {
 }
 
 enum Cmd {
-    Prompt(Vec<PromptPart>),
-    NewChat,
+    Prompt {
+        parts: Vec<PromptPart>,
+        cancel: Arc<AtomicBool>,
+    },
+    NewChat {
+        cancel: Arc<AtomicBool>,
+    },
     SetModel(String),
 }
 
@@ -195,9 +200,12 @@ impl ChatBackend for ApiBackend {
         out
     }
     fn prompt(&mut self, parts: &[PromptPart]) {
-        self.cancel.store(false, Ordering::Relaxed);
+        self.cancel = Arc::new(AtomicBool::new(false));
         if let Some(c) = &self.cmds {
-            let _ = c.send(Cmd::Prompt(parts.to_vec()));
+            let _ = c.send(Cmd::Prompt {
+                parts: parts.to_vec(),
+                cancel: self.cancel.clone(),
+            });
         }
     }
     fn cancel(&mut self) {
@@ -210,8 +218,11 @@ impl ChatBackend for ApiBackend {
     }
     fn new_session(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::new(AtomicBool::new(false));
         if let Some(c) = &self.cmds {
-            let _ = c.send(Cmd::NewChat);
+            let _ = c.send(Cmd::NewChat {
+                cancel: self.cancel.clone(),
+            });
         }
     }
     fn answer_permission(&mut self, _key: u64, _option: Option<&str>) {}
@@ -282,11 +293,14 @@ impl Worker {
         }
         for cmd in cmds {
             match cmd {
-                Cmd::Prompt(parts) => self.turn(parts),
+                Cmd::Prompt { parts, cancel } => {
+                    self.cancel = cancel;
+                    self.turn(parts);
+                }
                 Cmd::SetModel(m) => self.cfg.model = m,
-                Cmd::NewChat => {
+                Cmd::NewChat { cancel } => {
                     self.history.clear();
-                    self.cancel.store(false, Ordering::Relaxed);
+                    self.cancel = cancel;
                     self.emit(Event::Ready {
                         agent: self.agent_name(),
                         images: true,
@@ -580,7 +594,7 @@ impl Worker {
             body: Some(body.to_string().into_bytes()),
             timeout_s: REQUEST_TIMEOUT_S,
             stream_out: Some(stream_tx),
-            cancel: None,
+            cancel: Some(self.cancel.clone()),
         };
         // The request runs on its own thread so Stop does not wait for the model.
         let (tx, rx) = channel();

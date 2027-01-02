@@ -20,6 +20,7 @@ use crate::turn::ToolRequest;
 use pcbcraft_clock::Instant;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -69,6 +70,7 @@ pub struct ProviderBackend {
     requests_made: usize,
     sent_this_turn: usize,
     notified: bool,
+    cancel: Arc<AtomicBool>,
 }
 
 impl ProviderBackend {
@@ -94,6 +96,7 @@ impl ProviderBackend {
             requests_made: 0,
             sent_this_turn: 0,
             notified: false,
+            cancel: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -151,7 +154,7 @@ impl ProviderBackend {
                 system: SYSTEM_NOTE.to_string(),
                 messages: self.history.clone(),
                 tools: self.tools.clone(),
-                cancel: None,
+                cancel: Some(self.cancel.clone()),
             },
             Box::new(move |r| {
                 if let Ok(mut g) = put.lock() {
@@ -338,6 +341,7 @@ impl ChatBackend for ProviderBackend {
         if !matches!(self.state, State::Idle) {
             return;
         }
+        self.cancel = Arc::new(AtomicBool::new(false));
         self.history.push(user_message(self.provider.wire(), parts));
         self.trim();
         self.sent_this_turn = 0;
@@ -345,6 +349,7 @@ impl ChatBackend for ProviderBackend {
     }
 
     fn cancel(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
         let was = std::mem::replace(&mut self.state, State::Idle);
         match was {
             State::Idle => {}
@@ -397,7 +402,29 @@ impl ChatBackend for ProviderBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::MemProvider;
+    use crate::provider::{ChatRequest, Done, MemProvider, ModelProvider, ProviderKind};
+    use std::sync::atomic::Ordering;
+
+    #[derive(Default)]
+    struct HeldProvider(Mutex<Option<ChatRequest>>);
+
+    /// Contract: crates/assistant/src/provider.rs
+    impl ModelProvider for HeldProvider {
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Cloud
+        }
+        fn wire(&self) -> Protocol {
+            Protocol::OpenAi
+        }
+        fn label(&self) -> String {
+            "held".into()
+        }
+        fn send(&self, request: ChatRequest, _done: Done<Value>) {
+            if let Ok(mut slot) = self.0.lock() {
+                *slot = Some(request);
+            }
+        }
+    }
 
     fn run(replies: Vec<Result<Value, String>>) -> (Vec<Event>, usize) {
         let p = Arc::new(MemProvider::new(Protocol::OpenAi, replies));
@@ -439,5 +466,101 @@ mod tests {
             ev.iter()
                 .any(|e| matches!(e, Event::Error(t) if t == "offline"))
         );
+    }
+
+    #[test]
+    fn provider_backend_path_passes_cancel_with_model_request() -> Result<(), String> {
+        let provider = Arc::new(HeldProvider::default());
+        let Ok(mut b) = ProviderBackend::start(
+            provider.clone(),
+            StartContext {
+                work_dir: Default::default(),
+                tools: None,
+            },
+        ) else {
+            return Err("start failed".into());
+        };
+        let _ = b.poll();
+        b.prompt(&[PromptPart::Text("hi".into())]);
+        let _ = b.poll();
+        let req = provider
+            .0
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone()
+            .ok_or("no request")?;
+        assert!(req.cancel.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn provider_backend_path_stop_sets_cancel_flag_after_stop() -> Result<(), String> {
+        let provider = Arc::new(HeldProvider::default());
+        let Ok(mut b) = ProviderBackend::start(
+            provider.clone(),
+            StartContext {
+                work_dir: Default::default(),
+                tools: None,
+            },
+        ) else {
+            return Err("start failed".into());
+        };
+        let _ = b.poll();
+        b.prompt(&[PromptPart::Text("hi".into())]);
+        let _ = b.poll();
+        let cancel = provider
+            .0
+            .lock()
+            .map_err(|e| e.to_string())?
+            .as_ref()
+            .and_then(|r| r.cancel.clone())
+            .ok_or("no cancel flag")?;
+        assert!(!cancel.load(Ordering::Relaxed));
+        b.cancel();
+        assert!(cancel.load(Ordering::Relaxed));
+        Ok(())
+    }
+
+    #[test]
+    fn new_message_keeps_the_stopped_request_cancel_flag_set_on_the_provider_path()
+    -> Result<(), String> {
+        let provider = Arc::new(MemProvider::new(
+            Protocol::OpenAi,
+            vec![
+                Ok(MemProvider::text_reply("one")),
+                Ok(MemProvider::text_reply("two")),
+            ],
+        ));
+        let Ok(mut b) = ProviderBackend::start(
+            provider.clone(),
+            StartContext {
+                work_dir: Default::default(),
+                tools: None,
+            },
+        ) else {
+            return Err("start failed".into());
+        };
+        let _ = b.poll();
+        b.prompt(&[PromptPart::Text("first".into())]);
+        for _ in 0..3 {
+            let _ = b.poll();
+        }
+        let stopped = provider
+            .last_request()
+            .and_then(|r| r.cancel)
+            .ok_or("no cancel on first")?;
+        b.cancel();
+        assert!(stopped.load(Ordering::Relaxed));
+        b.prompt(&[PromptPart::Text("second".into())]);
+        for _ in 0..3 {
+            let _ = b.poll();
+        }
+        let current = provider
+            .last_request()
+            .and_then(|r| r.cancel)
+            .ok_or("no cancel on second")?;
+        assert!(!current.load(Ordering::Relaxed));
+        assert!(stopped.load(Ordering::Relaxed));
+        Ok(())
     }
 }

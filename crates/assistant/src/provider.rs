@@ -271,6 +271,7 @@ pub struct ChatRequest {
 ///
 /// # Implementations
 /// - crates/assistant/src/provider.rs (CloudProvider, MemProvider)
+/// - crates/assistant/src/provider_backend.rs (HeldProvider, test only)
 /// - crates/assistant/src/question.rs (HeldProvider, test only)
 /// - crates/ui-egui/src/part_draft.rs (HeldProvider, test only)
 ///
@@ -454,6 +455,11 @@ impl MemProvider {
     /// How many requests it has received.
     pub fn requests(&self) -> usize {
         self.seen.lock().map_or(0, |s| s.len())
+    }
+
+    /// The last request received, for tests.
+    pub fn last_request(&self) -> Option<ChatRequest> {
+        self.seen.lock().ok().and_then(|s| s.last().cloned())
     }
 }
 
