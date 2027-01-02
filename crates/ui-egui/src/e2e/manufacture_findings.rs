@@ -16,12 +16,12 @@ fn toolpath_gap_place_from_message(message: &str) -> Result<[f64; 2], String> {
     let x: f64 = parts
         .next()
         .ok_or("the gap warning needs an x coordinate")?
-        .parse()
+        .parse::<f64>()
         .map_err(|e| e.to_string())?;
     let y: f64 = parts
         .next()
         .ok_or("the gap warning needs a y coordinate")?
-        .parse()
+        .parse::<f64>()
         .map_err(|e| e.to_string())?;
     Ok([x, y])
 }
