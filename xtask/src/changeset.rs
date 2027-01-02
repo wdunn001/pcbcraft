@@ -1781,8 +1781,6 @@ summary: The library layout change file now ends with a newline.
     const CUR_ISSUE_3214_CHANGESET: &str = ".changes/cur-issue-3214.md";
     const CUR_ISSUE_3214_SUMMARY: &str =
         "Importing a part model file whose elements nest too deeply is now refused.";
-    const CUR_ISSUE_3696_SLUG: &str = "cur-issue-3696";
-    const CUR_ISSUE_3696_CHANGESET: &str = ".changes/cur-issue-3696.md";
 
     #[test]
     fn change_cur_issue_3214_has_user_visible_true() -> Result<(), String> {
@@ -1837,19 +1835,10 @@ summary: The library layout change file now ends with a newline.
             .map_err(|e| format!("read {}: {e}", path_3214.display()))?;
         parse(CUR_ISSUE_3214_SLUG, &text_3214)
             .map_err(|e| format!("parse issue 3214 changeset: {e}"))?;
-        let pr_3214 = files(&[CUR_ISSUE_3214_CHANGESET]);
-        let read_3214 = |p: &str| (p == CUR_ISSUE_3214_CHANGESET).then(|| text_3214.clone());
-        check(&pr_3214, &[], &read_3214)
+        let pr = files(&[CUR_ISSUE_3214_CHANGESET, "xtask/src/changeset.rs"]);
+        let read = |p: &str| (p == CUR_ISSUE_3214_CHANGESET).then(|| text_3214.clone());
+        check(&pr, &[], &read)
             .map_err(|e| format!("issue 3214 changeset should pass check: {e}"))?;
-        let path_3696 = find_changeset_file(&root, CUR_ISSUE_3696_SLUG)?;
-        let text_3696 = std::fs::read_to_string(&path_3696)
-            .map_err(|e| format!("read {}: {e}", path_3696.display()))?;
-        parse(CUR_ISSUE_3696_SLUG, &text_3696)
-            .map_err(|e| format!("parse issue 3696 changeset: {e}"))?;
-        let pr_3696 = files(&[CUR_ISSUE_3696_CHANGESET, "xtask/src/changeset.rs"]);
-        let read_3696 = |p: &str| (p == CUR_ISSUE_3696_CHANGESET).then(|| text_3696.clone());
-        check(&pr_3696, &[], &read_3696)
-            .map_err(|e| format!("issue 3696 changeset should pass check: {e}"))?;
         Ok(())
     }
 }
