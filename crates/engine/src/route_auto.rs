@@ -61,7 +61,8 @@ struct Lay {
     width: f64,
 }
 
-/// Tracks and vias one successful routing step added.
+/// Tracks and vias one successful routing step added, with any segments a later
+/// shove added to its route.
 #[derive(Clone, Debug)]
 struct RoutedConnection {
     conn: Connection,
@@ -531,11 +532,42 @@ struct RouteConnectionOpts<'a> {
     protected_vias: &'a BTreeSet<Id>,
 }
 
+/// Add the segments a shove created to the earlier step that owns the pushed line.
+///
+/// # Rules
+/// - `before_tracks` holds the track ids from before the shove; only ids missing
+///   from it are added, so copper the run did not lay never becomes a step's own.
+/// - A pushed line that no step laid any part of is not recorded: no trial could
+///   lay it again.
+///
+/// # Dependencies
+/// - crates/engine/src/route/mod.rs (`run`)
+fn record_pushed_tracks(
+    run_result: &Value,
+    before_tracks: &BTreeSet<Id>,
+    routed: &mut [RoutedConnection],
+) {
+    let pushed = run_result.get("pushed").and_then(Value::as_array);
+    for line in pushed.into_iter().flatten() {
+        let ids: BTreeSet<Id> = line
+            .get("ids")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect();
+        if let Some(owner) = routed.iter_mut().find(|s| !s.tracks.is_disjoint(&ids)) {
+            owner.tracks.extend(ids.difference(before_tracks).copied());
+        }
+    }
+}
+
 fn route_connection(
     p: &mut Project,
     next: &mut Id,
     conn: &Connection,
     opts: &RouteConnectionOpts<'_>,
+    routed: &mut [RoutedConnection],
 ) -> Result<RoutedConnection, String> {
     let saved_tracks = p.board.tracks.clone();
     let saved_vias = p.board.vias.clone();
@@ -555,7 +587,7 @@ fn route_connection(
         ),
     };
 
-    if let Err(e) = crate::route::run(
+    let run_result = match crate::route::run(
         p,
         next,
         from,
@@ -566,11 +598,14 @@ fn route_connection(
         opts.mode,
         opts.protected_tracks,
     ) {
-        p.board.tracks = saved_tracks;
-        p.board.vias = saved_vias;
-        *next = saved_next;
-        return Err(e.to_string());
-    }
+        Ok(v) => v,
+        Err(e) => {
+            p.board.tracks = saved_tracks;
+            p.board.vias = saved_vias;
+            *next = saved_next;
+            return Err(e.to_string());
+        }
+    };
 
     if connection_still_open(p, conn) {
         p.board.tracks = saved_tracks;
@@ -578,6 +613,7 @@ fn route_connection(
         *next = saved_next;
         return Err("track ended on pad not on this layer".into());
     }
+    record_pushed_tracks(&run_result, &before_tracks, routed);
 
     let (mut tracks, mut vias) = diff_new_ids(&before_tracks, &before_vias, p);
     tracks.retain(|id| {
@@ -604,7 +640,7 @@ fn route_connection(
     })
 }
 
-/// Connection indices to re-route after ripping every track on `trial_nets`.
+/// Connection indices to re-route after ripping routed copper on `trial_nets`.
 fn reroute_indices_for_trial(
     routed: &[RoutedConnection],
     trial_nets: &BTreeSet<Id>,
@@ -632,13 +668,14 @@ fn reroute_indices_for_trial(
 /// # Rules
 /// - Keeps a change only when total routed length plus via cost falls and no
 ///   new check error appears.
-/// - Rips only vias recorded on routed steps for the trial nets; other vias on
-///   those nets, such as stitching grids, stay.
+/// - Rips only tracks and vias recorded on routed steps for the trial nets; other
+///   copper on those nets, such as stubs and stitching grids, stays.
 /// - Trial order depends only on `seed` and the routed connection count.
 /// - Stops after `max_attempts` trials even when improvement is still possible.
 ///
 /// # Do not
 /// - Remove tracks listed in `protected_tracks` or vias in `protected_vias`.
+/// - Remove tracks on a trial net that no routed step on that net recorded.
 /// - Run shove trials; improvement walks around fixed copper instead.
 struct ImproveRoutedOpts<'a> {
     protected_tracks: &'a BTreeSet<Id>,
@@ -696,16 +733,10 @@ fn improve_routed(
         let mut trial_nets = BTreeSet::new();
         for step in &routed[start..start + span] {
             trial_nets.insert(step.conn.net);
-            rip_tracks.extend(step.tracks.iter().copied());
-            rip_vias.extend(step.vias.iter().copied());
-        }
-        for t in &p.board.tracks {
-            if trial_nets.contains(&t.net) && !opts.protected_tracks.contains(&t.id) {
-                rip_tracks.insert(t.id);
-            }
         }
         for step in routed.iter() {
             if trial_nets.contains(&step.conn.net) {
+                rip_tracks.extend(step.tracks.iter().copied());
                 rip_vias.extend(step.vias.iter().copied());
             }
         }
@@ -720,17 +751,18 @@ fn improve_routed(
         let order = reroute_indices_for_trial(routed, &trial_nets, start, span);
         let mut failed = false;
         for &pos in &order {
-            let conn = &routed[pos].conn;
+            let conn = routed[pos].conn.clone();
             match route_connection(
                 p,
                 next,
-                conn,
+                &conn,
                 &RouteConnectionOpts {
                     layer: opts.layer,
                     mode: trial_mode,
                     protected_tracks: opts.protected_tracks,
                     protected_vias: opts.protected_vias,
                 },
+                routed,
             ) {
                 Ok(updated) => routed[pos] = updated,
                 Err(_) => {
@@ -961,7 +993,7 @@ fn auto_route_body(
     };
     for conn in input.connections {
         attempts += 1;
-        match route_connection(p, next, conn, &route_opts) {
+        match route_connection(p, next, conn, &route_opts, &mut routed) {
             Ok(step) => {
                 completed += 1;
                 routed.push(step);
@@ -2625,6 +2657,53 @@ mod tests {
     }
 
     #[test]
+    fn improve_with_keep_existing_false_retains_unneeded_track() -> Result<(), Error> {
+        let mut s = detour_auto_route_fixture()?;
+        let n_long = net_named(&s, "N_LONG")?;
+        let stub = s.execute(
+            "track.add",
+            json!({
+                "net":n_long,
+                "start":{"x":4.0,"y":2.0},
+                "end":{"x":9.0,"y":2.0},
+                "width":0.25
+            }),
+            None,
+        )?;
+        let stub_id = stub["result"]["id"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("stub track id".into()))?;
+        let r = s.execute(
+            "route.auto",
+            json!({
+                "scope":"board",
+                "keep_existing":false,
+                "improve":true,
+                "mode":"octilinear",
+                "seed":1,
+                "max_improvement_attempts":128
+            }),
+            None,
+        )?;
+        let kept = r["result"]["improvements_kept"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("improvements_kept missing".into()))?;
+        assert!(
+            kept > 0,
+            "a kept improvement trial is required to show the stub survived improve"
+        );
+        assert!(
+            s.project.board.tracks.iter().any(|t| t.id == stub_id),
+            "the stub must remain after a kept improvement trial with keep_existing false"
+        );
+        assert!(
+            airwires(&s.project).is_empty(),
+            "every connection must be routed after auto"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn route_improve_leaves_stitching_vias_that_do_not_touch_the_selection() -> Result<(), Error> {
         let (mut s, net) = two_resistors_on_one_net()?;
         s.execute(
@@ -2975,6 +3054,178 @@ mod tests {
         assert!(
             b_tracks_after >= b_tracks_before.saturating_sub(1),
             "improve must not delete net B's path wholesale: {b_tracks_before} vs {b_tracks_after}"
+        );
+        Ok(())
+    }
+
+    /// A straight route is pushed into a detour by a later one, which adds segments to it.
+    /// A second connection of the pushed net is laid far too long, so any trial on that
+    /// net is kept whatever the seed; that trial must take the whole old detour with it.
+    #[test]
+    fn improve_in_shove_mode_rips_every_segment_of_a_pushed_route_on_a_kept_trial()
+    -> Result<(), Error> {
+        let mut s = Session::default();
+        s.project.auto_sync = false;
+        s.execute("board.resize", json!({"width":60,"height":40}), None)?;
+        s.execute("net.create", json!({"name":"N_PUSHED"}), None)?;
+        s.execute("net.create", json!({"name":"N_PUSHER"}), None)?;
+        let n_pushed = net_named(&s, "N_PUSHED")?;
+        let n_pusher = net_named(&s, "N_PUSHER")?;
+        place_resistor_pair(&mut s, "R1", n_pushed, 10.0, 20.0)?;
+        place_resistor_pair(&mut s, "R2", n_pusher, 30.0, 14.0)?;
+        let r = s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R3","position":{"x":10,"y":30}}),
+            None,
+        )?;
+        let r3 = r["result"]["id"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("r3".into()))?;
+        s.execute(
+            "net.connect",
+            json!({"net":n_pushed,"pins":[{"component":r3,"pin":"1"}]}),
+            None,
+        )?;
+        s.execute("board.sync", json!({}), None)?;
+        for (reference, pin, x, y) in [
+            ("R1", "1", 8.0, 20.0),
+            ("R1", "2", 52.0, 20.0),
+            ("R2", "1", 30.0, 14.0),
+            ("R2", "2", 30.0, 26.0),
+            ("R3", "1", 8.0, 36.0),
+            ("R3", "2", 54.0, 4.0),
+        ] {
+            let part = s
+                .project
+                .component_by_reference(reference)
+                .ok_or_else(|| Error::Invalid(reference.into()))?
+                .id;
+            for f in s.project.board.footprints.iter_mut() {
+                if f.component != part {
+                    continue;
+                }
+                f.position = Point::new(0.0, 0.0);
+                for pad in f.pads.iter_mut().filter(|pad| pad.number == pin) {
+                    pad.offset = Point::new(x, -y);
+                }
+            }
+        }
+
+        let mut p = s.project.clone();
+        let mut next = s.next_id;
+        let conns = open_connections(&p, "board", &[]);
+        assert_eq!(conns.len(), 3, "two connections to push and one pusher");
+        let pick = |net: Id, long: bool| {
+            conns
+                .iter()
+                .find(|c| c.net == net && (c.from.distance(c.to) > 20.0) == long)
+                .cloned()
+                .ok_or_else(|| Error::Invalid(format!("no connection on net {net}")))
+        };
+        let on_pushed_net = |p: &Project| -> BTreeSet<Id> {
+            p.board
+                .tracks
+                .iter()
+                .filter(|t| t.net == n_pushed)
+                .map(|t| t.id)
+                .collect()
+        };
+        let before_errors = crate::route::errors(&p);
+        let (no_tracks, no_vias) = (BTreeSet::new(), BTreeSet::new());
+        let shove = RouteConnectionOpts {
+            layer: Layer::Front,
+            mode: Mode::OctilinearShove,
+            protected_tracks: &no_tracks,
+            protected_vias: &no_vias,
+        };
+        let mut routed: Vec<RoutedConnection> = Vec::new();
+        let step = route_connection(
+            &mut p,
+            &mut next,
+            &pick(n_pushed, true)?,
+            &shove,
+            &mut routed,
+        )
+        .map_err(Error::Invalid)?;
+        routed.push(step);
+        let laid = on_pushed_net(&p);
+        let step = route_connection(
+            &mut p,
+            &mut next,
+            &pick(n_pusher, false)?,
+            &shove,
+            &mut routed,
+        )
+        .map_err(Error::Invalid)?;
+        routed.push(step);
+        let detour = on_pushed_net(&p);
+        assert!(
+            detour.len() > laid.len(),
+            "the push must add segments to the earlier route: {laid:?} vs {detour:?}"
+        );
+        assert_eq!(
+            routed[0].tracks, detour,
+            "the earlier step must own every segment of its pushed route"
+        );
+
+        let mut spare = BTreeSet::new();
+        for w in [
+            Point::new(8.0, 36.0),
+            Point::new(38.0, 36.0),
+            Point::new(38.0, 33.0),
+            Point::new(8.0, 33.0),
+            Point::new(8.0, 20.0),
+        ]
+        .windows(2)
+        {
+            let id = crate::allocate(&mut next)?;
+            p.board.tracks.push(Track {
+                id,
+                net: n_pushed,
+                start: w[0],
+                end: w[1],
+                width: 0.25,
+                layer: Layer::Front,
+                arc: None,
+                preserved: pcbcraft_doc::PreservedSource::default(),
+            });
+            spare.insert(id);
+        }
+        routed.push(RoutedConnection {
+            conn: pick(n_pushed, false)?,
+            tracks: spare,
+            vias: BTreeSet::new(),
+        });
+
+        let kept = improve_routed(
+            &mut p,
+            &mut next,
+            &mut routed,
+            &ImproveRoutedOpts {
+                protected_tracks: &no_tracks,
+                protected_vias: &no_vias,
+                foreign_track_floor: &BTreeMap::new(),
+                open_allowed: &BTreeMap::new(),
+                before_errors: &before_errors,
+                layer: Layer::Front,
+                mode: Mode::OctilinearShove,
+                seed: 3,
+                max_attempts: 32,
+            },
+        );
+
+        assert!(
+            kept > 0,
+            "a trial that shortens the long route must be kept"
+        );
+        let left: Vec<Id> = on_pushed_net(&p).intersection(&detour).copied().collect();
+        assert!(
+            left.is_empty(),
+            "no fragment of the pushed route may survive a kept trial: {left:?}"
+        );
+        assert!(
+            airwires(&p).is_empty(),
+            "every connection must stay routed after the kept trial"
         );
         Ok(())
     }
