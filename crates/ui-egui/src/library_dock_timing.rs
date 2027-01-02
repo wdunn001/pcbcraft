@@ -72,6 +72,18 @@ fn pad_role_text(role: PadRole) -> String {
     }
 }
 
+fn trim_frequency_digits(mut digits: String) -> String {
+    if digits.contains('.') {
+        while digits.ends_with('0') {
+            digits.pop();
+        }
+        if digits.ends_with('.') {
+            digits.pop();
+        }
+    }
+    digits
+}
+
 pub(crate) fn frequency_text(hz: f64) -> String {
     if hz >= 1_000_000.0 {
         let mhz = hz / 1_000_000.0;
@@ -81,6 +93,21 @@ pub(crate) fn frequency_text(hz: f64) -> String {
         let khz = hz / 1_000.0;
         let n = (khz * 1000.0).round() / 1000.0;
         t!("library.dock.timing.freq_khz", n = n.to_string())
+    } else {
+        t!("library.dock.timing.freq_hz", n = hz.round().to_string())
+    }
+}
+
+/// Format a stored frequency for part value text without rounding away typed decimals.
+pub(crate) fn frequency_value_text(hz: f64) -> String {
+    if hz >= 1_000_000.0 {
+        let mhz = hz / 1_000_000.0;
+        let n = trim_frequency_digits(format!("{mhz:.9}"));
+        t!("library.dock.timing.freq_mhz", n = n)
+    } else if hz >= 1_000.0 {
+        let khz = hz / 1_000.0;
+        let n = trim_frequency_digits(format!("{khz:.6}"));
+        t!("library.dock.timing.freq_khz", n = n)
     } else {
         t!("library.dock.timing.freq_hz", n = hz.round().to_string())
     }
@@ -207,9 +234,10 @@ impl TimingState {
 
     /// Apply typed frequency text when it is in range; otherwise return the reason.
     pub(crate) fn apply_frequency_text(&mut self, text: &str) -> Result<(), String> {
-        let hz = parse_timing_frequency(text)?;
+        let trimmed = text.trim();
+        let hz = parse_timing_frequency(trimmed)?;
         self.frequency_hz = hz;
-        self.frequency_draft = frequency_text(hz);
+        self.frequency_draft = trimmed.to_owned();
         self.frequency_error = None;
         Ok(())
     }
@@ -223,10 +251,10 @@ impl TimingState {
 
     pub(crate) fn make(&mut self, kind: TimingKind) -> Result<GeneratedTimingPart, String> {
         let hz = match parse_timing_frequency(&self.frequency_draft) {
-            Ok(hz) => {
-                self.frequency_hz = hz;
+            Ok(parsed) => {
+                self.frequency_hz = parsed;
                 self.frequency_error = None;
-                hz
+                parsed
             }
             Err(reason) => {
                 self.frequency_error = Some(reason.clone());
@@ -454,13 +482,13 @@ impl App {
                     TimingKind::Crystal => t!(
                         "library.dock.timing.makes_crystal",
                         number = part.mpn,
-                        value = frequency_text(part.frequency_hz),
+                        value = frequency_value_text(part.frequency_hz),
                         load = part.load_capacitance.as_str()
                     ),
                     TimingKind::Oscillator => t!(
                         "library.dock.timing.makes_osc",
                         number = part.mpn,
-                        value = frequency_text(part.frequency_hz),
+                        value = frequency_value_text(part.frequency_hz),
                         supply = part.supply_voltage.as_str()
                     ),
                 };
@@ -521,7 +549,7 @@ impl App {
                 "symbol": part.symbol,
                 "footprint": part.footprint,
                 "notice": notice,
-                "value": frequency_text(part.frequency_hz),
+                "value": frequency_value_text(part.frequency_hz),
             }),
             sheet,
         );
@@ -541,6 +569,24 @@ mod tests {
         assert_eq!(state.open_for_test(), Some(TimingKind::Crystal));
         assert!((state.frequency_for_test() - 16e6).abs() < 1.0);
         state.make(TimingKind::Crystal)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_user_types_eleven_point_zero_five_nine_two_megahertz_and_make_keeps_it()
+    -> Result<(), String> {
+        let mut state = TimingState::default();
+        state.start(TimingKind::Crystal);
+        state.apply_frequency_text("11.0592 MHz")?;
+        assert!(
+            (state.frequency_for_test() - 11_059_200.0).abs() < 0.5,
+            "the form should store the exact parsed frequency"
+        );
+        let part = state.make(TimingKind::Crystal)?;
+        assert!(
+            (part.frequency_hz - 11_059_200.0).abs() < 0.5,
+            "the generated part should use 11 059 200 Hz, not a rounded value"
+        );
         Ok(())
     }
 
