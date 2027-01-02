@@ -1286,7 +1286,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn adding_exclude_region_shows_check_code_and_rectangle() {
         let project = Project::default();
         let params = json!({
@@ -1386,7 +1385,6 @@ mod tests {
             }),
             "{lines:?}"
         );
-        let mut project = project;
         project.rule_regions.insert(
             "copper_short".into(),
             vec![
