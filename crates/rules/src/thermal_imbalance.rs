@@ -194,7 +194,7 @@ fn track_width_sum(
     if touching.is_empty() {
         return 0.0;
     }
-    let mut visited = HashSet::new();
+    let mut visited: HashSet<u64> = HashSet::new();
     let mut sum = 0.0;
     for &seed in &touching {
         if visited.contains(&seed) {
