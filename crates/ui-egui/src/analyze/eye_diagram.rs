@@ -4,7 +4,8 @@
 //! estimate from `pcbcraft-rules`; routed differential pairs seed the channel.
 //!
 //! Local rules: every control has a tooltip; pass or fail is always spelled out in
-//! words; method and uncertainty sentences sit beside the measurements.
+//! words; method and uncertainty sentences sit beside the measurements. The bit rate
+//! field calls `eye.set_settings` when it commits, not on each arrow key step.
 //!
 //! # Dependencies
 //! - crates/rules/src/eye_diagram.rs (`eye_estimate`, `eye_design_channel`)
@@ -152,6 +153,26 @@ impl App {
         self.run("eye.set_settings", params);
     }
 
+    /// Write the bit rate to the design when the rate field commits, not on each arrow step.
+    fn eye_persist_bit_rate_if_needed(&mut self) {
+        let hz = self.analyze.eye.bit_rate_mbps * 1.0e6;
+        if !hz.is_finite()
+            || !(pcbcraft_doc::EYE_DIAGRAM_MIN_BIT_RATE_HZ..=EYE_DIAGRAM_MAX_BIT_RATE_HZ)
+                .contains(&hz)
+        {
+            return;
+        }
+        let stored_hz = self
+            .project
+            .eye_diagram
+            .bit_rate_hz
+            .unwrap_or(EYE_PANEL_DEFAULT_BIT_RATE_HZ);
+        if (stored_hz - hz).abs() < 1.0 {
+            return;
+        }
+        self.eye_persist_settings(self.project.eye_diagram.diff_pair_id, hz);
+    }
+
     /// Copy stored bit rate and routed pair dimensions from the open project into the page.
     pub(super) fn ensure_eye_synced(&mut self) {
         let stored = &self.project.eye_diagram;
@@ -266,28 +287,19 @@ impl App {
                             places: 0,
                             width: 140.0,
                         };
-                        if number_field::number_field(
+                        let rate = number_field::number_field(
                             ui,
                             "eye_rate",
                             &mut self.analyze.eye.bit_rate_mbps,
                             &spec,
                             &t!("analyze.eye.rate"),
                             &t!("analyze.eye.rate.tip"),
-                        )
-                        .changed()
-                        {
+                        );
+                        if rate.changed() {
                             changed = true;
-                            let hz = self.analyze.eye.bit_rate_mbps * 1.0e6;
-                            if hz.is_finite()
-                                && (pcbcraft_doc::EYE_DIAGRAM_MIN_BIT_RATE_HZ
-                                    ..=EYE_DIAGRAM_MAX_BIT_RATE_HZ)
-                                    .contains(&hz)
-                            {
-                                self.eye_persist_settings(
-                                    self.project.eye_diagram.diff_pair_id,
-                                    hz,
-                                );
-                            }
+                        }
+                        if rate.lost_focus() {
+                            self.eye_persist_bit_rate_if_needed();
                         }
                     },
                 );

@@ -1018,6 +1018,22 @@ fn session_revision_and_undo(app: &App) -> Result<(u64, bool), String> {
     Ok((s.revision, s.can_undo()))
 }
 
+fn undo_history_len(app: &App) -> Result<usize, String> {
+    app.session
+        .lock()
+        .map_err(|_| "session is busy".to_owned())
+        .map(|s| s.history_len())
+}
+
+fn open_eye_diagram(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    app.change_tab(Tab::Analyze);
+    press(ctx, app, "Eye diagram")?;
+    for _ in 0..4 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    Ok(())
+}
+
 #[test]
 fn opening_the_eye_diagram_page_does_not_change_revision_or_undo() -> Result<(), String> {
     let _tall = TallScope::enter();
@@ -1068,6 +1084,118 @@ fn eye_estimate_height_mbps(
     eye_estimate(&input)
         .map(|out| out.eye_height_v)
         .map_err(|e| e.to_string())
+}
+
+#[test]
+fn arrow_key_rate_steps_add_at_most_one_undo_step() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    let ctx = egui::Context::default();
+    open_eye_diagram(&ctx, &mut app)?;
+    let depth_before = undo_history_len(&app)?;
+    tap_id(&ctx, &mut app, "spinbutton:Bit rate")?;
+    let rate_before = app.analyze.eye.bit_rate_mbps;
+    for _ in 0..40 {
+        key(&ctx, &mut app, egui::Key::ArrowUp);
+    }
+    assert!(
+        app.analyze.eye.bit_rate_mbps > rate_before,
+        "arrow keys should raise the bit rate"
+    );
+    assert_eq!(
+        undo_history_len(&app)?,
+        depth_before,
+        "arrow key steps should not add undo steps until the field commits"
+    );
+    tap_id(&ctx, &mut app, "spinbutton:Channel length")?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        undo_history_len(&app)?,
+        depth_before + 1,
+        "one committed rate change should add one undo step"
+    );
+    Ok(())
+}
+
+#[test]
+fn one_undo_after_rate_stepping_restores_prior_rate() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    let ctx = egui::Context::default();
+    open_eye_diagram(&ctx, &mut app)?;
+    let rate_before = app.analyze.eye.bit_rate_mbps;
+    let stored_before = app.project.eye_diagram.bit_rate_hz;
+    tap_id(&ctx, &mut app, "spinbutton:Bit rate")?;
+    for _ in 0..35 {
+        key(&ctx, &mut app, egui::Key::ArrowUp);
+    }
+    tap_id(&ctx, &mut app, "spinbutton:Channel length")?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.analyze.eye.bit_rate_mbps > rate_before,
+        "the rate should rise before undo"
+    );
+    undo(&mut app)?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        (app.analyze.eye.bit_rate_mbps - rate_before).abs() < 0.5,
+        "one undo should restore the bit rate from before stepping"
+    );
+    assert_eq!(
+        app.project.eye_diagram.bit_rate_hz, stored_before,
+        "undo should restore the stored project rate"
+    );
+    Ok(())
+}
+
+#[test]
+fn earlier_design_edits_remain_undoable_after_many_rate_steps() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let mut app = eye_board_with_usb_pair()?;
+    let part_id = app
+        .project
+        .components
+        .first()
+        .ok_or("the board should have a part")?
+        .id;
+    let value_before = app.project.components[0].value.clone();
+    app.run(
+        "component.value",
+        json!({"id": part_id, "value": "rate-step-marker"}),
+    );
+    assert_eq!(
+        app.project.components[0].value, "rate-step-marker",
+        "the marker edit should land before rate stepping"
+    );
+    let ctx = egui::Context::default();
+    open_eye_diagram(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "spinbutton:Bit rate")?;
+    for _ in 0..35 {
+        key(&ctx, &mut app, egui::Key::ArrowUp);
+    }
+    tap_id(&ctx, &mut app, "spinbutton:Channel length")?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    undo(&mut app)?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    undo(&mut app)?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project.components[0].value, value_before,
+        "undo should still reach the value edit from before rate stepping"
+    );
+    Ok(())
 }
 
 #[test]
