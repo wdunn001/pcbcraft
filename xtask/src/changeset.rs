@@ -1670,29 +1670,6 @@ summary: The library layout change file now ends with a newline.
     }
 
     #[test]
-    fn changeset_list_shows_empty_docs_and_na_reason_for_cur_issue_2054() -> Result<(), String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let sets = load_dir(&root).map_err(|e| format!("load changesets: {e}"))?;
-        let set = sets
-            .iter()
-            .find(|s| s.slug == CUR_ISSUE_2054_SLUG)
-            .ok_or("cur-issue-2054 must appear in load_dir (issue #3525)")?;
-        if !set.docs.is_empty() {
-            return Err(format!(
-                "list JSON docs for issue 2054 must be empty, got {:?} (issue #3525)",
-                set.docs
-            ));
-        }
-        if set.docs_reason.as_deref() != Some(CUR_ISSUE_2054_NA_REASON) {
-            return Err(format!(
-                "list JSON docs_reason for issue 2054 must be {CUR_ISSUE_2054_NA_REASON:?}, got {:?} (issue #3525)",
-                set.docs_reason
-            ));
-        }
-        Ok(())
-    }
-
-    #[test]
     fn cur_issue_2054_changeset_passes_check_without_listed_fiber_laser_rs() -> Result<(), String> {
         let (text, set) = parse_cur_issue_2054_changeset()?;
         assert!(set.docs.is_empty());
