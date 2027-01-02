@@ -7,12 +7,13 @@ use super::support::*;
 use crate::draw_target::{Side, Target};
 
 const ALWAYS: [&str; 3] = ["tool-select", "tool-move", "tool-measure"];
-const COPPER: [&str; 5] = [
+const COPPER: [&str; 6] = [
     "tool-route",
     "tool-via",
     "tool-zone",
     "tool-keepout",
     "tool-pad",
+    "tool-probe",
 ];
 const DRAWING: [&str; 6] = [
     "tool-line",
@@ -29,58 +30,128 @@ const BOARD: [&str; 5] = [
     "tool-cutout",
     "tool-hole",
 ];
-const PLACEMENT: [&str; 2] = ["tool-route", "tool-fiducial"];
+const PLACEMENT: [&str; 4] = ["tool-route", "tool-fiducial", "tool-arrange", "tool-array"];
 
 fn on_row(ctx: &egui::Context, app: &mut App, tool: &str) -> bool {
     control_center_within(ctx, app, &format!("icon:{tool}"), 0.0, TOOL_BAR_BOTTOM).is_ok()
 }
 
 /// The row holds `want` beside Select, Move and Measure, and no other context tool.
-fn row_is(ctx: &egui::Context, app: &mut App, want: &[&str]) {
+fn row_check(ctx: &egui::Context, app: &mut App, want: &[&str]) -> Result<(), String> {
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     for tool in ALWAYS.iter().chain(want) {
-        assert!(on_row(ctx, app, tool), "{tool} is on the tool bar");
+        if !on_row(ctx, app, tool) {
+            return Err(format!("{tool} is on the tool bar"));
+        }
     }
     let others = [&COPPER[..], &DRAWING[..], &BOARD[..], &PLACEMENT[..]];
     for tool in others.concat() {
-        if !want.contains(&tool) {
-            assert!(!on_row(ctx, app, tool), "{tool} is not on the tool bar");
+        if !want.contains(&tool) && on_row(ctx, app, tool) {
+            return Err(format!("{tool} is not on the tool bar"));
         }
     }
+    Ok(())
+}
+
+fn row_is(ctx: &egui::Context, app: &mut App, want: &[&str]) -> Result<(), String> {
+    row_check(ctx, app, want)
 }
 
 #[test]
-fn a_newcomer_sees_copper_tools_while_working_with_tracks() {
+fn copper_story_fails_when_probe_missing_from_row() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
-    row_is(&ctx, &mut app, &COPPER);
+    let without_probe: Vec<&str> = COPPER
+        .iter()
+        .copied()
+        .filter(|tool| *tool != "tool-probe")
+        .collect();
+    let err = match row_check(&ctx, &mut app, &without_probe) {
+        Err(message) => message,
+        Ok(()) => return Err("probe is on the copper row".into()),
+    };
+    assert!(
+        err.contains("tool-probe"),
+        "the check names the tool left off the list: {err}"
+    );
+    Ok(())
 }
 
 #[test]
-fn a_newcomer_sees_drawing_tools_on_the_silkscreen() {
+fn picked_part_story_fails_when_arrange_or_array_missing_from_row() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let part = app
+        .project
+        .board
+        .footprints
+        .first()
+        .map(|f| f.id)
+        .ok_or("the practice board has a part")?;
+    app.select(Some(part));
+    let without_placement_actions: Vec<&str> = PLACEMENT
+        .iter()
+        .copied()
+        .filter(|tool| *tool != "tool-arrange" && *tool != "tool-array")
+        .collect();
+    let err = match row_check(&ctx, &mut app, &without_placement_actions) {
+        Err(message) => message,
+        Ok(()) => return Err("arrange and array are on the placement row".into()),
+    };
+    assert!(
+        err.contains("tool-arrange") || err.contains("tool-array"),
+        "the check names a placement action left off the list: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn other_context_stories_fail_when_probe_arrange_or_array_on_row() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    app.set_target(Target::Silk(Side::Top));
+    for tool in ["tool-probe", "tool-arrange", "tool-array"] {
+        let err = match row_check(&ctx, &mut app, &[tool]) {
+            Err(message) => message,
+            Ok(()) => return Err(format!("{tool} is off the silk row")),
+        };
+        assert!(
+            err.contains(tool),
+            "the check names the tool that does not belong: {err}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_copper_tools_while_working_with_tracks() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    row_is(&ctx, &mut app, &COPPER)
+}
+
+#[test]
+fn a_newcomer_sees_drawing_tools_on_the_silkscreen() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     press_on(&ctx, &mut app, "side:top/silk", egui::Key::Enter);
-    row_is(&ctx, &mut app, &DRAWING);
+    row_is(&ctx, &mut app, &DRAWING)
 }
 
 #[test]
-fn a_newcomer_sees_no_text_tool_on_the_solder_mask_and_no_drawing_on_paste() {
+fn a_newcomer_sees_no_text_tool_on_the_solder_mask_and_no_drawing_on_paste() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     app.set_target(Target::Mask(Side::Top));
     let mask: Vec<&str> = DRAWING
         .into_iter()
         .filter(|tool| *tool != "tool-words")
         .collect();
-    row_is(&ctx, &mut app, &mask);
+    row_is(&ctx, &mut app, &mask)?;
     app.set_target(Target::Paste(Side::Top));
-    row_is(&ctx, &mut app, &[]);
+    row_is(&ctx, &mut app, &[])
 }
 
 #[test]
-fn a_newcomer_sees_outline_and_hole_tools_on_the_board_edge() {
+fn a_newcomer_sees_outline_and_hole_tools_on_the_board_edge() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     press_on(&ctx, &mut app, "edge", egui::Key::Enter);
-    row_is(&ctx, &mut app, &BOARD);
+    row_is(&ctx, &mut app, &BOARD)
 }
 
 #[test]
@@ -94,7 +165,7 @@ fn a_newcomer_sees_placement_tools_with_a_part_picked() -> Result<(), String> {
         .map(|f| f.id)
         .ok_or("the practice board has a part")?;
     app.select(Some(part));
-    row_is(&ctx, &mut app, &PLACEMENT);
+    row_is(&ctx, &mut app, &PLACEMENT)?;
     Ok(())
 }
 
@@ -139,7 +210,7 @@ fn a_newcomer_picks_a_drawing_from_the_board_and_draws_on_its_layer() -> Result<
         .map(|g| g.id)
         .ok_or_else(|| format!("the line is on the board: {}", app.message))?;
     app.select(Some(drawn));
-    row_is(&ctx, &mut app, &DRAWING);
+    row_is(&ctx, &mut app, &DRAWING)?;
     tap_strip(&ctx, &mut app, "icon:tool-box")?;
     assert_eq!(
         app.current_target(),
@@ -158,12 +229,12 @@ fn a_newcomer_takes_a_hidden_tool_from_more_and_the_bar_follows() -> Result<(), 
         Target::Silk(Side::Top),
         "Text picked on copper moves to the silkscreen"
     );
-    row_is(&ctx, &mut app, &DRAWING);
+    row_is(&ctx, &mut app, &DRAWING)?;
     press_on(&ctx, &mut app, "edge", egui::Key::Enter);
     app.tool = Tool::Select;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     tap_strip(&ctx, &mut app, "icon:tool-via")?;
-    row_is(&ctx, &mut app, &COPPER);
+    row_is(&ctx, &mut app, &COPPER)?;
     assert!(
         matches!(app.current_target(), Target::Copper(_)),
         "Via picked on the board edge moves to copper"
@@ -224,16 +295,17 @@ fn a_newcomer_pours_copper_with_the_zone_tool() -> Result<(), String> {
 }
 
 #[test]
-fn a_newcomer_presses_a_tool_key_on_another_layer_and_the_bar_follows() {
+fn a_newcomer_presses_a_tool_key_on_another_layer_and_the_bar_follows() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     app.set_target(Target::Silk(Side::Top));
-    row_is(&ctx, &mut app, &DRAWING);
+    row_is(&ctx, &mut app, &DRAWING)?;
     key(&ctx, &mut app, egui::Key::X);
-    row_is(&ctx, &mut app, &COPPER);
+    row_is(&ctx, &mut app, &COPPER)?;
     assert!(
         matches!(app.current_target(), Target::Copper(_)),
         "the route key moves to copper"
     );
+    Ok(())
 }
 
 #[test]
@@ -243,14 +315,14 @@ fn a_newcomer_finds_a_hidden_tool_in_the_command_search() -> Result<(), String> 
     app.command_query = "mounting".into();
     tap_id(&ctx, &mut app, "button:Mounting hole (tool)")?;
     assert!(matches!(app.tool, Tool::Hole), "{}", app.message);
-    row_is(&ctx, &mut app, &BOARD);
+    row_is(&ctx, &mut app, &BOARD)?;
     Ok(())
 }
 
 #[test]
 fn a_newcomer_gets_the_clean_up_actions_once_a_net_is_picked() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
-    row_is(&ctx, &mut app, &COPPER);
+    row_is(&ctx, &mut app, &COPPER)?;
     assert!(
         !on_row(&ctx, &mut app, "tool-cleanup"),
         "with nothing picked the clean-up action waits in More"
@@ -262,7 +334,12 @@ fn a_newcomer_gets_the_clean_up_actions_once_a_net_is_picked() -> Result<(), Str
         .map(|n| n.id)
         .ok_or("the practice board has a net")?;
     app.select_subject(crate::selection::Selection::Net(net));
-    row_is(&ctx, &mut app, &COPPER);
+    let copper_with_net_actions: Vec<&str> = COPPER
+        .iter()
+        .copied()
+        .filter(|tool| *tool != "tool-probe")
+        .collect();
+    row_is(&ctx, &mut app, &copper_with_net_actions)?;
     assert!(
         on_row(&ctx, &mut app, "tool-cleanup"),
         "a picked net brings the clean-up action to the row"
