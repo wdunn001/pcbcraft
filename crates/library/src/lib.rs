@@ -1088,8 +1088,8 @@ pub use bridge_pinout::{
 };
 pub use header_generator::{
     GeneratedHeader, HeaderConnectorKind, HeaderGeneratorInput, HeaderPinout, PITCHES_MM,
-    POSITIONS_PER_ROW_MAX, POSITIONS_PER_ROW_MIN, generate_header, header_physical_pad_labels,
-    pin_pad_preview_rows, swap_pin_pad_on_strip,
+    POSITIONS_PER_ROW_MAX, POSITIONS_PER_ROW_MIN, generate_header, header_input_uses_custom_map,
+    header_physical_pad_labels, pin_pad_preview_rows, swap_pin_pad_on_strip,
 };
 pub use inductor_generator::{
     GeneratedInductor, INDUCTOR_PINOUTS, InductorPinout, generate_inductor,

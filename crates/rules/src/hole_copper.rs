@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 const SLACK_MM: f64 = 1e-6;
 
 /// One unplated drill, as a capsule in board space.
-struct Unplated {
+pub(crate) struct Unplated {
     owner: Id,
     label: String,
     start: Point,
@@ -36,7 +36,7 @@ struct Unplated {
     pad_at: Option<Point>,
 }
 
-fn unplated_holes(project: &Project) -> Vec<Unplated> {
+pub(crate) fn unplated_holes(project: &Project) -> Vec<Unplated> {
     let mut all = vec![];
     for h in &project.board.holes {
         all.push(Unplated {
@@ -100,7 +100,7 @@ fn same_point(a: Point, b: Point) -> bool {
 }
 
 /// True when `item` is the copper-layer stand-in of an unplated drill.
-fn is_drill_shape(item: &Copper, drills: &[Unplated]) -> bool {
+pub(crate) fn is_drill_shape(item: &Copper, drills: &[Unplated]) -> bool {
     !item.pad
         && item.net == 0
         && item.outline.is_none()
@@ -110,6 +110,24 @@ fn is_drill_shape(item: &Copper, drills: &[Unplated]) -> bool {
                 && same_point(item.start, d.start)
                 && same_point(item.end, d.end)
         })
+}
+
+/// True when `item` is the round pad-anchor circle `copper()` emits for an unplated pad drill.
+pub(crate) fn is_unplated_pad_drill_stand_in(item: &Copper, drills: &[Unplated]) -> bool {
+    !item.pad
+        && item.net == 0
+        && item.outline.is_none()
+        && item.hole.is_none()
+        && same_point(item.start, item.end)
+        && drills.iter().any(|d| {
+            d.pad_at.is_some_and(|p| same_point(item.start, p))
+                && (item.radius - d.radius).abs() < 1e-9
+        })
+}
+
+/// True when a copper object should be treated as unplated drill keep-out, including pad stand-ins.
+pub(crate) fn is_unplated_drill_copper(item: &Copper, drills: &[Unplated]) -> bool {
+    is_drill_shape(item, drills) || is_unplated_pad_drill_stand_in(item, drills)
 }
 
 /// `hole_to_copper_via`, `hole_to_copper_pth` and `hole_to_copper_npth`

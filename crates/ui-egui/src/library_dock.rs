@@ -191,7 +191,7 @@ pub(crate) struct Dock {
     thumb_theme: [Color32; 3],
     /// The card being dragged toward the drawing.
     dragged: Option<Card>,
-    /// Pointer position in world millimetres when the drag started, for angle snap.
+    /// Pointer position in world millimetres where the press started, for angle snap.
     dragged_from: Option<Point>,
     /// The online card clicked last and when, so a double click places one part.
     online_clicked: Option<(egui::Id, f64)>,
@@ -201,6 +201,8 @@ pub(crate) struct Dock {
     /// Last successful `library.import_online` parameters per open-library sku.
     pub(crate) online_import_params: BTreeMap<String, Value>,
     pub(super) online_update: crate::library_online_update::OnlineUpdateState,
+    /// Long source line for one part record card (stories only; empty in release).
+    pub(crate) part_record_card_source_for_test: BTreeMap<Id, String>,
 }
 
 /// What the cards draw.
@@ -314,6 +316,7 @@ impl Default for Dock {
             import_conflict: None,
             online_import_params: BTreeMap::new(),
             online_update: Default::default(),
+            part_record_card_source_for_test: BTreeMap::new(),
         }
     }
 }
@@ -329,7 +332,7 @@ impl Dock {
         self.dragged.as_ref()
     }
 
-    /// World position where the current library drag began, for angle snap.
+    /// World position where the press on the current library drag began, for angle snap.
     pub(crate) fn dragged_from(&self) -> Option<Point> {
         self.dragged_from
     }
@@ -682,7 +685,10 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                 let part = parts.iter().find(|p| p.id == *id);
                 let source_ref = id.to_string();
                 let mpn = part.map(|p| p.mpn.as_str()).unwrap_or("");
-                let description = part.map(|p| p.category.as_str()).unwrap_or("");
+                // The rank reads the description and never the maker, so the maker goes in here.
+                let description = part
+                    .map(|p| format!("{} {}", p.category, p.manufacturer))
+                    .unwrap_or_default();
                 let package = part.map(|p| p.footprint.as_str()).unwrap_or("");
                 found_for(
                     &CardFacts {
@@ -691,9 +697,9 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                         source_ref: &source_ref,
                         mpn,
                         // A named maker would merge the shop's card into this one, and a
-                        // record's card cannot place the part. The rank never reads the maker.
+                        // record's card cannot place the part.
                         manufacturer: "",
-                        description,
+                        description: description.trim(),
                         package,
                     },
                     None,
@@ -1133,7 +1139,7 @@ impl App {
             } else {
                 ("schematic", self.schematic.center)
             };
-            self.dock_place(ui.ctx(), &card, target, at);
+            self.dock_place(ui.ctx(), &card, target, at, false);
             self.dock.capture_place = Some(Some(self.frames));
         }
         self.dock_sets(ui, &sets);
@@ -2045,7 +2051,7 @@ impl App {
                 self.dock_toggle_favourite(key);
             }
         }
-        if !over_star && response.clicked() {
+        if response.clicked() && !(over_star && response.clicked_by(egui::PointerButton::Primary)) {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
                 Entry::Series(row) => self.dock_series_toggle(&row.id),
@@ -2198,10 +2204,16 @@ impl App {
                     .copied()
                     .collect::<Vec<_>>()
                     .join(" \u{b7} ");
+                let source = self
+                    .dock
+                    .part_record_card_source_for_test
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| t!("part.record.card.source"));
                 CardFacts {
                     name: part.mpn.clone(),
                     what: part.manufacturer.clone(),
-                    source: t!("part.record.card.source"),
+                    source,
                     meta,
                     licence: None,
                     outside: false,
@@ -3170,7 +3182,7 @@ impl App {
         }
         if response.drag_started() {
             self.dock.dragged = Some(card.clone());
-            self.dock.dragged_from = ui.ctx().input(|i| i.pointer.interact_pos()).map(|p| {
+            self.dock.dragged_from = ui.ctx().input(|i| i.pointer.press_origin()).map(|p| {
                 if self.tab == Tab::Pcb {
                     self.pcb.world(p, self.canvas_rect)
                 } else {
@@ -3193,7 +3205,8 @@ impl App {
                 self.paint_library_dock_drag_pill(ui, &facts.name, accent);
             }
         }
-        let picks_online = self.tab != Tab::Library && matches!(card, Card::Online(..));
+        let picks_online =
+            self.tab != Tab::Library && matches!(card, Card::Online(..) | Card::Record(_));
         if action.is_none() && response.double_clicked() && self.tab == Tab::Library {
             self.library_open_part(ui.ctx(), card);
         } else if action.is_none() && response.clicked() && picks_online {
@@ -3253,6 +3266,18 @@ impl App {
         let title_height = title.size().y;
         painter.galley(egui::pos2(text_left, y), title, Color32::WHITE);
         y += title_height + 2.0;
+        let caption_font = crate::fonts::Role::Caption.font();
+        let record_verification = badge_tip.is_some() && !imported && !outside;
+        // Decided before any line under the title is laid out, because a pill on a line of its
+        // own leaves the manufacturer and the source one row each on the fixed height card.
+        let record_pill_wraps = record_verification
+            && badge.is_some_and(|(label, ink)| {
+                let pill = painter.layout_no_wrap(label.to_owned(), caption_font.clone(), ink);
+                let full =
+                    painter.layout(source.to_owned(), caption_font.clone(), accent, text_width);
+                let beside = text_left + full.size().x + 6.0;
+                beside + pill.size().x + 8.0 >= rect.right() - 6.0
+            });
         if !what.is_empty() {
             let mut job = egui::text::LayoutJob::simple(
                 what.to_owned(),
@@ -3261,7 +3286,8 @@ impl App {
                 text_width,
             );
             // The Imported badge may need a line of its own, so its card keeps one for it.
-            job.wrap.max_rows = if imported { 1 } else { 2 };
+            // A part record card does the same once its verification pill has to wrap.
+            job.wrap.max_rows = if imported || record_pill_wraps { 1 } else { 2 };
             job.wrap.break_anywhere = false;
             job.wrap.overflow_character = Some('\u{2026}');
             let galley = painter.layout_job(job);
@@ -3269,12 +3295,14 @@ impl App {
             painter.galley(egui::pos2(text_left, y), galley, Color32::WHITE);
             y += h + 2.0;
         }
-        let source_galley = painter.layout(
-            source.to_owned(),
-            crate::fonts::Role::Caption.font(),
-            accent,
-            text_width,
-        );
+        let mut source_job =
+            egui::text::LayoutJob::simple(source.to_owned(), caption_font, accent, text_width);
+        if record_pill_wraps {
+            source_job.wrap.max_rows = 1;
+            source_job.wrap.break_anywhere = false;
+            source_job.wrap.overflow_character = Some('\u{2026}');
+        }
+        let source_galley = painter.layout_job(source_job);
         let mut line_height = source_galley.size().y;
         let source_width = source_galley.size().x;
         painter.galley(egui::pos2(text_left, y), source_galley, Color32::WHITE);
@@ -3297,15 +3325,16 @@ impl App {
         if let Some((label, ink, stroke)) = pill_text {
             let badge = painter.layout_no_wrap(label, crate::fonts::Role::Caption.font(), ink);
             let beside = text_left + source_width + 6.0;
-            let fits = beside + badge.size().x + 8.0 < rect.right() - 6.0;
+            let fits = !record_pill_wraps && beside + badge.size().x + 8.0 < rect.right() - 6.0;
             let left = if fits { beside } else { text_left };
             // An open library card names its source and licence, which fills the line at the
             // default dock width. The Imported badge then goes under it instead of vanishing.
-            if !fits && imported {
+            // A part record verification pill uses the same wrap when the source line is full.
+            if !fits && (imported || record_verification) {
                 y += line_height + 2.0;
                 line_height = badge.size().y + 1.0;
             }
-            if fits || imported {
+            if fits || imported || record_verification {
                 let pill = Rect::from_min_size(
                     egui::pos2(left, y - 1.0),
                     badge.size() + egui::vec2(8.0, 2.0),
@@ -3317,7 +3346,7 @@ impl App {
                     egui::StrokeKind::Inside,
                 );
                 painter.galley(pill.min + egui::vec2(4.0, 1.0), badge, Color32::WHITE);
-                if badge_tip.is_some() && !imported && !outside {
+                if record_verification {
                     record_badge_pill = Some(pill);
                 }
             }
@@ -3414,7 +3443,7 @@ impl App {
         }
     }
 
-    /// A click on a card: arm the placement tool, as before.
+    /// A click on a card: arm the placement tool, place online or record parts, or open details.
     fn dock_pick(&mut self, ui: &egui::Ui, card: &Card) {
         if self.tab == Tab::Library {
             self.library_open_part(ui.ctx(), card);
@@ -3442,15 +3471,14 @@ impl App {
                 });
                 self.dock.placing = Some((path, name, reply));
             }
-            Card::Online(..) => {
+            Card::Online(..) | Card::Record(_) => {
                 let (target, at) = if self.tab == Tab::Pcb {
                     ("board", self.pcb.center)
                 } else {
                     ("schematic", self.schematic.center)
                 };
-                self.dock_place(ui.ctx(), card, target, at);
+                self.dock_place(ui.ctx(), card, target, at, false);
             }
-            Card::Record(_) => self.library_open_part(ui.ctx(), card),
         }
     }
 
@@ -3466,7 +3494,7 @@ impl App {
                 } else {
                     self.schematic.center
                 };
-                self.dock_place(ctx, card, target, at);
+                self.dock_place(ctx, card, target, at, false);
             }
             CardAction::Import => match card {
                 Card::Installed(i) => self.dock_fetch(ctx, i, Intent::Import),
@@ -3614,7 +3642,7 @@ impl App {
         } else {
             "schematic"
         };
-        self.dock_place(ctx, &card, target, world);
+        self.dock_place(ctx, &card, target, world, true);
         self.dock.dragged_from = None;
         true
     }
@@ -3622,14 +3650,71 @@ impl App {
     /// Grid-snapped drop position for a card placement.
     ///
     /// # Rules
-    /// - Angle snap with Shift applies only when the schematic paints the
-    ///   library drag ghost for this card, the same gate as the pill fallback.
-    pub(crate) fn dock_place_position(&self, card: &Card, target: &str, at: Point) -> Point {
+    /// - Angle snap with Shift applies only for a schematic drag-and-drop when
+    ///   the library drag ghost would paint, matching where the ghost is drawn.
+    /// - Place, double click and other direct placements use grid snap only.
+    pub(crate) fn dock_place_position(
+        &self,
+        card: &Card,
+        target: &str,
+        at: Point,
+        from_library_drag: bool,
+    ) -> Point {
         let at = canvas::snap(at);
-        if target == "schematic" && self.library_dock_schematic_ghost_will_paint(card) {
+        if from_library_drag
+            && target == "schematic"
+            && self.library_dock_schematic_ghost_will_paint(card)
+        {
             self.constrained(at)
         } else {
             at
+        }
+    }
+
+    /// Place a project-library part record and link the new component to it.
+    ///
+    /// # Rules
+    /// - One undo step: `part.place` then `part.attach`.
+    fn dock_place_record(&mut self, part_id: Id, target: &str, at: Point, sheet: Option<Id>) {
+        let Some(part) = self.project_part_record(part_id).cloned() else {
+            return;
+        };
+        if part.symbol.trim().is_empty() {
+            return;
+        }
+        let component_id = match self.session.lock() {
+            Ok(s) => s.collab_next_id(),
+            Err(_) => {
+                self.message = t!("dialogs.run.session_unavailable");
+                return;
+            }
+        };
+        let place_params = with_sheet(
+            json!({
+                "target": target,
+                "position": at,
+                "name": part.symbol,
+                "value": part.mpn,
+            }),
+            sheet,
+        );
+        let attach_params = json!({"component": component_id, "part": part_id});
+        let ok = self.run_together(&[
+            pcbcraft_engine::Command {
+                command: "part.place".into(),
+                params: place_params,
+            },
+            pcbcraft_engine::Command {
+                command: "part.attach".into(),
+                params: attach_params,
+            },
+        ]);
+        if ok {
+            if self.selected != Some(component_id) {
+                self.selected_unit = 1;
+            }
+            self.selected = Some(component_id);
+            self.dock_after_place(target);
         }
     }
 
@@ -3637,10 +3722,17 @@ impl App {
     /// footprint on the board with the part added to the schematic.
     ///
     /// # Rules
-    /// - One undo step per part (`part.place`).
+    /// - One undo step per part (`part.place`, or place plus attach for a record).
     /// - An installed part is read on a worker first, then placed.
-    fn dock_place(&mut self, ctx: &egui::Context, card: &Card, target: &str, at: Point) {
-        let at = self.dock_place_position(card, target, at);
+    fn dock_place(
+        &mut self,
+        ctx: &egui::Context,
+        card: &Card,
+        target: &str,
+        at: Point,
+        from_library_drag: bool,
+    ) {
+        let at = self.dock_place_position(card, target, at, from_library_drag);
         let sheet = self.dock_sheet(target);
         match card {
             Card::Project(d) => {
@@ -3673,7 +3765,7 @@ impl App {
                     sheet,
                 },
             ),
-            Card::Record(_) => {}
+            Card::Record(id) => self.dock_place_record(*id, target, at, sheet),
         }
     }
 
@@ -4039,6 +4131,14 @@ impl App {
         self.dock.online.len() >= 8 || self.frames >= 900
     }
 
+    /// Test hook: paint a long source line on one part record card.
+    #[cfg(test)]
+    pub(crate) fn set_part_record_card_source_for_test(&mut self, id: Id, source: String) {
+        self.dock
+            .part_record_card_source_for_test
+            .insert(id, source);
+    }
+
     /// Test hook: place an online part the way a card pick does.
     #[cfg(test)]
     pub(crate) fn place_online_for_test(
@@ -4268,6 +4368,83 @@ pub(crate) fn footprint_image(
         fill(&mut pixels, &pad.drill_outline_points(), hole);
     }
     egui::ColorImage::new([n, n], pixels)
+}
+
+#[cfg(test)]
+mod place_position_tests {
+    use super::{App, Card, Preferences};
+    use crate::Tool;
+    use crate::canvas;
+    use crate::tool_modifiers::{self, Phase, ToolKind};
+    use pcbcraft_doc::PinRef;
+    use pcbcraft_geom::Point;
+    use serde_json::json;
+
+    fn app_with_shifted_wire_anchor() -> App {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.tool_call("sample_design", json!({}));
+        let center = app.schematic.center;
+        // Off every 45 degree line through the view centre, so the angle
+        // constraint has to move the centre point.
+        let anchor = Point::new(center.x - 50.0, center.y - 10.0);
+        app.tool = Tool::Wire(Some(PinRef {
+            component: 0,
+            pin: "1".into(),
+            unit: None,
+        }));
+        app.wire_route = vec![anchor];
+        let held = tool_modifiers::Held {
+            shift: true,
+            primary: false,
+            alt: false,
+            other: false,
+        };
+        app.edit.live = tool_modifiers::active(
+            &app.preferences.modifiers,
+            ToolKind::Wire,
+            held,
+            Phase::Live,
+        );
+        app
+    }
+
+    #[test]
+    fn place_and_double_click_positions_ignore_the_library_drag_angle_constraint() {
+        let ctx = egui::Context::default();
+        let mut app = app_with_shifted_wire_anchor();
+        let center = app.schematic.center;
+        let card = Card::BuiltIn("resistor", "Resistor");
+        let expected = canvas::snap(center);
+        assert!(matches!(app.tool, Tool::Wire(Some(_))));
+        assert!(!app.wire_route.is_empty());
+        let constrained = app.constrained(expected);
+        assert!(
+            (constrained.x - expected.x).abs() > 1e-6 || (constrained.y - expected.y).abs() > 1e-6,
+            "Shift with the wire anchor must move the point off the view centre alone"
+        );
+        let before = app.project.components.len();
+        app.dock_place(&ctx, &card, "schematic", center, false);
+        assert_eq!(
+            app.project.components.len(),
+            before + 1,
+            "direct placement adds one part: {}",
+            app.message
+        );
+        let placed = &app.project.components[before];
+        assert!(
+            (placed.position.x - expected.x).abs() < 1e-9
+                && (placed.position.y - expected.y).abs() < 1e-9,
+            "Place on schematic stays at the view centre with Shift held: {:?} vs {:?}",
+            placed.position,
+            expected
+        );
+        let dragged = app.dock_place_position(&card, "schematic", center, true);
+        assert!(
+            (dragged.x - expected.x).abs() > 1e-6 || (dragged.y - expected.y).abs() > 1e-6,
+            "a drag drop still follows the angle constraint when Shift is held"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -4557,6 +4734,17 @@ mod ranked_record_tests {
     }
 
     #[test]
+    fn typed_search_ranks_part_records_by_maker() {
+        let parts = vec![
+            stub_part(1, "PART-A", "WidgetCo", "resistor"),
+            stub_part(2, "PART-B", "Acme Semiconductors", "microcontroller"),
+        ];
+        let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
+        let ordered = ranked("acme", cards, &parts);
+        assert_eq!(record_id(&ordered[0]), Some(2));
+    }
+
+    #[test]
     fn a_part_record_does_not_hide_the_distributor_card_of_the_same_part() {
         let parts = vec![stub_part(1, "NE555", "Texas Instruments", "timer")];
         let offer = PartResult {
@@ -4583,9 +4771,7 @@ mod ranked_record_tests {
         assert_eq!(ordered.len(), 2, "both cards stay in the list");
         assert_eq!(record_id(&ordered[0]), Some(1), "the record comes first");
         assert!(
-            ordered
-                .iter()
-                .any(|e| matches!(e, Entry::Part(Card::Online(..)))),
+            matches!(ordered[1], Entry::Part(Card::Online(..))),
             "the distributor's card can still be picked to place the part again"
         );
     }

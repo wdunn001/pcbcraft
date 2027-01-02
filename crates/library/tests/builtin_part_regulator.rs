@@ -2,10 +2,10 @@
 #[path = "support/builtin_land_match.rs"]
 mod builtin_land_match;
 
-use builtin_land_match::assert_land_matches_drawing;
+use builtin_land_match::{assert_at, assert_land_matches_drawing, assert_size};
 use pcbcraft_library::{
-    GeneratedBuiltinPart, Graphic, auto_fill, generate_builtin_part, load_builtin, parse_part_file,
-    validate_pin_pad_map,
+    FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, generate_builtin_part, load_builtin,
+    parse_part_file, validate_pin_pad_map,
 };
 
 fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
@@ -35,6 +35,15 @@ fn assert_pinout(id: &str, package: &str, names: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn pad(part: &GeneratedBuiltinPart, number: &str) -> Result<FootprintPad, String> {
+    part.footprint
+        .pads
+        .iter()
+        .find(|p| p.number == number)
+        .cloned()
+        .ok_or_else(|| format!("no pad {number}"))
+}
+
 // SNOSBT0L, TO-220 pin functions, page 3.
 #[test]
 fn lm7805_pins_are_input_ground_output() -> Result<(), String> {
@@ -47,7 +56,7 @@ fn lm317_pins_are_adjust_output_input() -> Result<(), String> {
     assert_pinout("lm317", "to220", "ADJUST OUTPUT INPUT")
 }
 
-// SNOS412Q, table 6-1, page 3. Pin 4 is the tab.
+// SNOS412Q, table 6-1, page 3. Pin 4 is the tab. DCY0004A land pattern, page 45.
 #[test]
 fn lm1117_33_pins_include_the_output_tab() -> Result<(), String> {
     assert_pinout("lm1117-33", "sot223", "ADJ/GND VOUT VIN VOUT")
@@ -72,6 +81,28 @@ fn each_regulator_land_matches_its_cited_drawing() -> Result<(), String> {
                 )
             })?;
         }
+    }
+    Ok(())
+}
+
+/// NDE0003B page 28 (lm7805) and KCS0003B page 39 (lm317): 2.54 mm pitch, 1.7 mm pads, 1.2 mm drill.
+#[test]
+fn to220_land_matches_the_ti_to220_row_spacing() -> Result<(), String> {
+    for id in ["lm7805", "lm317"] {
+        let part = make(id, "to220")?;
+        assert_at(&part, "1", -2.54, 0.0)?;
+        assert_at(&part, "2", 0.0, 0.0)?;
+        assert_at(&part, "3", 2.54, 0.0)?;
+        assert_size(&part, "1", 1.7, 1.7)?;
+        let pad1 = pad(&part, "1")?;
+        let drill = pad1
+            .drill
+            .as_ref()
+            .ok_or_else(|| format!("{id} to220 pad 1 needs a drill"))?;
+        assert!(
+            (drill.size.x - 1.2).abs() < 0.001,
+            "{id} to220 drill diameter"
+        );
     }
     Ok(())
 }

@@ -140,6 +140,106 @@ pub(crate) fn waits_for_control(
 ///
 /// A card clips its own words to its row, so two texts with the same clip are on the same card
 /// and words on the card above or below never count.
+/// True when `needle` is painted and fully visible on the library card row that shows `card_label`.
+pub(crate) fn library_card_shows_text(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    needle: &str,
+) -> bool {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == needle
+                && card_clips.contains(&shape.clip_rect)
+            {
+                let badge = egui::Rect::from_min_size(text.pos, text.galley.size());
+                let center = text.pos + text.galley.size() / 2.0;
+                if shape.clip_rect.contains(center) && shape.clip_rect.contains_rect(badge) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Top-left of `needle` on the library card row that also paints `card_label` exactly.
+/// Bounding box of the first text on `card_label`'s row whose galley starts with `prefix`.
+pub(crate) fn library_card_text_rect_starting_with(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    prefix: &str,
+) -> Option<egui::Rect> {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && card_clips.contains(&shape.clip_rect)
+                && text.galley.text().starts_with(prefix)
+            {
+                return Some(egui::Rect::from_min_size(text.pos, text.galley.size()));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn painted_text_at_on_library_card(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    needle: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == needle
+                && card_clips.contains(&shape.clip_rect)
+            {
+                return Ok(Some(text.pos));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn one_card_paints(
     ctx: &egui::Context,
     app: &mut App,
@@ -515,6 +615,81 @@ fn scroll_left_dock_until_on_screen(
         );
     }
     Ok(control_center_in_library_dock(ctx, app, button_id).ok())
+}
+
+fn control_visible_in_properties(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.rect.height() >= 1.0
+                && c.rect.center().x >= PROPERTIES_LEFT
+                && c.id.as_deref() == Some(control_id)
+        })
+        .find(|c| {
+            let y = c.rect.center().y;
+            (40.0..920.0).contains(&y)
+        })
+        .map(|c| c.rect.center()))
+}
+
+fn scroll_properties_until_on_screen(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    let x = 1440.0 - right_aside() / 2.0;
+    let lanes = [(x, 500.0), (x, 300.0), (x, 700.0), (x, 880.0)];
+    for step in 0..300 {
+        if let Some(pos) = control_visible_in_properties(ctx, app, control_id)? {
+            return Ok(Some(pos));
+        }
+        let (lane_x, lane_y) = lanes[step % lanes.len()];
+        let direction = if step < 150 { -60.0 } else { 60.0 };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, direction),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(egui::pos2(lane_x, lane_y)), wheel],
+            egui::Modifiers::NONE,
+        );
+    }
+    control_visible_in_properties(ctx, app, control_id)
+}
+
+/// Scroll the Properties column until `control_id` sits in the viewport.
+pub(crate) fn scroll_properties_until_control(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<(), String> {
+    if scroll_properties_until_on_screen(ctx, app, control_id)?.is_some() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{control_id} never scrolled into view in Properties"
+        ))
+    }
+}
+
+/// Scroll the Properties column until `needle` appears in visible text.
+pub(crate) fn scroll_properties_until_text(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<bool, String> {
+    let x = 1440.0 - right_aside() / 2.0;
+    scrolled_to_at(ctx, app, needle, x)
 }
 
 /// Scroll one panel until `needle` matches a visible label exactly.
@@ -1357,6 +1532,15 @@ pub(crate) fn tap_properties_segment(
     count: usize,
 ) -> Result<(), String> {
     let _tall = TallScope::enter();
+    // Lay the tall screen out first: the strip is measured from the last frame.
+    for _ in 0..3 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
     tap_segment(ctx, app, group, PROPERTIES_LEFT, f32::INFINITY, slot, count)
 }
 

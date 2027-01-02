@@ -151,7 +151,7 @@ egui: `fn list_row(ui, selected, add_contents) -> Response` using `ui.allocate_e
 48 high minimum. Severity icon (warn triangle in `gold`, error circle in `red`, ok circle in `mask`), a strong one-line title ("VCC is not fully routed"), a muted detail line (where, which layer), a Mono chip for the net or part, then Show (secondary small), Hide and Mute (ghost small). Selected: as list row. Compact variant (36 high, one line) in the bottom sheet.
 
 ### 5.9 Form row with label
-Two columns: label column 200 on pages (104 in the right aside), control column fills. Label 13 `text`; optional hint under it, Caption `muted`. Row min height 40 (36 in aside) with a 55 percent `line` divider. Validation message goes under the control in `red` with an error icon.
+Two columns: label column 200 on pages (104 in the right aside), control column fills. Label 13 `text`; optional hint under it, Caption `muted`. In the right aside a label longer than its column wraps, and no control is wider than the control column, so a row never widens the aside. Row min height 40 (36 in aside) with a 55 percent `line` divider. Validation message goes under the control in `red` with an error icon.
 egui: `egui::Grid` with fixed first column width, or a helper `form_row(ui, label, hint, |ui| ..)` that uses `ui.horizontal` inside a 2 column `StripBuilder`.
 
 ### 5.10 Number field with unit

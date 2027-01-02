@@ -33,6 +33,20 @@ pub struct McuPin {
     pub debug: bool,
 }
 
+/// One way to load firmware onto the chip, with the package pins it uses.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McuLoadingInterface {
+    /// Short id such as `swd` or `serial`.
+    pub id: String,
+    /// Label shown in the UI when set.
+    #[serde(default)]
+    pub label: String,
+    /// Package pin names used by this interface, such as `SWDIO`.
+    #[serde(default)]
+    pub pins: Vec<String>,
+}
+
 /// One peripheral instance (UART1, SPI2, TIM3, and so on).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,6 +76,9 @@ pub struct McuRecord {
     pub pins: Vec<McuPin>,
     #[serde(default)]
     pub instances: Vec<McuInstance>,
+    /// Ways to load firmware onto the chip and the pins each one needs.
+    #[serde(default)]
+    pub loading: Vec<McuLoadingInterface>,
 }
 
 impl McuRecord {
@@ -135,6 +152,32 @@ pub fn validate_mcu_record(record: &McuRecord) -> Result<(), String> {
             }
         }
     }
+    let mut loading_ids = BTreeSet::new();
+    for iface in &record.loading {
+        if iface.id.trim().is_empty() {
+            return Err("mcu loading interface id is required".into());
+        }
+        if !loading_ids.insert(&iface.id) {
+            return Err(format!("duplicate mcu loading interface {}", iface.id));
+        }
+        if iface.pins.is_empty() {
+            return Err(format!(
+                "mcu loading interface {} needs at least one pin",
+                iface.id
+            ));
+        }
+        for pin in &iface.pins {
+            if pin.trim().is_empty() {
+                return Err(format!("empty pin on loading interface {}", iface.id));
+            }
+            if record.pin_by_name(pin).is_none() {
+                return Err(format!(
+                    "loading interface {} names pin {} but it is not in the package table",
+                    iface.id, pin
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -182,5 +225,13 @@ mod tests {
         let mut text = FIXTURE.to_string();
         text = text.replace("source = \"test-fixture\"", "source = \"\"");
         assert!(parse_mcu_record(&text).is_err());
+    }
+
+    #[test]
+    fn loading_interfaces_parse_from_fixture() -> Result<(), String> {
+        let record = parse_mcu_record(FIXTURE)?;
+        assert_eq!(record.loading.len(), 2);
+        assert!(record.loading.iter().any(|i| i.id == "swd"));
+        Ok(())
     }
 }

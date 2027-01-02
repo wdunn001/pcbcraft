@@ -468,13 +468,19 @@ fn relocated_save_same_design_folder(previous_design: &Path, new_design: &Path) 
     )
 }
 
-fn companion_cad_relative_model_path(path: &str) -> bool {
+/// Folder-relative companion model paths may spell the `companion-cad` folder with a `./` prefix.
+fn normalize_companion_model_path(path: &str) -> String {
     let normalized = path.replace('\\', "/");
-    normalized.starts_with("companion-cad/")
+    let trimmed = normalized.trim();
+    trimmed.strip_prefix("./").unwrap_or(trimmed).to_string()
+}
+
+fn companion_cad_relative_model_path(path: &str) -> bool {
+    normalize_companion_model_path(path).starts_with("companion-cad/")
 }
 
 fn reject_unsafe_companion_cad_model_path(path: &str) -> Result<(), String> {
-    let normalized = path.replace('\\', "/");
+    let normalized = normalize_companion_model_path(path);
     if !normalized.starts_with("companion-cad/") {
         return Ok(());
     }
@@ -565,8 +571,9 @@ fn referenced_companion_files(
         if !companion_cad_relative_model_path(model_path) {
             continue;
         }
-        reject_unsafe_companion_cad_model_path(model_path)?;
-        let project_file = old_design_dir.join(model_path);
+        let resolved = normalize_companion_model_path(model_path);
+        reject_unsafe_companion_cad_model_path(&resolved)?;
+        let project_file = old_design_dir.join(&resolved);
         reject_companion_cad_file_resolves_outside_folder(old_design_dir, &project_file)?;
         push_unique_file(project_file.clone(), &mut files, &mut seen);
         for sidecar in sidecar_files_for_companion_project(&project_file) {
@@ -2384,6 +2391,38 @@ mod tests {
             after.as_slice(),
             marker,
             "same-folder save must not truncate sidecars"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn relocated_save_copies_dot_slash_prefixed_companion_model_path() -> Check {
+        let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let model_rel = "./companion-cad/design/pkg/pkg.solidcraft";
+        let model_dir = source_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg");
+        std::fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
+        std::fs::write(model_dir.join("pkg.solidcraft"), b"dot-slash-model")
+            .map_err(|e| e.to_string())?;
+        let previous = source_root.path().join("design.pcbcraft");
+        let new_design = dest_root.path().join("design.pcbcraft");
+        let project = project_with_companion_model_path(model_rel)?;
+        copy_companion_folder_for_relocated_save(&project, &previous, &new_design)?;
+        let copied = dest_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg")
+            .join("pkg.solidcraft");
+        let bytes = std::fs::read(&copied).map_err(|e| e.to_string())?;
+        assert_eq!(
+            bytes.as_slice(),
+            b"dot-slash-model",
+            "./companion-cad paths must copy on Save As"
         );
         Ok(())
     }

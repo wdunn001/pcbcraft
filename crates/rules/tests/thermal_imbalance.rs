@@ -1,0 +1,304 @@
+//! Thermal imbalance on small two-pad parts with unequal joined copper.
+//!
+//! # Dependencies
+//! - crates/rules/src/thermal_imbalance.rs (via `drc`)
+//!
+//! # Do not
+//! - Assert without naming the code and the footprint id.
+
+use pcbcraft_doc::{
+    CopperZone, Footprint, Layer, LibraryFootprint, Net, Pad, Project, Track, ZoneConnect,
+    ZonePour, component_template,
+};
+use pcbcraft_geom::Point;
+use pcbcraft_library::{FootprintDefinition, FootprintPad};
+use pcbcraft_rules::{Finding, drc};
+
+const CODE: &str = "thermal_imbalance";
+const FP: u64 = 10;
+const THIN: f64 = 0.2;
+
+fn smd_pad(number: &str, x: f64) -> FootprintPad {
+    FootprintPad {
+        number: number.into(),
+        shape: "rect".into(),
+        pad_type: "smd".into(),
+        position: Point::new(x, 0.0),
+        rotation: 0.0,
+        size: Point::new(0.9, 1.0),
+        layers: vec!["F.Cu".into(), "F.Mask".into()],
+        drill: None,
+        roundrect_ratio: None,
+        chamfer: None,
+        polygon: vec![],
+        raw_source: String::new(),
+    }
+}
+
+fn large_smd_pad(number: &str, x: f64) -> FootprintPad {
+    FootprintPad {
+        size: Point::new(2.0, 2.5),
+        ..smd_pad(number, x)
+    }
+}
+
+fn square(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Point> {
+    vec![
+        Point::new(x0, y0),
+        Point::new(x1, y0),
+        Point::new(x1, y1),
+        Point::new(x0, y1),
+        Point::new(x0, y0),
+    ]
+}
+
+fn chip_board(def: FootprintDefinition, reference: &str, at: Point) -> Result<Project, String> {
+    let mut p = Project::default();
+    p.board.width = 50.0;
+    p.board.height = 50.0;
+    for (id, name) in [(1, "GND"), (2, "SIG")] {
+        p.nets.push(Net {
+            id,
+            name: name.into(),
+            ..Default::default()
+        });
+    }
+    let mut component =
+        component_template("resistor", 3, reference.into(), at).ok_or("component template")?;
+    component.pins[0].net = Some(1);
+    component.pins[1].net = Some(2);
+    component.library_footprint = Some(LibraryFootprint {
+        library: "test".into(),
+        definition: def.clone(),
+    });
+    p.components.push(component);
+    let pads: Vec<Pad> = ["1", "2"]
+        .iter()
+        .map(|n| {
+            let g = def
+                .pads
+                .iter()
+                .find(|p| p.number == *n)
+                .ok_or("pad missing")?;
+            let net = if *n == "1" { 1 } else { 2 };
+            let diameter = g.size.x.min(g.size.y);
+            Ok(Pad {
+                number: (*n).into(),
+                offset: g.position,
+                diameter,
+                net: Some(net),
+                castellated: None,
+                geometry: Some(g.clone()),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    p.board.footprints.push(Footprint {
+        id: FP,
+        component: 3,
+        position: at,
+        rotation: 0.0,
+        locked: None,
+        side: None,
+        pads,
+        preserved: Default::default(),
+    });
+    p.validate().map_err(|e| e.to_string())?;
+    Ok(p)
+}
+
+fn thin_track(id: u64, net: u64, start: Point, end: Point) -> Track {
+    Track {
+        id,
+        net,
+        start,
+        end,
+        width: THIN,
+        layer: Layer::Front,
+        arc: None,
+        preserved: pcbcraft_doc::PreservedSource::default(),
+    }
+}
+
+fn imbalance_hits(findings: &[Finding]) -> Vec<&Finding> {
+    findings.iter().filter(|f| f.code == CODE).collect()
+}
+
+#[test]
+fn a_newcomer_is_warned_when_one_pad_sits_in_a_solid_pour() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(def, "R1", at)?;
+    p.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(ZonePour {
+            pad_connect: ZoneConnect::Solid,
+            ..ZonePour::default()
+        }),
+        preserved: Default::default(),
+    });
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board
+        .tracks
+        .push(thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    let findings = drc(&p);
+    let hits = imbalance_hits(&findings);
+    assert_eq!(
+        hits.len(),
+        1,
+        "solid ground pour beside a thin signal track should warn: {hits:?}"
+    );
+    assert_eq!(hits[0].objects, vec![FP]);
+    assert!(
+        hits[0].message.contains("R1"),
+        "message names the part: {}",
+        hits[0].message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_gets_no_warning_for_two_equal_tracks() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(def, "R1", at)?;
+    let pad1 = Point::new(at.x - 0.75, at.y);
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    let w = 0.25;
+    p.board.tracks.push(Track {
+        width: w,
+        ..thin_track(31, 1, pad1, Point::new(pad1.x - 5.0, pad1.y))
+    });
+    p.board.tracks.push(Track {
+        width: w,
+        ..thin_track(32, 2, pad2, Point::new(pad2.x + 5.0, pad2.y))
+    });
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "two matching thin tracks should stay quiet"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_gets_no_warning_on_a_large_part() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_2512".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![large_smd_pad("1", -3.0), large_smd_pad("2", 3.0)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(def, "R1", at)?;
+    p.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(ZonePour {
+            pad_connect: ZoneConnect::Solid,
+            ..ZonePour::default()
+        }),
+        preserved: Default::default(),
+    });
+    let pad2 = Point::new(at.x + 3.0, at.y);
+    p.board
+        .tracks
+        .push(thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "large two-pad parts are outside the small-chip envelope"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_can_silence_the_imbalance_warning() -> Result<(), String> {
+    let def = FootprintDefinition {
+        name: "R_1206".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![smd_pad("1", -0.75), smd_pad("2", 0.75)],
+        graphics: vec![],
+        model: None,
+        rules: None,
+        box_body: None,
+        source: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let at = Point::new(25.0, 25.0);
+    let mut p = chip_board(def, "R1", at)?;
+    p.board.zones.push(CopperZone {
+        id: 20,
+        net: 1,
+        layer: Layer::Front,
+        outline: square(5.0, 5.0, 45.0, 45.0),
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(ZonePour {
+            pad_connect: ZoneConnect::Solid,
+            ..ZonePour::default()
+        }),
+        preserved: Default::default(),
+    });
+    let pad2 = Point::new(at.x + 0.75, at.y);
+    p.board
+        .tracks
+        .push(thin_track(30, 2, pad2, Point::new(pad2.x + 5.0, pad2.y)));
+    p.validate().map_err(|e| e.to_string())?;
+    assert_eq!(imbalance_hits(&drc(&p)).len(), 1);
+    p.rule_severity.insert(CODE.into(), "off".into());
+    assert!(
+        imbalance_hits(&drc(&p)).is_empty(),
+        "severity off silences the check like other rules"
+    );
+    Ok(())
+}

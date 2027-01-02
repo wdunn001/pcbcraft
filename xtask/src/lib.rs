@@ -21,6 +21,7 @@
 //! - xtask/src/a11y.rs
 //! - xtask/src/commands.rs
 //! - xtask/src/test_partition.rs
+//! - xtask/src/e2e_budget.rs
 //! - xtask/src/main.rs
 //!
 //! # Do not
@@ -39,6 +40,7 @@ mod doc_hitl_serial_usb;
 mod doc_issue_refs;
 mod doc_simulation_decision;
 mod e2e;
+mod e2e_budget;
 mod guide_check;
 mod guide_reference;
 mod i18n;
@@ -684,8 +686,8 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
                 "--locked",
                 "--",
                 "a_newcomer_",
-                "e2e_audit_walk",
-                "the_ui_suite_leaves_the_real_configuration_folder_untouched",
+                "e2e_audit_walk_",
+                "the_ui_suite_leaves_the_real_configuration_folder_untouched_",
                 "the_library_stories_leave_the_real_configuration_folder_untouched",
             ],
             &envs,
@@ -709,6 +711,18 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
     if let Some(part) = shard {
         let number = part.split('/').next().unwrap_or_default();
         record_tests(&format!("e2e-{number}.txt"))?;
+        if std::env::var("NEXTEST_PROFILE").as_deref() == Ok("ci") {
+            let profile = "ci";
+            let src = root()?
+                .join("target")
+                .join("nextest")
+                .join(profile)
+                .join("junit.xml");
+            let dst = dir.join("junit.xml");
+            if src.is_file() {
+                std::fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+            }
+        }
     }
     ran
 }
@@ -727,6 +741,7 @@ fn e2e_merged_gate(plan: &ci_select::Plan) -> Result<(), String> {
         ci_select::Stories::Some(_) => Some(target.join("e2e-baseline").join("touched.log")),
         ci_select::Stories::All | ci_select::Stories::None => None,
     };
+    e2e_budget::check_gate(plan, &target.join("e2e-shards"))?;
     e2e_gate(&dir, baseline.as_deref())
 }
 

@@ -29,7 +29,7 @@
     "kicad-libraries.md": "The wording names another design tool and needs fixing before the page is published.",
     "adr-0001-simulation.md": "A decision record for the simulation work. It is not mapped until the feature ships.",
     "adr-0002-hitl-serial-usb.md": "A decision record for hardware in the loop transports. It is not mapped until the feature ships.",
-    "assistant.md": "Describes assistant work that is still being designed.",
+    "assistant.md": "Maintainer reference for backends and ACP. The user guide covers Help connect and Assistant preferences.",
     "assistant-backends.md": "Wire format notes for assistant work that is still being designed.",
     "design/assistant-shared-core.md": "Where the shared assistant core should live: vendored PCBCraft crate, new craft-assistant in craft-libs, or craft-ai-core. Owner decision pending on #59.",
     "design/topological-routing.md": "A design note for work that is not built. It is not published until the feature ships.",

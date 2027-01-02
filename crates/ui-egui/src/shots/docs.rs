@@ -148,7 +148,7 @@ fn harness<'a>(app: App) -> Shot<'a> {
 }
 
 fn save_picture(h: &mut Shot<'_>, path: &Path) -> Result<(), String> {
-    let image = h.render()?;
+    let image = crate::shots::render_wait::harness_render(h)?;
     // The harness draws an 8 point margin around the window.
     let (w, h_px) = image.dimensions();
     image::imageops::crop_imm(&image, 8, 8, w - 16, h_px - 16)
@@ -345,10 +345,19 @@ fn directives(
         };
         let body = &text[start + 2..start + close];
         let label = match body.split_once(':') {
-            Some(("ui", key)) => english
-                .get(key)
-                .ok_or_else(|| format!("unknown ui key `{key}`"))?
-                .clone(),
+            Some(("ui", key)) => {
+                let mut label = english
+                    .get(key)
+                    .ok_or_else(|| format!("unknown ui key `{key}`"))?
+                    .clone();
+                if key == "menu.file.compare.report_empty" {
+                    let run = english
+                        .get("menu.file.compare.run")
+                        .ok_or_else(|| "missing ui key `menu.file.compare.run`".to_string())?;
+                    label = label.replace("{action}", run);
+                }
+                label
+            }
             Some(("seen", label)) => label.to_owned(),
             _ => return Err(format!("unknown directive `{body}`")),
         };
