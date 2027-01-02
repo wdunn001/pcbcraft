@@ -2538,9 +2538,10 @@ mod tests {
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| name == unreferenced_name)
                 {
-                    return Err(format!(
+                    return Err(
                         "save as must not copy unreferenced companions anywhere under the new design folder"
-                    ));
+                            .to_string(),
+                    );
                 }
             }
         }
