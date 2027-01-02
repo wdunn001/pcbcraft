@@ -768,7 +768,8 @@
       "ci": null,
       "commands": [
         "library.import_symbol_file",
-        "library.import_footprint_file"
+        "library.import_footprint_file",
+        "library.import_part_model"
       ],
       "id": "libraries-import-library-files",
       "issues": [],
