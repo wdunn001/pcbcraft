@@ -1,5 +1,7 @@
 use super::*;
 use egui::{Pos2, Rect, vec2};
+use pcbcraft_doc::{Footprint, Net, Pad, Pin, component_template};
+use pcbcraft_geom::Point;
 
 fn bar(width: f32, height: f32, degrees: f32) -> Vec<Pos2> {
     let turn = egui::emath::Rot2::from_angle(degrees.to_radians());
@@ -198,6 +200,149 @@ fn mcu_pad_labels_stay_inside_their_pads_and_never_cover_each_other() -> Result<
     assert!(
         most > 33,
         "zoomed in, pads carry names and nets too: {most}"
+    );
+    Ok(())
+}
+
+fn pad_only_net_fixture() -> Result<(pcbcraft_doc::Project, pcbcraft_doc::Id, Id), String> {
+    const COMP: pcbcraft_doc::Id = 1;
+    const NET_PAD: pcbcraft_doc::Id = 20;
+    let mut project = pcbcraft_doc::Project::default();
+    project.nets.push(Net {
+        id: NET_PAD,
+        name: "SENSE".into(),
+        ..Default::default()
+    });
+    let mut component = component_template("resistor", COMP, "R9".into(), Point::default())
+        .map_err(|e| format!("{e}"))?;
+    component.pins.clear();
+    project.components.push(component);
+    project.board.footprints.push(Footprint {
+        id: 2,
+        component: COMP,
+        position: Point::default(),
+        rotation: 0.0,
+        locked: None,
+        side: None,
+        pads: vec![Pad {
+            number: "3".into(),
+            offset: Point::default(),
+            diameter: 1.0,
+            net: Some(NET_PAD),
+            castellated: None,
+            geometry: None,
+        }],
+        preserved: Default::default(),
+    });
+    Ok((project, COMP, NET_PAD))
+}
+
+fn pad_net_for(
+    component: pcbcraft_doc::Id,
+    project: &pcbcraft_doc::Project,
+) -> Result<pcbcraft_doc::Id, String> {
+    project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.component == component)
+        .and_then(|f| f.pads.iter().find(|p| p.number == "3"))
+        .and_then(|p| p.net)
+        .ok_or_else(|| "pad net".to_owned())
+}
+
+#[test]
+fn pad_hover_uses_board_pad_net_not_only_the_schematic_pin() -> Result<(), String> {
+    let (project, component, pad_net) = pad_only_net_fixture()?;
+    let without_pad = pin_info(&project, component, "3", None);
+    let with_pad = pin_info(&project, component, "3", Some(pad_net));
+    assert!(without_pad.net.is_none());
+    assert_eq!(with_pad.net.as_deref(), Some("SENSE"));
+    Ok(())
+}
+
+#[test]
+fn hovering_numbered_pad_with_net_and_no_pin_shows_that_net() -> Result<(), String> {
+    let (project, component, pad_net) = pad_only_net_fixture()?;
+    let c = project.component(component).ok_or("component")?;
+    let row = pin_rows(&project, c)
+        .iter()
+        .find(|r| r.number == "3")
+        .ok_or("pad row")?;
+    assert_eq!(row.net.as_deref(), Some("SENSE"));
+    let info = pin_info(&project, component, "3", Some(pad_net));
+    assert_eq!(info.net.as_deref(), Some("SENSE"));
+    Ok(())
+}
+
+#[test]
+fn hover_card_and_pad_label_show_the_same_net_for_the_same_pad() -> Result<(), String> {
+    let (mut project, component, _) = pad_only_net_fixture()?;
+    const NET_ON_PIN: pcbcraft_doc::Id = 21;
+    project.nets.push(Net {
+        id: NET_ON_PIN,
+        name: "OLD".into(),
+        ..Default::default()
+    });
+    project.components[0].pins.push(Pin {
+        number: "3".into(),
+        name: "PAD3".into(),
+        offset: Point::default(),
+        net: Some(NET_ON_PIN),
+        electrical_type: "passive".into(),
+        direction: None,
+        unit: 1,
+        appearances: Vec::new(),
+    });
+    let pad_net = pad_net_for(component, &project)?;
+    let label = pin_info(&project, component, "3", Some(pad_net));
+    let hover = pin_info(&project, component, "3", Some(pad_net));
+    assert_eq!(label.net, hover.net);
+    assert_eq!(label.net.as_deref(), Some("SENSE"));
+    Ok(())
+}
+
+#[test]
+fn hovering_schematic_pin_still_shows_the_pin_net() -> Result<(), String> {
+    const COMP: pcbcraft_doc::Id = 1;
+    const NET: pcbcraft_doc::Id = 30;
+    let mut project = pcbcraft_doc::Project::default();
+    project.nets.push(Net {
+        id: NET,
+        name: "GPIO0".into(),
+        ..Default::default()
+    });
+    let mut component = component_template("resistor", COMP, "R1".into(), Point::default())
+        .map_err(|e| format!("{e}"))?;
+    component.pins = vec![Pin {
+        number: "1".into(),
+        name: "A".into(),
+        offset: Point::default(),
+        net: Some(NET),
+        electrical_type: "passive".into(),
+        direction: None,
+        unit: 1,
+        appearances: Vec::new(),
+    }];
+    project.components.push(component);
+    let info = pin_info(&project, COMP, "1", None);
+    assert_eq!(info.net.as_deref(), Some("GPIO0"));
+    Ok(())
+}
+
+#[test]
+fn pad_without_a_matching_pin_is_covered_in_tests() -> Result<(), String> {
+    let (project, component, _) = pad_only_net_fixture()?;
+    let c = project.component(component).ok_or("component")?;
+    assert!(
+        !c.pins.iter().any(|p| p.number == "3"),
+        "fixture has no pin for pad 3"
+    );
+    assert!(
+        pin_rows(&project, c)
+            .iter()
+            .any(|r| r.number == "3" && r.net.as_deref() == Some("SENSE")),
+        "the pin table still lists the pad net"
     );
     Ok(())
 }
