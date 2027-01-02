@@ -1492,6 +1492,11 @@ fn feature_linked_only_to_epics_is_unlinked() {
         "unlinked",
         "epic-linked issues alone must not set feature state"
     );
+    assert_eq!(
+        feature(&doc, "Epic only")["issues"],
+        json!([9200, 9201]),
+        "epic issues must stay linked on the feature"
+    );
 }
 
 #[test]
