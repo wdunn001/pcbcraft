@@ -101,8 +101,9 @@ mod tests {
     }
 
     fn board_view_screen_lifts_positive_world_y_source() -> Result<&'static str, String> {
+        const ANCHOR: &str = "fn board_view_screen_lifts_positive_world_y() {\n        let origin";
         let start = VIEW_RS
-            .find("fn board_view_screen_lifts_positive_world_y()")
+            .rfind(ANCHOR)
             .ok_or("board_view_screen_lifts_positive_world_y missing".to_string())?;
         Ok(&VIEW_RS[start..])
     }
