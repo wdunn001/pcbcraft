@@ -261,6 +261,17 @@ fn check_boot_pins(ctx: &FirmwareContext, project: &Project, out: &mut Vec<Findi
 
 fn check_loading_reachability(ctx: &FirmwareContext, project: &Project, out: &mut Vec<Finding>) {
     if ctx.mcu.loading.is_empty() {
+        push(
+            project,
+            out,
+            "peripheral_loading_not_checked",
+            "warning",
+            format!(
+                "{} loading access could not be checked: the MCU record lists no loading interfaces",
+                ctx.mcu_component.reference
+            ),
+            vec![ctx.mcu_component.id],
+        );
         return;
     }
     if loading_connection_reachable(project, ctx) {
@@ -437,6 +448,37 @@ mod tests {
             finding.message.contains("+5V"),
             "expected +5V in message, got: {}",
             finding.message
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn mcu_without_loading_entries_gets_could_not_check_finding() -> Result<(), String> {
+        let mut project = fixture_project();
+        let mcu = project
+            .files
+            .iter_mut()
+            .find(|f| f.name.ends_with(".mcu.toml"))
+            .ok_or("mcu fixture file")?;
+        if let Some(pos) = mcu.data.find("[[loading]]") {
+            mcu.data = mcu.data[..pos].trim_end().to_string();
+        }
+        let findings = peripheral(&project);
+        let finding = findings
+            .iter()
+            .find(|f| f.code == "peripheral_loading_not_checked")
+            .ok_or("expected loading not checked finding")?;
+        assert!(
+            finding.message.contains("could not be checked"),
+            "message: {}",
+            finding.message
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "unreachable warning must not fire without loading entries: {:?}",
+            findings
         );
         Ok(())
     }

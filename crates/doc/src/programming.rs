@@ -4,6 +4,7 @@
 //! - Recovery notes apply only to microcontroller kind components.
 //! - At most [`MAX_PROGRAMMING_RECOVERY_NOTES`] notes; one note per component id.
 //! - Loading reachability needs a connector or test point on a net of any loading pin.
+//! - An MCU record with no loading entries is not reachable; the check cannot run.
 //!
 //! # Dependencies
 //! - crates/doc/src/firmware_design.rs (`FirmwareContext`, `load_firmware_context`)
@@ -146,7 +147,7 @@ pub struct ProgrammingDetail {
     pub boot_pins: Vec<BootPinLine>,
     /// Loading interfaces from the MCU record with schematic nets.
     pub loading: Vec<LoadingInterfaceLine>,
-    /// True when every required interface reaches the board edge or a test point.
+    /// True when at least one loading interface reaches the board edge or a test point.
     pub loading_reachable: bool,
     /// Stored recovery note for this MCU, empty when none is set.
     pub recovery_note: String,
@@ -207,10 +208,10 @@ pub fn loading_interface_lines(
         .collect()
 }
 
-/// True when any loading pin net reaches a connector or test point.
+/// True when the MCU record lists loading interfaces and any pin net reaches a connector or test point.
 pub fn loading_connection_reachable(project: &Project, ctx: &FirmwareContext) -> bool {
     if ctx.mcu.loading.is_empty() {
-        return true;
+        return false;
     }
     loading_interface_lines(project, ctx)
         .iter()
@@ -231,7 +232,7 @@ pub fn programming_detail(
     }
     let boot_pins = boot_pin_lines(project, &ctx);
     let loading = loading_interface_lines(project, &ctx);
-    let loading_reachable = loading.is_empty() || loading.iter().any(|iface| iface.reachable);
+    let loading_reachable = loading_connection_reachable(project, &ctx);
     let recovery_note = project
         .programming_recovery
         .iter()
@@ -424,6 +425,30 @@ mod tests {
             ..Net::default()
         });
         Ok(project)
+    }
+
+    #[test]
+    fn loading_connection_reachable_is_false_when_loading_list_is_empty() -> Result<(), String> {
+        let mut project = firmware_fixture()?;
+        let mcu = project
+            .files
+            .iter_mut()
+            .find(|f| f.name.ends_with(".mcu.toml"))
+            .ok_or("mcu fixture file")?;
+        if let Some(pos) = mcu.data.find("[[loading]]") {
+            mcu.data = mcu.data[..pos].trim_end().to_string();
+        }
+        let ctx = load_firmware_context(&project)?;
+        assert!(
+            !loading_connection_reachable(&project, &ctx),
+            "empty loading list must not count as reachable"
+        );
+        let detail = programming_detail(&project, 1)?;
+        assert!(
+            !detail.loading_reachable,
+            "programming detail must not mark loading reachable"
+        );
+        Ok(())
     }
 
     #[test]
