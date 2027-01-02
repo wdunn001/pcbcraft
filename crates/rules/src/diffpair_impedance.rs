@@ -148,22 +148,25 @@ fn net_link_path_length(project: &Project, net: Id) -> f64 {
     if adj.is_empty() {
         return sum_all;
     }
-    let mut pad_nodes: BTreeSet<usize> = BTreeSet::new();
-    for at in pad_pts {
-        if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM)
-            && !adj[i].is_empty()
-        {
-            pad_nodes.insert(i);
+    let mut endpoints: Vec<usize> = (0..adj.len()).filter(|i| adj[*i].len() == 1).collect();
+    if endpoints.len() < 2 {
+        let mut pad_nodes: BTreeSet<usize> = BTreeSet::new();
+        for at in pad_pts {
+            if let Some(i) = nodes.iter().position(|n| n.distance(at) <= NODE_MERGE_MM)
+                && !adj[i].is_empty()
+            {
+                pad_nodes.insert(i);
+            }
         }
+        if pad_nodes.len() < 2 {
+            return sum_all;
+        }
+        endpoints = pad_nodes.into_iter().collect();
     }
-    if pad_nodes.len() < 2 {
-        return sum_all;
-    }
-    let pads: Vec<usize> = pad_nodes.into_iter().collect();
     let mut longest = 0.0_f64;
     let mut any = false;
-    for (i, &from) in pads.iter().enumerate() {
-        for &to in &pads[(i + 1)..] {
+    for (i, &from) in endpoints.iter().enumerate() {
+        for &to in &endpoints[(i + 1)..] {
             if let Some(dist) = graph_distance(&adj, from, to) {
                 any = true;
                 longest = longest.max(dist);
