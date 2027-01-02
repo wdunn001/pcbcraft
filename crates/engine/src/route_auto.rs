@@ -754,11 +754,11 @@ fn improve_routed(
         let order = reroute_indices_for_trial(routed, &trial_nets, start, span);
         let mut failed = false;
         for &pos in &order {
-            let conn = &routed[pos].conn;
+            let conn = routed[pos].conn.clone();
             match route_connection(
                 p,
                 next,
-                conn,
+                &conn,
                 &RouteConnectionOpts {
                     layer: opts.layer,
                     mode: trial_mode,
