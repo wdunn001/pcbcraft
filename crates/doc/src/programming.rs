@@ -39,9 +39,7 @@ pub fn is_programmable_kind(kind: &str) -> bool {
 
 fn access_point_on_net(project: &Project, net: Id) -> bool {
     project.components.iter().any(|c| {
-        (kind_matches(&c.kind, "connector")
-            || kind_matches(&c.kind, "test_point")
-            || c.kind == "connector_power")
+        (kind_matches(&c.kind, "connector") || kind_matches(&c.kind, "test_point"))
             && c.pins.iter().any(|p| p.net == Some(net))
     })
 }

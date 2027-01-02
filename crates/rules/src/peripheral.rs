@@ -511,6 +511,128 @@ mod tests {
         Ok(())
     }
 
+    fn project_with_swd_net_and_pin() -> Project {
+        let mut project = fixture_project();
+        project.components[0].pins.push(Pin {
+            number: "PA13".into(),
+            name: "PA13".into(),
+            offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            net: Some(12),
+            electrical_type: "bidirectional".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 12,
+            name: "SWD".into(),
+            ..Net::default()
+        });
+        project
+    }
+
+    fn access_on_swd_net(project: &mut Project, kind: &str, reference: &str) {
+        project.components.push(Component {
+            id: project.components.len() as u64 + 1,
+            reference: reference.into(),
+            value: String::new(),
+            kind: kind.into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(12),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        });
+    }
+
+    #[test]
+    fn loading_nets_with_only_power_connector_get_unreachable() -> Result<(), String> {
+        let mut project = project_with_swd_net_and_pin();
+        access_on_swd_net(&mut project, "connector_power", "Jpwr");
+        assert!(
+            peripheral(&project)
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "power connector alone must not count as loading access"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn loading_nets_with_signal_connector_still_reachable() -> Result<(), String> {
+        let mut project = project_with_swd_net_and_pin();
+        access_on_swd_net(&mut project, "connector", "J1");
+        project.components.push(Component {
+            id: 3,
+            reference: "J3V3".into(),
+            value: String::new(),
+            kind: "connector_power".into(),
+            position: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: pcbcraft_geom::Point { x: 0.0, y: 0.0 },
+                net: Some(11),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            part: None,
+            sourcing: Default::default(),
+            instance: Default::default(),
+            prototype: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+        });
+        assert!(
+            !peripheral(&project)
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "signal connector on a loading net must clear the warning even with a power connector on supply"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn loading_nets_with_test_point_still_reachable() -> Result<(), String> {
+        let mut project = project_with_swd_net_and_pin();
+        access_on_swd_net(&mut project, "test_point", "TP1");
+        assert!(
+            !peripheral(&project)
+                .iter()
+                .any(|f| f.code == "peripheral_loading_unreachable"),
+            "test point on a loading net should clear the warning"
+        );
+        Ok(())
+    }
+
     #[test]
     fn two_gpio_pins_are_not_an_instance_conflict() {
         let mut project = fixture_project();
