@@ -149,7 +149,10 @@ fn is_numbered_copy_of(base: &str, candidate: &str) -> bool {
     let Some(num_str) = tail.strip_prefix('_') else {
         return false;
     };
-    if num_str.is_empty() || !num_str.bytes().all(|b| b.is_ascii_digit()) {
+    if num_str.is_empty()
+        || num_str.starts_with('0')
+        || !num_str.bytes().all(|b| b.is_ascii_digit())
+    {
         return false;
     }
     let Ok(n) = num_str.parse::<u32>() else {
@@ -384,6 +387,24 @@ mod tests {
     }
 
     #[test]
+    fn zero_padded_suffix_is_not_a_numbered_copy_of_base() -> Result<(), String> {
+        assert!(!is_numbered_copy_of("TEST100", "TEST100_02"));
+        Ok(())
+    }
+
+    #[test]
+    fn unpadded_suffix_two_through_ninety_nine_still_numbered_copy() -> Result<(), String> {
+        for n in 2..=99 {
+            let candidate = format!("TEST100_{n}");
+            assert!(
+                is_numbered_copy_of("TEST100", &candidate),
+                "expected {candidate} to be a numbered copy of TEST100"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn importing_matching_name_different_footprint_does_not_silently_overwrite()
     -> Result<(), String> {
         const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
@@ -461,6 +482,61 @@ mod tests {
             .find(|sym| sym.name == "TEST100_2")
             .ok_or("numbered copy is missing")?;
         assert_eq!(linked.footprint.trim(), "DR5");
+        Ok(())
+    }
+
+    #[test]
+    fn zero_padded_suffix_with_same_content_is_not_reused_on_symbol_import() -> Result<(), String> {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        let file = read_part_model(FULL).map_err(|e| e.to_string())?;
+        let incoming = file
+            .symbols
+            .first()
+            .ok_or("fixture part model has no symbol")?
+            .clone();
+        let mut decoy = incoming.clone();
+        decoy
+            .pins
+            .get_mut(0)
+            .ok_or("fixture symbol has no pins")?
+            .position
+            .x = 999.0;
+        let mut zero_padded = incoming.clone();
+        zero_padded.name = "TEST100_02".to_owned();
+        zero_padded.value = "TEST100_02".to_owned();
+        let mut s = Session::default();
+        s.project.library.symbols.push(decoy);
+        s.project.library.symbols.push(zero_padded.clone());
+        let before = s.project.library.symbols.len();
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            s.project.library.symbols.len(),
+            before + 1,
+            "import must allocate a new library name instead of reusing TEST100_02"
+        );
+        assert!(
+            s.project
+                .library
+                .symbols
+                .iter()
+                .any(|sym| sym.name == "TEST100_2"),
+            "expected import to store TEST100_2"
+        );
+        let kept = s
+            .project
+            .library
+            .symbols
+            .iter()
+            .find(|sym| sym.name == "TEST100_02")
+            .ok_or("zero-padded entry is missing")?;
+        assert_eq!(kept, &zero_padded);
+        let notes = out["result"]["notes"].to_string();
+        assert!(
+            notes.contains("stored as TEST100_2"),
+            "expected a rename note, got {notes}"
+        );
         Ok(())
     }
 
