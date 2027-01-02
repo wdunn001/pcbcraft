@@ -257,7 +257,6 @@ fn a_newcomer_gets_no_warning_on_a_large_part() -> Result<(), String> {
     Ok(())
 }
 
-#[test]
 fn relief_zone(mut project: Project) -> Result<Project, String> {
     project.board.zones.push(CopperZone {
         id: 20,
@@ -325,13 +324,21 @@ fn a_pad_with_blocked_spokes_gets_less_credit() -> Result<(), String> {
     let at = Point::new(20.0, 20.0);
     let mut p = relief_zone(chip_board(def, "R1", at)?)?;
     let pad1 = pad1_centre(at);
-    let zone = p.board.zones.first_mut().ok_or("no zone")?;
-    let full = zone_fill(&p, zone)?.relief_spokes_at(pad1);
-    zone.cutouts.push(square(pad1.x + 0.3, 5.0, 35.0, 35.0));
-    zone.cutouts
-        .push(square(5.0, pad1.y + 0.3, pad1.x + 0.3, 35.0));
+    let full = {
+        let zone = p.board.zones.first().ok_or("no zone")?;
+        zone_fill(&p, zone)?.relief_spokes_at(pad1)
+    };
+    {
+        let zone = p.board.zones.first_mut().ok_or("no zone")?;
+        zone.cutouts.push(square(pad1.x + 0.3, 5.0, 35.0, 35.0));
+        zone.cutouts
+            .push(square(5.0, pad1.y + 0.3, pad1.x + 0.3, 35.0));
+    }
     p.validate().map_err(|e| e.to_string())?;
-    let blocked = zone_fill(&p, zone)?.relief_spokes_at(pad1);
+    let blocked = {
+        let zone = p.board.zones.first().ok_or("no zone")?;
+        zone_fill(&p, zone)?.relief_spokes_at(pad1)
+    };
     assert_eq!(full, 4, "open pour should keep four spokes before cutouts");
     assert!(
         blocked < full,
