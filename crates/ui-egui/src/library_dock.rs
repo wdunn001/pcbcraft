@@ -4773,6 +4773,32 @@ mod ranked_record_tests {
         }
     }
 
+    fn shop_offer(source: &str, mpn: &str, sku: &str) -> PartResult {
+        PartResult {
+            source: source.to_owned(),
+            mpn: mpn.to_owned(),
+            manufacturer: "Texas Instruments".to_owned(),
+            description: String::new(),
+            kind: String::new(),
+            distributor: source.to_owned(),
+            sku: sku.to_owned(),
+            stock: 10,
+            price_breaks: vec![],
+            lifecycle: String::new(),
+            datasheet_url: String::new(),
+            product_url: String::new(),
+            retrieved_at: 0,
+            package: String::new(),
+        }
+    }
+
+    fn online_offers(entries: &[Entry]) -> usize {
+        entries
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Part(Card::Online(..))))
+            .count()
+    }
+
     #[test]
     fn typed_search_puts_the_exact_part_number_record_first() {
         let parts = vec![
@@ -4809,24 +4835,11 @@ mod ranked_record_tests {
     #[test]
     fn a_part_record_does_not_hide_the_distributor_card_of_the_same_part() {
         let parts = vec![stub_part(1, "NE555", "Texas Instruments", "timer")];
-        let offer = PartResult {
-            source: "Shop".to_owned(),
-            mpn: "NE555".to_owned(),
-            manufacturer: "Texas Instruments".to_owned(),
-            description: String::new(),
-            kind: String::new(),
-            distributor: "Shop".to_owned(),
-            sku: "1-NE555".to_owned(),
-            stock: 10,
-            price_breaks: vec![],
-            lifecycle: String::new(),
-            datasheet_url: String::new(),
-            product_url: String::new(),
-            retrieved_at: 0,
-            package: String::new(),
-        };
         let cards = vec![
-            Entry::Part(Card::Online(Box::new(offer), String::new())),
+            Entry::Part(Card::Online(
+                Box::new(shop_offer("Shop", "NE555", "1-NE555")),
+                String::new(),
+            )),
             Entry::Part(Card::Record(1)),
         ];
         let ordered = ranked("ne555", cards, &parts);
@@ -4835,6 +4848,36 @@ mod ranked_record_tests {
         assert!(
             matches!(ordered[1], Entry::Part(Card::Online(..))),
             "the distributor's card can still be picked to place the part again"
+        );
+    }
+
+    #[test]
+    fn ranked_keeps_record_and_one_shop_when_two_shops_share_part_number() {
+        let mpn = "CRCW060310K0FKEA";
+        let parts = vec![stub_part(1, mpn, "Vishay", "resistor")];
+        let cards = vec![
+            Entry::Part(Card::Online(
+                Box::new(shop_offer("Mouser", mpn, "71-CRCW060310K0FKEA")),
+                String::new(),
+            )),
+            Entry::Part(Card::Online(
+                Box::new(shop_offer("DigiKey", mpn, "311-10.0KFRCT-ND")),
+                String::new(),
+            )),
+            Entry::Part(Card::Record(1)),
+        ];
+        // ranked leaves the record maker empty; a filled maker folds shops into the record.
+        let ordered = ranked(mpn, cards, &parts);
+        assert_eq!(
+            ordered.len(),
+            2,
+            "one shop merges; the record and one shop stay"
+        );
+        assert_eq!(record_id(&ordered[0]), Some(1), "the project record leads");
+        assert_eq!(
+            online_offers(&ordered),
+            1,
+            "two shop sources must not both survive the search"
         );
     }
 }
