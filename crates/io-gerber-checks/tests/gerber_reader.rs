@@ -83,9 +83,27 @@ fn gerber_minimal_reader_counts_flashes_per_aperture_on_sample_board() -> Result
 
 fn gerber_parser_accepts(text: &str, name: &str) -> Result<(), String> {
     let reader = BufReader::new(text.as_bytes());
-    match gerber_parser::parse(reader) {
-        Ok(_) => Ok(()),
-        Err((_partial, err)) => Err(format!("{name} failed gerber_parser: {err:?}")),
+    let doc = match gerber_parser::parse(reader) {
+        Ok(doc) => doc,
+        Err((_partial, err)) => return Err(format!("{name} failed gerber_parser: {err:?}")),
+    };
+    let errors: Vec<_> = doc
+        .errors()
+        .into_iter()
+        .filter(|e| {
+            !matches!(
+                e.error,
+                gerber_parser::ContentError::UnsupportedApertureAttribute { .. }
+            )
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name} document errors besides unsupported aperture attributes: {:?}",
+            errors.first()
+        ))
     }
 }
 
