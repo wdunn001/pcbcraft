@@ -577,6 +577,49 @@ fn rows(ui: &mut egui::Ui, t: &Tokens, s: &pcbcraft_engine::ChangeSummary) {
         text::review_row_vias_tip(),
         count("via").to_string(),
     );
+    let removed: Vec<&str> = s.removed.iter().map(|(_, n)| n.as_str()).collect();
+    if !removed.is_empty() {
+        row(
+            ui,
+            text::review_row_removed(),
+            text::review_row_removed_tip(),
+            format!("-{} {}", removed.len(), first_names(removed)),
+        );
+    }
+    let moved: Vec<&str> = s.moved.iter().map(|(_, n)| n.as_str()).collect();
+    if !moved.is_empty() {
+        row(
+            ui,
+            text::review_row_moved(),
+            text::review_row_moved_tip(),
+            first_names(moved).to_string(),
+        );
+    }
+    let changed: Vec<&str> = s.changed.iter().map(|(_, n)| n.as_str()).collect();
+    if !changed.is_empty() {
+        row(
+            ui,
+            text::review_row_changed(),
+            text::review_row_changed_tip(),
+            first_names(changed).to_string(),
+        );
+    }
+    if s.nets_changed > 0 {
+        row(
+            ui,
+            text::review_row_nets_changed(),
+            text::review_row_nets_changed_tip(),
+            s.nets_changed.to_string(),
+        );
+    }
+    if s.board_changed {
+        row(
+            ui,
+            text::review_row_board(),
+            text::review_row_board_tip(),
+            text::review_row_board_value(),
+        );
+    }
     row(
         ui,
         text::review_row_untouched(),
