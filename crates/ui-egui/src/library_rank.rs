@@ -197,4 +197,81 @@ mod tests {
         ];
         assert_eq!(order(mpn, cards).len(), 1, "unrelated repeats stay folded");
     }
+
+    /// Same facts as `library_dock::ranked` uses for `Card::Record` (empty maker on purpose).
+    fn dock_part_record(mpn: &str, record_id: &str, maker_in_description: &str) -> Found {
+        found_for(
+            &CardFacts {
+                source: ListingSource::Project,
+                source_id: "part-record",
+                source_ref: record_id,
+                mpn,
+                manufacturer: "",
+                description: maker_in_description,
+                package: "SOT-23-5",
+            },
+            None,
+        )
+    }
+
+    fn order_without_also_in_restore(query: &str, found: Vec<Found>) -> Vec<usize> {
+        let ids: Vec<String> = found
+            .iter()
+            .map(|f| pcbcraft_library::listing_search::stable_id(&f.listing))
+            .collect();
+        merge(query, 0, found)
+            .iter()
+            .filter_map(|hit| ids.iter().position(|id| *id == hit.id))
+            .collect()
+    }
+
+    #[test]
+    fn confirms_whether_distributor_row_pick_changed_vs_last_release() {
+        let mpn = "INA180A1IDBVR";
+        let cards = vec![
+            shop("Mouser", mpn, "595-INA180A1IDBVR"),
+            dock_part_record(mpn, "42", "ic_analog Texas Instruments"),
+        ];
+        let hits = merge(mpn, 0, cards.clone());
+        assert_eq!(
+            hits.len(),
+            2,
+            "an empty maker on the record card keeps merge from folding the shop row"
+        );
+        assert!(
+            hits.iter().all(|h| h.also_in.is_empty()),
+            "folded shop rows are what #2970 restores; the dock never folds these two"
+        );
+        let ranked_before = order_without_also_in_restore(mpn, cards.clone());
+        let ranked = order(mpn, cards);
+        assert_eq!(
+            ranked, ranked_before,
+            "picking the shop row again after save looks the same as before the ranking guard"
+        );
+        assert_eq!(
+            ranked.len(),
+            2,
+            "both dock rows stay visible when searching by MPN"
+        );
+    }
+
+    #[test]
+    fn keeps_one_note_without_repeating_cur_issue_2375_when_change_is_real() {
+        let mpn = "INA180A1IDBVR";
+        let cards = vec![
+            shop("Mouser", mpn, "595-INA180A1IDBVR"),
+            part_record(mpn, "42"),
+        ];
+        let ranked_before = order_without_also_in_restore(mpn, cards.clone());
+        let ranked_after = order(mpn, cards);
+        assert_ne!(
+            ranked_before, ranked_after,
+            "when merge folds the shop row into a named record, the guard changes the dock list"
+        );
+        assert_eq!(
+            ranked_after,
+            vec![1, 0],
+            "the record stays first and the shop row is not dropped"
+        );
+    }
 }
