@@ -365,29 +365,11 @@ fn object_opens_like_json(text: &str, open_brace: usize) -> bool {
     matches!(rest.chars().find(|ch| !ch.is_whitespace()), Some('"'))
 }
 
-/// The first object that parses among `{` openings in `text[start..end]`.
-fn first_object_in_range(text: &str, start: usize, end: usize) -> Option<Value> {
-    let mut from = start;
-    let mut attempts = 0;
-    while attempts < MAX_JSON_OBJECT_ATTEMPTS && from < end {
-        let Some(rel) = text[from..end].find('{') else {
-            break;
-        };
-        let at = from + rel;
-        attempts += 1;
-        if let Some(value) = parse_object_at(text, at) {
-            return Some(value);
-        }
-        from = at + 1;
-    }
-    None
-}
-
 /// Parse the first JSON object in `text`, trying each `{` as its start, up to a bounded number.
 ///
-/// A balanced span that does not parse and opens like JSON is first scanned for an inner object
-/// that does parse. When none is found it is skipped whole. Otherwise only that `{` is skipped. An
-/// unclosed `{` that opens like JSON, or that starts the text, means the answer was cut off.
+/// A balanced span that does not parse and opens like JSON is one broken form and is skipped whole.
+/// Otherwise only that `{` is skipped. An unclosed `{` that opens like JSON, or that starts the
+/// text, means the answer was cut off.
 ///
 /// The closing brace is looked for only in those two cases, so stray braces in prose do not each
 /// cost a scan of the rest of the text.
@@ -407,9 +389,6 @@ fn json_object_in(text: &str) -> Option<Value> {
         from = start + 1;
         if opens_like_json || start == 0 {
             let end = balanced_object_end(text, start)?;
-            if let Some(value) = first_object_in_range(text, start + 1, end) {
-                return Some(value);
-            }
             if opens_like_json {
                 from = end + 1;
             }
@@ -539,19 +518,8 @@ fn form(reply: &str, topic: Topic) -> Result<Value, ReplyError> {
     json_object_in(reply).ok_or(ReplyError::NotAForm)
 }
 
-fn pin_row_without_pins_array(form: &Value) -> bool {
-    let Some(obj) = form.as_object() else {
-        return false;
-    };
-    obj.contains_key("number") && obj.contains_key("name") && !obj.contains_key("pins")
-}
-
 fn take_pins(form: &Value, sent: &[u32], draft: &mut PartDraft) -> Result<(), ReplyError> {
-    let rows = match form["pins"].as_array() {
-        Some(rows) => rows,
-        None if pin_row_without_pins_array(form) => return Err(ReplyError::NotAForm),
-        None => return Err(ReplyError::Empty),
-    };
+    let rows = form["pins"].as_array().ok_or(ReplyError::Empty)?;
     let pins: Vec<DraftPin> = rows
         .iter()
         // One more than allowed, so the checks can say that there are too many.
