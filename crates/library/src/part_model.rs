@@ -1030,6 +1030,7 @@ fn pad_places(land: Node<'_, '_>) -> Result<Vec<Point>, String> {
 }
 
 /// Whether a `Pad-or-HoleStatus` row marks its pad as left out of the land pattern.
+/// Status may be child elements, direct text in the row, or attributes on the row.
 fn pad_marked_absent(status: Node<'_, '_>) -> Result<bool, String> {
     const ABSENT: &[&str] = &["Missing", "Deleted"];
     const PRESENT: &[&str] = &["Excluded", "Associated"];
@@ -1041,21 +1042,49 @@ fn pad_marked_absent(status: Node<'_, '_>) -> Result<bool, String> {
         "PolarTerminalIndex",
     ];
     let mut absent = None;
-    for row in status.children().filter(Node::is_element) {
-        let name = row.tag_name().name();
-        if LOCATION.contains(&name) {
-            continue;
-        }
-        if ABSENT.contains(&name) {
+    let mut apply_token = |token: &str| -> Result<(), String> {
+        if ABSENT.contains(&token) {
             if absent == Some(false) {
                 return Err("a pad has conflicting status.".into());
             }
             absent = Some(true);
-        } else if PRESENT.contains(&name) {
+        } else if PRESENT.contains(&token) {
             if absent == Some(true) {
                 return Err("a pad has conflicting status.".into());
             }
             absent = Some(false);
+        } else {
+            return Err(format!("the pad status {token} is not read yet."));
+        }
+        Ok(())
+    };
+    for row in status.children() {
+        if row.is_text() {
+            let token = row.text().unwrap_or("").trim();
+            if !token.is_empty() {
+                apply_token(token)?;
+            }
+            continue;
+        }
+        if !row.is_element() {
+            continue;
+        }
+        let name = row.tag_name().name();
+        if LOCATION.contains(&name) {
+            continue;
+        }
+        apply_token(name)?;
+    }
+    for attr in status.attributes() {
+        let name = attr.name();
+        if name == "xmlns" || name.starts_with("xmlns:") {
+            continue;
+        }
+        let value = attr.value().trim();
+        if ABSENT.contains(&name) || PRESENT.contains(&name) {
+            apply_token(name)?;
+        } else if !value.is_empty() {
+            apply_token(value)?;
         } else {
             return Err(format!("the pad status {name} is not read yet."));
         }

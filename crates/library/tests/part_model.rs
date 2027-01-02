@@ -595,3 +595,85 @@ fn footprint_with_body_adds_no_body_left_out_note() -> Result<(), Boxed> {
     assert!(body_left_out_note(&part).is_none());
     Ok(())
 }
+
+fn front_array_with_pad_or_hole_status(status: &str) -> String {
+    CURRENT.replacen("</StandardArray>", &format!("{status}</StandardArray>"), 1)
+}
+
+#[test]
+fn pad_or_hole_status_location_only_keeps_the_pad() -> Result<(), Boxed> {
+    let xml = front_array_with_pad_or_hole_status(
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>",
+    );
+    let part = read_part_model(&xml)?;
+    assert_eq!(part.footprints.len(), 1);
+    assert_eq!(part.footprints[0].pads.len(), 5);
+    Ok(())
+}
+
+#[test]
+fn pad_or_hole_status_as_text_applies_or_fails_with_plain_reason() -> Result<(), Boxed> {
+    let applied = front_array_with_pad_or_hole_status(
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>Deleted",
+    );
+    let part = read_part_model(&applied)?;
+    assert!(part.footprints.is_empty());
+    let missing = part.missing.join("\n");
+    assert!(
+        missing.contains("terminal 2 does not stand on one recommended pad"),
+        "{missing}"
+    );
+
+    let rejected = front_array_with_pad_or_hole_status(
+        "<Pad-or-HoleStatus><Center><x>0</x><y>-1300</y></Center>Bogus",
+    );
+    let part = read_part_model(&rejected)?;
+    assert!(part.footprints.is_empty());
+    assert!(
+        part.missing
+            .iter()
+            .any(|m| m.contains("the pad status Bogus is not read yet")),
+        "{:?}",
+        part.missing
+    );
+    Ok(())
+}
+
+#[test]
+fn pad_or_hole_status_as_attribute_applies_or_fails_with_plain_reason() -> Result<(), Boxed> {
+    let applied = front_array_with_pad_or_hole_status(
+        "<Pad-or-HoleStatus Deleted=\"true\"><Center><x>0</x><y>-1300</y></Center>",
+    );
+    let part = read_part_model(&applied)?;
+    assert!(part.footprints.is_empty());
+    let missing = part.missing.join("\n");
+    assert!(
+        missing.contains("terminal 2 does not stand on one recommended pad"),
+        "{missing}"
+    );
+
+    let value = front_array_with_pad_or_hole_status(
+        "<Pad-or-HoleStatus status=\"Deleted\"><Center><x>0</x><y>-1300</y></Center>",
+    );
+    let part = read_part_model(&value)?;
+    assert!(part.footprints.is_empty());
+    assert!(
+        part.missing
+            .iter()
+            .any(|m| m.contains("terminal 2 does not stand on one recommended pad"))
+    );
+
+    let rejected = front_array_with_pad_or_hole_status(
+        "<Pad-or-HoleStatus note=\"Bogus\"><Center><x>0</x><y>-1300</y></Center>",
+    );
+    let part = read_part_model(&rejected)?;
+    assert!(part.footprints.is_empty());
+    assert!(
+        part.missing
+            .iter()
+            .any(|m| m.contains("the pad status Bogus is not read yet")),
+        "{:?}",
+        part.missing
+    );
+    Ok(())
+}
