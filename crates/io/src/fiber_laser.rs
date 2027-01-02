@@ -1393,6 +1393,89 @@ mod tests {
         Ok(p)
     }
 
+    /// Two sided job with SMD paste openings on the front only.
+    fn front_only_with_paste() -> Result<Project, String> {
+        use pcbcraft_library::FootprintPad;
+
+        let mut p = two_sided();
+        let smd = |number: &str| FootprintPad {
+            number: number.into(),
+            pad_type: "smd".into(),
+            shape: "circle".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            size: Point::new(1.6, 1.6),
+            layers: vec!["F.Cu".into(), "F.Paste".into(), "F.Mask".into()],
+            drill: None,
+            roundrect_ratio: None,
+            chamfer: None,
+            polygon: vec![],
+            raw_source: String::new(),
+        };
+        for fp in &mut p.board.footprints {
+            for pad in &mut fp.pads {
+                pad.geometry = Some(smd(&pad.number));
+            }
+        }
+        crate::test_support::embed_pad_geometry(&mut p);
+        p.validate()?;
+        if !side_has_paste_openings(&p, Layer::Front) {
+            return Err("front-only fixture must have front paste".into());
+        }
+        if side_has_paste_openings(&p, Layer::Back) {
+            return Err("front-only fixture must not have back paste".into());
+        }
+        Ok(p)
+    }
+
+    /// Two sided job with SMD paste openings on the back only.
+    fn back_only_with_paste() -> Result<Project, String> {
+        use pcbcraft_library::FootprintPad;
+
+        let mut p = two_sided();
+        const COMP_BACK: Id = 103;
+        p.board.footprints.push(Footprint {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: 104,
+            component: COMP_BACK,
+            position: Point::new(12.0, 4.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(Layer::Back),
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 1.0,
+                net: Some(401),
+                castellated: None,
+                geometry: Some(FootprintPad {
+                    number: "1".into(),
+                    pad_type: "smd".into(),
+                    shape: "rect".into(),
+                    position: Point::default(),
+                    rotation: 0.0,
+                    size: Point::new(1.0, 1.0),
+                    layers: vec!["F.Cu".into(), "F.Paste".into(), "F.Mask".into()],
+                    drill: None,
+                    roundrect_ratio: None,
+                    chamfer: None,
+                    polygon: vec![],
+                    raw_source: String::new(),
+                }),
+            }],
+        });
+        p.components.push(sample_component(COMP_BACK, "P3"));
+        crate::test_support::embed_pad_geometry(&mut p);
+        p.validate()?;
+        if side_has_paste_openings(&p, Layer::Front) {
+            return Err("back-only fixture must not have front paste".into());
+        }
+        if !side_has_paste_openings(&p, Layer::Back) {
+            return Err("back-only fixture must have back paste".into());
+        }
+        Ok(p)
+    }
+
     fn file<'a>(package: &'a FiberLaserPackage, name: &str) -> Result<&'a str, String> {
         package
             .files
@@ -2099,6 +2182,34 @@ mod tests {
         if !laser.as_ref().is_err_and(|e| *e == laser_msg) {
             return Err(format!(
                 "fiber laser export with paste must refuse bad kerf with {laser_msg:?}, got {laser:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn front_only_paste_rejects_stencil_kerf_above_half_mm() -> Result<(), String> {
+        let p = front_only_with_paste()?;
+        let machine = machine_with_stencil_kerf(0.51)?;
+        let laser_msg = fiber_laser_stencil_kerf_refusal(&machine.name);
+        let laser = fiber_laser_package(&p, &machine, &FiberLaserOptions::default());
+        if !laser.as_ref().is_err_and(|e| *e == laser_msg) {
+            return Err(format!(
+                "front-only paste must refuse bad kerf with {laser_msg:?}, got {laser:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn back_only_paste_rejects_stencil_kerf_above_half_mm() -> Result<(), String> {
+        let p = back_only_with_paste()?;
+        let machine = machine_with_stencil_kerf(0.51)?;
+        let laser_msg = fiber_laser_stencil_kerf_refusal(&machine.name);
+        let laser = fiber_laser_package(&p, &machine, &FiberLaserOptions::default());
+        if !laser.as_ref().is_err_and(|e| *e == laser_msg) {
+            return Err(format!(
+                "back-only paste must refuse bad kerf with {laser_msg:?}, got {laser:?}"
             ));
         }
         Ok(())
