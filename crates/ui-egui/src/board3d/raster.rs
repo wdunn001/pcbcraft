@@ -401,19 +401,23 @@ fn offset_vertices_outward(ring: &[Point], distance: f64) -> Vec<[f64; 2]> {
         let mx = n1x + n2x;
         let my = n1y + n2y;
         let ml = (mx * mx + my * my).sqrt();
-        let (nx, ny) = if ml < 1e-12 {
-            (n1x, n1y)
-        } else {
-            (mx / ml, my / ml)
-        };
-        let dot = nx * n1x + ny * n1y;
         // Miter scale is distance / dot along the bisector, capped at two times distance so
         // sharp corners stay at the limit instead of dropping to one times distance.
         let max_scale = 2.0 * distance;
-        let scale = if dot > 1e-12 {
-            (distance / dot).min(max_scale)
+        let (nx, ny, scale) = if ml < 1e-12 {
+            // Full reversal: outward normals cancel. Offset along the incoming edge outward
+            // normal by max_scale so length matches a corner just short of a full reversal.
+            (n1x, n1y, max_scale)
         } else {
-            max_scale
+            let nx = mx / ml;
+            let ny = my / ml;
+            let dot = nx * n1x + ny * n1y;
+            let scale = if dot > 1e-12 {
+                (distance / dot).min(max_scale)
+            } else {
+                max_scale
+            };
+            (nx, ny, scale)
         };
         out.push([curr.x + nx * scale, curr.y + ny * scale]);
     }
@@ -2083,6 +2087,73 @@ mod mark_tests {
                 "vertex {j}: offset {len} exceeds {max_scale} times the distance"
             );
         }
+        Ok(())
+    }
+
+    fn hairpin_ring_with_tip_at(tip_x: f64) -> Vec<Point> {
+        use pcbcraft_geom::Point;
+        vec![
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(tip_x, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(10.0, 10.0),
+            Point::new(0.0, 10.0),
+        ]
+    }
+
+    #[test]
+    fn full_reversal_vertex_offset_is_twice_distance() -> Result<(), String> {
+        let ring = hairpin_ring_with_tip_at(20.0);
+        let distance = 1.0;
+        let tip = 2usize;
+        let off = offset_vertices_outward(&ring, distance);
+        assert_eq!(off.len(), ring.len());
+        let ml = {
+            let prev = ring[(tip + ring.len() - 1) % ring.len()];
+            let curr = ring[tip];
+            let next = ring[(tip + 1) % ring.len()];
+            let (n1x, n1y) = segment_outward(prev, curr).ok_or("incoming normal")?;
+            let (n2x, n2y) = segment_outward(curr, next).ok_or("outgoing normal")?;
+            let mx = n1x + n2x;
+            let my = n1y + n2y;
+            (mx * mx + my * my).sqrt()
+        };
+        assert!(
+            ml < 1e-12,
+            "the hairpin tip should be an exact full reversal (ml {ml})"
+        );
+        let len = offset_length_at(&ring, &off, tip);
+        let want = distance * EDGE_BAND_MITER_MAX_SCALE;
+        assert!(
+            (len - want).abs() < 1e-6,
+            "tip offset length {len} should be {want}"
+        );
+        let curr = &ring[tip];
+        let dx = off[tip][0] - curr.x;
+        let dy = off[tip][1] - curr.y;
+        assert!(
+            dx.abs() < 1e-6 && (dy + want).abs() < 1e-6,
+            "tip offset {:?} should lie along the incoming outward normal (0, -{want})",
+            [dx, dy]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn exact_reversal_matches_near_reversal_offset_length() -> Result<(), String> {
+        let distance = 1.0;
+        let tip = 2usize;
+        let exact = hairpin_ring_with_tip_at(20.0);
+        let near = hairpin_ring_with_tip_at(20.0 - 1e-4);
+        let off_exact = offset_vertices_outward(&exact, distance);
+        let off_near = offset_vertices_outward(&near, distance);
+        let len_exact = offset_length_at(&exact, &off_exact, tip);
+        let len_near = offset_length_at(&near, &off_near, tip);
+        assert!(
+            (len_exact - len_near).abs() < 0.02,
+            "exact reversal offset {len_exact} should nearly match near reversal {len_near}"
+        );
         Ok(())
     }
 
