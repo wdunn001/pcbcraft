@@ -64,6 +64,25 @@ fn assert_land_table(
     Ok(())
 }
 
+fn ti_pdip_drawing(drawing: &str) -> bool {
+    let lower = drawing.to_ascii_lowercase();
+    lower.contains("p package drawing") || lower.contains("n package drawing")
+}
+
+fn ti_narrow_soic_drawing(drawing: &str) -> bool {
+    drawing.to_ascii_lowercase().contains("d package drawing")
+}
+
+/// Through-hole DIP land from TI P and N package drawings on built-in op amps; land values are derived.
+fn assert_derived_ti_pdip(land: &LandPattern) -> Result<(), String> {
+    assert_land_table(land, 2.54, 7.62, 1.6, 1.6, Some(0.8))
+}
+
+/// Gull-wing SOIC land from TI D0008A and D0014A at 1.27 mm pitch.
+fn assert_derived_ti_narrow_soic(land: &LandPattern) -> Result<(), String> {
+    assert_land_table(land, 1.27, 5.4, 0.6, 1.55, None)
+}
+
 /// Microchip C04-018B / C04-007B / C04-070B 300 mil PDIP: row pitch 2.54 mm, span 7.62 mm, lead b max 0.51 mm.
 fn assert_derived_pdip_300(drawing: &str, outline: &str, land: &LandPattern) -> Result<(), String> {
     require_drawing(drawing, outline)?;
@@ -160,6 +179,10 @@ fn assert_maker_ap2112_sot25(drawing: &str, land: &LandPattern) -> Result<(), St
 fn expected_land(drawing: &str, land: &LandPattern) -> Result<(), String> {
     match land.basis {
         LandBasis::Derived => match land.style {
+            LandStyle::Dip if ti_pdip_drawing(drawing) => assert_derived_ti_pdip(land),
+            LandStyle::Dual if ti_narrow_soic_drawing(drawing) => {
+                assert_derived_ti_narrow_soic(land)
+            }
             LandStyle::Dip if drawing_cites(drawing, "C04-018B") => {
                 assert_derived_pdip_300(drawing, "C04-018B", land)
             }
@@ -371,6 +394,8 @@ fn land_numbers_from_drawing(
 ) -> Result<(f64, f64, f64, f64), String> {
     match land.basis {
         LandBasis::Derived => match land.style {
+            LandStyle::Dip if ti_pdip_drawing(drawing) => Ok((2.54, 7.62, 1.6, 1.6)),
+            LandStyle::Dual if ti_narrow_soic_drawing(drawing) => Ok((1.27, 5.4, 0.6, 1.55)),
             LandStyle::Dip => Ok((2.54, 7.62, 1.6, 1.6)),
             LandStyle::Dual
                 if drawing_cites(drawing, "C04-051B") || drawing_cites(drawing, "C04-052B") =>

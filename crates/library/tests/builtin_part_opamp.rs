@@ -1,7 +1,11 @@
 //! Pin tables and pad layouts of the built-in op amps and comparators, typed from the datasheets.
+#[path = "support/builtin_land_match.rs"]
+mod builtin_land_match;
+
+use builtin_land_match::assert_land_matches_drawing;
 use pcbcraft_library::{
-    FootprintPad, GeneratedBuiltinPart, LandPattern, LandStyle, PackageVariant, PinKind, auto_fill,
-    builtin_ids, generate_builtin_part, load_builtin, parse_part_file, validate_pin_pad_map,
+    GeneratedBuiltinPart, PinKind, auto_fill, builtin_ids, generate_builtin_part, load_builtin,
+    parse_part_file, validate_pin_pad_map,
 };
 
 fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
@@ -29,54 +33,14 @@ fn assert_pinout(id: &str, package: &str, names: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn pad(part: &GeneratedBuiltinPart, number: &str) -> Result<FootprintPad, String> {
-    part.footprint
-        .pads
-        .iter()
-        .find(|p| p.number == number)
-        .cloned()
-        .ok_or_else(|| format!("no pad {number}"))
-}
+const LAND_SUPPORT_SRC: &str = include_str!("support/builtin_land_match.rs");
 
-fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
-    let got = pad(part, number)?.position;
-    assert!(
-        (got.x - x).abs() < 0.001 && (got.y - y).abs() < 0.001,
-        "{} pad {number} at {got:?}, wanted {x}, {y}",
-        part.footprint.name
-    );
-    Ok(())
-}
-
-fn assert_size(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
-    let got = pad(part, number)?.size;
-    assert!(
-        (got.x - x).abs() < 0.001 && (got.y - y).abs() < 0.001,
-        "{} pad {number} size {got:?}, wanted {x}, {y}",
-        part.footprint.name
-    );
-    Ok(())
-}
-
-const TOL: f64 = 0.001;
-
-const SELF_SRC: &str = include_str!("builtin_part_opamp.rs");
-
-/// Through-hole DIP land checks match the TI P package drawing and N package drawing cited on built-in parts; land values are derived.
-fn assert_dip_land_params(land: &LandPattern) -> Result<(), String> {
-    assert!((land.pitch_mm - 2.54).abs() < TOL, "DIP pitch");
-    assert!((land.span_mm - 7.62).abs() < TOL, "DIP row span");
-    assert!((land.pad_width_mm - 1.6).abs() < TOL, "DIP pad width");
-    assert!((land.drill_mm - 0.8).abs() < TOL, "DIP drill");
-    Ok(())
-}
-
-fn assert_dip_land_params_doc_comment() -> Result<String, String> {
-    const FN: &str = "fn assert_dip_land_params";
-    let start = SELF_SRC
+fn ti_pdip_land_doc_comment() -> Result<String, String> {
+    const FN: &str = "fn assert_derived_ti_pdip";
+    let start = LAND_SUPPORT_SRC
         .find(FN)
-        .ok_or("builtin_part_opamp.rs is missing assert_dip_land_params")?;
-    let before = &SELF_SRC[..start];
+        .ok_or("builtin_land_match.rs is missing assert_derived_ti_pdip")?;
+    let before = &LAND_SUPPORT_SRC[..start];
     let mut lines = Vec::new();
     for line in before.lines().rev() {
         let trimmed = line.trim();
@@ -90,86 +54,9 @@ fn assert_dip_land_params_doc_comment() -> Result<String, String> {
     }
     lines.reverse();
     if lines.is_empty() {
-        return Err("assert_dip_land_params must have a doc comment".into());
+        return Err("assert_derived_ti_pdip must have a doc comment".into());
     }
     Ok(lines.join(" "))
-}
-
-/// Gull-wing SOIC land from TI D0008A and D0014A at 1.27 mm pitch.
-fn assert_soic_land_params(land: &LandPattern) -> Result<(), String> {
-    assert!((land.pitch_mm - 1.27).abs() < TOL, "SOIC pitch");
-    assert!((land.span_mm - 5.4).abs() < TOL, "SOIC row span");
-    assert!((land.pad_width_mm - 0.6).abs() < TOL, "SOIC pad width");
-    assert!((land.pad_length_mm - 1.55).abs() < TOL, "SOIC pad length");
-    Ok(())
-}
-
-fn assert_dip8_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
-    assert_at(part, "1", -3.81, -3.81)?;
-    assert_at(part, "4", -3.81, 3.81)?;
-    assert_at(part, "5", 3.81, 3.81)?;
-    assert_at(part, "8", 3.81, -3.81)?;
-    assert_size(part, "1", 1.6, 1.6)?;
-    let _ = drawing;
-    Ok(())
-}
-
-fn assert_soic8_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
-    assert_at(part, "1", -2.7, -1.905)?;
-    assert_at(part, "4", -2.7, 1.905)?;
-    assert_at(part, "5", 2.7, 1.905)?;
-    assert_at(part, "8", 2.7, -1.905)?;
-    assert_size(part, "1", 1.55, 0.6)?;
-    let _ = drawing;
-    Ok(())
-}
-
-fn assert_dip14_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
-    assert_at(part, "1", -3.81, -7.62)?;
-    assert_at(part, "7", -3.81, 7.62)?;
-    assert_at(part, "8", 3.81, 7.62)?;
-    assert_at(part, "14", 3.81, -7.62)?;
-    assert_size(part, "1", 1.6, 1.6)?;
-    let _ = drawing;
-    Ok(())
-}
-
-fn assert_soic14_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
-    assert_at(part, "1", -2.7, -3.81)?;
-    assert_at(part, "7", -2.7, 3.81)?;
-    assert_at(part, "8", 2.7, 3.81)?;
-    assert_at(part, "14", 2.7, -3.81)?;
-    assert_size(part, "1", 1.55, 0.6)?;
-    let _ = drawing;
-    Ok(())
-}
-
-fn assert_land_matches_drawing(
-    part_id: &str,
-    pkg: &PackageVariant,
-    part: &GeneratedBuiltinPart,
-) -> Result<(), String> {
-    let drawing = pkg.drawing.trim();
-    if drawing.is_empty() {
-        return Err(format!("{part_id} {} must cite a package drawing", pkg.id));
-    }
-    match pkg.land.style {
-        LandStyle::Dip => assert_dip_land_params(&pkg.land)?,
-        LandStyle::Dual => assert_soic_land_params(&pkg.land)?,
-        other => {
-            return Err(format!(
-                "{part_id} {} uses unexpected land style {:?}",
-                pkg.id, other
-            ));
-        }
-    }
-    match pkg.id.as_str() {
-        "dip8" => assert_dip8_footprint(part, drawing),
-        "soic8" => assert_soic8_footprint(part, drawing),
-        "dip14" => assert_dip14_footprint(part, drawing),
-        "soic14" => assert_soic14_footprint(part, drawing),
-        id => Err(format!("{part_id} has unchecked package {id}")),
-    }
 }
 
 const OPAMP_AND_COMPARATOR_PARTS: &[&str] = &[
@@ -202,7 +89,7 @@ const TL074: &str = "OUT1 IN1- IN1+ V+ IN2+ IN2- OUT2 OUT3 IN3- IN3+ V- IN4+ IN4
 
 #[test]
 fn comment_names_ti_p_and_n_package_drawings() -> Result<(), String> {
-    let comment = assert_dip_land_params_doc_comment()?;
+    let comment = ti_pdip_land_doc_comment()?;
     let lower = comment.to_ascii_lowercase();
     if !lower.contains("p package drawing") || !lower.contains("n package drawing") {
         return Err("comment must name the TI P and N package drawings".into());
@@ -212,7 +99,7 @@ fn comment_names_ti_p_and_n_package_drawings() -> Result<(), String> {
 
 #[test]
 fn comment_states_dip_land_values_are_derived() -> Result<(), String> {
-    let comment = assert_dip_land_params_doc_comment()?;
+    let comment = ti_pdip_land_doc_comment()?;
     if !comment.to_ascii_lowercase().contains("derived") {
         return Err("comment must say DIP land values are derived".into());
     }
@@ -221,7 +108,7 @@ fn comment_states_dip_land_values_are_derived() -> Result<(), String> {
 
 #[test]
 fn comment_does_not_reference_c04_018b() -> Result<(), String> {
-    let comment = assert_dip_land_params_doc_comment()?;
+    let comment = ti_pdip_land_doc_comment()?;
     if comment.to_ascii_uppercase().contains("C04-018B") {
         return Err("comment must not cite Microchip C04-018B".into());
     }

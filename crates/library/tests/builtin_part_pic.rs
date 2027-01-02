@@ -2,7 +2,7 @@
 #[path = "support/builtin_land_match.rs"]
 mod builtin_land_match;
 
-use builtin_land_match::assert_land_matches_drawing;
+use builtin_land_match::{assert_at, assert_land_matches_drawing, assert_size};
 use pcbcraft_library::listing::{Category, category_from};
 use pcbcraft_library::{
     FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, catalog_listings,
@@ -41,32 +41,6 @@ fn pad(part: &GeneratedBuiltinPart, number: &str) -> Result<FootprintPad, String
         .find(|p| p.number == number)
         .cloned()
         .ok_or_else(|| format!("no pad {number}"))
-}
-
-fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
-    let got = pad(part, number)?.position;
-    assert!(
-        (got.x - x).abs() < 0.001 && (got.y - y).abs() < 0.001,
-        "{} pad {number} at {got:?}, wanted {x}, {y}",
-        part.footprint.name
-    );
-    Ok(())
-}
-
-fn assert_pad_size(
-    part: &GeneratedBuiltinPart,
-    number: &str,
-    x: f64,
-    y: f64,
-) -> Result<(), String> {
-    let got = pad(part, number)?.size;
-    assert_eq!(
-        (got.x, got.y),
-        (x, y),
-        "{} pad {number}",
-        part.footprint.name
-    );
-    Ok(())
 }
 
 // DS41190G, pin diagram, page 4.
@@ -157,7 +131,7 @@ fn dip_pads_run_counterclockwise_on_the_narrow_row_spacing() -> Result<(), Strin
     assert_at(&part, "4", -3.81, 3.81)?;
     assert_at(&part, "5", 3.81, 3.81)?;
     assert_at(&part, "8", 3.81, -3.81)?;
-    assert_pad_size(&part, "1", 1.6, 1.6)?;
+    assert_size(&part, "1", 1.6, 1.6)?;
     let pad_one = pad(&part, "1")?;
     let drill = pad_one
         .drill
@@ -167,7 +141,7 @@ fn dip_pads_run_counterclockwise_on_the_narrow_row_spacing() -> Result<(), Strin
     let wide = make("pic18f2550", "dip28")?;
     assert_at(&wide, "1", -3.81, -16.51)?;
     assert_at(&wide, "28", 3.81, -16.51)?;
-    assert_pad_size(&wide, "1", 1.6, 1.6)?;
+    assert_size(&wide, "1", 1.6, 1.6)?;
     let wide_pad = pad(&wide, "1")?;
     let wide_drill = wide_pad
         .drill
@@ -217,7 +191,7 @@ fn pic18f2550_soic28_matches_the_c04_052b_land_pattern() -> Result<(), String> {
     assert_at(&part, "14", -4.665, 8.255)?;
     assert_at(&part, "15", 4.665, 8.255)?;
     assert_at(&part, "28", 4.665, -8.255)?;
-    assert_pad_size(&part, "1", 1.67, 0.6)
+    assert_size(&part, "1", 1.67, 0.6)
 }
 
 #[test]
