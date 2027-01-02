@@ -1930,6 +1930,10 @@ pub fn hpgl_plot(p: &Project, view: &str) -> Result<String, String> {
 /// dependency.
 pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     p.validate()?;
+    odb_package_inner(p)
+}
+
+fn odb_package_inner(p: &Project) -> Result<Vec<u8>, String> {
     fab_layers::ensure_odb_features_stems_distinct(p)?;
     const MAX_FEATURES: usize = 100_000;
     const MAX_SYMBOLS: usize = 256;
@@ -4266,6 +4270,16 @@ fn gerber_files_core(
     max_ops: usize,
 ) -> Result<GerberFilesOut, String> {
     p.validate()?;
+    gerber_files_core_inner(p, creation, opts, max_ops, false)
+}
+
+fn gerber_files_core_inner(
+    p: &Project,
+    creation: &str,
+    opts: GerberArcOptions,
+    max_ops: usize,
+    copper_only: bool,
+) -> Result<GerberFilesOut, String> {
     let max_ops_limit = max_ops;
     let mut report = GerberArcReport::default();
     const MAX_OPS: usize = 100_000;
@@ -4698,27 +4712,15 @@ fn gerber_files_core(
                 continue;
             }
             let world = f.pad_world_position(pad);
-            let through = g.pad_type == "thru_hole" || g.drill.is_some();
-            let layers = f.pad_geometry_layers(pad);
-            let on_back = f.board_side() == pcbcraft_doc::Layer::Back
-                || (!layers.is_empty() && !layers.iter().any(|l| l.starts_with("F.")));
-            let targets: Vec<usize> = if through {
-                (0..layer_count).collect()
-            } else if on_back {
-                vec![bottom]
-            } else {
-                vec![0]
-            };
-            for index in targets {
+            for (index, layer_file) in copper.iter_mut().enumerate() {
+                let layer = pcbcraft_doc::Layer::from_index(index as u8)?;
+                if !fab_layers::pad_on_copper_layer(p, f, pad, layer) {
+                    continue;
+                }
                 let aperture = gerber::pad_aperture(pad, world, f, |point| point)?;
-                let function = gerber_fidelity::pad_copper_aperture_function(
-                    p,
-                    pcbcraft_doc::Layer::from_index(index as u8)?,
-                    f,
-                    pad,
-                );
-                let code = copper[index].code_shaped(&aperture, function)?;
-                copper[index].flash(code, world.x, world.y)?;
+                let function = gerber_fidelity::pad_copper_aperture_function(p, layer, f, pad);
+                let code = layer_file.code_shaped(&aperture, function)?;
+                layer_file.flash(code, world.x, world.y)?;
             }
         }
     }
@@ -4834,11 +4836,6 @@ fn gerber_files_core(
             report.record_flattened(radius * (1.0 - (std::f64::consts::PI / n as f64).cos()));
         }
     }
-    let hits = project_drill_hits(p)?;
-    let origin = p.board.drill_origin;
-    let plated_drill = excellon_drill_file(&hits, origin, inch, scale, Some(true))?;
-    let npth_drill = excellon_drill_file(&hits, origin, inch, scale, Some(false))?;
-    let drill_map = fab_export::drill_map_plot_at(p, creation)?;
     let mut files = BTreeMap::new();
     for (index, file) in copper.iter().enumerate() {
         let layer = pcbcraft_doc::Layer::from_index(index as u8)?;
@@ -4858,6 +4855,14 @@ fn gerber_files_core(
             file.finish(creation, &comment, &file_function, "Positive", true),
         );
     }
+    if copper_only {
+        return Ok((files, report, warnings));
+    }
+    let hits = project_drill_hits(p)?;
+    let origin = p.board.drill_origin;
+    let plated_drill = excellon_drill_file(&hits, origin, inch, scale, Some(true))?;
+    let npth_drill = excellon_drill_file(&hits, origin, inch, scale, Some(false))?;
+    let drill_map = fab_export::drill_map_plot_at(p, creation)?;
     // Mask and paste come from the one fabrication writer in `fab_export`
     // (copied in below); silkscreen is written here.
     for (layer, name) in [
@@ -11986,6 +11991,193 @@ mod tests {
         assert!(
             comps_bottom.contains(".Component \"U1\""),
             "back-mounted parts list under components/bottom"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn odb_package_places_top_surface_pad_on_all_copper_layers_on_top_only() -> Result<(), String> {
+        let smd_pad = pcbcraft_doc::Pad {
+            number: "1".into(),
+            offset: Point::new(0.0, 0.0),
+            diameter: 1.0,
+            net: None,
+            castellated: None,
+            geometry: Some(pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: Point::new(0.0, 0.0),
+                rotation: 0.0,
+                size: Point::new(1.0, 1.0),
+                layers: vec!["*.Cu".into()],
+                drill: None,
+                roundrect_ratio: None,
+                chamfer: None,
+                polygon: vec![],
+                raw_source: String::new(),
+            }),
+        };
+        let mut project = Project::default();
+        project.components.push(pcbcraft_doc::Component {
+            id: 1,
+            reference: "U1".into(),
+            value: "part".into(),
+            kind: "ic".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![pcbcraft_doc::Pin {
+                number: "1".into(),
+                net: None,
+                ..Default::default()
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sheet: Default::default(),
+            sourcing: Default::default(),
+        });
+        project.board.footprints.push(pcbcraft_doc::Footprint {
+            id: 2,
+            component: 1,
+            position: Point::new(5.0, 5.0),
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![smd_pad],
+            preserved: Default::default(),
+        });
+        let package = odb_package_inner(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let top = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/top"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "top copper features are not UTF-8")?;
+        let bottom = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/bottom"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "bottom copper features are not UTF-8")?;
+        assert!(
+            top.contains(".Symbol S1000x1000"),
+            "top-side surface pad on *.Cu must land in top copper features"
+        );
+        assert!(
+            !bottom.contains(".Symbol S1000x1000"),
+            "bottom copper must not plot a top-side surface pad on *.Cu"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn gerber_files_place_surface_pad_on_all_copper_layers_on_part_side() -> Result<(), String> {
+        let smd_pad = pcbcraft_doc::Pad {
+            number: "1".into(),
+            offset: Point::new(0.0, 0.0),
+            diameter: 1.0,
+            net: None,
+            castellated: None,
+            geometry: Some(pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: Point::new(0.0, 0.0),
+                rotation: 0.0,
+                size: Point::new(1.0, 1.0),
+                layers: vec!["*.Cu".into()],
+                drill: None,
+                roundrect_ratio: None,
+                chamfer: None,
+                polygon: vec![],
+                raw_source: String::new(),
+            }),
+        };
+        let mut project = Project::default();
+        for id in [1_u64, 2] {
+            project.components.push(pcbcraft_doc::Component {
+                id,
+                reference: format!("U{id}"),
+                value: "part".into(),
+                kind: "ic".into(),
+                position: Point::default(),
+                rotation: 0.0,
+                pins: vec![pcbcraft_doc::Pin {
+                    number: "1".into(),
+                    net: None,
+                    ..Default::default()
+                }],
+                units: vec![],
+                library_symbol: None,
+                library_footprint: None,
+                fields: vec![],
+                compliance: Default::default(),
+                include_in_bom: true,
+                include_in_placement: true,
+                instance: Default::default(),
+                part: None,
+                prototype: Default::default(),
+                sheet: Default::default(),
+                sourcing: Default::default(),
+            });
+        }
+        project.board.footprints.push(pcbcraft_doc::Footprint {
+            id: 10,
+            component: 1,
+            position: Point::new(5.0, 5.0),
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads: vec![smd_pad.clone()],
+            preserved: Default::default(),
+        });
+        project.board.footprints.push(pcbcraft_doc::Footprint {
+            id: 11,
+            component: 2,
+            position: Point::new(15.0, 5.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(pcbcraft_doc::Layer::Back),
+            pads: vec![smd_pad],
+            preserved: Default::default(),
+        });
+        let (files, _, _) = gerber_files_core_inner(
+            &project,
+            "2026-01-01T00:00:00Z",
+            GerberArcOptions::default_for(&project, &serde_json::Value::Null),
+            gerber_pour::MAX_COPPER_LAYER_OPS,
+            true,
+        )?;
+        let front = &files["pcb-F.Cu.gbr"];
+        let back = &files["pcb-B.Cu.gbr"];
+        assert!(
+            front.contains("X5000000Y5000000D03*"),
+            "top-side surface pad on *.Cu must flash on front copper: {front}"
+        );
+        assert!(
+            !back.contains("X5000000Y5000000D03*"),
+            "top-side surface pad on *.Cu must not flash on back copper: {back}"
+        );
+        assert!(
+            !front.contains("X15000000Y5000000D03*"),
+            "bottom-side surface pad on *.Cu must not flash on front copper: {front}"
+        );
+        assert!(
+            back.contains("X15000000Y5000000D03*"),
+            "bottom-side surface pad on *.Cu must flash on back copper: {back}"
         );
         Ok(())
     }

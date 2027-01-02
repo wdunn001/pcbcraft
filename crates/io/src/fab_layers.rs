@@ -69,7 +69,10 @@ pub fn pad_on_copper_layer(
     let bottom_index = p.copper_layer_count().saturating_sub(1);
     let layers = f.pad_geometry_layers(pad);
     let on_back = f.board_side() == Layer::Back
-        || (!layers.is_empty() && !layers.iter().any(|l| l.starts_with("F.")));
+        || (!layers.is_empty()
+            && !layers
+                .iter()
+                .any(|l| l.starts_with("F.") || l == "*.Cu" || l == "F&B.Cu"));
     if layer.index() == 0 {
         !on_back
     } else if layer.index() == bottom_index {
@@ -496,6 +499,76 @@ mod tests {
             &bottom_footprint.pads[0],
             bottom
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn surface_pad_on_all_copper_layers_follows_part_side() -> Result<(), String> {
+        let project = Project::default();
+        let all_cu_smd = Pad {
+            number: "1".into(),
+            offset: Point::new(0.0, 0.0),
+            diameter: 0.8,
+            net: None,
+            castellated: None,
+            geometry: Some(FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: Point::new(0.0, 0.0),
+                rotation: 0.0,
+                size: Point::new(1.0, 0.6),
+                layers: vec!["*.Cu".into()],
+                drill: None,
+                roundrect_ratio: None,
+                chamfer: None,
+                polygon: vec![],
+                raw_source: String::new(),
+            }),
+        };
+        let top_footprint = Footprint {
+            id: 1,
+            component: 1,
+            position: Point::default(),
+            rotation: 0.0,
+            locked: None,
+            pads: vec![all_cu_smd.clone()],
+            preserved: Default::default(),
+            side: None,
+        };
+        let bottom_footprint = Footprint {
+            id: 2,
+            component: 1,
+            position: Point::default(),
+            rotation: 0.0,
+            locked: None,
+            pads: vec![all_cu_smd],
+            preserved: Default::default(),
+            side: Some(Layer::Back),
+        };
+        let top = Layer::from_index(0)?;
+        let bottom = Layer::from_index(1)?;
+        assert!(
+            pad_on_copper_layer(&project, &top_footprint, &top_footprint.pads[0], top),
+            "top-side surface pad on *.Cu must land on top copper"
+        );
+        assert!(
+            !pad_on_copper_layer(&project, &top_footprint, &top_footprint.pads[0], bottom),
+            "top-side surface pad on *.Cu must not land on bottom copper"
+        );
+        assert!(
+            !pad_on_copper_layer(&project, &bottom_footprint, &bottom_footprint.pads[0], top),
+            "bottom-side surface pad on *.Cu must not land on top copper"
+        );
+        assert!(
+            pad_on_copper_layer(
+                &project,
+                &bottom_footprint,
+                &bottom_footprint.pads[0],
+                bottom
+            ),
+            "bottom-side surface pad on *.Cu must land on bottom copper"
+        );
         Ok(())
     }
 
