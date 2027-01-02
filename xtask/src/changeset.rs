@@ -1118,8 +1118,47 @@ summary: The library layout change file now ends with a newline.
         Ok(())
     }
 
+    fn package_gerber_date_summary_clause_segments(summary: &str) -> (Option<&str>, Option<&str>) {
+        let mut package_clause: Option<&str> = None;
+        let mut paste_clause: Option<&str> = None;
+        for segment in summary.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let lower = segment.to_ascii_lowercase();
+            if lower.contains("paste") || lower.contains("stencil") {
+                paste_clause = Some(segment);
+            } else if lower.contains("gerber") {
+                package_clause = Some(segment);
+            }
+        }
+        (package_clause, paste_clause)
+    }
+
+    fn package_gerber_date_summary_clause_negates_fixed_creation(lower: &str) -> bool {
+        if lower.contains("no longer") {
+            return true;
+        }
+        if lower.contains("not use") && lower.contains("fixed") {
+            return true;
+        }
+        if lower.contains("do not") && (lower.contains("fixed") || lower.contains("pinned")) {
+            return true;
+        }
+        lower.contains("without")
+            && (lower.contains("fixed") || lower.contains("pinned") || lower.contains("creation"))
+    }
+
     fn package_gerber_date_summary_states_fixed_creation_date(summary: &str) -> Result<(), String> {
-        let lower = summary.to_ascii_lowercase();
+        let (package_clause, _) = package_gerber_date_summary_clause_segments(summary);
+        let Some(clause) = package_clause else {
+            return Err(
+                "package Gerber date summary must state fabrication package Gerbers use a fixed date (issue #1968)".into(),
+            );
+        };
+        let lower = clause.to_ascii_lowercase();
+        if package_gerber_date_summary_clause_negates_fixed_creation(&lower) {
+            return Err(
+                "package Gerber date summary must state fabrication package Gerbers use a fixed date (issue #1968)".into(),
+            );
+        }
         let pinned_or_fixed = lower.contains("fixed") || lower.contains("pinned");
         let states_date = lower.contains("date") || lower.contains("creation");
         if !pinned_or_fixed || !states_date {
@@ -1131,7 +1170,13 @@ summary: The library layout change file now ends with a newline.
     }
 
     fn package_gerber_date_summary_states_paste_export_time(summary: &str) -> Result<(), String> {
-        let lower = summary.to_ascii_lowercase();
+        let (_, paste_clause) = package_gerber_date_summary_clause_segments(summary);
+        let Some(clause) = paste_clause else {
+            return Err(
+                "package Gerber date summary must note stencil paste Gerbers keep the export time (issue #1968)".into(),
+            );
+        };
+        let lower = clause.to_ascii_lowercase();
         let paste = lower.contains("paste") || lower.contains("stencil");
         let export = lower.contains("export") || lower.contains("time");
         if !paste || !export {
@@ -1204,6 +1249,36 @@ summary: The library layout change file now ends with a newline.
             return Err("summary without paste export time should fail the paste check".into());
         }
         Ok(())
+    }
+
+    #[test]
+    fn negated_fixed_creation_date_summary_fails_combined_check() -> Result<(), String> {
+        let bad = "Fabrication package Gerber files no longer use a fixed creation date; stencil paste Gerbers still carry the export time.";
+        if package_gerber_date_changeset_summary_ok(bad).is_ok() {
+            return Err(
+                "negated fixed creation date summary should fail the combined meaning check".into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn swapped_package_and_stencil_paste_summary_fails_combined_check() -> Result<(), String> {
+        let bad = "Fabrication package Gerber files still carry the export time; stencil paste Gerbers use a fixed creation date.";
+        if package_gerber_date_changeset_summary_ok(bad).is_ok() {
+            return Err(
+                "swapped package and stencil paste summary should fail the combined meaning check"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn current_package_gerber_date_change_note_still_passes_combined_check() -> Result<(), String> {
+        package_gerber_date_changeset_summary_ok(
+            "Fabrication package Gerber files use a fixed creation date; stencil paste Gerbers still carry the export time.",
+        )
     }
 
     #[test]
@@ -1839,6 +1914,58 @@ summary: The library layout change file now ends with a newline.
         let read = |p: &str| (p == CUR_ISSUE_3214_CHANGESET).then(|| text_3214.clone());
         check(&pr, &[], &read)
             .map_err(|e| format!("issue 3214 changeset should pass check: {e}"))?;
+        Ok(())
+    }
+
+    const CUR_ISSUE_1891_SLUG: &str = "cur-issue-1891";
+    const CUR_ISSUE_1891_SUMMARY: &str = "DC simulation docs and the topology check now document parallel and self connected inductor refusals that were already enforced.";
+
+    fn load_cur_issue_1891_changeset(root: &Path) -> Result<Changeset, String> {
+        let path = find_changeset_file(root, CUR_ISSUE_1891_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse(CUR_ISSUE_1891_SLUG, &text).map_err(|e| format!("parse issue 1891 changeset: {e}"))
+    }
+
+    #[test]
+    fn change_summary_says_inductor_refusals_are_documented() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_1891_changeset(&root)?;
+        if c.summary != CUR_ISSUE_1891_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_1891_SUMMARY:?}, got {:?} (issue #3597)",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        for needle in ["document", "parallel", "self connected"] {
+            if !lower.contains(needle) {
+                return Err(format!(
+                    "issue 1891 summary must say inductor refusals are documented ({needle:?}, issue #3597)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn change_summary_does_not_suggest_topology_check_changed() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let c = load_cur_issue_1891_changeset(&root)?;
+        let lower = c.summary.to_ascii_lowercase();
+        for forbidden in ["now refuse", "newly", "added to the"] {
+            if lower.contains(forbidden) {
+                return Err(format!(
+                    "issue 1891 summary must not imply the topology check changed ({forbidden:?}, issue #3597)"
+                ));
+            }
+        }
+        if !lower.contains("already enforced") {
+            return Err(
+                "issue 1891 summary must say refusal behavior was already enforced (issue #3597)"
+                    .into(),
+            );
+        }
         Ok(())
     }
 }
