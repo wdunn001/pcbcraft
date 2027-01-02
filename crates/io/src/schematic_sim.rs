@@ -1418,6 +1418,28 @@ mod tests {
     }
 
     #[test]
+    fn dc_netlist_builds_with_inductor_empty_value_and_no_sim_value() -> Result<(), String> {
+        let built = build_schematic_netlist_for_dc(&vin_gnd_mid_with_inductor(""))?;
+        let names: Vec<&str> = built.net.elements().iter().map(|e| e.name()).collect();
+        if names != ["V1", "L1", "R1"] {
+            return Err(format!("unexpected elements: {names:?}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spice_export_refuses_inductor_with_no_value_and_says_part_needs_value() -> Result<(), String>
+    {
+        let err = spice_netlist(&vin_gnd_mid_with_inductor(""))
+            .err()
+            .ok_or("wanted spice export to refuse an inductor with no value")?;
+        if !err.contains("L1") || !err.contains("needs a value") {
+            return Err(format!("wanted L1 and a needs-a-value message, got: {err}"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn spice_export_refuses_inductor_valued_600_ohm_and_names_part_and_value() -> Result<(), String>
     {
         let err = spice_netlist(&vin_gnd_mid_with_inductor("600Ω"))
