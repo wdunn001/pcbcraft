@@ -459,14 +459,30 @@ fn a_cancelled_run_is_readable_to_where_it_stopped() -> Result<(), String> {
         1e-6,
     )?;
     let points = run.take_points();
+    let expected = whole.take_points();
     let last = points.last().ok_or("a cancelled run kept no points")?;
     near("last point", last.seconds, stopped as f64 * 1e-12, 1e-9)?;
-    near(
-        "a point before the stop",
-        at(&points, 2, 0.2e-3)?,
-        at(&whole.take_points(), 2, 0.2e-3)?,
-        1e-6,
-    )
+    if points.len() != expected.len() {
+        return Err(format!(
+            "got {} points, wanted {}",
+            points.len(),
+            expected.len()
+        ));
+    }
+    for (i, (got, want)) in points.iter().zip(&expected).enumerate() {
+        near(&format!("point {i} time"), got.seconds, want.seconds, 1e-12)?;
+        if got.node_volts.len() != want.node_volts.len() {
+            return Err(format!(
+                "point {i} has {} nodes, wanted {}",
+                got.node_volts.len(),
+                want.node_volts.len()
+            ));
+        }
+        for (node, (g, w)) in got.node_volts.iter().zip(&want.node_volts).enumerate() {
+            near(&format!("point {i} node {node}"), *g, *w, 1e-6)?;
+        }
+    }
+    Ok(())
 }
 
 #[test]
