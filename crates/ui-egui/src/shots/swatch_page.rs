@@ -132,15 +132,22 @@ mod tests {
                 "ninth swatch colour band is {band}px tall, expected about {SWATCH_TILE_HEIGHT}px"
             ));
         }
-        // One fill top for the inset band; GPU antialiasing can leave the left inset column
-        // without an exact swatch RGB even when the tile is fully visible.
-        let y_top = ymin + SWATCH_FILL_INSET;
-        let y_bot = ymin + SWATCH_TILE_HEIGHT - SWATCH_FILL_INSET - 1;
+        let ymin_at = |x: u32| -> Result<u32, String> {
+            (0..h)
+                .find(|&y| matches_rgb(image.get_pixel(x, y), swatch))
+                .ok_or_else(|| format!("no ninth swatch colour on column {x}"))
+        };
+        let ymin_left = ymin_at(x_in_left)?;
+        let ymin_right = ymin_at(x_last)?;
+        let y_top_left = ymin_left + SWATCH_FILL_INSET;
+        let y_bot_left = ymin_left + SWATCH_TILE_HEIGHT - SWATCH_FILL_INSET - 1;
+        let y_top_right = ymin_right + SWATCH_FILL_INSET;
+        let y_bot_right = ymin_right + SWATCH_TILE_HEIGHT - SWATCH_FILL_INSET - 1;
         for (x, y) in [
-            (x_in_left, y_top),
-            (x_last, y_top),
-            (x_in_left, y_bot),
-            (x_last, y_bot),
+            (x_in_left, y_top_left),
+            (x_last, y_top_right),
+            (x_in_left, y_bot_left),
+            (x_last, y_bot_right),
         ] {
             if y >= h {
                 return Err(format!("ninth swatch tile row {y} is outside the image"));
