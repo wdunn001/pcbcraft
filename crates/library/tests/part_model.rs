@@ -380,6 +380,14 @@ fn repeat_pin_plural_note_ignores_numbers_not_rows() -> Result<(), Boxed> {
             .any(|n| n.contains("pin number 2 at terminal D"))
     );
     assert!(!notes.iter().any(|n| n.contains("row is dropped")));
+    let mut got: Vec<&str> = notes;
+    let mut expected = [
+        "The pin table repeats pin number 1 at terminal C; that use is ignored.",
+        "The pin table repeats pin number 2 at terminal D; that use is ignored.",
+    ];
+    got.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(got, expected);
     Ok(())
 }
 
