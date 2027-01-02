@@ -18,8 +18,8 @@ export contract tests.
 
 [`ImportPlugin`](../crates/plugin-sdk/src/lib.rs) is the trait for compiled
 importers: bytes plus a project snapshot become proposed engine commands or
-read-only result rows. No compiled import plugin ships yet and the engine does
-not register import kinds. [`check_import_plugin`](../crates/plugin-sdk/src/contract.rs)
+read-only result rows. No compiled import plugin ships yet; the engine does not register import kinds.
+[`check_import_plugin`](../crates/plugin-sdk/src/contract.rs)
 is the shared contract test authors run in crate tests;
 [`plugin_import`](../crates/engine/src/plugin_import.rs) applies only an allow
 listed command batch when a future registration wires a plugin in. An import
