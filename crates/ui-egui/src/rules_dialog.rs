@@ -622,4 +622,16 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn checks_list_shows_peripheral_loading_unreachable_name() -> Result<(), String> {
+        let code = "peripheral_loading_unreachable";
+        let name = human_code(code);
+        assert_ne!(
+            name, code,
+            "the rules list must not fall back to the raw code"
+        );
+        assert_eq!(name, "Loading nets unreachable");
+        Ok(())
+    }
 }

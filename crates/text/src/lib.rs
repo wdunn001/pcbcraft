@@ -2395,6 +2395,20 @@ mod tests {
     }
 
     #[test]
+    fn text_strings_has_check_peripheral_loading_unreachable_name() -> Result<(), String> {
+        let key = "check.peripheral_loading_unreachable";
+        let catalog = Catalog::english();
+        assert!(
+            catalog.defines(key),
+            "peripheral_loading_unreachable needs a catalog title"
+        );
+        let title = lookup(key, &[]);
+        assert_ne!(title, key, "lookup must not return the raw catalog key");
+        assert_eq!(title, "Loading nets unreachable");
+        Ok(())
+    }
+
+    #[test]
     fn the_catalog_drops_unused_laser_rivets_heading_keys() {
         let catalog = Catalog::english();
         for key in ["laser.rivets", "laser.rivets.tip"] {

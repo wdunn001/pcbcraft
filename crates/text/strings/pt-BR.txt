@@ -1447,6 +1447,7 @@ check.diffpair_skew = Diferença de comprimento do par diferencial (skew)
 check.impedance_target = Impedância alvo
 check.stub_length = Comprimento do stub
 check.peripheral_instance_conflict = Conflito de periférico
+check.peripheral_loading_unreachable = Redes de carga inacessíveis
 check.missing_companion = Peças complementares presentes
 check.keepout = Área proibida
 check.length_group_skew = Skew do grupo de comprimento

@@ -1194,6 +1194,7 @@ check.diffpair_skew = Laufzeitversatz der Differenzialpaare
 check.impedance_target = Impedanzziel
 check.missing_companion = Begleitbauteile vorhanden
 check.peripheral_instance_conflict = Peripheriekonflikt
+check.peripheral_loading_unreachable = Lade-Netze nicht erreichbar
 check.stub_length = Stichleitungslänge
 check.keepout = Sperrbereich
 check.length_group_skew = Laufzeitversatz der Längengruppe

@@ -25,6 +25,7 @@ The design checks, as the Checks tab names them.
 | Impedance target | `check.impedance_target` |
 | Stub length | `check.stub_length` |
 | Peripheral conflict | `check.peripheral_instance_conflict` |
+| Loading nets unreachable | `check.peripheral_loading_unreachable` |
 | Companion parts present | `check.missing_companion` |
 | Companion part values | `check.companion_value` |
 | Companion parts close by | `check.companion_far` |

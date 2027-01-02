@@ -499,6 +499,32 @@ mod tests {
     }
 
     #[test]
+    fn checks_reference_lists_peripheral_loading_unreachable() -> Result<(), String> {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/text/strings/en.json");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (pairs, errors) = pcbcraft_text::parse_json(&text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let pages = generate(&pairs, &[], &|_| None);
+        let page = pages
+            .get(&format!("{REFERENCE_DIR}/checks.md"))
+            .map(|p| p.as_str())
+            .unwrap_or("");
+        let key = "check.peripheral_loading_unreachable";
+        assert_eq!(
+            count(page, key),
+            1,
+            "the checks reference must list {key} once"
+        );
+        assert!(
+            page.contains("| Loading nets unreachable | `check.peripheral_loading_unreachable` |"),
+            "the checks reference must show the catalog title for peripheral loading"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_mixed_page_keeps_its_hand_written_start() {
         let path = format!("{REFERENCE_DIR}/shortcuts.md");
         let disk = format!("Written by hand.\n\n{GENERATED_MARKER}\n\nold table\n");

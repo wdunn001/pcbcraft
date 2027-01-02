@@ -1431,6 +1431,7 @@ check.diffpair_skew = Diffpair skew
 check.impedance_target = Impedance target
 check.stub_length = Stub length
 check.peripheral_instance_conflict = Peripheral conflict
+check.peripheral_loading_unreachable = Loading nets unreachable
 check.missing_companion = Companion parts present
 check.keepout = Keepout
 check.length_group_skew = Length group skew

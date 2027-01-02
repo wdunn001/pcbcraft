@@ -1588,6 +1588,7 @@
   "check.impedance_target": "Impedance target",
   "check.stub_length": "Stub length",
   "check.peripheral_instance_conflict": "Peripheral conflict",
+  "check.peripheral_loading_unreachable": "Loading nets unreachable",
   "check.missing_companion": "Companion parts present",
   "check.companion_value": "Companion part values",
   "check.companion_far": "Companion parts close by",
