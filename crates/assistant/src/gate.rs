@@ -343,6 +343,8 @@ pub fn request(
 }
 
 /// The name "Always allow" remembers: the command for `execute`, `batch` for a batch.
+/// Rules, net class and check severity edits are not offered in the review card because
+/// the gate always asks for them regardless of this list.
 pub fn tool_key(tool: &str, args: &Value) -> String {
     if tool == "execute"
         && let Some(command) = args.get("command").and_then(Value::as_str)

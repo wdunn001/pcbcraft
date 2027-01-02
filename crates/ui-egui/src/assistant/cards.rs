@@ -127,8 +127,18 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
             title,
             detail,
             summary,
+            offer_always_allow,
             answer,
-        } => approval(ui, *id, title, detail, summary.as_ref(), *answer, view),
+        } => approval(
+            ui,
+            *id,
+            title,
+            detail,
+            summary.as_ref(),
+            *offer_always_allow,
+            *answer,
+            view,
+        ),
         // Steps are drawn together by `run`, suggestions by `suggestions`.
         Item::Step { .. } | Item::Suggestions(_) => None,
         Item::Sources(links) => {
@@ -403,6 +413,7 @@ fn approval(
     title: &str,
     detail: &str,
     summary: Option<&pcbcraft_engine::ChangeSummary>,
+    offer_always_allow: bool,
     answer: Option<bool>,
     view: &View,
 ) -> Option<Pressed> {
@@ -490,21 +501,23 @@ fn approval(
                 pressed = Some(Pressed::Deny(id));
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(fonts::caption(text::review_step_hint()).color(t.muted));
-            if button::ghost_button(
-                ui,
-                None,
-                &text::always_allow(),
-                &text::always_allow_tip(),
-                Size::Small,
-                true,
-            )
-            .clicked()
-            {
-                pressed = Some(Pressed::AlwaysAllow(id));
-            }
-        });
+        if offer_always_allow {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(fonts::caption(text::review_step_hint()).color(t.muted));
+                if button::ghost_button(
+                    ui,
+                    None,
+                    &text::always_allow(),
+                    &text::always_allow_tip(),
+                    Size::Small,
+                    true,
+                )
+                .clicked()
+                {
+                    pressed = Some(Pressed::AlwaysAllow(id));
+                }
+            });
+        }
     });
     pressed
 }

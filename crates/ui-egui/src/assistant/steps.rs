@@ -234,6 +234,7 @@ impl App {
             title,
             detail,
             summary: Some(summary),
+            offer_always_allow: !pcbcraft_assistant::tool_touches_rules_edit("execute", &args),
             answer: None,
         });
         self.step_push(id, "execute", &args, StepState::Waiting);
